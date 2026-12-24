@@ -6,14 +6,15 @@
 
 [opendataloader-bench](https://github.com/opendataloader-project/opendataloader-bench) scores 200 PDFs (papers, reports, slides, posters, scans) against human-made ground truth for **reading order (NID), table structure (TEDS) and heading hierarchy (MHS)** (1.0 = identical to the ground truth).
 
-### Latest measurement: 4.24.50 · 2026-11-07
+### Latest measurement: 4.26.11 · 2026-12-24
 
 | Setting | Overall | Reading order | Tables | Headings |
 | --- | ---: | ---: | ---: | ---: |
-| Default | 0.965 | 0.964 | 0.980 | 0.953 |
-| `ocr: true` | 0.967 | 0.965 | 0.980 | 0.959 |
+| Default | 0.966 | 0.965 | 0.981 | 0.955 |
+| `ocr: true` | 0.967 | 0.966 | 0.981 | 0.960 |
+| `ocr: false` | 0.940 | 0.941 | 0.937 | 0.936 |
 
-200 documents each, no missing predictions. Measured with `node bench/suite.mjs run r426 --only=odl,odlocr` (4.24.50 code). The two settings below (`plain`/`htmlTables` and `ocr: false`) have not been re-measured since 4.22.14.
+200 documents each, no missing predictions. Measured with `node bench/suite.mjs run rel11 --only=odl,odlocr,odlfast` (4.26.11 code). The `plain`/`htmlTables` setting has not been re-measured since 4.22.14.
 
 ### Separate verification: 4.22.14 release candidate · 2026-10-19
 
@@ -58,7 +59,7 @@ Time per page: 200 documents parsed sequentially in one process on an Apple M4 2
 
 ### Published engine comparison: historical results, 2026-09-29
 
-Preserved from the earlier README. These are historical results, not current rankings or a same-hardware performance comparison. See the 4.24.50 table above for the latest kordoc scores.
+Preserved from the earlier README. These are historical results, not current rankings or a same-hardware performance comparison. See the 4.26.11 table above for the latest kordoc scores.
 
 | Rank | Engine | Overall | Reading order | Tables | Headings | Time / page |
 | ---: | --- | ---: | ---: | ---: | ---: | ---: |

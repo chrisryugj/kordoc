@@ -20,7 +20,7 @@ kordoc lets AI read and write Korean government documents. It converts HWP 3.x/5
 
 <sub>Actual output for one statute annex given as HWP, HWPX, PDF and a scanned image. All four read the merged cells (`rowspan`, `colspan`) into the same table structure. OCR turns on automatically for images.</sub>
 
-- 📊 **0.965 overall on the public PDF benchmark**: opendataloader-bench, 200 documents, higher than the 12 parsers on the public leaderboard (as recorded on 2026-09-29; measured on 4.24.50). [Measurement details](docs/benchmarks/opendataloader-bench-en.md#pdf--markdown--opendataloader-bench)
+- 📊 **0.966 overall on the public PDF benchmark**: opendataloader-bench, 200 documents, higher than the 12 parsers on the public leaderboard (as recorded on 2026-09-29; measured on 4.26.11). [Measurement details](docs/benchmarks/opendataloader-bench-en.md#pdf--markdown--opendataloader-bench)
 - 🇰🇷 **100% Korean document table structure match**: all **10,344 visible tables** from 2,424 original HWPX documents. [Validation](#validation)
 - 🧩 **Published in the Claude plugin directory**: **1,700+ installs** (as of 2026-11-14). Also listed on the official MCP Registry.
 
@@ -124,38 +124,38 @@ Extract Markdown for format-preserving patches with `--keep-layout-tables`. Unsu
 
 ## Validation
 
-Results use fixed corpora and reference criteria. Measured on: default 4.22.14 (2026-10-19) · render layout and statute annexes 4.24.24 (2026-10-30) · HWP → HWPX conversion 4.24.29 (2026-10-31) · OCR 4.24.32 (2026-11-01) · PDF tables 4.24.35 (2026-11-01) · PDF text and opendataloader-bench defaults and OCR on 4.24.50 (2026-11-07) · KoOCR-Bench 4.24.68.
+Results use fixed corpora and reference criteria. Measured with the 4.26.11 code (2026-12-24); only the 80 documents checked side by side in Hangul date from 4.24.29 (2026-10-31).
 
 | Target | Population | Result |
 | --- | --- | --- |
 | HWPX | 2,424 documents · 10,344 tables | Table structure match **10,344/10,344 · 100%** |
 | HWP 5.x ↔ HWPX | 1,130 pairs · 4,314 tables | Paired-document table structure match **100%** |
-| HWP 5.x → HWPX conversion | 264 pairs saved by Hangul (232 compared attribute by attribute) | Attribute match **99.21%** · exact **69/232** · text **264/264** · 80 documents checked side by side in Hangul |
-| PDF text | 744 pairs | Character recall **99.887%** · precision **99.685%** · reading order **99.398%** · word-boundary F1 **99.131%** |
-| PDF tables | 708 pairs · 2,331 tables | Detection **99.83%** · structure match **98.24%** · cell F1 **0.9919** |
-| HWPX reflow | 25,187 multiline paragraphs (12 folders) | All line starts match **24,941/25,187 · 99.02%** |
+| HWP 5.x → HWPX conversion | 264 pairs saved by Hangul (232 compared attribute by attribute) | Attribute match **99.21%** · exact **70/232** · text **264/264** · 80 documents checked side by side in Hangul |
+| PDF text | 745 pairs | Character recall **99.897%** · precision **99.689%** · reading order **99.474%** · word-boundary F1 **99.356%** |
+| PDF tables | 709 pairs · 2,334 tables | Detection **99.79%** · structure match **98.59%** · cell F1 **0.9931** |
+| HWPX reflow | 25,187 multiline paragraphs (12 folders) | All line starts match **24,971/25,187 · 99.14%** |
 | Nested PDF tables (text layer) | 29 documents · 101 tables | Structure and cell content **101/101 · 100%** |
 | Statute annexes | 272 documents · 346 tables | HWP **346/346**, PDF **343/346 · 99.13%** |
-| All PDFs | 1,729 scored out of 1,911 documents | Text coverage **99.80%** |
-| OCR | 53 documents · 102 pages · 65 tables | CER **0.0237** · character recall **99.33%** · table structure **33/65** |
-| KoOCR-Bench v2.0c (external) | public 877 pages (tables, text, handwriting, order) | total **0.906** by default · tables **0.916** · handwriting **0.921** · order **0.914** · heading recall 0.930 |
-| opendataloader-bench | 200 PDF documents | Overall **0.965** with defaults · **0.967** with `ocr: true` · 0.939 with OCR off (4.22.14) |
-| HWPX render layout | 1,565 Hancom PDF pairs (1,508 with matching page counts) · 111,480 text runs · 4,300 images | Text position (±1.5pt) **106,904 · 95.9%** · image position (±2pt) **4,213 · 98.0%** |
+| All PDFs | 1,729 scored out of 1,911 documents | Text coverage **99.81%** |
+| OCR | 53 documents · 102 pages · 65 tables | CER **0.0205** · character recall **99.49%** · table structure **34/65** |
+| KoOCR-Bench v2.0c (external) | public 877 pages (tables, text, handwriting, order) | total **0.909** by default · tables **0.921** · text **0.865** · handwriting **0.922** · order **0.910** · heading recall 0.930 |
+| opendataloader-bench | 200 PDF documents | Overall **0.966** with defaults · **0.967** with `ocr: true` · 0.940 with OCR off |
+| HWPX render layout | 1,565 Hancom PDF pairs (1,519 with matching page counts) · 128,486 text runs · 5,227 images | Text position (±1.5pt) **123,814 · 96.4%** · image position (±2pt) **5,108 · 97.7%** |
 
 Table structure, cell content and visual fidelity are separate metrics. The nested-table 100% applies only to these 101 tables, not all PDF parsing or page layout. See [benchmark details](docs/benchmarks-en.md) for scope, exclusions, per-option scores and reproduction.
 
 ## Recent updates
 
-Latest release: **[4.26.10](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.10)** · 2026-12-24
+Latest release: **[4.26.11](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.11)** · 2026-12-24
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.26.11 | **Text and shapes in page previews now line up with Hancom's printed output.** Digits and symbols no longer overlap in tightened text, and HY fonts, leading and trailing spaces, and checked bullets display correctly in Chrome and Edge. Documents with pictures no longer block `patch` when you edit the extracted Markdown and write it back. Text that is written but not visible is reported as a warning, and DOCX, XLSX and PPTX files with non-standard part names are read in full. Redaction now covers phone numbers without an area code and names in approval boxes | Of 198,109 characters, those more than 1pt off horizontally from the Hancom PDF 7.04 → **0.84%**; real documents with pictures that failed when written back unedited 14 → **0**; newly redacted in 3,913 Korean documents: **108** phone numbers and **104** names; OCR character error rate 2.15 → **2.05%** |
 | 4.26.10 | **HWPX files with large tables now need less memory to parse.** `patch` can edit HWPX paragraphs that contain overlapped characters (circled numbers), ruby text or form controls, and reports a reason code for every edit it skips. Redaction now covers unit numbers after a parenthesized address note, one-syllable given names, and numbers split at a line end. Added a dedicated Claude skill guide and clarified the separate Codex setup | Peak memory for a table of 6 columns × 20,000 rows (HWPX) 1,491 → **968MB**; words within 1pt of the Hancom PDF 88.74 → **88.83%**; documents with the same page count 4,566 → **4,580** |
 | 4.26.9 | **`patch` now edits text in paragraphs and cells that contain equations.** Before, one equation in a paragraph blocked every edit to the text around it. In HWP 5.x files, paragraphs with overlapped characters (circled numbers) or highlighted ranges can be edited too. HWP files whose sections were merged by tracked changes no longer return their text several times, and floating tables no longer overlap the table or text before them in rendered pages. Memory no longer grows with the page count when a large picture appears on every page | Edits applied on lines with equations: HWPX (24 documents) 7 → **184**, HWP (29 documents) 19 → **336**; words within 1pt of the Hancom PDF 88.10 → **88.74%**; documents with the same page count 4,562 → **4,566** |
 | 4.26.8 | **Rendered HWP and HWPX pages are now much closer to the PDFs saved by Hancom Office.** Equations are typeset with fractions, scripts and matrices, and EMF pictures, notes inside table cells, check boxes and buttons are drawn. Tables that cross a page break at the same line as in Hancom, and characters use the real widths of each font. Text of push buttons and combo boxes no longer goes missing, and guide text of unfilled click-here fields is no longer returned as a value. Links newly typed in `patch` edits become HWPX hyperlinks, and cells after a tracked deleted DOCX cell keep their column | Words within 1pt of the Hancom PDF 75.94 → **88.10%** (4,656 documents), documents with the same page count 4,509 → **4,562**, equation characters within 0.1em (median per document) 36 → **100%** |
 | 4.26.7 | **Text watermarks in PDFs are separated from the body and tables and returned as the first paragraph of their page.** Diagonal marks such as "CONFIDENTIAL" used to split table rows or land in the middle of sentences. Watermarks burned into scans can be lightened with the opt-in options `ocrWatermark` and `pageImages: "watermark-reduced"`. PDFs with thousands of pages whose paragraphs run on from page to page no longer run out of memory | Government PDFs with an added diagonal mark whose result is otherwise unchanged 67 → **149** of 150; peak memory for a 1,500-page PDF 2,474MB → **303MB** |
 | 4.26.6 | **`patch` now writes new text with its Markdown formatting.** Bold words typed into cells with line breaks, headers and empty cells used to go in as plain text, and new plain text used to take over the bold or superscript of the text before it. You can now edit text in table cells that hold pictures and add rows containing text such as `9~10월` or `x<y`. `generate` and `patch` no longer remove the asterisks of masked numbers and names such as `010-****-1234` or `홍**`. On Windows, setting `KORDOC_ROOT` no longer makes every MCP save fail | Bold words silently written as plain text 44 → **0** of 2,214 edits; tables accepting such a row 0 → **2,072** of 2,410; failing tests on Windows 37 → **0** |
-| 4.25.87 | **Upgrade if you use redaction.** Resident numbers, accounts and names that stayed in rosters with a title row or merged cells, in numbers broken across lines inside a cell, in JPEG previews and in document history are now masked, and pages that could not be read are reported as unscanned. PDF no longer joins two amounts from neighbouring cells or drops attachment labels, receipt numbers and number-only lines, HWPX generation keeps leading months, days, years and "(주)", and a damaged HWP that loses body text now warns | 883 number-only lines restored across the corpus PDFs, PNG render failures on HWPX with large pictures 21 of 133 → **0**, engine memory after parsing one PDF 25 times 1,038 → **71 MB** |
 
 See the [changelog](CHANGELOG.md) for earlier releases and details.
 
