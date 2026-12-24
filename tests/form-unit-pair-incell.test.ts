@@ -165,3 +165,10 @@ test("「일 시」 는 날짜 자리표시가 아니라 이름표다", async ()
   for (const r of await fillBoth(row, { 장소: "별관" })) assert.ok(r.md.includes("| 장 소 | 일 시 | 대 상 | 비 고 |"), `${r.fmt}: ${r.md}`)
   assert.deepEqual(singleColumnHeads(["장 소", "일 시", "참 여 자"]), [])
 })
+
+test("값 칸 끝의 날인 표지는 직인·빗금·쉼표 꼴도 지우지 않는다", async () => {
+  const md = "| 심사원 | (인/서명) |\n|---|---|\n| 기관장 | (직인) |\n| 작성자 | 홍길동 (인, 서명) |\n"
+  for (const r of await fillBoth(md, { 심사원: "김가온", 기관장: "이새봄", 작성자: "박나래" })) {
+    for (const want of ["| 심사원 | 김가온 (인/서명) |", "| 기관장 | 이새봄 (직인) |", "| 작성자 | 박나래 (인, 서명) |"]) assert.ok(r.md.includes(want), `${r.fmt}: ${r.md}`)
+  }
+})
