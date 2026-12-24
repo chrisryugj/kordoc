@@ -33,7 +33,7 @@ import type { RuledTable } from "./ruled-band-tables.js"
 import { panelBlocks } from "./local-regions.js"
 import { buildFrameCellBlocks, takePendingNested, recordFrameTitle, groupFrameParagraphUnits, recordFrameReadingUnit, frameLayoutBoxes, takeFrameSpanningText, frameColumnTextBands, FRAME_RECT_TOL } from "./frame-cell-blocks.js"
 import { CELL_SOFT_WRAPS } from "../table/layout-frames.js"
-import { groupFlowBoxUnits } from "./flow-boxes.js"
+import { groupFlowBoxUnits, flowArrowItems, dropFlowArrowRows } from "./flow-boxes.js"
 import { isChartTable, isGlyphBoxGrid, valueAxisBeside } from "./table-roles.js"
 import { isSideTabTable, SIDE_TAB_TABLES } from "./side-tabs.js"
 import { maxOf, minOf, pushAll } from "./large-arrays.js"
@@ -524,8 +524,13 @@ export function extractBlocksWithGrids(
   // 격자(제목 상자·아래 연락처 표)가 있는 쪽의 세 단 본문: 단을 걸친 제목 무리(wideUnits)는 띠 경계로 제자리에 둔다
   const wideUnits = new Set<IRBlock[]>(), wideGroups: boolean[] = []
   let prose: ProseColumns | null = null
+  // OCR 쪽의 처리 절차 띠: 화살표가 그림이 아니라 읽힌 글자(➔)라 띠 묶기(groupFlowBoxUnits)의 그림 증거가 없었다. 두 줄 상자가 한 줄 상자보다
+  // 위에서 시작해 먼저 읽히고 화살표 다섯은 클러스터 표의 한 행으로 묶였다(별지 서식 "신청서 작성 ➔ 접수 ➔ 검토 …" 가 "신청서작성 / 검토 / … /
+  // 접수" 로). 닫힌 같은 높이 상자 넷 이상을 빠짐없이 잇는 화살표 글자만 상자 사이 문단으로 두고 띠를 한 단위로 읽는다
+  const flowArrows: IRBlock[] = []
   if (remaining.length > 0) {
     remaining.sort((a, b) => b.y - a.y || a.x - b.x)
+    const arrowItems = new Set(ocrPage ? flowArrowItems(remaining, grids, horizontals, verticals) : [])
 
     // 클러스터 기반 테이블 감지 (XY-Cut 전에 실행 — 테이블이 쪼개지지 않도록)
     const clusterItems: ClusterItem[] = remaining.map(i => {
@@ -571,10 +576,20 @@ export function extractBlocksWithGrids(
           const idx = ciToIdx.get(ci)
           if (idx !== undefined) usedClusterIndices.add(idx)
         }
-        blocks.push(clusterTableBlock(cr, remaining.filter((_, idx) => cr.usedItems.has(clusterItems[idx])), pageNum, horizontals))
+        // 띠 화살표만 든 행은 표 행이 아니다: 표 후보 판정은 종전대로 화살표까지 넣어 하고(둘레 글의 표 묶음이 달라지지 않게) 그 행만 뺀다.
+        // 화살표가 다른 글과 한 행에 섞였으면 표 글로 두고 띠 화살표에서 뺀다(두 번 나가지 않게)
+        const taken = remaining.filter((it, idx) => arrowItems.has(it) && cr.usedItems.has(clusterItems[idx]))
+        if (taken.length && !dropFlowArrowRows(cr.table, taken.length)) for (const it of taken) arrowItems.delete(it)
+        if (!cr.table.rows) continue
+        blocks.push(clusterTableBlock(cr, remaining.filter((_, idx) => cr.usedItems.has(clusterItems[idx]) && !arrowItems.has(remaining[idx])), pageNum, horizontals))
       }
       remaining = remaining.filter((_, idx) => !usedClusterIndices.has(idx))
     }
+    for (const it of arrowItems) {
+      flowArrows.push({ type: "paragraph", text: it.text.trim(), pageNumber: pageNum, bbox: { page: pageNum, x: it.x, y: it.y, width: it.w, height: it.h }, style: dominantStyle([it]) })
+    }
+    pushAll(blocks, flowArrows)
+    if (arrowItems.size) remaining = remaining.filter(i => !arrowItems.has(i))
   }
 
   // 2단 지면 감지 (#64) — 남은 텍스트 아이템과 표 블록 bbox를 합친 기하 신호.
@@ -643,7 +658,7 @@ export function extractBlocksWithGrids(
   // 전체 → 우단 전체)를 행 단위로 재인터리브하므로, XY-Cut 그룹을 한 단위로
   // 묶어 그룹 대표 Y(최상단)로만 정렬하고 그룹 내부 순서는 보존한다.
   // 같은 1×1 상자의 문단은 함께 읽고, 확인된 처리절차 띠는 그보다 큰 단위로 둔다.
-  const units: IRBlock[][] = groupFrameParagraphUnits(groupFlowBoxUnits(blocks, grids, horizontals, verticals, verifiedRightArrows), frameParagraphUnits)
+  const units: IRBlock[][] = groupFrameParagraphUnits(groupFlowBoxUnits(blocks, grids, horizontals, verticals, verifiedRightArrows, flowArrows), frameParagraphUnits)
   let off = 0
   for (const size of groupSizes) {
     const unit = finalTextBlocks.slice(off, off + size)

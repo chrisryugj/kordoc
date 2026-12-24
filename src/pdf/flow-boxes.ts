@@ -1,5 +1,5 @@
 /** Keep connected closed boxes together when sorting a horizontal procedure band. */
-import type { IRBlock } from "../types.js"
+import type { IRBlock, IRTable } from "../types.js"
 import type { TableGrid, LineSegment } from "./line-types.js"
 import type { ImageRegion } from "./image-regions.js"
 import { ImageKind } from "./ops.js"
@@ -16,17 +16,20 @@ function closed(grid: TableGrid, hs: LineSegment[], vs: LineSegment[]): boolean 
     [b.x1, b.x2].every(x => vs.some(v => Math.abs(v.x1 - x) <= 1 && v.y1 <= b.y1 + 1 && v.y2 >= b.y2 - 1))
 }
 
+/** OCR 이 글자로 읽은 오른쪽 화살표: 그림 화살표가 없는 래스터 쪽에서 상자를 잇는 증거로 쓴다 */
+const ARROW_TEXT = /^[→➔➜➝➞➡⇒⇨]$/
+
 /** Only four or more closed, equal-height boxes connected by matching small central images.
  * Each connector must already have verified right-pointing pixel evidence.
- * Inner table shapes and every source block are retained without text changes. */
-export function groupFlowBoxUnits(
-  blocks: IRBlock[], grids: TableGrid[], hs: LineSegment[], vs: LineSegment[], images: ImageRegion[],
-): IRBlock[][] {
+ * 글자 화살표(arrows)는 인식기가 낸 잉크 상자라 크기(정수 좌표라 4·5pt 로 흔들린다) 대신 자리로 본다: 두 상자 틈 안, 틈 가운데, 상자 높이 가운데 */
+function flowBands(
+  grids: TableGrid[], hs: LineSegment[], vs: LineSegment[], images: ImageRegion[], arrows: ImageRegion[],
+): { row: TableGrid[]; connectors: ImageRegion[] }[] {
   const candidates = grids.filter(g => g.bbox.y2 - g.bbox.y1 >= 30 && closed(g, hs, vs) &&
     !grids.some(other => other !== g && contains(other.bbox, g.bbox, 0) &&
       (other.bbox.x2 - other.bbox.x1) * (other.bbox.y2 - other.bbox.y1) >
       (g.bbox.x2 - g.bbox.x1) * (g.bbox.y2 - g.bbox.y1) + 1))
-  const bands: TableGrid[][] = [], visited = new Set<TableGrid>()
+  const bands: { row: TableGrid[]; connectors: ImageRegion[] }[] = [], visited = new Set<TableGrid>()
   for (const first of candidates) {
     if (visited.has(first)) continue
     const row = candidates.filter(g => Math.abs(g.bbox.y1 - first.bbox.y1) <= 1 && Math.abs(g.bbox.y2 - first.bbox.y2) <= 1)
@@ -44,22 +47,66 @@ export function groupFlowBoxUnits(
           h >= 3 && h <= (left.y2 - left.y1) * 0.2 && w / h >= 0.8 && w / h <= 1.6 &&
           Math.abs((p.x1 + p.x2) / 2 - centerX) <= gap * 0.15 &&
           Math.abs((p.y1 + p.y2) / 2 - centerY) <= (left.y2 - left.y1) * 0.1
-      })
+      }) ?? arrows.find(p => p.x1 >= left.x2 && p.x2 <= right.x1 && p.y2 - p.y1 <= (left.y2 - left.y1) * 0.4 &&
+        Math.abs((p.x1 + p.x2) / 2 - centerX) <= gap * 0.25 &&
+        Math.abs((p.y1 + p.y2) / 2 - centerY) <= (left.y2 - left.y1) * 0.15)
       if (!connector) break
       connectors.push(connector)
     }
-    if (connectors.length !== row.length - 1 || connectors.some(p =>
-      Math.abs((p.x2 - p.x1) - (connectors[0].x2 - connectors[0].x1)) > (connectors[0].x2 - connectors[0].x1) * 0.2 ||
-      Math.abs((p.y2 - p.y1) - (connectors[0].y2 - connectors[0].y1)) > (connectors[0].y2 - connectors[0].y1) * 0.2)) continue
-    bands.push(row)
+    const drawn = connectors.filter(p => images.includes(p))
+    if (connectors.length !== row.length - 1 || drawn.some(p =>
+      Math.abs((p.x2 - p.x1) - (drawn[0].x2 - drawn[0].x1)) > (drawn[0].x2 - drawn[0].x1) * 0.2 ||
+      Math.abs((p.y2 - p.y1) - (drawn[0].y2 - drawn[0].y1)) > (drawn[0].y2 - drawn[0].y1) * 0.2)) continue
+    bands.push({ row, connectors })
   }
+  return bands
+}
+
+/**
+ * OCR 쪽의 처리 절차 띠를 잇는 화살표 글자. 닫힌 같은 높이 상자 넷 이상을 빠짐없이 잇는 것만 돌려준다.
+ * 부르는 쪽이 이 글자를 상자 사이 문단으로 두고 groupFlowBoxUnits 의 arrows 로 넘긴다
+ */
+export function flowArrowItems<T extends { text: string; x: number; y: number; w: number; h: number }>(
+  items: T[], grids: TableGrid[], hs: LineSegment[], vs: LineSegment[],
+): T[] {
+  const regions = new Map<ImageRegion, T>()
+  for (const it of items) if (ARROW_TEXT.test(it.text.trim())) regions.set({ x1: it.x, y1: it.y, x2: it.x + it.w, y2: it.y + it.h }, it)
+  if (regions.size < 3) return []
+  return flowBands(grids, hs, vs, [], [...regions.keys()]).flatMap(b => b.connectors.map(c => regions.get(c)!))
+}
+
+/**
+ * 띠 화살표만 든 행을 클러스터 표에서 뺀다. 그 행들의 화살표 수가 표가 가져간 띠 화살표 수(count)와 같을 때만: 다른 글과 한 행에 섞였으면
+ * 손대지 않고 false 를 돌려준다(부르는 쪽이 그 화살표를 표 글로 둔다). 행 병합이 있는 표도 그대로 둔다
+ */
+export function dropFlowArrowRows(table: IRTable, count: number): boolean {
+  if (table.cells.some(row => row.some(c => c.rowSpan !== 1))) return false
+  const arrows = (row: IRTable["cells"][number]) => row.flatMap(c => c.text.split(/\s+/)).filter(Boolean)
+  const arrowsOnly = (row: IRTable["cells"][number]) => { const ts = arrows(row); return ts.length > 0 && ts.every(t => ARROW_TEXT.test(t)) }
+  const keep = table.cells.filter(row => !arrowsOnly(row))
+  if (table.cells.filter(arrowsOnly).reduce((n, row) => n + arrows(row).length, 0) !== count) return false
+  table.cells = keep
+  table.rows = keep.length
+  return true
+}
+
+/** Inner table shapes and every source block are retained without text changes.
+ * arrows: 상자 사이에 둔 화살표 글자 문단(OCR 쪽). 띠 안에서 두 상자 사이 제자리에 넣는다 */
+export function groupFlowBoxUnits(
+  blocks: IRBlock[], grids: TableGrid[], hs: LineSegment[], vs: LineSegment[], images: ImageRegion[], arrows: IRBlock[] = [],
+): IRBlock[][] {
+  const arrowAt = new Map<ImageRegion, IRBlock>()
+  for (const b of arrows) if (b.bbox) arrowAt.set({ x1: b.bbox.x, y1: b.bbox.y, x2: b.bbox.x + b.bbox.width, y2: b.bbox.y + b.bbox.height }, b)
   const members = new Map<IRBlock, IRBlock[]>()
-  for (const band of bands) {
-    const columns = band.map(g => blocks.filter(b => b.bbox && contains(g.bbox, {
+  for (const { row, connectors } of flowBands(grids, hs, vs, images, [...arrowAt.keys()])) {
+    const columns = row.map(g => blocks.filter(b => b.bbox && contains(g.bbox, {
       x1: b.bbox.x, y1: b.bbox.y, x2: b.bbox.x + b.bbox.width, y2: b.bbox.y + b.bbox.height,
     })).sort((a, b) => b.bbox!.y + b.bbox!.height - a.bbox!.y - a.bbox!.height || a.bbox!.x - b.bbox!.x))
     if (columns.some(column => !column.length)) continue
-    const unit = columns.flat()
+    const unit = columns.flatMap((column, i) => {
+      const arrow = i > 0 ? arrowAt.get(connectors[i - 1]) : undefined
+      return arrow ? [arrow, ...column] : column
+    })
     for (const block of unit) members.set(block, unit)
   }
   const units: IRBlock[][] = [], emitted = new Set<IRBlock[]>()
