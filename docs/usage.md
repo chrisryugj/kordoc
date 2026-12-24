@@ -722,6 +722,7 @@ ZIP 종류를 가르려면 `detectFormat()` 이 `hwpx` 일 때 `await detectZipF
 | `renderHtml(blocks, options?)` | IRBlock[] → 인쇄용 HTML (puppeteer 불필요, 원문 HTML 은 허용 태그만 통과 + CSP) |
 | `renderHwpxToSvg(buffer, options?)` | HWPX → 레이아웃 보존 SVG — 다페이지·형광펜·도형, 캐시 없으면 `reflow` |
 | `renderDocument(입력, { format, pages?, … })` | HWPX·HWP(5.x) → 쪽별 svg/png/jpeg·문서 html/pdf 자산 + `RenderScene`(쪽 로컬 pt bbox·결정적 region id) |
+| `rasterizePageSvg(쪽 SVG, 폭pt, 높이pt, { format?, maxWidthPx?, … })` | 쪽 SVG 한 장(문자열) → png/jpeg. 쪽 SVG 를 sharp(librsvg)에 바로 넘기면 글자 자리가 어긋남(`x` 목록·`textLength` 를 읽지 않음) |
 | `extractRenderedRegions(입력, { types?, pages?, … })` | 표·이미지·문단·도형 영역을 쪽 이미지에서 실배율 crop |
 | `extractTables(입력, { policy?, … })` | 표 분류(의미표/조직도류/불확실) + 렌더 영역 조인 + 정책별 crop |
 

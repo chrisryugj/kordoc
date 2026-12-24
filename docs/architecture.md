@@ -230,7 +230,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/mcp.ts` | MCP 서버 진입점 (Claude/Cursor 연동, 23개 도구). 도구는 `src/mcp/tools-{parse,form,render,generate,lint,convert}.ts`, 경로 검증·파일 읽기는 `src/mcp/shared.ts` (테스트용 헬퍼 재수출). 응답 상한(200,000자)을 넘는 JSON 은 `src/mcp/json-page.ts` `jsonPage`(필드·표)와 `chunkPage`(청크)가 항목 경계에서 끊고 `next_offset` 을 준다. 결과를 쓰는 도구는 쓸 파일을 모두 이름 지은 뒤 `assertNotInput` 으로 입력(문서·견본·그림·값 파일)과 파일 정체를 견주고 쓴다(55차 리뷰). 무거운 도구 20개는 `src/mcp/limits.ts` `heavyTool` 로 실행한다: 동시 2개·한 호출 10분, SDK 의 취소 신호와 시간 상한을 합친 signal 을 parse 로 넘기고, 멈춘 호출은 바로 오류로 답하되 일이 끝날 때까지 칸을 차지하며 `writeOutputFile` 이 AsyncLocalStorage 의 신호를 보고 쓰지 않는다 |
 | `src/print/renderer.ts` | 인쇄용 Chromium 공용 기동 `launchLockedPage`: JavaScript 끔·data:/about: 외 요청 차단·기동 한도 90초. 렌더 PDF도 공유 |
 | `src/render/wmf-svg.ts` | 벡터 WMF 그림 → SVG 글(`wmfToSvg`, [MS-WMF] 레코드: 펜·붓·글꼴·선·다각형·타원·호·글·비트맵). 쪽 SVG 를 조립할 때 `imageDataUri` 가 부르고 비트맵 하나만 든 WMF 는 그 BMP 를 싣는다. 문서 상한 `WmfBudget`(푼 화소 2억·만든 글 3,200만 자)을 넘으면 그 그림을 빼고 경고. `wmfClipSpace` 는 imgDim 없는 WMF 의 자르기 상자 기준 공간 |
-| `src/render/rasterize.ts` | SVG → PNG 래스터 (sharp optional, render_document MCP용) + `rasterizePageSvg` 페이지 단위 png/jpeg(실배율 보고) |
+| `src/render/rasterize.ts` | SVG → PNG 래스터 (sharp optional, render_document MCP용) + `rasterizePageSvg` 페이지 단위 png/jpeg(실배율 보고, 공개 함수) |
 | `src/render/raster-images.ts` | 쪽 래스터(librsvg)에 넘기는 그림. 못 그리는 형식(SVG·BMP·GIF·WebP·TIFF)은 PNG 로 바꾸고, 그림 화소 합이 1,600만을 넘는 쪽은 큰 그림을 줄인다(librsvg 가 쪽의 그림을 모두 원래 화소대로 풀어 든다). 한 쪽에 푸는 화소 20억, 줄인 뒤 6,400만, 쪽끼리 함께 쓰려고 드는 그림 32MB 가 상한이다 |
 | `src/redact.ts` | PII 탐지·마스킹 엔진: 정규화·겹침 처리·인라인 표지(선형 시간). 룰 정의는 `redact-rules.ts`(번호형)·`redact-name-address.ts`(인명·주소) |
 | `src/redact-rules.ts` | redact 룰: 룰별 정규식 변형·검증기(생년월일·Luhn·사업자/법인 체크섬·전화 국번)·라벨 사전(창 안 라벨 전부 반영) |

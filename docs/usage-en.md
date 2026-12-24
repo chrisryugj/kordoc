@@ -729,6 +729,7 @@ To tell ZIP formats apart, call `await detectZipFormat(buffer)` when `detectForm
 | `renderHtml(blocks, options?)` | IRBlock[] → print-ready HTML (no puppeteer; raw HTML passes only allowed tags, plus CSP) |
 | `renderHwpxToSvg(buffer, options?)` | HWPX → layout-preserving SVG — multi-page, highlights, shapes; `reflow` when cache-less |
 | `renderDocument(input, { format, pages?, … })` | HWPX / HWP (5.x) → per-page svg/png/jpeg or document html/pdf assets + `RenderScene` (page-local pt bboxes, deterministic region ids) |
+| `rasterizePageSvg(pageSvg, widthPt, heightPt, { format?, maxWidthPx?, … })` | one page SVG string → png/jpeg. Passing page SVG straight to sharp (librsvg) misplaces text: librsvg ignores `x` lists and `textLength` |
 | `extractRenderedRegions(input, { types?, pages?, … })` | crop table/image/paragraph/shape regions from page images at true scale |
 | `extractTables(input, { policy?, … })` | table classification (data / org-chart-like / uncertain) + render-region join + policy-based crops |
 

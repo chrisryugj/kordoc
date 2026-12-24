@@ -8,6 +8,8 @@ import assert from "node:assert/strict"
 import { DEFAULT_CHAR, hwpFaceToCssStack, type RenderCharStyle } from "../src/render/head-styles.js"
 import { NO_SPREAD, partAttrs, textParts, type RunSpread } from "../src/render/text-run.js"
 import { fitTextLength } from "../src/render/rasterize.js"
+import { rasterizePageSvg } from "../src/index.js"
+import sharp from "sharp"
 
 const style = (face: string, more: Partial<RenderCharStyle> = {}): RenderCharStyle => ({ ...DEFAULT_CHAR, face, fontFamily: hwpFaceToCssStack(face), height: 1000, ...more })
 /** 토막이 하나인 글의 속성. 글은 x 10pt, y 50pt 에서 시작한다 */
@@ -59,5 +61,16 @@ describe("render: 폭이 다른 글자가 섞인 글의 자리", () => {
     assert.match(out, /^<text y="50" [^>]* text-anchor="middle"/)
     // 글자 수와 자리 수가 다르거나 y 도 목록인 글(세로쓰기)은 그대로 둔다
     for (const odd of [`<text x="1 2 3" y="5">가나</text>`, `<text x="1 1" y="5 15">가나</text>`]) assert.equal(fitTextLength(odd), odd)
+  })
+  it("쪽 SVG 를 공개 함수로 그리면 글자마다 제자리에 놓인다. sharp 에 바로 넘기면 첫 자리에 글 전체가 몰린다", async () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 60" width="400pt" height="60pt"><rect width="400" height="60" fill="#fff"/><text x="60 200 340" y="40" font-size="20" text-anchor="middle">ABC</text></svg>`
+    const { data, scale } = await rasterizePageSvg(svg, 400, 60)
+    const { data: px, info } = await sharp(data).greyscale().raw().toBuffer({ resolveWithObject: true })
+    /** 글자마다 앞뒤 30pt 안의 잉크 가운데(pt) */
+    const inkAt = (x: number): number => {
+      const cols = Array.from({ length: Math.round(60 * scale) }, (_, i) => Math.round((x - 30) * scale) + i).filter(c => { for (let y = 0; y < info.height; y++) if (px[(y * info.width + c) * info.channels] < 128) return true; return false })
+      return (cols[0] + cols.at(-1)! + 1) / 2 / scale
+    }
+    for (const x of [60, 200, 340]) assert.ok(Math.abs(inkAt(x) - x) < 3, `${x}: ${inkAt(x)}`)
   })
 })
