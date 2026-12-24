@@ -22,3 +22,14 @@ it("ODT 번호 매긴 제목과 하위 제목", async () => {
   assert.deepEqual(r.markdown.trim().split(/\n+/), ["# 1. 개요", "본문", "# 2. 작성요령", "## 2.1. 편집용지", "끝", "1. 보통 항목"])
   assert.deepEqual(r.outline?.map(o => o.text), ["1. 개요", "2. 작성요령", "2.1. 편집용지"])
 })
+
+it("ODT 번호 매긴 제목은 화면 번호 그대로: 점이 없는 번호에 점을 붙이지 않는다", async () => {
+  const zip = new JSZip()
+  zip.file("mimetype", "application/vnd.oasis.opendocument.text", { compression: "STORE" })
+  zip.file("content.xml", `<o:document-content ${NS}><o:automatic-styles><t:list-style s:name="L"><t:list-level-style-number t:level="1" s:num-format="1" s:num-suffix=" "/></t:list-style></o:automatic-styles>`
+    + `<o:body><o:text><t:list t:style-name="L"><t:list-item><t:h t:outline-level="1">적용범위</t:h></t:list-item></t:list><t:p>본문</t:p>`
+    + `<t:list t:style-name="L"><t:list-item><t:p>보통 항목</t:p></t:list-item></t:list></o:text></o:body></o:document-content>`)
+  const r = await parse(await zip.generateAsync({ type: "arraybuffer" }))
+  assert.ok(r.success)
+  assert.deepEqual(r.markdown.trim().split(/\n+/), ["# 1 적용범위", "본문", "1. 보통 항목"])
+})

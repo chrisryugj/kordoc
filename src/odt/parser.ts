@@ -794,8 +794,9 @@ class OdtReader {
           for (const block of body) result.push(block)
         } else if (ordered && !first && body[0]?.type === "heading") {
           // "제1장 총칙"·"1.1 목적"·"2. 작성요령" 처럼 번호 매긴 제목은 DOCX 와 같이 라벨째 제목으로 낸다. "N." 라벨은 목록 항목이 되어
-          // 제목이 개요에서 빠지고, 하위 제목이 든 항목은 "2. # 작성요령 ## 2.1. 편집" 한 줄로 이어졌다
-          body[0].text = `${literal(label)} ${body[0].text}`
+          // 제목이 개요에서 빠지고, 하위 제목이 든 항목은 "2. # 작성요령 ## 2.1. 편집" 한 줄로 이어졌다. 번호는 화면 그대로 쓴다: label 은
+          // 마크다운 목록이 되게 "1" 에도 점을 붙인 것이다
+          body[0].text = `${literal(numberLabel(ordered, level, counts, levels))} ${body[0].text}`
           for (const block of body) result.push(block)
         } else if (!ordered || /^\d+\.$/.test(label)) {
           result.push({ ...first, type: "list", listType: type, listMarker: label, text, ...(body.length ? { children: body } : {}) })
