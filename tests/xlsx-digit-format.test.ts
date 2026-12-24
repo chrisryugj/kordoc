@@ -62,6 +62,10 @@ describe("XLSX 0 채움 숫자 서식", () => {
     assert.equal(digitFormat("(0##) ####-####")!("1012345678"), "(010) 1234-5678")
     // 자리보다 긴 값은 원시값으로
     assert.equal(digitFormat("0##-####-####")!("123456789012"), null)
+    // 숫자가 모자라 가운데 묶음이 통째로 비는 값(0 → "0--0", 내선 1234 → "0--1234")은 번호 꼴이 아니라 원시값으로. 묶음마다 숫자가 있으면 그대로
+    assert.deepEqual(["0", "5", "1234", "4501234"].map(v => digitFormat("0##-####-####")!(v)), [null, null, null, "0-450-1234"])
+    assert.equal(digitFormat("0#-###-####")!("0"), null)
+    assert.equal(digitFormat("(0##) ####-####")!("1234"), null)
     // 맨 앞 자리가 # 인 조건 없는 서식은 원시값에 숫자가 다 있어 종전대로 받지 않는다(빈칸 천 단위·숫자로 적은 날짜·사업자번호)
     for (const code of ["###-####", "# ##0", "#\\ ###\\ ##0", "####\\-##\\-##", "###\\-##\\-#####", "######\\-#######", "#\\ ##0\\ \\ ;\\-#\\ ##0\\ \\ ;#\\ ##0\\ \\ ;@"]) assert.equal(digitFormat(code), null, code)
     const styles = `<?xml version="1.0" encoding="UTF-8"?><styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">

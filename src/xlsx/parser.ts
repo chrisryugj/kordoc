@@ -435,6 +435,19 @@ export function fillDigits(raw: string, pattern: string): string | null {
   return pattern.replace(/[0#]/g, c => raw[k++] ?? (c === "0" ? "0" : "")).replace(/\u0000/g, "0").replace(/\u0001/g, "#")
 }
 
+/**
+ * 값의 숫자가 모자라 구분 글자 사이의 # 자리 묶음이 통째로 비는가. 오른쪽부터 채우므로 묶음은 제 오른쪽 자리 수보다 숫자가 많아야 차고, 0 자리가
+ * 든 묶음은 늘 찬다. "0##-####-####" 칸의 0(빈 칸을 가리킨 수식의 값)이 "0--0", 내선 1234 가 "0--1234" 로 나왔다: 번호 꼴이 아니니 원시값으로 둔다
+ */
+function hasEmptyGroup(digits: number, pattern: string): boolean {
+  let right = 0
+  for (const group of pattern.split(/[^0#]+/).reverse()) {
+    if (group && !group.includes("0") && digits <= right) return true
+    right += group.length
+  }
+  return false
+}
+
 /** 서식 코드를 따옴표·역슬래시 밖의 ";" 에서 구역으로 가른다 */
 function formatSections(code: string): string[] {
   const out: string[] = []
@@ -467,7 +480,8 @@ function sectionHead(section: string): { test?: (v: number) => boolean; body: st
  * 자리 채움 숫자 서식 → 값을 칸 글로 바꾸는 함수(못 채우면 null 을 돌려 원시값을 쓴다). 엑셀이 구역을 고르는 규칙(ECMA-376 Part 1 §18.8.31)대로:
  * 조건이 있으면("[<=9999999]###-####;(0##) ###-####") 조건이 맞는 첫 구역, 맞는 것이 없으면 조건 없는 다음 구역. 조건이 없으면 양수는
  * 첫 구역, 0 은 셋째 구역(없으면 첫 구역). 값은 음이 아닌 정수만 받으므로 음수 구역은 쓰이지 않는다.
- * # 자리가 든 구역("0##-####-####")은 숫자가 모자라면 자리를 비운다. 그래서 줄표·빗금으로 시작하게 되는 짧은 값은 음수·분수로 읽히니 원시값으로 둔다.
+ * # 자리가 든 구역("0##-####-####")은 숫자가 모자라면 자리를 비운다. 그래서 줄표·빗금으로 시작하게 되는 짧은 값은 음수·분수로 읽히니 원시값으로 두고,
+ * 가운데 묶음이 통째로 비는 값(0 → "0--0")도 원시값으로 둔다(hasEmptyGroup).
  * 종전엔 한 구역 서식에서 # 자리를 받지 않아 "0##-####-####" 칸의 01012345678 이 1012345678 로 나왔다.
  * 조건 없는 서식은 맨 앞 자리가 0 인 것만 받는다(앞자리 0 을 채워 원시값에 없는 숫자가 생기는 번호 서식). 맨 앞이 # 인 서식
  * ("# ##0" 빈칸 천 단위·"####-##-##"·"###-##-#####")은 원시값에 숫자가 다 있고 구분 글자만 더하는 것이라 종전대로 원시값을 낸다:
@@ -495,6 +509,7 @@ export function digitFormat(code: string): DigitFormat | null {
     if (!pattern) return null
     const text = fillDigits(raw, pattern)
     if (text === null || !pattern.includes("#")) return text
+    if (hasEmptyGroup(raw.length, pattern)) return null
     const shown = text.trim()
     return shown && !/^[-/]/.test(shown) ? shown : null
   }
