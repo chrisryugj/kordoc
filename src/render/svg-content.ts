@@ -5,6 +5,7 @@ import { stripXmlIllegal } from "../hwpx/gen-ids.js"
 import { measureTextWidth, faceClassOf, mulDiv } from "../hwpx/text-metrics.js"
 import { DEFAULT_CHAR, docColor, type RenderBorderFill, type RenderCharStyle, type RenderLangStyle, type RenderStyles } from "./head-styles.js"
 import { charStyle, drawnWidth, joinsJamo } from "./reflow-glyph.js"
+import { drawTextHeight, glyphBox } from "./reflow-para.js"
 import { KordocError } from "../utils.js"
 import { latexToPlain } from "./equation-text.js"
 import { equationSvg, lineRoom } from "./equation-svg.js"
@@ -20,7 +21,7 @@ import { anchorObject, floatPlacer } from "./object-anchor.js"
 import { effectCopies, NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textParts, type RunSpread, type TextPart } from "./text-run.js"
 import { puaMarkSvg } from "./pua-display.js"
 import { drawCompose } from "./compose-char.js"
-import { drawRuby } from "./ruby-text.js"
+import { drawRuby, rubyBox } from "./ruby-text.js"
 import { formDrawing } from "./form-draw.js"
 import { lineSvg } from "./line-style.js"
 import { tabLeader } from "./tab-leader.js"
@@ -395,6 +396,13 @@ function spreadAfter(plan: LinePlan, c: ParaChar, i: number): number {
   return c.ch === " " ? plan.spaceAdd : c.ch || c.ctrlText || plan.objs?.has(i) ? plan.charAdd : 0
 }
 
+/** 줄 위에서 높이 h 인 상자의 위까지. 글자 상자(글자 크기)와 글자처럼 취급하는 개체가 같다: 상자에서 up 만큼이 줄 기준선 위고, 문단 세로 정렬이
+ *  위·가운데·아래면 줄 높이 안에서 그 자리다(저장 baseline 은 0·높이의 절반·높이). 한컴 PDF: 가운데 정렬 칸 숫자가 3.9pt 아래 */
+function boxTop(seg: Seg, valign: string | undefined, h: number, up = Math.round(h * 0.85)): number {
+  const slack = seg.textheight - h
+  return valign === "TOP" ? 0 : valign === "CENTER" ? Math.round(slack / 2) : valign === "BOTTOM" ? slack : seg.baseline - up
+}
+
 /** 줄 안 [start, upto) 구간의 전진폭 (글자 폭 + 줄 맞춤 몫 + 인라인 개체 — TAC 표는 outMargin 좌/우 포함) */
 function advanceTo(m: ParaModel, styles: RenderStyles, plan: LinePlan, upto: number): number {
   let x = 0
@@ -408,11 +416,18 @@ function advanceTo(m: ParaModel, styles: RenderStyles, plan: LinePlan, upto: num
 
 // ─── 글 조각 그리기 ────────────────────────────────
 
+/** 문단 세로 정렬이 위·아래면 한컴은 글자 상자가 아니라 글꼴의 위·아래 높이를 줄 위·바닥에 맞춘다. 글자 기준선이 상자의 85% 와 다른 만큼(+ 아래).
+ *  밑줄은 글꼴과 상관없이 글자 상자 기준이다(한컴 PDF: 아래 정렬 줄의 신명 태명조·한컴돋움 밑줄이 모두 줄 바닥 0.2pt 안. 위 정렬의 밑줄은 견본이 없어 같은 규칙을 쓴다) */
+function edgeShift(st: RenderCharStyle, font: Pick<RenderCharStyle, "face" | "hft">, valign: string | undefined): number {
+  return valign === "TOP" ? Math.round(st.height * (glyphBox(font)[0] - 0.85)) : valign === "BOTTOM" ? Math.round(st.height * (0.15 - glyphBox(font)[1])) : 0
+}
+
 /** 토막 하나 → `<text>`(또는 벡터 기호). 폭을 맞추지 않은 토막은 앞 조각과 묶을 수 있게 x 밖 속성(head)과 `<tspan>` 도 낸다. 그릴 것이 없으면 null */
-function runText(part: TextPart, x: number, y: number, st: RenderCharStyle, spread: RunSpread): { svg: string; head?: string; span?: string } | null {
+function runText(part: TextPart, x: number, y: number, st: RenderCharStyle, spread: RunSpread, valign?: string): { svg: string; head?: string; span?: string } | null {
   const size = partSize(part, st)
   // 크기 0 글자는 그리지 않는다(한컴 인쇄에 없다. 쪽 글 뽑기·나란히 비교에 안 보이는 글이 잡혔다)
   if (!(size > 0) || !part.text.trim()) return null
+  y += edgeShift(st, part.lang ?? st, valign)
   if (part.mark) {
     const family = partFamily(part, st)
     return { svg: puaMarkSvg(part.mark, x, y + partShift(part, st), size, part.w, partRatio(part, st), escapeXml(st.color ?? "#000000"), family && escapeXml(family), st.bold) }
@@ -423,11 +438,11 @@ function runText(part: TextPart, x: number, y: number, st: RenderCharStyle, spre
 }
 
 /** 그림자·양각·음각: 같은 글을 옮긴 자리에 먼저 찍는다. 연속 그림자는 글 하나를 수십 번 찍으므로 본문 몫(MAX_SVG_CHARS)과 따로 세고, 다 쓰면 본문만 그린다 */
-function drawCopies(ctx: Ctx, parts: TextPart[], x: number, y: number, st: RenderCharStyle, spread: RunSpread): void {
+function drawCopies(ctx: Ctx, parts: TextPart[], x: number, y: number, st: RenderCharStyle, spread: RunSpread, valign?: string): void {
   if (!st.shadow && !st.relief) return
   let out = "", px = x
   for (const part of parts) {
-    for (const c of effectCopies(part, st)) out += runText(part, px + c.dx, y + c.dy, { ...st, color: c.color }, spread)?.svg ?? ""
+    for (const c of effectCopies(part, st)) out += runText(part, px + c.dx, y + c.dy, { ...st, color: c.color }, spread, valign)?.svg ?? ""
     px += part.w
   }
   if (!out) return
@@ -435,13 +450,13 @@ function drawCopies(ctx: Ctx, parts: TextPart[], x: number, y: number, st: Rende
   ctx.pages[ctx.page].push(`<g aria-hidden="true">${out}</g>`)
 }
 
-/** 한 줄 맞춤을 받지 않는 글(자동 번호·글머리·쪽 번호)을 그린다. 폭을 돌려준다 */
-export function drawText(ctx: Ctx, text: string, x: number, y: number, st: RenderCharStyle): number {
+/** 한 줄 맞춤을 받지 않는 글(자동 번호·글머리·쪽 번호)을 그린다. y 는 글자 상자의 기준선이고 valign 은 문단 세로 정렬이다. 폭을 돌려준다 */
+export function drawText(ctx: Ctx, text: string, x: number, y: number, st: RenderCharStyle, valign?: string): number {
   let px = x
   const parts = textParts(text, st)
-  drawCopies(ctx, parts, x, y, st, NO_SPREAD)
+  drawCopies(ctx, parts, x, y, st, NO_SPREAD, valign)
   for (const part of parts) {
-    const t = runText(part, px, y, st, NO_SPREAD)
+    const t = runText(part, px, y, st, NO_SPREAD, valign)
     if (t) { emit(ctx, t.svg); ctx.stats.texts++ }
     px += part.w
   }
@@ -494,6 +509,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
     }
     return
   }
+  const pva = geom?.vertAlign
   const plans = planLines(m, ctx.styles, head, !!geom?.squeeze || (p.parentNode as Element | null)?.getAttribute?.("lineWrap") === "SQUEEZE")
   const baseV = m.segs[0].vertpos
   drawParaBorder(p, m.segs, ox, oy, areaW, ctx, depth, segPages)
@@ -526,17 +542,14 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
     // charPr 단위 조각으로 분할
     let i = plan.start
     let cursor = ox + seg.horzpos + plan.xoff
-    const y = oy + seg.vertpos + seg.baseline
-    // 문단 세로 정렬 가운데·아래 — 저장 baseline 은 줄 가운데(높이/2)·줄 바닥이고, 한컴은 글자 상자(기준선 85%)를 거기에 맞춘다:
-    // 가운데면 기준선 = 줄 가운데 + 0.35·글자 크기, 아래면 줄 바닥 − 0.15·글자 크기(한컴 PDF: 가운데 정렬 칸 숫자가 3.9pt 아래)
-    const pva = m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId)?.vertAlign : undefined
-    const glyphY = (h: number): number => y + (pva === "CENTER" ? Math.round(h * 0.35) : pva === "BOTTOM" ? -Math.round(h * 0.15) : 0)
+    /** 크기 h 인 글자 상자의 기준선 */
+    const glyphY = (h: number): number => oy + seg.vertpos + boxTop(seg, pva, h) + Math.round(h * 0.85)
     if (plan.bullet) {
       const bs = (plan.bullet.prId != null ? ctx.styles.charPr.get(plan.bullet.prId) : undefined) ?? DEFAULT_CHAR
       const hx = cursor - plan.bullet.w, hy = glyphY(bs.height), image = plan.bullet.head.image
       if (image && ctx.images.has(image.brush!.image!.ref)) emit(ctx, boxFillSvg(image, { x: hx, y: hy - bs.height * 0.85, w: bs.height, h: bs.height }, ctx.paint))
       // 문단 머리는 그 글자 모양으로 찍되 밑줄·취소선·음영은 글에만 건다
-      else drawText(ctx, plan.bullet.head.mark ?? plan.bullet.head.ch, hx, hy, { ...headStyle(plan.bullet.head, bs), underline: false, strike: undefined, shade: undefined })
+      else drawText(ctx, plan.bullet.head.mark ?? plan.bullet.head.ch, hx, hy, { ...headStyle(plan.bullet.head, bs), underline: false, strike: undefined, shade: undefined }, pva)
     }
     // 확장 평면 글자(서로게이트 쌍, 뒤 슬롯이 빈 자리)는 빈 자리에서 조각이 끊겨 글자마다 <text> 하나였다(확장 B 한자 59KB HWPX 가
     // SVG 2.5억 바이트). 서로게이트 빈 자리로만 갈린 잇단 조각은 꼴(x 밖 속성)이 같으면 한 <text> 안에 조각마다 <tspan x> 로 묶는다.
@@ -572,11 +585,17 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
         if (ct) {
           const cs0 = (m.chars[i].prId != null ? ctx.styles.charPr.get(m.chars[i].prId!) : undefined) ?? DEFAULT_CHAR
           const sup = !!m.chars[i].ctrlSup, cs = ctrlTextStyle(cs0, sup)
+          // 겹친 도형과 안 글자, 덧말, 참조 번호는 저마다 제 글꼴로 재지 않고 그 자리 글자가 세로 정렬로 옮겨진 만큼 함께 옮긴다
+          const lift = edgeShift(cs0, textParts(ct, cs0)[0]?.lang ?? cs0, pva), ruby = m.chars[i].ruby
+          const follow = (t: string, tx: number, ty: number, ts: RenderCharStyle): number => drawText(ctx, t, tx, ty + lift, ts)
           if (m.chars[i].compose) {
-            drawCompose(m.chars[i].compose!, cursor, glyphY(cs0.height), cs0, ctx.styles.charPr, (t, tx, ty, ts) => drawText(ctx, t, tx, ty, ts))
+            drawCompose(m.chars[i].compose!, cursor, glyphY(cs0.height), cs0, ctx.styles.charPr, follow)
             cursor += charW(m.chars[i], ctx.styles)
-          } else if (m.chars[i].ruby) cursor += drawRuby(m.chars[i].ruby!, ct, cursor, glyphY(cs0.height), cs0, ctx.styles, (t, tx, ty, ts) => drawText(ctx, t, tx, ty, ts))
-          else cursor += drawText(ctx, ct, cursor, glyphY(cs0.height) - (sup ? Math.round(cs0.height * 0.21) : 0), cs)
+          } else if (ruby) {
+            // 위·아래 정렬은 덧말까지 든 상자를 줄 위·바닥에 맞춘다. 본말만 맞추면 덧말이 줄 밖으로 나간다
+            const [rh, rb] = rubyBox(ruby, cs0.height), ry = pva === "CENTER" ? glyphY(cs0.height) : oy + seg.vertpos + boxTop(seg, pva, rh, rb) + rb
+            cursor += drawRuby(ruby, ct, cursor, ry, cs0, ctx.styles, (t, tx, ty, ts) => ts === cs0 ? drawText(ctx, t, tx, ty, ts, pva) : follow(t, tx, ty, ts))
+          } else cursor += sup ? follow(ct, cursor, glyphY(cs0.height) - Math.round(cs0.height * 0.21), cs) : drawText(ctx, ct, cursor, glyphY(cs0.height), cs, pva)
           cursor += spreadAfter(plan, m.chars[i], i)
         }
         if (m.chars[i].tab) {
@@ -589,7 +608,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
         // 소프트 하이픈 자리에서 나뉜 줄 끝의 "-"
         if (plan.shy && i === plan.textEnd - 1) {
           const hs = (m.chars[i].prId != null ? ctx.styles.charPr.get(m.chars[i].prId!) : undefined) ?? DEFAULT_CHAR
-          cursor += drawText(ctx, "-", cursor, glyphY(hs.height), hs)
+          cursor += drawText(ctx, "-", cursor, glyphY(hs.height), hs, pva)
         }
         cursor += (inlineAdv.get(i) ?? 0) + (plan.objs?.has(i) ? spreadAfter(plan, m.chars[i], i) : 0)
         i++
@@ -632,10 +651,10 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
         if (hit) {
           emit(ctx, `<rect x="${pt(cx)}" y="${pt(oy + seg.vertpos)}" width="${pt(sw)}" height="${pt(seg.textheight)}" fill="#ffd54f" fill-opacity="0.45"/>`)
         }
-        drawCopies(ctx, parts, cx, by, st, spread)
+        drawCopies(ctx, parts, cx, by, st, spread, pva)
         let px = cx
         for (const part of parts) {
-          const t = runText(part, px, by, st, spread)
+          const t = runText(part, px, by, st, spread, pva)
           px += part.w
           if (!t) { join = false; continue }
           // 폭 맞춤(textLength)은 <text> 전체에 걸려 묶지 않는다
@@ -707,21 +726,17 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       if (segPages && segPages[planIdx] !== undefined) ctx.page = segPages[planIdx]
       // TAC 표 괘선은 pen + outMargin좌 (advanceTo는 o.index 앞까지라 자신의 om 미포함)
       const x = ox + plan.seg.horzpos + plan.xoff + advanceTo(m, ctx.styles, plan, o.index) + o.omL
-      // 개체가 줄보다 낮으면 baseline 위에 얹고, 줄을 채우는 개체(th==h)는 줄 상단
-      // 수식은 제 기준선(높이 × baseLine%)을 줄 기준선에 맞춘다
-      // 그림은 높이의 85% 가 기준선 위, 15% 는 아래(한컴 PDF: 기준선 2960 줄의 그림 2834·3276·3482 위가 줄 위 아래 551·175·0 — reflow 기준선 모델과 같다)
-      // 그림자가 있으면 그림자가 번진 데까지 든 상자를 그렇게 얹는다
+      // 줄에 놓이는 상자는 바깥 여백·캡션·그림자가 번진 데까지다. 그 높이의 85%(수식은 baseLine%)가 기준선 위다. reflow 의 줄 높이·기준선도 같은 상자로
+      // 잰다(한컴 PDF: 기준선 2960 줄의 그림 2834·3276·3482 위가 줄 위 아래 551·175·0, 기준선 9841 줄에 나란한 표 11578·8452 중 작은 표 위가 26.6pt,
+      // 줄 8280 옆의 표 2423·그림 2800·도형 2200 과 여백 4000 도 정렬마다 0.4pt 안)
       const [above, below] = o.tag === "pic" ? shadowReach(o.el) : [0, 0]
-      // 표는 그려질 높이(칸 글로 자란 실효 높이)로 얹는다 — reflow 가 그 높이로 줄을 짜는데 저장 sz 로 얹으면 자란 만큼 아래로 내려가
+      // 표와 글상자는 안쪽 글로 자란 높이로 얹는다. reflow 가 그 높이로 줄을 짜는데 저장 sz 로 얹으면 자란 만큼 아래로 내려가
       // 위에 빈 자리가 생기고 뒤 문단과 겹쳤다(패치로 칸 글만 늘어난 표, sz 10601 → 그려진 표 20534)
-      const eqAsc = o.tag === "equation" && Number(o.el.getAttribute("baseLine")) > 0 ? Math.round(o.height * Number(o.el.getAttribute("baseLine")) / 100) : o.tag === "pic" ? Math.round((above + o.height + below) * 0.85) - above
-        : o.tag === "tbl" ? Math.max(o.height, measureTableHeight(o.el, ctx.extentMemo)) : o.height
-      // 바깥 여백: 개체(+아래 여백)는 기준선 위에 얹되 줄 위 + 위 여백보다 위로는 안 간다(한컴 PDF: 줄을 채우는 인라인 표 = 줄 위 + outMargin 위)
-      const iom = findChildByLocalName(o.el, "outMargin"), iomT = num(iom, "top"), iomB = num(iom, "bottom")
-      // 표는 바깥 여백까지 든 높이의 85% 가 기준선 위다(reflow 기준선 모델과 같다 — 같은 판 한컴 PDF: 기준선 9841 줄에 나란한 인라인 표 11578·8452 중
-      // 작은 표 위가 줄 위 아래 26.6pt = 9841 − 0.85 × 8452 + 140, 바닥을 기준선에 두면 13.9pt)
-      const capX = captionExtra(o.el)
-      const yTop = oy + plan.seg.vertpos + Math.max(iomT, o.tag === "tbl" && capX === 0 ? plan.seg.baseline - Math.round((eqAsc + iomT + iomB) * 0.85) + iomT : plan.seg.baseline - eqAsc - iomB - capX)
+      const h = Math.max(o.height, o.tag === "tbl" ? measureTableHeight(o.el, ctx.extentMemo) : drawTextHeight(o.el))
+      const iom = findChildByLocalName(o.el, "outMargin"), iomT = num(iom, "top"), box = iomT + above + h + below + num(iom, "bottom") + captionExtra(o.el)
+      const rise = o.tag === "equation" && Number(o.el.getAttribute("baseLine")) > 0 ? Number(o.el.getAttribute("baseLine")) / 100 : 0.85
+      // 줄 위 + 위 여백보다 위로는 안 간다(한컴 PDF: 줄을 채우는 인라인 표 = 줄 위 + outMargin 위)
+      const yTop = oy + plan.seg.vertpos + iomT + Math.max(0, boxTop(plan.seg, pva, box, Math.round(box * rise)) + above)
       drawObject(o, x, yTop, baseV, areaW, ctx, depth)
     } else {
       // 앵커 좌표는 첫 seg(baseV) 기준이므로 첫 seg 의 페이지에 귀속

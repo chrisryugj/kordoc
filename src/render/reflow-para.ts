@@ -14,6 +14,7 @@ import { toInt32, maxOf } from "./layout.js"
 import { appendNarrowLineFragments } from "./reflow-fragments.js"
 import { lineBorderBox } from "./reflow-borders.js"
 import { charStyle, joinsJamo, isLatinCp, glyphWidth } from "./reflow-glyph.js"
+import { HFT } from "./hft-symbols.js"
 import { shadowReach } from "./pic-effects.js"
 import { rubyBox } from "./ruby-text.js"
 
@@ -41,6 +42,20 @@ function fontLineMetrics(face: string | undefined, hft?: boolean): [number, numb
   if (!face || hft && face.trim() === "한컴바탕") return undefined
   for (const [re, a, d, up] of FONT_LINE_METRICS) if (re.test(face.trim())) return [a, d, up]
   return undefined
+}
+
+/** 위의 줄 높이 표에 없는 글꼴의 위·아래 높이(글꼴 파일의 값). 마지막 휴먼은 휴먼고딕·휴먼옛체다 */
+const GLYPH_BOXES: Array<[RegExp, number, number]> = [
+  [/^(함초롬|HCR )/, 1.07, 0.23], [/^한컴 고딕/, 1, 0.3], [/^휴먼(모음|엑스포)/, 0.859, 0.256], [/^휴먼편지/, 0.865, 0.299], [/^휴먼아미/, 0.859, 0.221],
+  [/^휴먼둥근/, 0.859, 0.184], [/^휴먼(매직|.*[샘팸])체/, 0.859, 0.145], [/^휴먼/, 0.859, 0.195],
+]
+/** 글꼴의 위·아래 높이(em 비). 문단 세로 정렬이 위·아래인 줄은 글자의 이 높이가 줄 위·바닥에 닿는다(한컴 PDF 에서 글꼴 17종을 재니 글꼴 파일의 값과 같다).
+ *  HFT 는 0.8·0.2, 모르는 글꼴은 줄 기준선처럼 0.85·0.15 */
+export function glyphBox(font: { face?: string; hft?: true | "drawn" }): [up: number, down: number] {
+  const face = font.face?.trim() ?? ""
+  if (font.hft === true || HFT.test(face)) return [0.8, 0.2]
+  const own = GLYPH_BOXES.find(([re]) => re.test(face)), [up, down] = own ? own.slice(1) as [number, number] : fontLineMetrics(face) ?? [BASELINE_RATIO, 1 - BASELINE_RATIO]
+  return [up, down]
 }
 
 export function ln(el: Element): string {
@@ -766,11 +781,11 @@ export function reflowPara(
 
 /** 문단에 앵커된, 쪽 위에 붙은 위아래 배치 개체가 차지하는 띠 [위, 아래](바깥 여백 포함). 없으면 [0, 0] */
 
-/** 도형 글상자(drawText)의 글 높이 — 안 글 lineseg 바닥 + 안 여백 위·아래. 글상자가 없으면 0 */
-function drawTextHeight(el: Element): number {
+/** 도형 글상자(drawText)의 글 높이 — 안 글 lineseg 바닥 + 안 여백 위·아래. 글상자가 없거나 줄이 가로로 쌓이는 틀(세로쓰기·돌린 틀)이면 0 */
+export function drawTextHeight(el: Element): number {
   const dt = findChildByLocalName(el, "drawText")
   const sub = dt ? findChildByLocalName(dt, "subList") : null
-  if (!sub) return 0
+  if (!sub || /^VERTICAL/.test(sub.getAttribute("textDirection") ?? "") || num(findChildByLocalName(el, "rotationInfo"), "angle") % 180) return 0
   let bottom = 0
   for (const q of elements(sub)) {
     if (ln(q) !== "p") continue
