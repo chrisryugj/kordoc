@@ -1,9 +1,5 @@
 import JSZip from "jszip"
 import { ODT_MIME_TYPE, readZipMimeType } from "../detect.js"
-import { formatNumber, type NumFmt } from "../hwp5/numbering.js"
-import {
-  digitByDigit, HANGUL_DIGITS, HANJA_DIGITS, nativeKoreanNumber, tableOrDigits, GAPEUL_HANJA, ZODIAC_HANJA,
-} from "../shared/numbering.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
 import { elementChildren } from "../shared/xml.js"
 import { blocksToMarkdown, buildTable, escapeLiteralDollar, flattenStructuredListItems, MAX_COLS, MAX_ROWS, MAX_TABLE_CELLS, newTableCellBudget, noteSuffix, tableBudgetWarning } from "../table/builder.js"
@@ -17,11 +13,12 @@ import { MAX_DOC_TEXT } from "../text-budget.js"
 import { checkDepth, child, DRAW, integer, literal, NS, OdtCorruptError, OFFICE, packagePath, readXml, STYLE, TABLE, tableRows, TEXT, XLINK } from "./common.js"
 import { frameAlt, loadPictures, OdtImages } from "./pictures.js"
 import { loadObjects, type OdtFormula } from "./objects.js"
-import { nameTable } from "../shared/name-table.js"
+import {
+  numberLabel, orderedLabel, readListStyles, readOutlineNumbering, type ListCounts, type ListLevel, type ListStyles, type OutlineNumbering,
+} from "./numbering.js"
 
 const META = NS + "meta:1.0"
 const MANIFEST = NS + "manifest:1.0"
-const LOEXT = "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"
 const DC = "http://purl.org/dc/elements/1.1/"
 const XML = "http://www.w3.org/XML/1998/namespace"
 
@@ -102,118 +99,8 @@ function readMetadata(root: Element | undefined, version: string | null): Docume
   return Object.keys(present).length ? present : undefined
 }
 
-/** NumFmt 에 없는 LibreOffice 한국어 번호 — 고유어 수사(하나·둘), 자리마다 한글·한자 숫자(일영·一零) */
-type OdtNumFmt = NumFmt | "nativeKorean" | "hangulDigits" | "hanjaDigits" | "tianGan" | "diZi"
-
-/** display 는 함께 보이는 수준 수(text:display-levels, "1.2.1" 은 3), pattern 은 LibreOffice 확장 모양(loext:num-list-format "제%1%장 제%2%절") */
-type ListLevel = { type: "ordered"; start: number; format: OdtNumFmt | "none"; prefix: string; suffix: string; display: number; pattern: string | null } | { type: "unordered" }
-type OrderedLevel = Extract<ListLevel, { type: "ordered" }>
-/** 한 목록의 수준(1부터)별 마지막 번호. 상위 번호가 새로 나오면 그 아래는 비운다 */
-type ListCounts = (number | undefined)[]
 /** 목록 항목 안에서 여는 하위 목록이 물려받는 것. resume 은 글 없는 상위 항목의 첫 하위 목록: 앞 번호를 잇는다 */
 interface OuterList { name: string; level: number; counts: ListCounts; resume: boolean }
-
-/**
- * style:num-format → 번호 글꼴. ODF 표준 값("1"·"a"·"A"·"i"·"I")과 LibreOffice 가 쓰는 확장 값("가, 나, 다, ..."·"①, ②, ③, ..." 등)을
- * 첫 글자로 가린다. 모르는 형식은 DOCX 와 같이 아라비아 숫자.
- */
-const NUM_FORMATS: Record<string, NumFmt> = {
-  "1": "digit", a: "latinLower", A: "latinUpper", i: "romanLower", I: "romanUpper",
-  "가": "ganada", "ㄱ": "jamo", "①": "circled", "일": "hangulNum", "一": "hanjaNum",
-  "㉮": "circledGanada", "㉠": "circledJamo", "Ⓐ": "circledLatinUpper", "ⓐ": "circledLatinLower",
-}
-
-/**
- * LibreOffice 가 첫 글자가 같은 다른 형식으로 쓰는 한국어 번호 — 이름 전체로 가린다.
- * "하나, 둘, 셋, ..." 은 고유어 수사, "(ko-x-digital)"·"(ko)" 가 붙은 것은 자리 단위 없이 자리마다 쓴다
- * (LibreOffice 는 10 을 "일영"·"一零" 으로 낸다. 붙지 않은 "일, 이, 삼, ..."·"一, 二, 三, ..." 은 "십"·"十").
- */
-const KOREAN_NUM_FORMATS: Record<string, OdtNumFmt> = nameTable({
-  "하나, 둘, 셋, ...": "nativeKorean",
-  "일, 이, 삼, ... (ko-x-digital)": "hangulDigits",
-  "一, 二, 三, ... (ko)": "hanjaDigits",
-})
-
-/**
- * style:num-format 값 "甲, 乙, 丙, ..."(천간)·"子, 丑, 寅, ..."(지지). 표(10·12자)를 넘는 번호는
- * 다른 표 형식(fromTable)처럼 아라비아 숫자로 낸다(되풀이하지 않는다)
- */
-const STEM_BRANCH_TABLES = { tianGan: GAPEUL_HANJA, diZi: ZODIAC_HANJA } as const
-const STEM_BRANCH_FORMATS: Record<string, OdtNumFmt> = { "甲": "tianGan", "子": "diZi" }
-
-function numberFormat(value: string | null): OdtNumFmt | "none" {
-  if (value === null) return "digit"
-  const known = KOREAN_NUM_FORMATS[value.trim()]
-  if (known) return known
-  const first = [...value.trim()][0]
-  return first === undefined ? "none" : STEM_BRANCH_FORMATS[first] ?? NUM_FORMATS[first] ?? "digit"
-}
-
-function formatOdtNumber(n: number, format: OdtNumFmt): string {
-  switch (format) {
-    case "nativeKorean": return nativeKoreanNumber(n)
-    case "hangulDigits": return digitByDigit(n, HANGUL_DIGITS)
-    case "hanjaDigits": return digitByDigit(n, HANJA_DIGITS)
-    case "tianGan":
-    case "diZi": return tableOrDigits(n, STEM_BRANCH_TABLES[format])
-    default: return formatNumber(n, format)
-  }
-}
-
-/**
- * 문서에 보이는 번호 라벨: 앞뒤 글(style:num-prefix·num-suffix)과 번호 글꼴, 상위 수준 번호(1.2.1). 아라비아 숫자뿐이면
- * 마크다운 순서 목록이 되도록 "N." 로 낸다. 번호 모양이 빈 수준은 "" (번호 없는 문단)이고 하위 라벨의 상위 자리에서도 뺀다.
- */
-function orderedLabel(style: OrderedLevel, level: number, counts: ListCounts, levels: Map<number, ListLevel>): string {
-  if (style.format === "none") return ""
-  const number = (at: number): string => {
-    const l = levels.get(at)
-    return l?.type === "ordered" && l.format !== "none" ? formatOdtNumber(Math.min(counts[at] ?? l.start, 999_999_999), l.format) : ""
-  }
-  const first = Math.max(1, level - style.display + 1)
-  const label = (style.pattern?.replace(/%(\d{1,2})%/g, (_, at: string) => number(Number(at)))
-    ?? style.prefix + Array.from({ length: level - first + 1 }, (_, k) => number(first + k)).filter(Boolean).join(".") + style.suffix).trim()
-  return style.format === "digit" && /^\d+$/.test(label) ? `${label}.` : label
-}
-
-type ListStyles = Map<string, Map<number, ListLevel>>
-
-function readListStyles(...roots: (Element | undefined)[]): ListStyles {
-  const styles: ListStyles = new Map()
-  for (const root of roots) {
-    if (!root || root.namespaceURI !== OFFICE) continue
-    for (const group of elementChildren(root)) {
-      if (group.namespaceURI !== OFFICE || !["styles", "automatic-styles"].includes(group.localName)) continue
-      for (const style of elementChildren(group)) {
-        if (style.namespaceURI !== TEXT || style.localName !== "list-style") continue
-        const name = style.getAttributeNS(STYLE, "name")
-        if (!name) continue
-        const levels = new Map<number, ListLevel>()
-        for (const el of elementChildren(style)) {
-          if (el.namespaceURI !== TEXT) continue
-          const level = integer(el.getAttributeNS(TEXT, "level"))
-          if (!level || !Number.isSafeInteger(level)) continue
-          if (el.localName === "list-level-style-number") {
-            const start = integer(el.getAttributeNS(TEXT, "start-value"))
-            levels.set(level, {
-              type: "ordered",
-              start: start !== undefined && start <= 999_999_999 ? start : 1,
-              format: numberFormat(el.getAttributeNS(STYLE, "num-format")),
-              prefix: el.getAttributeNS(STYLE, "num-prefix") ?? "",
-              suffix: el.getAttributeNS(STYLE, "num-suffix") ?? "",
-              display: Math.min(level, integer(el.getAttributeNS(TEXT, "display-levels")) || 1),
-              pattern: el.getAttributeNS(LOEXT, "num-list-format"),
-            })
-          } else if (el.localName === "list-level-style-bullet" || el.localName === "list-level-style-image") {
-            levels.set(level, { type: "unordered" })
-          }
-        }
-        styles.set(name, levels)
-      }
-    }
-  }
-  return styles
-}
 
 /**
  * 글자 숨김을 정하는 스타일 — style:text-properties 의 text:display, 부모 스타일에서 물려받는다.
@@ -393,6 +280,8 @@ class OdtReader {
   private readonly listIds = new Map<string, ListCounts>()
   /** 스타일 이름 → 그 스타일의 마지막 목록 번호 (continue-numbering) */
   private readonly lastLists = new Map<string, ListCounts>()
+  /** 제목 번호 양식의 수준별 마지막 번호 */
+  private readonly headingCounts: ListCounts = []
   /** 숨긴 글(text:display="none")을 하나라도 내지 않았는가 — 경고용 */
   hiddenTextSkipped = false
   /** 메모(office:annotation), 문서 순서. 본문에는 섞지 않는다 */
@@ -412,7 +301,32 @@ class OdtReader {
     private readonly pictures?: OdtImages,
     private readonly charts?: Map<string, ChartData>,
     private readonly formulas?: Map<string, OdtFormula>,
+    private readonly outline?: OutlineNumbering,
   ) {}
+
+  /**
+   * 목록 밖 제목의 번호(text:outline-style)를 세고 글 앞에 붙인다: DOCX 의 번호 매긴 제목("5.1 개요")과 같은 꼴. 번호는 LibreOffice 가 화면에
+   * 그릴 뿐 text:h 의 글에는 없어, 종전엔 "제1장 총칙" 이 "총칙" 으로 나왔다. 글 없는 제목도 센다
+   */
+  private numberHeading(element: Element, blocks: IRBlock[], copies: number): void {
+    if (!this.outline || this.readingChrome || this.readingNote || this.readingMemo) return
+    if (this.outline.own.has(element.getAttributeNS(TEXT, "style-name") ?? "")) return
+    const listHeader = element.getAttributeNS(TEXT, "is-list-header")
+    if (listHeader === "true" || listHeader === "1") return
+    const level = Math.max(1, integer(element.getAttributeNS(TEXT, "outline-level")) ?? 1)
+    const style = this.outline.levels.get(level)
+    if (style?.type !== "ordered") return
+    const counts = this.headingCounts
+    const restart = element.getAttributeNS(TEXT, "restart-numbering")
+    const from = integer(element.getAttributeNS(TEXT, "start-value")) ?? (restart === "true" || restart === "1" ? style.start : undefined)
+    counts[level] = from !== undefined && from <= 999_999_999 ? from : (counts[level] ?? style.start - 1) + 1
+    counts.length = level + 1
+    const heading = blocks.find(block => block.type === "heading")
+    const label = heading ? literal(numberLabel(style, level, counts, this.outline.levels)) : ""
+    if (!heading || !label) return
+    this.countText(label.length + 1, copies)
+    heading.text = `${label} ${heading.text}`
+  }
 
   /** 머리글·바닥글 읽기(readingChrome). 스타일은 styles.xml 것으로 푼다: content.xml 과 styles.xml 의 자동 스타일은 이름이 같아도 따로다(ODF 1.3 3부 §3.15.3) */
   readChrome(root: Element | undefined, read: () => void): void {
@@ -736,9 +650,13 @@ class OdtReader {
       if (el.namespaceURI === TEXT) {
         switch (el.localName) {
           case "h":
-          case "p":
-            for (const block of this.readParagraph(el, depth + 1, copies)) blocks.push(block)
+          case "p": {
+            const read = this.readParagraph(el, depth + 1, copies)
+            // 목록 안 제목은 그 목록의 번호를 받는다(readList)
+            if (el.localName === "h" && !outer) this.numberHeading(el, read, copies)
+            for (const block of read) blocks.push(block)
             break
+          }
           case "list":
             for (const item of this.readList(el, depth + 1, copies, outer)) blocks.push(item)
             break
@@ -1063,7 +981,7 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
   const meta = await readXml(zip, "meta.xml", warnings)
   // 차트는 charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다(DOCX 와 같다). 수식은 늘 읽는다
   const { charts, formulas } = await loadObjects(zip, text, !!options?.charts && options.layoutTables !== "keep", warnings)
-  const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content), readScriptStyles(styles, content), pictures, charts, formulas)
+  const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content), readScriptStyles(styles, content), pictures, charts, formulas, readOutlineNumbering(styles, content))
   const blocks = reader.blocks(text)
   // 머리글은 본문 뒤에 읽는다: 목록 번호 상태(이어지는 번호)를 본문보다 먼저 바꾸지 않게
   const header = chromeBlocks(reader, styles, content, "header")
