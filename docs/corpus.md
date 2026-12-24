@@ -28,7 +28,9 @@ HWP5↔PDF 셀 대조 보고 지표는 `node bench/cmp-hwp-pdf.mjs licbyl [--lin
 들어와 게이트 모수는 hwpx 1,994·pdf 1,561(채점 1,384)·hwp쌍 1,058, PDF 표 GT(`pdf-table-gt.mjs`)는 430쌍 1,784표(중첩표 트랙 157표)다.
 2026-09-24 부터 PDF 텍스트층 한글이 HWPX 한글의 1% 미만인 쌍(rhwp cairo 렌더가 한글을 채운 곡선으로 그린 13쌍 표 46·중첩표 27)은 텍스트층 트랙
 모수에서 빼고 `[텍스트층 없음·OCR]` 보고 트랙(`ocr:true`, 게이트 아님, `--no-ocr` 로 끔)에서 채점한다. 텍스트층 트랙은 417쌍 1,738표(중첩표 130).
-같은 쌍으로 PDF 글을 HWPX 정답과 대조하는 `pdf-text-gt.mjs`(recall·precision·순서·어절 F1)도 게이트다. 개인정보 외부 정답은 `bench/corpus/schift/`
+같은 쌍으로 PDF 글을 HWPX 정답과 대조하는 `pdf-text-gt.mjs`(recall·precision·순서·어절 F1)도 게이트다.
+`verify-screen.mjs` 는 `korea-kr-pairs/`·`rhwp/` 에서 한컴이 찍은 PDF 가 짝으로 있는 20쪽 이하 HWPX·HWP(2026-12-24 기준 659건)를 지난 배포판과
+지금 빌드로 각각 그려 크롬에 띄우고, 한컴 PDF 에서 더 멀어진 쪽이 있으면 실패한다. 개인정보 외부 정답은 `bench/corpus/schift/`
 (`node bench/collect-schift.mjs`: Schift License 데이터라 커밋 금지, 없으면 redact-bench 외부 트랙 SKIP).
 rhwp 의 HWP3 변환본 4건(`hwp3-sample5·10·11·14`)은 hp:t 안 셸 텍스트의 리터럴 `$`(`$HOME`·`$1`)가 인라인 수식 `$…$` 와
 구별되지 않아 HWPX recall·phantom·순서 게이트에 걸렸다. v4.14.3 에서 IR 리터럴 `$` 규약(원문 `$` → `\$`, `escapeLiteralDollar`)으로 풀었다.
