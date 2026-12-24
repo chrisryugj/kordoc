@@ -204,6 +204,8 @@ const COMMON_SURNAMES = "김이박최정강조윤장임한오서신권황안송�
  */
 const RARE_SURNAMES = "기반라왕금옥육인맹제모탁국어은편용예경봉복태목형피두감음빈동온호범좌팽승간갈단견당화창옹평빙리"
 const ALL_SURNAMES = COMMON_SURNAMES + RARE_SURNAMES
+/** 직위 옆 세 글자 이름을 볼 때의 성 — 흔한 성과, 드문 성 가운데 사람 이름으로 더 자주 오는 것 (redact-local-phone) */
+export const NAME_SURNAMES = COMMON_SURNAMES + "기반라왕금옥육인맹제모탁국어은편용"
 
 /** 이름 뒤 조사 — 언제나 떼는 것 (이름 끝 글자로 드문 것) */
 const PARTICLE_ALWAYS = [
@@ -411,6 +413,11 @@ const NON_NAME_END = /(?:적|하여|하는|하고|하며|하게|하기|하면|�
 const FOREIGN_SYLLABLE = /[스트크드브프즈츠끄뜨쁘쓰쯔플클블러케퍼커터텔톤튼픈핀펜헨앤엔엠켓렛쇼핑]/
 
 const TITLE_SET = new Set([...TITLES, ...RANKS, ...PARTY_ROLES])
+/** 세 글자 낱말이 사람 이름이 아닌가 — nameOk 의 사전만 본다. 앞뒤가 이미 사람 자리인 곳에서 쓴다 ("담당자 전문가 345-6789": redact-local-phone) */
+export const notPersonName = (n: string): boolean => {
+  const word = (w: string): boolean => STOP_WORDS.has(w) || TITLE_SET.has(w) || REGION_WORDS.has(w)
+  return word(n) || ORG_FINAL.test(n) || NON_NAME_END.test(n) || (SUFFIX_FINAL.includes(n[2]) && word(n.slice(0, 2)))
+}
 const g = (x: Match, name: string): string => x.m.groups?.[name] ?? ""
 /** 매치된 한글 이름 (성 + 이름) */
 const nameOf = (x: Match): string => g(x, "dsur") + g(x, "dgiven") + g(x, "sur") + g(x, "given") + g(x, "given1") + g(x, "s2") + g(x, "s3")

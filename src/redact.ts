@@ -21,7 +21,7 @@
  * 룰별 근거·오탐 실측은 bench/redact-bench.mjs (합성 정답 셋 + 실코퍼스) 참조.
  */
 
-import { RULES, RULE_PRIORITY, labelsBefore, labelsIn, type Ctx, type Match, type Variant } from "./redact-rules.js"
+import { DETECT_STEPS, labelsBefore, labelsIn, type Ctx, type Match, type Variant } from "./redact-rules.js"
 import { maskModelSpan, modelAddressOk } from "./redact-name-address.js"
 import type { ModelSpan } from "./redact-model.js"
 import { redactKeepMatcher, type RedactKeep } from "./redact-keep.js"
@@ -167,7 +167,7 @@ function detect(
   // 끝 자리 → 걸린 곳. 바로 앞에서 끝난 값을 찾을 때 걸린 곳을 다 훑지 않는다(걸린 곳이 2만 개인 글에서 값마다 훑어 제곱이었다)
   const endsAt = new Map<number, (typeof occupied)[number]>()
   const occupy = (o: (typeof occupied)[number]): void => { occupied.push(o); endsAt.set(o.end, o) }
-  for (const rule of RULE_PRIORITY) {
+  for (const [rule, variants] of DETECT_STEPS) {
     if (!rules.includes(rule)) continue
     // 학습 모델 스팬 — 이 룰 자리에서 사전 룰보다 먼저 (번호형이 먼저 차지한 곳은 버린다)
     for (const s of modelSpans ?? []) {
@@ -183,7 +183,7 @@ function detect(
       occupy({ start, end, ctx: () => NO_CTX, rule, model: hit })
       hits.push(hit)
     }
-    for (const v of RULES[rule]) {
+    for (const v of variants) {
       // 모듈 정규식을 그대로 lastIndex 0 부터 exec — 복제(matchAll 내부 복제 포함)는 큰 정규식에서 한 번에 수~15µs 라
       // 24만 줄 문서(hwp5/big_file)에서 변형 하나에 0.2~3.8초였다. detect 는 재진입하지 않아 공유해도 안전.
       // 문맥어를 매치에 넣는 변형(span)은 버린 매치가 뒤 문맥을 삼키지 않게 값 자리부터 다시 찾는다
@@ -226,6 +226,7 @@ function detect(
         const x: Match = {
           m, ctx,
           header: () => headerAt?.(start),
+          endedAt: (pos) => endsAt.get(pos)?.rule,
           prev: () => {
             let best: (typeof occupied)[number] | undefined
             for (const o of occupied) if (o.end <= start && (!best || o.end > best.end)) best = o

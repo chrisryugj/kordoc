@@ -4,6 +4,7 @@
  */
 
 import type { RedactRule } from "./redact.js"
+import { localPhoneOk } from "./redact-local-phone.js"
 import { ADDRESS_VARIANTS, NAME_VARIANTS } from "./redact-name-address.js"
 
 /**
@@ -136,6 +137,8 @@ export interface Match {
   header: () => string | undefined
   /** 이 매치 앞에서 가장 가까이 끝난 탐지 — 인명 나열("A, B, C 등") 잇기 */
   prev: () => { rule: RedactRule; start: number; end: number } | undefined
+  /** 이 자리에서 끝난 탐지의 룰 — 앞 번호에 이은 나열("02-353-1234, 352-1234")을 걸린 곳 수와 무관하게 찾는다 */
+  endedAt: (pos: number) => RedactRule | undefined
 }
 
 export interface Variant {
@@ -635,3 +638,20 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
   address: ADDRESS_VARIANTS,
   name: NAME_VARIANTS,
 }
+
+/**
+ * 지역번호 없는 전화("☎2345-6789"·"이가온 과장(2345-1450)") — 전화로 쓰인 자리인지는 localPhoneOk. 국번은 2~9 로 시작한다("1200-1500"·"0900-1800"·
+ * 쪽 범위 "1298-1326" 은 아님). 뒤에 하이픈이 붙으면 범위 꼬리("7521-3")까지만. 지역번호 있는 번호처럼 국번을 가린다
+ */
+const LOCAL_PHONE: readonly Variant[] = [{
+  re: new RegExp(`(?:(?<![0-9A-Za-z@+-])(?<!\\d\\.)(?<!(?<![\\d-])\\d{1,3},)|${PHONE_LABEL_BEFORE})(?<mid>[2-9]\\d{2,3})-(?<last>\\d{4})(?![0-9A-Za-z@])(?!-[A-Za-z-]|-\\d{1,2}[0-9A-Za-z@-])`, "dg"),
+  ok: localPhoneOk,
+  mask: ["mid"],
+}]
+
+/**
+ * 탐지 차례 — RULE_PRIORITY 그대로이되 지역번호 없는 전화는 주소 뒤에 돈다. 전화 열이나 "연락처" 뒤에 적은 주소의 동-호("자양로 117, 302-1502")가
+ * 전화로 먼저 잡히면 그 주소가 통째로 빠진다
+ */
+export const DETECT_STEPS: ReadonlyArray<readonly [RedactRule, readonly Variant[]]> = RULE_PRIORITY.flatMap((r): Array<readonly [RedactRule, readonly Variant[]]> =>
+  r === "address" ? [[r, RULES[r]], ["phone", LOCAL_PHONE]] : [[r, RULES[r]]])
