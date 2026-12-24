@@ -20,7 +20,7 @@
  * 출처: rhwp/src/parser/hwp3/mod.rs (MIT). 바이트 소비 규칙은 1:1 포팅.
  */
 
-import { inflateRawSync } from "zlib"
+import { constants as zlibConstants, inflateRawSync } from "zlib"
 import type { DocumentMetadata, IRBlock, InternalParseResult, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError } from "../utils.js"
 import {
@@ -191,14 +191,22 @@ export function parseHwp3Document(
   let body: Buffer
   const warnings: ParseWarning[] = []
   if (header.compressed !== 0) {
+    const inflate = (finishFlush: number): Buffer => inflateRawSync(tail, { maxOutputLength: MAX_DECOMPRESS_SIZE, finishFlush })
     try {
-      body = inflateRawSync(tail, { maxOutputLength: MAX_DECOMPRESS_SIZE })
+      try {
+        body = inflate(zlibConstants.Z_FINISH)
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException)?.code !== "Z_BUF_ERROR") throw err
+        // 뒤가 잘린 파일(받다가 끊긴 파일)은 풀리는 데까지 읽는다. 종전엔 앞부분이 성한데도 문서 전체가 압축 폭탄 오류였다
+        body = inflate(zlibConstants.Z_SYNC_FLUSH)
+        warnings.push({ code: "PARTIAL_PARSE", message: "HWP3 파일의 뒤가 잘려 있어 읽을 수 있는 앞부분만 냈습니다" })
+      }
     } catch (err) {
       if ((err as NodeJS.ErrnoException)?.code === "ERR_BUFFER_TOO_LARGE") {
         throw new KordocError(`HWP3 압축 해제 결과가 최대 허용 크기(${MAX_DECOMPRESS_SIZE / 1024 / 1024}MB)를 초과했습니다`)
       }
       const msg = err instanceof Error ? err.message : String(err)
-      throw new KordocError(`HWP3 압축 해제 실패: ${msg}`)
+      throw new KordocError(`HWP3 본문의 압축 데이터가 깨져 복구할 수 없습니다: ${msg}`)
     }
   } else {
     body = tail
