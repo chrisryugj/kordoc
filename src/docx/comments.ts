@@ -3,7 +3,7 @@
  * 문단 글. 범위 표시가 없는 메모(w:commentReference 만)는 붙은 글이 비고 문단만. HWP·HWPX 메모(#180)와 같은 꼴
  */
 import { localName } from "../shared/xml.js"
-import { collectInline, formFieldValue } from "./inline.js"
+import { collectInline, formFieldValue, isHiddenRun } from "./inline.js"
 import { isRemoved } from "./xml.js"
 import type { MemoNote } from "../types.js"
 
@@ -12,15 +12,20 @@ const attr = (el: Element, name: string): string | null => {
   return null
 }
 
-/** 문단 → 본문에 보이는 체크 상자·목록 상자 값(필드 시작 표지 → 값) */
-type ShownForms = Map<Element, Map<Element, string>>
+/** 본문에 보이는 것. forms 는 문단 → 체크 상자·목록 상자 값(필드 시작 표지 → 값), hidden 은 실행 → 숨긴 글인지 */
+interface Shown { forms: Map<Element, Map<Element, string>>; hidden: Map<Element, boolean> }
 
 /** 요소 하나가 문단(p) 글에 더하는 글. 글을 내는 요소가 아니면 undefined (그 안을 더 본다). 문단 글과 메모 자리가 같은 글을 세야 한다.
- *  체크 상자·목록 상자 값은 본문 글을 모으는 collectInline 이 낸 것만 센다(숨긴 상자, 다른 필드의 지시부 안 상자, 표시부에 글이 있는 필드는 빠진다) */
-function pieceText(el: Element, name: string, p: Element | null, forms: ShownForms): string | undefined {
+ *  숨긴 실행의 글은 본문에 없어 세지 않는다. 체크 상자·목록 상자 값은 본문 글을 모으는 collectInline 이 낸 것만 센다(다른 필드의 지시부 안 상자,
+ *  표시부에 글이 있는 필드는 빠진다) */
+function pieceText(el: Element, name: string, p: Element | null, { forms, hidden }: Shown): string | undefined {
+  if (name !== "t" && name !== "tab" && name !== "fldChar") return undefined
+  const run = el.parentNode as Element
+  let skip = hidden.get(run)
+  if (skip === undefined) hidden.set(run, skip = isHiddenRun(run))
+  if (skip) return ""
   if (name === "t") return el.textContent ?? ""
   if (name === "tab") return " "
-  if (name !== "fldChar") return undefined
   if (!p || !formFieldValue(el)) return ""
   let shown = forms.get(p)
   if (!shown) {
@@ -32,13 +37,13 @@ function pieceText(el: Element, name: string, p: Element | null, forms: ShownFor
 
 /** w:p 글(w:t 이음, w:tab 은 공백, 양식 필드 값). 글상자 문단(w:txbxContent)은 따로 세는 문단이고 mc:Fallback 은 mc:Choice 의 사본이라 들지 않는다
  *  (들면 글상자 글이 바깥 문단 글에 Choice·Fallback 두 벌, 글상자 문단으로 또 한 벌 나왔다) */
-function paraText(p: Element, forms: ShownForms): string {
+function paraText(p: Element, shown: Shown): string {
   let out = ""
   const walk = (e: Element) => {
     for (const c of Array.from(e.childNodes)) {
       if (c.nodeType !== 1 || isRemoved(c as Element)) continue
       const n = localName(c as Element)
-      const piece = pieceText(c as Element, n, p, forms)
+      const piece = pieceText(c as Element, n, p, shown)
       if (piece !== undefined) out += piece
       // w:pPr/w:tabs 의 w:tab 은 탭 위치 정의다 (글자가 아니다)
       else if (n !== "delText" && n !== "instrText" && n !== "tabs" && n !== "txbxContent" && n !== "Fallback") walk(c as Element)
@@ -66,11 +71,11 @@ function commentParagraphs(c: Element): Element[] {
 
 export function docxComments(commentsXml: Document, body: Element): MemoNote[] {
   const meta = new Map<string, { text: string; author?: string; createdAt?: string }>()
-  const forms: ShownForms = new Map()
+  const shown: Shown = { forms: new Map(), hidden: new Map() }
   for (const c of [...commentsXml.getElementsByTagName("*")].filter(e => localName(e) === "comment")) {
     const id = attr(c, "id")
     if (id === null) continue
-    const text = commentParagraphs(c).map(p => paraText(p, forms).trim()).filter(Boolean).join("\n")
+    const text = commentParagraphs(c).map(p => paraText(p, shown).trim()).filter(Boolean).join("\n")
     if (!text) continue
     const author = attr(c, "author") ?? undefined, date = attr(c, "date") ?? undefined
     meta.set(id, { text, ...(author ? { author } : {}), ...(date ? { createdAt: date } : {}) })
@@ -84,7 +89,7 @@ export function docxComments(commentsXml: Document, body: Element): MemoNote[] {
   const paraTexts = new Map<Element, string>()
   const textOf = (p: Element): string => {
     let s = paraTexts.get(p)
-    if (s === undefined) paraTexts.set(p, s = paraText(p, forms))
+    if (s === undefined) paraTexts.set(p, s = paraText(p, shown))
     return s
   }
   const pieces: string[] = []
@@ -112,7 +117,7 @@ export function docxComments(commentsXml: Document, body: Element): MemoNote[] {
         open.delete(id)
       } else {
         // paraText 와 같은 글을 세야 offset 이 맞는다 (탭을 안 세면 탭 뒤 메모 자리가 탭 수만큼 앞으로 밀렸다)
-        const piece = pieceText(el, n, para, forms)
+        const piece = pieceText(el, n, para, shown)
         if (piece !== undefined) {
           add(piece)
           paraPos += piece.length

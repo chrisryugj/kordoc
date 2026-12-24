@@ -98,7 +98,7 @@ function isOn(rPr: Element | undefined, name: string): boolean {
 const STYLE_HIDDEN = new WeakSet<Element>()
 
 /** 숨긴 글(w:vanish) — Word 가 화면에도 인쇄에도 내지 않는 글. w:val 이 0·false·off 면 숨김이 아니다 (w:webHidden 은 웹 보기만이라 대상 아님) */
-function isHiddenRun(r: Element): boolean {
+export function isHiddenRun(r: Element): boolean {
   return STYLE_HIDDEN.has(r) || isOn(getChildElements(r, "rPr")[0], "vanish")
 }
 

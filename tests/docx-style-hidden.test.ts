@@ -28,3 +28,16 @@ it("숨긴 스타일을 쓰지 않는 문서는 그대로고 경고도 없다", 
   assert.equal(r.success && r.markdown.trim(), "본문")
   assert.equal(r.warnings, undefined)
 })
+
+it("숨긴 글이 든 문단의 메모는 보이는 글만으로 자리를 세고 그 문단을 가리킨다", async () => {
+  const rels = `<Relationship Id="s" Type="${REL}/styles" Target="styles.xml"/><Relationship Id="c" Type="${REL}/comments" Target="comments.xml"/>`
+  const parts = { "word/styles.xml": styles, "word/comments.xml": WPART("comments", `<w:comment w:id="0">${P(R("확인"))}</w:comment>`) }
+  const range = (inner: string) => `<w:commentRangeStart w:id="0"/>${inner}<w:commentRangeEnd w:id="0"/>`
+  for (const hidden of [run("숨긴 말 ", "<w:vanish/>"), run("숨긴 말 ", `<w:rStyle w:val="H"/>`)]) {
+    for (const body of [hidden + range(R("보이는 글")), range(hidden + R("보이는 글"))]) {
+      const r = await parse(await docx(P(R("앞 문단")) + P(body), rels, parts))
+      assert.ok(r.success)
+      assert.deepEqual(r.memos, [{ text: "확인", anchor: "보이는 글", paragraph: "보이는 글", offset: 0, blockIndex: 1 }])
+    }
+  }
+})
