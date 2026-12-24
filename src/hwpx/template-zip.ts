@@ -121,7 +121,7 @@ export async function packTemplateZip(t: TemplateZip, p: PackInput): Promise<Arr
     })
     hpf = hpf.replace(/<opf:itemref\b[^>]{0,4096}?\bidref="([^"]{0,256})"[^>]{0,4096}?\/>/g, (tag, id: string) => (droppedIds.has(id) ? "" : tag))
     // 제목이 없는 원고면 견본 제목도 비운다
-    hpf = scrubMeta(hpf).replace(/<opf:title>[^<]{0,65536}<\/opf:title>|<opf:title\/>/, `<opf:title>${escapeXml(p.title ?? "")}</opf:title>`)
+    hpf = scrubMeta(hpf).replace(/<opf:title>[^<]{0,65536}<\/opf:title>|<opf:title\/>/, () => `<opf:title>${escapeXml(p.title ?? "")}</opf:title>`)
   }
   const replaced = new Map<string, string>([
     [sections[0], p.newSection], ["Contents/header.xml", p.headerXml], ["Preview/PrvText.txt", p.prvText],

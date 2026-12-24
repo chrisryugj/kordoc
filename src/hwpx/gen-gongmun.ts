@@ -625,7 +625,8 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
 
   if (paras.length === 0) paras.push(`<hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t></hp:t></hp:run></hp:p>`)
   // 섹션 첫 문단 첫 run에 페이지 설정 — 실결재도 두문표와 같은 run에 secPr·colPr을 싣는다
-  paras[0] = paras[0].replace(/<hp:run charPrIDRef="(\d+)">/, `<hp:run charPrIDRef="$1">${generateSecPr(g, page)}`)
+  // (함수로 넘긴다: 머리말·꼬리말의 "$1"·"$&" 를 치환 기호로 읽지 않게)
+  paras[0] = paras[0].replace(/<hp:run charPrIDRef="\d+">/, (run) => run + generateSecPr(g, page))
 
   return {
     xml: `<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>\n<hs:sec xmlns:hs="${NS_SECTION}" xmlns:hp="${NS_PARA}">\n  ${paras.join("\n  ")}\n</hs:sec>`,

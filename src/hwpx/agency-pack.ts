@@ -459,6 +459,12 @@ export function scrubPeople(xml: string): string {
   })
 }
 
+/** 고친 견본을 다시 묶는다. mimetype 은 압축하지 않는다(OCF 규약): 통째로 DEFLATE 로 묶으면 mimetype 까지 눌렸다 */
+function repackHwpx(zip: JSZip): Promise<Uint8Array> {
+  zip.file("mimetype", "application/hwp+zip", { compression: "STORE" })
+  return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" })
+}
+
 /** 비운 견본 — 골격 원고로 생성하고 작성자 메타를 지운다. 남은 글·그림 수를 함께 */
 async function scrubbedTemplate(sample: Uint8Array, t: TemplateRoles): Promise<{ data: Uint8Array; leftover: string[]; images: number }> {
   const skeleton = skeletonMarkdown(t)
@@ -482,7 +488,7 @@ async function scrubbedTemplate(sample: Uint8Array, t: TemplateRoles): Promise<{
     }
   }
   const images = Object.keys(zip.files).filter((n) => /^BinData\//i.test(n) && !zip.files[n].dir).length
-  const data = await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" })
+  const data = await repackHwpx(zip)
   return { data, leftover: [...leftover], images }
 }
 
@@ -513,7 +519,7 @@ async function maskedTemplate(sample: Uint8Array): Promise<{ data: Uint8Array; l
   if (hpfName) zip.file(hpfName, Buffer.from(scrubMeta(await zip.file(hpfName)!.async("string")), "utf8"))
   for (const n of Object.keys(zip.files)) if (/^Contents\/masterpage\d*\.xml$/i.test(n)) zip.file(n, Buffer.from(maskXml(await zip.file(n)!.async("string")), "utf8"))
   const images = Object.keys(zip.files).filter((n) => /^BinData\//i.test(n) && !zip.files[n].dir).length
-  return { data: await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }), leftover: [], images }
+  return { data: await repackHwpx(zip), leftover: [], images }
 }
 
 /** 골격 원고에서 단계·본문 역할 문단의 글 — 비운 판에서 그 문단을 찾는다 */
@@ -604,11 +610,11 @@ async function applyConsensus(data: Uint8Array, consensus: Map<RoleKey, Consensu
       })
       if (r) { header = r.header; para = para.replace(runM[0], runM[0].replace(`charPrIDRef="${runM[1]}"`, `charPrIDRef="${r.id}"`)); changed.push(`${roleName(role)} 글자`) }
     }
-    sec = sec.replace(pm[0], para)
+    sec = sec.replace(pm[0], () => para)
   }
   if (!changed.length) return { data, changed }
   zip.file(secName, Buffer.from(sec, "utf8")); zip.file(hdrName, Buffer.from(header, "utf8"))
-  return { data: await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }), changed }
+  return { data: await repackHwpx(zip), changed }
 }
 
 /** 견본들 → 글쓰기 프로필. 못 읽는 견본은 뺀다(서식 학습은 이미 그 견본을 읽었다) */

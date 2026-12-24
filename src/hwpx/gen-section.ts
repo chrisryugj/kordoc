@@ -121,10 +121,8 @@ class SectionOpener {
   /** 일반 문단 XML의 첫 run에 secPr 주입 (소비) */
   inject(xml: string): string {
     this.pending = false
-    return xml.replace(
-      /<hp:run charPrIDRef="(\d+)">/,
-      `<hp:run charPrIDRef="$1">${generateSecPr(this.gongmun, this.page)}`,
-    )
+    // 함수로 넘긴다: 글로 넘기면 머리말·꼬리말의 "$1"·"$&" 가 치환 기호로 읽혀 글이 바뀌고 XML 이 깨졌다
+    return xml.replace(/<hp:run charPrIDRef="\d+">/, run => run + generateSecPr(this.gongmun, this.page))
   }
 
   /**
