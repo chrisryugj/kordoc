@@ -537,7 +537,7 @@ export function registerDocCommands(program: Command): void {
 
   program
     .command("patch <original> <edited>")
-    .description("서식 보존 라운드트립 패치 — 편집된 마크다운을 원본 HWPX/HWP에 in-place 반영 (kordoc patch 원본.hwpx 편집.md -o 출력.hwpx). 견본 서식 그대로 새 문서 쓰기(서식 베끼기)도 이 경로: 견본을 --keep-layout-tables 로 읽어 내용만 새로 쓴 뒤 patch — HWPX 는 문단 추가·삭제를 같은 항목 부호 견본 문단 서식으로 반영. 제자리 반영 못 한 편집(HWP 의 문단 추가·삭제 등)이 있으면 편집 내용을 다 담은 대체본 <출력>.rewrite.hwpx(HWP 는 서식 그대로 HWPX 로 바꿔 반영, HWPX 는 원본 서식 새로쓰기)도 쓰고 exit 2")
+    .description("서식 보존 라운드트립 패치 — 편집된 마크다운을 원본 HWPX/HWP에 in-place 반영 (kordoc patch 원본.hwpx 편집.md -o 출력.hwpx). 견본 서식 그대로 새 문서 쓰기(서식 베끼기)도 이 경로: 견본을 --keep-layout-tables 로 읽어 내용만 새로 쓴 뒤 patch — HWPX 는 문단 추가·삭제를 같은 항목 부호 견본 문단 서식으로 반영. 제자리 반영 못 한 편집(HWP 의 문단 추가·삭제 등)이 있으면 편집한 글을 다 담은 대체본 <출력>.rewrite.hwpx(HWP 는 서식 그대로 HWPX 로 바꿔 반영, HWPX 는 원본 서식 새로쓰기로 본문 그림은 빠짐)도 쓰고 exit 2")
     .option("-o, --output <path>", "출력 경로 (기본: <원본>.patched.hwpx|.hwp)")
     .option("--no-verify", "패치 후 재파싱 자동 검증 생략")
     .option("--no-structure", "문단 추가·삭제를 반영하지 않고 건너뜀 (HWPX — 글 수정만, 문서 골격 고정)")
@@ -577,18 +577,19 @@ export function registerDocCommands(program: Command): void {
         // 출력·대체본이 원본(또는 편집 마크다운)과 같으면 쓰지 않는다 (원본을 덮었다)
         createOutputGuard([original, edited])([outPath])
         // 제자리 반영 못 한 편집이 있으면 편집 내용을 다 담은 대체본(원본 서식 새로쓰기)도 쓴다
-        const { needsRewrite, rewriteEdited, rewritePath } = await import("../roundtrip/rewrite-fallback.js")
+        const { needsRewrite, rewriteEdited, rewriteNotes, rewritePath } = await import("../roundtrip/rewrite-fallback.js")
         const rewrite = needsRewrite(result) ? await rewriteEdited(originalBuf, format !== "hwp", editedMarkdown, result.success) : null
+        const { what, notes } = rewriteNotes(rewrite)
         const rewriteOut = rewrite ? rewritePath(outPath) : undefined
         if (rewrite && rewriteOut) {
           createOutputGuard([original, edited])([rewriteOut])
           mkdirSync(dirname(rewriteOut), { recursive: true })
           writeResult(rewriteOut, rewrite.data)
-          if (!silent && !opts.json) process.stderr.write(`[kordoc] 대체본(편집 내용 전부 반영, ${{ patch: "원본 서식 그대로 HWPX 로 바꿔 반영", template: "원본 서식 견본", plain: "kordoc 기본 서식" }[rewrite.how]}) → ${rewriteOut}\n`)
+          if (!silent && !opts.json) process.stderr.write(`[kordoc] 대체본(${what}, ${{ patch: "원본 서식 그대로 HWPX 로 바꿔 반영", template: "원본 서식 견본", plain: "kordoc 기본 서식" }[rewrite.how]}) → ${rewriteOut}\n${notes.map(w => `[kordoc] ⚠️ ${w}\n`).join("")}`)
         }
 
         if (!result.success || !result.data) {
-          if (opts.json) process.stdout.write(JSON.stringify({ success: false, error: result.error ?? "알 수 없는 오류", applied: result.applied, skipped: result.skipped, ...(rewriteOut ? { rewrite: rewriteOut } : {}) }, null, 2) + "\n")
+          if (opts.json) process.stdout.write(JSON.stringify({ success: false, error: result.error ?? "알 수 없는 오류", applied: result.applied, skipped: result.skipped, ...(rewriteOut ? { rewrite: rewriteOut } : {}), ...(notes.length ? { warnings: notes } : {}) }, null, 2) + "\n")
           process.stderr.write(`[kordoc] 패치 실패: ${result.error ?? "알 수 없는 오류"}\n`)
           process.exit(rewriteOut ? 2 : 1)
         }
@@ -600,7 +601,7 @@ export function registerDocCommands(program: Command): void {
           // 외부 도구가 부분 적용(skip)·검증 잔차를 사용자에게 알릴 수 있게 — --silent 로는 사유가 통째로 사라졌다
           process.stdout.write(JSON.stringify({
             success: true, output: outPath, applied: result.applied, skipped: result.skipped, ...(rewriteOut ? { rewrite: rewriteOut } : {}),
-            ...(result.warnings ? { warnings: result.warnings } : {}),
+            ...(result.warnings || notes.length ? { warnings: [...result.warnings ?? [], ...notes] } : {}),
             ...(result.verification ? { verification: result.verification.stats } : {}),
           }, null, 2) + "\n")
         }

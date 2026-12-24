@@ -12,6 +12,7 @@ import { markdownToHwpx } from "../hwpx/generator.js"
 import { parseHwpxDocument } from "../hwpx/parser.js"
 import { hwpToHwpxWithWarnings } from "../hwp5/to-hwpx/index.js"
 import { parseHwp5Document } from "../hwp5/parser.js"
+import { imageRefUrls } from "../shared/image-ref.js"
 import { patchHwpx } from "./patcher.js"
 import { alignUnits, editedFromVisual, editedFromWideCols, splitMarkdownUnits } from "./markdown-units.js"
 import type { PatchResult } from "../types.js"
@@ -51,19 +52,40 @@ export async function rewriteEdited(
     }
   }
   if (!template && !plainOk) return null
+  const write = async (how: "template" | "plain") => {
+    const notes = [...warnings]
+    const data = new Uint8Array(await markdownToHwpx(markdown, how === "template" ? { template: template!, warnings: notes } : { warnings: notes }))
+    // 견본으로 새로 쓰면 견본 머리 상자의 그림만 남고, 기본 서식으로 쓰면 글에 든 data: 그림만 들어간다(나머지는 빈 그림 자리)
+    const refs = imageRefUrls(markdown), all = refs.length
+    const left = how === "plain" || !all ? refs.filter(url => url.startsWith("data:")).length
+      : imageRefUrls((await parseHwpxDocument(arrayBufferOf(data), { layoutTables: "keep" })).markdown).length
+    if (left < all) {
+      // 엔진 경고는 그림만 든 줄을 센 수라 표 칸의 그림이 빠져 있다. 전체 수로 바꿔 적는다
+      const at = notes.findIndex(w => /^template: 그림 \d+개/.test(w))
+      notes.splice(at < 0 ? notes.length : at, at < 0 ? 0 : 1, `그림 ${all}개 가운데 ${all - left}개가 들어 있지 않습니다(새로 쓴 문서에는 본문과 표의 그림을 옮기지 않음)`)
+    }
+    return { data, how, warnings: notes }
+  }
   try {
-    const buf = await markdownToHwpx(markdown, template ? { template, warnings } : { warnings })
-    return { data: new Uint8Array(buf), how: template ? "template" : "plain", warnings }
+    return await write(template ? "template" : "plain")
   } catch {
     if (!template || !plainOk) return null
     try {
       // 견본으로 못 읽는 HWPX(서식 구조 비정형) — 기본 서식으로라도 내용을 다 담는다
-      const buf = await markdownToHwpx(markdown, { warnings })
-      return { data: new Uint8Array(buf), how: "plain", warnings }
+      return await write("plain")
     } catch {
       return null
     }
   }
+}
+
+/**
+ * 대체본을 알릴 때 쓰는 글. 새로 쓴 판에서 빠지거나 달라진 것이 있으면 "전부 반영" 이라 하지 않고 하나씩 적는다(patch 는 편집이 다 들어갔는지
+ * 확인한 판). 종전엔 CLI·MCP 가 warnings 를 버려 그림이 다 빠진 대체본도 전부 반영이라고 알렸다
+ */
+export function rewriteNotes(rewrite: { how: RewriteHow; warnings: string[] } | null): { what: string; notes: string[] } {
+  const notes = (rewrite?.warnings ?? []).map(w => `대체본: ${w.replace(/^template: /, "")}`)
+  return { what: notes.length && rewrite?.how !== "patch" ? "편집 내용 반영, 빠지거나 달라진 것은 아래 ⚠️" : "편집 내용 전부 반영", notes }
 }
 
 /**

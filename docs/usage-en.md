@@ -383,6 +383,7 @@ To keep the original line positions in HWP 5.x, pass `--keep-lineseg` — the ne
 **Copying a template's format** — writing a new document in the look of a sample document uses the same path. Read the sample with `--keep-layout-tables`, keep the cover/approval tables, title, image lines, item markers, `**` emphasis and table notation, rewrite only the content, then run `patch sample.hwpx new.md -o new.hwpx`. `generate` re-lays the document in kordoc's own format, so the sample's logos, approval box and fonts do not carry over.
 
 Edits that could not be applied are listed in `skipped` with a reason, and the CLI exits with code 2 when there is any.
+For an HWPX original with an edit that cannot be applied in place, such as an added table column, patch also writes a rewrite (`<output>.rewrite.hwpx`) that uses the original as a template. It holds all of the edited text but not the pictures in the body and tables. What was left out or changed is listed on ⚠️ lines (`warnings` in `--json`).
 
 #### Skip reason codes
 
