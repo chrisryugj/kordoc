@@ -240,6 +240,10 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   let tableFloor: { page: number; y: number } | undefined
   /** 줄이 되감기지 않고 본문 높이를 넘은 자리(쪽 위, pastBody) */
   let pageTopV = 0
+  /** 첫 빈 줄 감추기를 끈 구역은 본문을 넘은 빈 문단도 다음 쪽이다. 다음 줄이 되돌아가지 않을 때만(렌더 svg-section 의 누적 저장 줄 쪽 나눔과 같다.
+   *  감추기를 켠 구역의 넘친 빈 문단과 되돌아가기 앞의 빈 문단은 앞 쪽 바닥 아래에 남는다. rhwp issue7486 pr7487 한컴 2020 PDF: 빈 문단만 쌓아 저장한
+   *  구역 아홉이 2 ~ 5쪽인데 parse 쪽 수는 1 이었다) */
+  const blankSpills = (section && findDescendant(section, "visibility"))?.getAttribute("hideFirstEmptyLine") !== "1"
   /** 다시 흘리는 구간 (reflowFrom 문단부터 다음 쪽 나누기 앞까지) */
   let rf: PageReflow | undefined
 
@@ -349,6 +353,11 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     const overObjs = spillObjs.filter(o => !o.caption)
     const nextFirst = overObjs.length && ord + 1 < tops.length ? linesegsOf(tops[ord + 1])[0] : undefined
     const nextFirstV = nextFirst ? numAttr(nextFirst, "vertpos") : undefined
+    /** 이 줄(v) 다음 줄이 되돌아가거나 같은 자리에 저장됐나 */
+    const nextBack = (line: number, v: number): boolean => {
+      const n = segs[line + 1] ?? (ord + 1 < tops.length ? linesegsOf(tops[ord + 1])[0] : undefined)
+      return !!n && numAttr(n, "vertpos") <= v
+    }
     for (let line = 0; line < segs.length; line++) {
       const s = segs[line]
       const v = numAttr(s, "vertpos")
@@ -382,7 +391,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
           || (paraFirst && !blankPara && !multiCol && prevObjLine && v > prevV && v < prevSegEnd - 100 && prevSegEnd + vs > body && body > 0 && v < body / 2)
       // 되감김 없이 쪽 위에서 본문 높이를 넘는 줄은 다음 쪽(pastBody, hwp5/page-boundary.ts 와 같다)
       // 글 없는 문단의 위아래 배치 개체가 본문 아래 끝을 넘으면 개체는 다음 쪽(floatPastBody)
-      const past = !brk && ((!blankPara && pastBody(v, vs, prevV, pageTopV, body) && (numAttr(s, "flags") >= 2 ** 31 || (paraFirst && flatText()))) || (paraFirst && overObjs.length > 0 && floatPastBody(v, overObjs, body, nextFirstV, prevSegEnd)))
+      const past = !brk && ((pastBody(v, vs, prevV, pageTopV, body) && (blankPara ? blankSpills && paraFirst && !nextBack(line, v) && flatText()
+        : numAttr(s, "flags") >= 2 ** 31 || (paraFirst && flatText()))) || (paraFirst && overObjs.length > 0 && floatPastBody(v, overObjs, body, nextFirstV, prevSegEnd)))
       if (brk) pageTopV = 0
       else if (past) pageTopV = v
       if (past) { cur += 1; if (!paraFirst) (breaks ??= []).push({ line, page: cur }) }
