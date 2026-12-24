@@ -256,6 +256,14 @@ describe("52차 CLI: 받는 쪽이 먼저 닫아도 EPIPE 로 죽지 않는다",
     assert.equal(r.code, 0, r.stderr.slice(0, 400))
   })
 
+  it("C6 맥이 같은 일을 ENOTCONN 으로 알려도 스택 없이 종료 코드 0", () => {
+    // 때에 따라 갈리는 코드라(EPIPE 가 더 흔하다) CLI 가 처리기를 건 뒤에 그 오류를 직접 낸다
+    const emit = `process.stdout.on("newListener", (e) => { if (e === "error") setImmediate(() => process.stdout.emit("error", Object.assign(new Error("write ENOTCONN"), { code: "ENOTCONN" }))) })`
+    const r = spawnSync(process.execPath, ["--import", "tsx", "--import", `data:text/javascript,${encodeURIComponent(emit)}`, CLI, big, "--silent"], { encoding: "utf8", timeout: 120000 })
+    assert.equal(r.stderr, "")
+    assert.equal(r.status, 0)
+  })
+
   it("C6 하위 명령(fill 의 마크다운 출력)도 같다", async () => {
     const r = await headClose(["fill", big, "--format", "markdown", "-f", "성명=홍길동", "--silent"])
     assert.doesNotMatch(r.stderr, /EPIPE|Unhandled/, r.stderr.slice(0, 400))

@@ -372,8 +372,10 @@ describe("parse-worker protocol 2 — 호스트가 stdout 을 닫으면", () => 
     assert.equal(JSON.parse(written[0]).ready, true)
   })
 
-  test("stdout 닫힘(EPIPE·ERR_STREAM_DESTROYED)이 아닌 쓰기 오류는 삼키지 않고 던진다", async () => {
+  test("stdout 닫힘(EPIPE·ENOTCONN·ERR_STREAM_DESTROYED)이 아닌 쓰기 오류는 삼키지 않고 던진다", async () => {
     assert.equal(await returnsWithInputOpen(brokenAfter(0, [], "ERR_STREAM_DESTROYED")), "returned")
+    // 맥은 받는 쪽이 닫은 소켓에 쓴 것을 ENOTCONN 으로도 알린다
+    assert.equal(await returnsWithInputOpen(brokenAfter(0, [], "ENOTCONN")), "returned")
     assert.equal(await returnsWithInputOpen(brokenAfter(0, [], "ENOSPC")), "threw write ENOSPC", "ready")
     assert.equal(await returnsWithInputOpen(brokenAfter(1, [], "ENOSPC"), ["not json\n"]), "threw write ENOSPC", "INVALID_JSON")
   })

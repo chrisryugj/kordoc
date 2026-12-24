@@ -21,12 +21,13 @@ import { registerWorkerCommands } from "./cli/commands-worker.js"
 // 문서에서 깨진 JSON → 앱의 결재 전 점검 전체 실패). 막힘 쓰기로 바꿔 나가기 전에 다 쓴다 (Windows 파이프는 이미 막힘 쓰기)
 for (const s of [process.stdout, process.stderr]) (s as unknown as { _handle?: { setBlocking?: (b: boolean) => void } })._handle?.setBlocking?.(true)
 // 받는 쪽이 먼저 닫으면(| head) 쓰기가 EPIPE 로 실패한다. 처리하지 않은 'error' 로 스택을 찍고 exit 1 로 죽지 않게,
-// 더 쓸 곳이 없으니 조용히 끝낸다(그때까지 정한 종료 코드 그대로). 모든 하위 명령의 stdout·stderr 쓰기에 걸린다
+// 더 쓸 곳이 없으니 조용히 끝낸다(그때까지 정한 종료 코드 그대로). 모든 하위 명령의 stdout·stderr 쓰기에 걸린다.
+// Node 가 띄운 자식의 표준 출력은 소켓이라, 맥은 같은 일을 ENOTCONN 으로도 알린다(맥미니에서 600번에 197번)
 for (const s of [process.stdout, process.stderr]) {
   s.on("error", (err: NodeJS.ErrnoException) => {
     // 명령이 쓰기 오류를 스스로 다루면 맡긴다(parse-worker protocol 2 는 못 보낸 응답의 파일을 치우고 끝낸다)
     if (s.listenerCount("error") > 1) return
-    if (err.code === "EPIPE") process.exit()
+    if (err.code === "EPIPE" || err.code === "ENOTCONN") process.exit()
     throw err
   })
 }

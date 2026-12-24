@@ -252,7 +252,8 @@ export async function runParseWorkerV2(opts: ParseWorkerV2Options = {}): Promise
     const delivered = await new Promise<boolean>((done, reject) => output.write(text + "\n", err => {
       if (!err) return done(true)
       const code = (err as NodeJS.ErrnoException).code
-      if (code !== "EPIPE" && code !== "ERR_STREAM_DESTROYED") return reject(err)
+      // ENOTCONN: 맥은 받는 쪽이 닫은 소켓에 쓴 것을 이렇게도 알린다 (cli.ts)
+      if (code !== "EPIPE" && code !== "ENOTCONN" && code !== "ERR_STREAM_DESTROYED") return reject(err)
       // 답할 곳이 없으니 stdin 도 끊어 다음 줄이나 EOF 를 기다리지 않는다
       broken = true
       ;(input as { destroy?: () => void }).destroy?.()
