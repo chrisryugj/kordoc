@@ -81,7 +81,8 @@ describe("hwp3/johab — KS X 1001 완성형 좌표 규칙 (rhwp 포팅)", () =>
     assert.equal(decoded(0x4cac), "人")
   })
 
-  it("한컴 표기 보정 — 표준 매핑과 갈리는 두 자리", () => {
+  it("한컴 표기 보정 — 표준 매핑과 갈리는 세 자리", () => {
+    assert.equal(decoded(0x3409), "-") // 표준 U+00AD(안 보이는 소프트 하이픈) → 한컴 짧은 붙임표
     assert.equal(decoded(0x340d), "～") // 표준 ∼(U+223C) → 한컴 전각 ～
     assert.equal(decoded(0x3481), "◉") // 표준 ⊙(U+2299) → 한컴 ◉
   })

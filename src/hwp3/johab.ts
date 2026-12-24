@@ -163,6 +163,9 @@ function hancomVariant(cp: number): number {
   if (cp === 0x223c) return 0xff5e
   // 0xA2C1: 표준 U+2299(⊙) ↔ 한컴 U+25C9(◉). sample11 ↔ hwp3-sample11-hwpx 문맥 정렬 2건.
   if (cp === 0x2299) return 0x25c9
+  // 0xA1A9: 표준 U+00AD(소프트 하이픈)는 화면에 안 보이는 글자인데 한컴은 짧은 붙임표를 찍는다(render/text-run). 도로정비기본계획의
+  // "서울-대전간"·"인천-군산-목포" 136자가 "서울대전간"·"인천군산목포" 로 보였다.
+  if (cp === 0xad) return 0x2d
   return cp
 }
 
