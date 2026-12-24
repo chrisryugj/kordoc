@@ -398,9 +398,9 @@ describe("reflow 한컴 조판 규칙 — 개체·컨트롤·다단·하위 목�
     const root = doc.documentElement as unknown as Element
     reflowSection(root, parseRenderStyles(HEAD), { BODY_W: 42000, BODY_H: 10000 })
     const vps = Array.from(root.childNodes as unknown as Element[]).filter(c => c.nodeName === "hp:p").map(p => Number((Array.from(p.getElementsByTagName("hp:lineseg") as unknown as Element[]).filter(s => s.parentNode?.parentNode === p)[0])?.getAttribute("vertpos")))
-    // 각주 18600(열두 줄)은 첫 쪽 내용 바닥 1000 아래 9000 에 안 들어 9600 이 다음 쪽으로 — 둘째 쪽 바닥 400 이라 첫 줄만,
-    // 셋째 쪽은 남은 600 만 각주라 그다음 줄 1600 까지 든다(종전엔 둘째 쪽부터 각주 없이 0·1600·3200)
-    assert.deepEqual(vps, [0, 0, 0, 1600])
+    // 각주 18600(열두 줄)은 첫 쪽 내용 바닥 1000 아래 9000 에 안 들어 9600 이 다음 쪽으로 — 둘째 쪽에 남는 400 에는 첫 줄(1000)도 안 들어
+    // 그 쪽은 각주만이고(rhwp issue9014 footnote-60·100-lines 한컴 2020 PDF: 넘어온 각주가 채운 쪽에 본문 줄이 없다), 뒤 문단은 각주 없는 셋째 쪽 0 부터
+    assert.deepEqual(vps, [0, 0, 1600, 3200])
   })
   it("글머리표 문단인 빈 호스트의 떠 있는 위아래 배치 표는 줄이 표 아래로 간다", () => {
     const head = HEAD.replace("</hh:paraProperties>", `<hh:paraPr id="1"><hh:align horizontal="LEFT"/><hh:heading type="BULLET" idRef="1" level="0"/><hh:breakSetting breakNonLatinWord="KEEP_WORD"/></hh:paraPr></hh:paraProperties>`)

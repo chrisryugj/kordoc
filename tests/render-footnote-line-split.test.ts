@@ -56,6 +56,29 @@ describe("render: 다시 짜는 문서의 긴 각주", () => {
     assert.equal(pageOf(pages, "각주줄44"), 2)
   })
 
+  it("넘어온 각주가 한 쪽을 다 채우면 그 쪽은 각주만 든 쪽이고 뒤 문단은 그다음 쪽 맨 위다", async () => {
+    // rhwp issue9014 footnote-60-lines 한컴 2020 PDF: 26번째 줄에 단 60줄 각주가 1쪽 15줄 · 2쪽 41줄(각주만) · 3쪽 4줄과 뒤 본문.
+    // 2쪽 맨 위에 본문 한 줄을 두어 각주가 한 줄씩 밀렸다
+    const pages = await pagesWith(30, 25, 60)
+    assert.equal(pages.length, 3)
+    assert.equal(pageOf(pages, "본문25"), 1)
+    assert.equal(pageOf(pages, "본문26"), 3)
+    assert.equal(pageOf(pages, "본문29"), 3)
+    assert.ok(!/>본문\d\d</.test(pages[1]), "2쪽은 각주만")
+    assert.equal(pageOf(pages, "각주줄59"), 3)
+    const on2 = Array.from({ length: 60 }, (_, i) => pageOf(pages, `각주줄${pad(i)}`)).filter(p => p === 2).length
+    assert.ok(on2 >= 40, `2쪽 각주 줄 ${on2}`)
+  })
+
+  it("각주만 든 쪽이 둘이면 뒤 문단은 두 쪽을 건너뛴다", async () => {
+    // rhwp issue9014 footnote-100-lines 한컴 2020 PDF 4쪽: 2 · 3쪽이 각주만, 4쪽에 각주 끝 3줄과 뒤 본문
+    const pages = await pagesWith(30, 25, 100)
+    assert.equal(pages.length, 4)
+    assert.equal(pageOf(pages, "본문26"), 4)
+    assert.ok(!/>본문\d\d</.test(pages[1]) && !/>본문\d\d</.test(pages[2]), "2 · 3쪽은 각주만")
+    assert.equal(pageOf(pages, "각주줄99"), 4)
+  })
+
   it("통째로 드는 각주는 가르지 않는다", async () => {
     const pages = await pagesWith(30, 19, 10)
     assert.equal(pages.length, 1)

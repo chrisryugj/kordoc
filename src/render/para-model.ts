@@ -726,6 +726,8 @@ export const cutPartStarts = new WeakSet<Element>()
 export const belowSplit = new WeakSet<Element>()
 /** 다시 짜기가 참조 줄을 그 쪽에 두고 쪽 바닥에서 줄 단위로 가르기로 한 각주(하위 목록). 그리기(page-stories noteLinesByPage)가 드는 줄까지만 그 쪽에 놓는다 */
 export const lineSplitNotes = new WeakSet<Element>()
+/** 다시 짜기가 새 쪽 맨 위에서 시작한 문단 앞에 둔 각주만 든 쪽 수: 앞 쪽에서 넘어온 긴 각주가 쪽을 다 채워 본문 줄이 못 드는 쪽. 줄 자리로는 건너뛴 쪽을 알 수 없다 */
+export const noteOnlyPages = new WeakMap<Element, number>()
 /** 다시 짜기가 새 쪽 맨 위에서 시작한 문단. 제 표에 밀린 첫 줄은 앞 쪽 끝 줄보다 아래일 수 있어 줄 자리로는 쪽 넘김을 알 수 없다 */
 export const turnedParas = new WeakSet<Element>()
 /** 본문에서 다시 짠 문단의 떠 있는 위아래 배치 표: 첫 줄에서 문단 영역 위까지의 높이. 표에 밀린 줄과 제자리에 남은 줄을 줄 자리만으로는 가를 수 없어 다시 짜기가 적는다.

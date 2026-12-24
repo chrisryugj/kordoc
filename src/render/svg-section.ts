@@ -11,7 +11,7 @@ import { DEFAULT_CHAR, docColor, hwpFaceToCssStack, type RenderBorderEdge } from
 import { noteAreas, reflowSection } from "./reflow.js"
 import { pageBottomReserve } from "./reflow-tables.js"
 import { formatHeadNumber } from "./para-number.js"
-import { ln, elements, num, findFirst, columnGeom, columnLeft, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin, cellContentExtent, belowSplit, floatLead, floatFrom, turnedParas } from "./para-model.js"
+import { ln, elements, num, findFirst, columnGeom, columnLeft, buildPara, isDeletedControl, prepareDeletedRanges, measureTableHeight, floatSpanX, sideGap, SIDE_GAP_MIN, pageFieldText, captionOf, captionExtra, paperOrigin, cellContentExtent, belowSplit, floatLead, floatFrom, turnedParas, noteOnlyPages } from "./para-model.js"
 import { bodyControls, sectionPageNumbers } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, hostedNotes, pageStories, type FootNotes, type NoteRule, type PageStory } from "./page-stories.js"
 import { columnLines, globalizeColumnRegions, type ColumnLine } from "./column-regions.js"
@@ -367,6 +367,8 @@ export function renderSectionToPages(
             const lineEach = BODY_H <= 0 && PH > 0 && !multiCol && prevV !== Number.NEGATIVE_INFINITY && v > prevV
             const spill = !brk && !pbrk && !obrk && !covered && !multiCol && (lineEach || (BODY_H > 0 && plainSaved && v > prevV && ((v >= BODY_H && (nextV === undefined || nextV > raw)) || tailOver)))
             if ((brk && !blankKeep) || pbrk || obrk || covered || spill) cur++
+            // 다시 짜기가 이 문단 앞에 둔 각주만 든 쪽은 건너뛴다
+            if (paraFirst && (brk || pbrk)) cur += noteOnlyPages.get(p) ?? 0
             if (spill) { spillBase += v; s.setAttribute("vertpos", "0"); v = 0 }
             if (overflowed) overflowBlank = cur
             // 쪽 바닥을 넘친 줄 다음에서 쪽이 바뀌고 그다음 줄이 그 줄을 새 쪽 맨 위에 둔 자리면(vertpos = 앞 줄 높이 + 간격), 넘친 줄도 새 쪽 맨 위다

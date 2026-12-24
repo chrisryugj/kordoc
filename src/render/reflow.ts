@@ -21,7 +21,7 @@
  * 이 파일은 문단·개체 세로 흐름, 각주·미주 배치, 구역 진입(reflowSection)을 맡는다
  */
 
-import { buildPara, findFirst, hasControl, isDeletedControl, measureTableHeight, OBJ_TAGS, sideGap, SIDE_GAP_MIN, belowSplit, floatLead, floatFrom, turnedParas, lineSplitNotes } from "./para-model.js"
+import { buildPara, findFirst, hasControl, isDeletedControl, measureTableHeight, OBJ_TAGS, sideGap, SIDE_GAP_MIN, belowSplit, floatLead, floatFrom, turnedParas, lineSplitNotes, noteOnlyPages } from "./para-model.js"
 import { squareTableOver, bulletEmptyHost, hasTbFloat, m0Objs, bandTableOver, subFloatBottoms, noteBottom, pageBottomReserve, columnWidthIn, reflowSubListsIn, reflowTablesIn, notesLeft, splitWhole, splitNotesLast, splitMovedLast, splitTurnsLast, type SubFloat, type FlowCounter, type SplitNotes } from "./reflow-tables.js"
 import type { NumberCounters } from "./para-number.js"
 import type { WrapMode } from "../hwpx/text-metrics.js"
@@ -824,6 +824,15 @@ function reflowBlockFlow(
         const prevBottom = off !== 0 && cut > 0 ? num(lines[cut - 1], "vertpos") + lineHeight(lines[cut - 1]) : contentBottom
         const excess = footArea(pageNotes, pageFoot) - (bodyH - prevBottom)
         if (excess > 0 && pageNotes > 0) { carryNotes += 1; carryFoot += excess }
+      }
+      // 넘어온 각주가 새 쪽을 다 채워 이 문단 첫 줄도 못 들면 그 쪽은 각주만 든 쪽이고 문단은 그다음 쪽 맨 위다. 각주만 든 쪽은 구분선 몫을 뺀 본문
+      // 높이만큼 각주를 가져간다(rhwp issue9014 한컴 2020 PDF: 26번째 줄에 단 60줄 각주가 1쪽 15줄 · 2쪽 41줄 · 3쪽 4줄 + 본문, 100줄 각주는 2 · 3쪽이
+      // 각주만. 넘어온 각주 쪽 맨 위에 본문 한 줄을 두어 각주가 한 줄씩 밀렸다). 본문 흐름의 글 문단만 본다
+      if (carryFoot > 0 && onNew && !soloIn && bodyFlow && areaW === counter.bodyW && turnedFirst === p) {
+        const first = segsOf()[0], need = first ? num(first, "vertpos") + lineHeight(first) + 1 : 0, room = bodyH - footArea(1, 0)
+        let skip = 0
+        while (need > 0 && room > 0 && carryFoot > 0 && need > bodyH - footArea(1, carryFoot) && skip < 64) { carryFoot -= room; skip++ }
+        if (skip) { noteOnlyPages.set(p, skip); if (carryFoot <= 0) { carryFoot = 0; carryNotes = 0 } }
       }
       pageNotes = fns.length + carryNotes; pageFoot = fnSum + carryFoot; carryNotes = 0; carryFoot = 0
     } else {
