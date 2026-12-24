@@ -10,7 +10,7 @@ import assert from "node:assert/strict"
 import { detectClusterTables, type ClusterItem } from "../src/pdf/cluster-detector.js"
 import { extractPageBlocksFallback } from "../src/pdf/page-blocks.js"
 import { cellTextToString } from "../src/pdf/cell-text.js"
-import { isAttachedScripts, type NormItem } from "../src/pdf/text-line.js"
+import { isAttachedScripts, mergeSuperscriptLines, type NormItem } from "../src/pdf/text-line.js"
 
 type Row = [y: number, fontSize: number, items: Array<[text: string, x: number, w: number]>]
 // 여성경제활동지원센터 공모전 보도자료 2쪽 (pdf.js 좌표, 연도 위첨자 7.7pt · 본문 12pt)
@@ -54,6 +54,15 @@ describe("첨자 행", () => {
       ["* 행안부급경사지, 국토부도로비탈면, 농식품부농지, 기후부발전시설·태양광·국립공원, 국가유산청국가유산,"])
     assert.deepEqual(extractPageBlocksFallback(items(SUP_CIRCLED, LINE_CIRCLED), 2).map(b => b.text),
       ["* ①디스플레이, ②항공, ③물류, ④유통, ⑤조선, ⑥자동차, ⑦가전, ⑧화학, ⑨병원, ⑩호텔"])
+  })
+
+  it("OCR 줄 위에 뜬 각주 표지는 본문 줄에 들고, 세로로 덜 겹친 쌓인 줄은 따로 둔다", () => {
+    const ocr = (text: string, x: number, y: number, w: number, h: number): NormItem => ({ text, x, y, w, h, fontSize: Math.round(h / 0.9), fontName: "ocr", isHidden: false })
+    // 표지 "1)" 은 줄 상자 안쪽 위에 다 겹친다
+    // 표지가 줄 위로 셋째쯤 떠 있어도 같다
+    for (const y of [756, 758]) assert.equal(mergeSuperscriptLines([[ocr("1)", 300, y, 8, 6)], [ocr("수집에 동의한 자료는 이용하지 않는다", 100, 750, 400, 12)]]).length, 1)
+    // 지도 이름표 "제주 / 빌레못동굴": 아랫줄 상자가 윗줄 높이의 절반만 문다
+    assert.equal(mergeSuperscriptLines([[ocr("제주", 170, 762, 14, 8)], [ocr("빌레못동굴", 159, 751, 36, 15)]]).length, 2)
   })
 
   it("라틴 글자·연산자 든 조각(적분 위끝 \"3a+x\")은 다음 글자 앞에 붙어 있어도 첨자 행으로 흡수하지 않는다", () => {

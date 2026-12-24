@@ -142,7 +142,11 @@ export function extractBlocksWithGrids(
       if (item.x < grid.bbox.x1 - overhang || item.x + item.w > grid.bbox.x2 + overhang) continue
       // 좁은 그리드(120px 미만)에서 큰 아이템이 경계에 걸치면 제외
       // 제목 텍스트가 인접 그리드에 잡히는 것을 방지
-      if (gridW < 120 && item.x + item.w > grid.bbox.x2 - 2) continue
+      // OCR 글줄은 잉크 외곽이라 칸 안에 다 들어 있어도 오른쪽 변 2pt 안에서 끝나곤 한다: 변을 넘지 않고 상자보다 2pt 넘게 좁은 줄은 상자
+      // 글이다. 조직도 상자(폭 20pt)에 쌓인 일곱 줄 가운데 폭이 반 pt 넓은 "보상"·"사위" 두 줄만 상자에서 빠져 쪽 끝 문단으로 갔다.
+      // 상자만큼 넓은 줄(시험지 쪽 번호 "3 4" 는 테두리째 한 줄로 검출됨)은 종전대로 뺀다
+      const edge = item.x + item.w - grid.bbox.x2
+      if (gridW < 120 && edge > -2 && !(ocrPage && edge <= 0 && item.w < gridW - 2)) continue
       tableItems.push(item)
       usedItems.add(item)
     }
