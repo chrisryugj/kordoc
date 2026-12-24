@@ -9,6 +9,7 @@ import { fillWithUniqueGuard, normalizeLabel, type FillInput, type FillValue } f
 import { readRoster, fillRoster } from "../form/batch.js"
 import { MAX_SEAL_MM, MAX_SHIFT_MM } from "../form/seal.js"
 import { KordocError, cutIndex } from "../utils.js"
+import type { PatchSkip } from "../types.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { assertWithinRoot } from "../shared/offline.js"
 import { patchImageLoader } from "../shared/generate-images.js"
@@ -135,6 +136,29 @@ async function fillRosterTool(a: {
     ...[...warnSet].slice(0, 10).map(w => `⚠️ ${w}`),
   ].filter(Boolean)
   return { content: [{ type: "text", text: lines.join("\n") }] }
+}
+
+/**
+ * patch_document 응답 글: 앞줄, 미적용 목록과 그 차례의 사유 코드, 뒷줄(경고·대체본). 응답 상한을 넘으면 목록만 줄인다.
+ * 종전엔 전체를 앞에서부터 잘라, 미적용이 많은 HWP 는 사유 코드·경고·대체본 경로가 빠졌다(미적용 7,498건: 837,941자)
+ */
+export function patchReply(a: { head: string[]; skipped: PatchSkip[]; tail: string[] }): string {
+  const total = a.skipped.length
+  for (let shown = total; ; shown = Math.floor(shown / 2)) {
+    const list = a.skipped.slice(0, shown)
+    const text = [
+      ...a.head,
+      ...(total > 0 ? [
+        `미적용·부분 적용 ${total}건:\n` + list.map(s => `  - ${s.partial ? "(부분 적용) " : ""}${s.reason}${s.after ?? s.before ? ` — ${s.after ?? s.before}` : ""}`).join("\n")
+          + (shown < total ? `\n  … 외 ${(total - shown).toLocaleString()}건 (전부는 CLI kordoc patch --json)` : ""),
+        // 안정된 사유 코드(PATCH_SKIP_CODES)는 따로 한 줄에, 위 줄과 같은 차례로: 종전 글 줄은 그대로 두어 줄을 맞대어 읽던 쪽이 깨지지 않고,
+        // 문장은 다듬을 수 있어 받는 쪽은 코드로 가른다
+        `사유 코드(위 차례): ${list.map(s => s.reasonCode).join(", ")}`,
+      ] : []),
+      ...a.tail,
+    ].join("\n")
+    if (text.length <= MAX_RESPONSE_CHARS || shown === 0) return capResponseText(text)
+  }
 }
 
 /** 같은 파일인가 — 경로가 같거나(정규화 후) 대소문자 무시 파일시스템·하드링크로 같은 inode */
@@ -570,22 +594,16 @@ export function registerFormTools(mcp: McpServer): void {
 
         const v = result.verification?.stats
         const lossless = v ? (v.modified === 0 && v.added === 0 && v.removed === 0) : undefined
-        const lines = [
-          `✓ ${result.applied}개 변경 적용 (${isHwpx ? "HWPX" : "HWP"}, 원본 서식 보존) → ${out}`,
-          lossless === true ? "검증: 편집 내용과 재파싱 결과 완전 일치" :
-            lossless === false ? `검증 잔차: 수정 ${v!.modified} · 추가 ${v!.added} · 삭제 ${v!.removed} (반영 안 된 편집 있음)` : null,
-          result.skipped.length > 0
-            ? `미적용·부분 적용 ${result.skipped.length}건:\n` + result.skipped.map(s => `  - ${s.partial ? "(부분 적용) " : ""}${s.reason}${s.after ?? s.before ? ` — ${s.after ?? s.before}` : ""}`).join("\n")
-            : null,
-          // 안정된 사유 코드(PATCH_SKIP_CODES)는 따로 한 줄에, 위 줄과 같은 차례로: 종전 글 줄은 그대로 두어 줄을 맞대어 읽던 쪽이 깨지지 않고,
-          // 문장은 다듬을 수 있어 받는 쪽은 코드로 가른다
-          result.skipped.length > 0 ? `사유 코드(위 차례): ${result.skipped.map(s => s.reasonCode).join(", ")}` : null,
-          ...(result.warnings ?? []),
-          rewriteLine,
-        ].filter(Boolean)
-
         return {
-          content: [{ type: "text", text: capResponseText(lines.join("\n")) }],
+          content: [{ type: "text", text: patchReply({
+            head: [
+              `✓ ${result.applied}개 변경 적용 (${isHwpx ? "HWPX" : "HWP"}, 원본 서식 보존) → ${out}`,
+              ...(lossless === true ? ["검증: 편집 내용과 재파싱 결과 완전 일치"] :
+                lossless === false ? [`검증 잔차: 수정 ${v!.modified} · 추가 ${v!.added} · 삭제 ${v!.removed} (반영 안 된 편집 있음)`] : []),
+            ],
+            skipped: result.skipped,
+            tail: [...(result.warnings ?? []), ...(rewriteLine ? [rewriteLine] : [])],
+          }) }],
         }
       } catch (err) {
         return {
