@@ -28,7 +28,9 @@ export function parseFootnotes(
   const fnElements = findElements(doc, kind)
   for (const fn of fnElements) {
     const id = getAttr(fn, "id")
-    if (!id || id === "0" || id === "-1") continue // 0=separator, -1=continuation
+    // 구분선·이어짐 구분선·이어짐 안내는 w:type 으로 가린다(ECMA-376 1부 ST_FtnEdn, 없으면 normal). 번호로 가리면 첫 각주에 0 을 쓰는
+    // 문서에서 그 각주 글이 경고 없이 빠졌다. Word 가 구분선에 쓰는 -1·0 은 관례일 뿐이다
+    if (!id || (getAttr(fn, "type") ?? "normal") !== "normal") continue
     // 문단마다 본문과 같은 인라인 수집(collectInline → extractRun)으로 — 종전엔 w:t 만 이어 붙여 여러 문단이 한 덩어리로 붙고
     // ("출처: 통계청.자료는 잠정치") 탭·줄 나눔 없는 하이픈·줄바꿈·기호 글꼴 글자가 빠졌으며, 윗주는 위에 단 글까지 들어갔다
     const texts: string[] = []
