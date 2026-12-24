@@ -4,7 +4,7 @@
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { parse } from "../src/index.js"
+import { blocksToMarkdown, parse, type IRBlock } from "../src/index.js"
 import { P as DP, R, REL, WPART, docx } from "./review63k-ooxml-fixtures.js"
 
 const lvl = (i: number) => `<w:lvl w:ilvl="${i}"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl>`
@@ -30,4 +30,19 @@ test("세 수준·위로 돌아옴·수준 건너뜀·문단 뒤 재시작: 항�
     item("A", 0) + item("B", 1) + item("C", 2) + item("D", 1) + item("E", 0) + DP(R("문단")) + item("F", 1) + item("G", 0) + item("I", 2),
   )
   assert.deepEqual(lines(res.markdown), ["- A", "  - B", "    - C", "  - D", "- E", "문단", "- F", "- G", "  - I"])
+})
+
+test("번호 항목 아래: 하위 항목은 번호 표지의 너비만큼 들여 쓴다", () => {
+  // CommonMark 는 "1. " 아래 두 칸을 하위 항목이 아니라 새 목록으로 읽는다
+  const list = (text: string, listType: "ordered" | "unordered", children?: IRBlock[]): IRBlock => ({ type: "list", text, listType, children })
+  const bullet = (text: string): IRBlock => ({ ...list(text, "unordered"), listMarker: "-" })
+  const md = blocksToMarkdown([
+    list("1. 신청", "ordered", [bullet("서류"), { ...bullet("기한"), children: [bullet("연장")] }]),
+    list("10. 접수", "ordered", [list("방문", "unordered"), list("1. 우편", "ordered")]),
+    list("심사", "ordered", [list("서면", "unordered")]),
+    list("결과", "unordered", [list("통지", "unordered")]),
+  ])
+  assert.deepEqual(lines(md), [
+    "1. 신청", "   - 서류", "   - 기한", "     - 연장", "10. 접수", "    - 방문", "    1. 우편", "1. 심사", "   - 서면", "- 결과", "  - 통지",
+  ])
 })

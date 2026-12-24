@@ -441,7 +441,7 @@ describe("DOCX bullet levels whose glyph is blank", () => {
     const r = await parse(buf)
     assert.ok(r.success)
     const lines = r.markdown.split("\n").filter(Boolean)
-    assert.deepEqual(lines, ["1. Alpha", "Second paragraph of alpha", "2. Beta", "  - Inner", "Empty glyph", "Full-width space"])
+    assert.deepEqual(lines, ["1. Alpha", "Second paragraph of alpha", "2. Beta", "   - Inner", "Empty glyph", "Full-width space"])
     const blocks = r.blocks.filter(b => b.text === "Second paragraph of alpha" || b.text === "Empty glyph")
     assert.deepEqual(blocks.map(b => b.type), ["paragraph", "paragraph"])
   })
