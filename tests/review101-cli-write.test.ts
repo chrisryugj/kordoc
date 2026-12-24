@@ -55,6 +55,38 @@ describe("CLI 결과 쓰기", () => {
     assert.deepEqual(temps(), [])
   })
 
+  it("가. 있던 결과는 같은 파일의 내용만 바꾼다: 맥의 확장 속성·ACL 이 남는다", () => {
+    writeFileSync(p("tag.md"), "옛 글이 더 길다")
+    const mac = process.platform === "darwin", before = statSync(p("tag.md"))
+    const look = () => spawnSync("/bin/ls", ["-le@", p("tag.md")], { encoding: "utf8" }).stdout.match(/com\.example\.tag|everyone allow read/g)
+    if (mac) {
+      spawnSync("/usr/bin/xattr", ["-w", "com.example.tag", "표시", p("tag.md")])
+      spawnSync("/bin/chmod", ["+a", "everyone allow read", p("tag.md")])
+      assert.equal(look()?.length, 2)
+    }
+    writeResult(p("tag.md"), "새 글")
+    assert.equal(readFileSync(p("tag.md"), "utf8"), "새 글")
+    assert.equal(statSync(p("tag.md")).ino, before.ino)
+    if (mac) assert.equal(look()?.length, 2)
+    assert.deepEqual(temps(), [])
+  })
+
+  it("가. 있던 결과를 쓰다 디스크가 차면 다 써 둔 임시 파일로 바꿔 끼운다", () => {
+    writeFileSync(p("full.md"), "옛 글")
+    if (!WINDOWS) chmodSync(p("full.md"), 0o640)
+    const { writeFileSync: write } = fs
+    fs.writeFileSync = ((file: string, data: string, ...rest: []) => {
+      if (file !== fs.realpathSync(p("full.md"))) return write(file, data, ...rest)
+      write(file, data.slice(0, 1))
+      throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC" })
+    }) as typeof write
+    syncBuiltinESMExports()
+    try { writeResult(p("full.md"), "새 글") } finally { fs.writeFileSync = write; syncBuiltinESMExports() }
+    assert.equal(readFileSync(p("full.md"), "utf8"), "새 글")
+    if (!WINDOWS) assert.equal(statSync(p("full.md")).mode & 0o777, 0o640)
+    assert.deepEqual(temps(), [])
+  })
+
   it("가. 하드 링크인 결과는 종전처럼 다른 이름에서도 바뀐다", () => {
     writeFileSync(p("one.md"), "옛 글")
     linkSync(p("one.md"), p("two.md"))

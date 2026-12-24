@@ -7,23 +7,25 @@ import { detectImageMime } from "../hwp5/images.js"
 import type { ExtractedImage } from "../types.js"
 
 /**
- * 결과 파일 쓰기: 같은 폴더의 임시 파일에 다 쓴 뒤 이름을 바꿔 끼운다(MCP writeOutputFile 과 같은 방식). 종전 제자리 쓰기는 디스크가 차면 앞서 만든
- * 결과까지 0바이트로 만들고 빈 파일·반쪽 파일을 남겼다. 링크는 종전처럼 가리키는 파일에 쓴다. 하드 링크인 결과(다른 이름도 함께 바뀌어야 한다)와 바꿔
- * 끼울 수 없는 자리(/dev/stdout·FIFO, 새 파일을 못 만드는 폴더, 백신이 임시 파일을 잡은 윈도우)는 종전처럼 바로 쓰되, 디스크가 찬 때는 있던 결과를
+ * 결과 파일 쓰기: 같은 폴더의 임시 파일에 먼저 다 쓴다. 종전 제자리 쓰기는 디스크가 차면 앞서 만든 결과까지 0바이트로 만들고 빈 파일·반쪽 파일을 남겼다.
+ * 새 결과는 임시 파일의 이름을 바꾼다. 있던 결과는 쓸 자리가 있는 것을 확인했으니 내용만 제자리에 쓴다: 이름을 바꿔 끼우면 다른 파일이 되어 맥의 확장 속성(태그 등)·ACL 과
+ * 소유자가 사라지고 하드 링크인 다른 이름은 옛 내용으로 남는다. 제자리 쓰기가 막히면(그 사이 디스크가 참) 다 써 둔 임시 파일로 바꿔 끼운다. 링크는 가리키는 파일에 쓴다.
+ * 임시 파일을 쓸 수 없는 자리(/dev/stdout·FIFO, 새 파일을 못 만드는 폴더, 백신이 임시 파일을 잡은 윈도우)는 종전처럼 바로 쓰되, 디스크가 찬 때는 있던 결과를
  * 지키고 실패한다
  */
 export function writeResult(path: string, data: string | Uint8Array): void {
   const old = statSync(path, { throwIfNoEntry: false })
-  if (old ? !old.isFile() || old.nlink > 1 : lstatSync(path, { throwIfNoEntry: false })) return writeFileSync(path, data)
+  if (old ? !old.isFile() : lstatSync(path, { throwIfNoEntry: false })) return writeFileSync(path, data)
   const target = old ? realpathSync(path) : path
   if (old) accessSync(target, constants.W_OK) // 읽기 전용 결과는 이름 바꾸기로도 덮지 않는다
   const temp = join(dirname(target), `.kordoc-${randomBytes(8).toString("hex")}.tmp`)
+  const drop = (): void => { try { rmSync(temp, { force: true }) } catch { /* 백신이 잡고 있는 임시 파일: 결과 쓰기가 먼저다 */ } }
   try {
     writeFileSync(temp, data, { flag: "wx", mode: old ? 0o600 : 0o666 })
-    if (old) chmodSync(temp, old.mode & 0o777)
+    if (old) try { writeFileSync(target, data); return drop() } catch { chmodSync(temp, old.mode & 0o777) }
     renameSync(temp, target)
   } catch (err) {
-    try { rmSync(temp, { force: true }) } catch { /* 백신이 잡고 있는 임시 파일: 결과 쓰기가 먼저다 */ }
+    drop()
     const { code } = err as NodeJS.ErrnoException
     if (code !== "ENOSPC" && code !== "EDQUOT" && code !== "EFBIG") return writeFileSync(target, data)
     throw Object.assign(err as Error, { path }) // 임시 이름이 아니라 결과 이름으로 알린다
