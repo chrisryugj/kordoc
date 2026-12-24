@@ -8,6 +8,9 @@ export function registerSystemCommands(program: Command): void {
     .command("mcp")
     .description("MCP 서버 실행 (Claude / Cursor / Windsurf 연동)")
     .action(async () => {
+      // cli.ts 가 표준 출력을 막힘 쓰기로 둔 것은 쓰고 바로 끝나는 명령을 위해서다. 서버까지 그러면 답을 다 읽힐 때까지 요청을 읽지 못해, 답을 읽기 전에
+      // 큰 요청을 이어 보낸 클라이언트와 서로 기다렸다(kordoc-mcp 로 띄우면 괜찮았다). 윈도우 파이프는 Node 가 늘 막힘으로 둔다
+      if (process.platform !== "win32") (process.stdout as unknown as { _handle?: { setBlocking?: (b: boolean) => void } })._handle?.setBlocking?.(false)
       const { startMcpServer } = await import("../mcp.js")
       await startMcpServer()
     })

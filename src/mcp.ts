@@ -46,6 +46,12 @@ registerConvertTools(server)
 
 // ─── 서버 시작 ───────────────────────────────────────
 
+/**
+ * 요청 한 줄 상한(바이트). SDK 기본은 10MB 이고, 넘으면 연결을 닫아 서버가 오류도 로그도 없이 끝났다(종료 코드 0). 글이 긴 인자는 도구 스키마가
+ * 따로 막고(1,000,000자) 이유를 답하므로, 글자마다 "\uXXXX" 6바이트로 온 큰 요청도 스키마까지 닿게 넉넉히 둔다
+ */
+const MAX_REQUEST_BYTES = 64 * 1024 * 1024
+
 /** MCP 서버 시작 (중복 호출 무해) — kordoc-mcp bin 직접 실행 시 자동, `kordoc mcp` 서브커맨드에선 CLI가 호출 */
 let serverStarted = false
 export async function startMcpServer(): Promise<void> {
@@ -59,7 +65,9 @@ export async function startMcpServer(): Promise<void> {
     const flags = [isOfflineMode() ? "offline" : null, root ? `root=${root}` : null].filter(Boolean)
     process.stderr.write(`[kordoc-mcp] 제한 모드: ${flags.join(", ")}\n`)
   }
-  const transport = new StdioServerTransport()
+  // 깨진 요청 줄·상한을 넘은 요청은 답할 id 가 없다: 이유를 stderr 에 남긴다
+  server.server.onerror = (err) => void process.stderr.write(`[kordoc-mcp] 요청 오류: ${err.message.replace(/\s+/g, " ").slice(0, 200)}\n`)
+  const transport = new StdioServerTransport(undefined, undefined, { maxBufferSize: MAX_REQUEST_BYTES })
   await server.connect(transport)
 }
 
