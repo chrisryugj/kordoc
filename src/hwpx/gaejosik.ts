@@ -172,9 +172,10 @@ export const GAEJOSIK_COLORS = {
  *  정의는 geometry.ts SSOT (v4.0.5 P0-3) */
 export const GAEJOSIK_BASE_WIDTH = BODY_WIDTH_20MM
 
-/** 개조식 장식표(표지·목차·장헤더·제목·요약 상자) 폭 스케일용 본문폭 — margins 오버라이드 대응 (A4 폭 기준) */
+/** 개조식 장식표(표지·목차·장헤더·제목·요약 상자)와 공문 표·띠의 본문폭 — margins 오버라이드 대응 (A4 폭 기준).
+ *  60mm 아래로는 줄이지 않는다: 번호칸 같은 고정 폭 칸을 빼고 남는 칸 너비가 음수가 되어 상한 표가 나갔다 */
 export function gaejosikBodyWidth(margins: { left: number; right: number }): number {
-  return mmToHwpunit(210 - margins.left - margins.right)
+  return mmToHwpunit(Math.max(210 - margins.left - margins.right, 60))
 }
 
 /** 장헤더 표 기하(HWPUNIT, 여백 20mm A4 본문폭 48189 기준 실측) */

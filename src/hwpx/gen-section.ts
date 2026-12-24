@@ -622,7 +622,7 @@ export function blocksToSectionXml(
     // bfReg가 있으면 실측 테두리 위계(외곽 0.4/내부 0.12/헤더 이중선)·셀 문단·우측 배치 적용
     tableStyle: gongmun
       ? {
-          totalWidth: mmToHwpunit(210 - gongmun.margins.left - gongmun.margins.right),
+          totalWidth: gaejosikBodyWidth(gongmun.margins),
           // 표 셀 크기 — 실측: 실측 프리셋 맑은 고딕 12pt(22·23), 비실측도 12pt(11·12,
           // 실결재 지배값 — 본문 크기 셀은 열폭 부족으로 서술 열 세로 신장, v4.0.2 QA)
           charPr: richAssets ? GJ_CHAR_TABLE : GONGMUN_TBL_CHAR,

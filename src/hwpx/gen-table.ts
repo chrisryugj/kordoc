@@ -540,7 +540,9 @@ function layoutHtmlRows(rows: HtmlRowInfo[]): { placed: PlacedHtmlCell[]; rowCnt
         continue
       }
       // 파서 쪽(section-walker clampSpan)과 동일 한도
-      const colSpan = Math.min(clampSpan(cell.colSpan, MAX_COLS), MAX_COLS - c)
+      let colSpan = Math.min(clampSpan(cell.colSpan, MAX_COLS), MAX_COLS - c)
+      // 위 행의 세로 병합이 차지한 열에 닿으면 그 앞까지만 병합한다(견본 모드 gridFromHtml 과 같다). 두 칸이 한 자리를 겹쳐 차지했다
+      for (let dc = 1; dc < colSpan; dc++) if (occ[r]?.[c + dc]) { colSpan = dc; break }
       const rowSpan = Math.min(clampSpan(cell.rowSpan, MAX_ROWS), rows.length - r)
       placed.push({ r, c, colSpan, rowSpan, inner: cell.inner, isHeader: rows[r].tag === "th" })
       for (let dr = 0; dr < rowSpan; dr++) (occ[r + dr] ??= new Uint8Array(MAX_COLS)).fill(1, c, c + colSpan)

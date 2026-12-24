@@ -77,7 +77,8 @@ export function ministryRuns(marker: string, text: string, ctx: FrameCtx, base: 
 }
 
 function textW(text: string, font: string, pt: number): number {
-  return measureTextWidth(text, pt * 100, 100, { faceClass: faceClassForGen(font) })
+  // 칸 너비로 쓴다: HWPUNIT 는 정수다(소수 너비 "35846.5" 가 그대로 나갔다)
+  return Math.round(measureTextWidth(text, pt * 100, 100, { faceClass: faceClassForGen(font) }))
 }
 
 // ─── 표지 ───────────────────────────────────────────
