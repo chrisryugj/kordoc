@@ -85,7 +85,7 @@ export interface IRBlock {
   listDepth?: number
   /**
    * 이 블록에 든 보이지 않게 적힌 글 (선택, 있을 때만). 글은 `text`·마크다운에 그대로 있고 여기에는 어느 글이 왜 안 보이는지만 싣는다.
-   * 표 칸 안의 글이면 그 표 블록에 싣는다. HWPX·HWP 5.x·DOCX. 판단(숨긴 지시인지 로고 옆 기관 이름인지)은 하지 않는다
+   * 표 칸 안의 글이면 그 표 블록에 싣는다. HWPX·HWP 5.x·DOCX·PDF. 판단(숨긴 지시인지 로고 옆 기관 이름인지)은 하지 않는다
    */
   invisibleText?: InvisibleText[]
 }
@@ -100,8 +100,9 @@ export interface InvisibleText {
    * 보이지 않는 까닭
    * - `"color"`: 글자 색이 흰색 계열(채널마다 248 이상)이고, 글자 음영이 없고, 문단·칸·표·글상자·쪽 배경 가운데 글에 가장 가까운 칠이 없거나 흰색
    * - `"size"`: 글자 크기 3pt 미만 (HWPX·HWP 는 상대 크기까지 곱한 값)
+   * - `"mode"`: PDF 가 그리지 않는 글로 적은 것 (글 렌더 모드 3. 스캔 쪽 그림 위의 OCR 글 층은 뺀다)
    */
-  reason: "color" | "size"
+  reason: "color" | "size" | "mode"
 }
 
 /** 추출된 이미지 바이너리 데이터 */
@@ -562,7 +563,7 @@ export type WarningCode =
   | "DRM_COM_FALLBACK"
   /** 조판 캐시 없는 섹션 단위 필터(#66) 또는 표 내부 경계 누락 가능성(#369, page부터 근사) */
   | "PAGE_BOUNDARY_APPROXIMATE"
-  /** 보이지 않게 적힌 글(흰 바탕의 흰 글자·3pt 미만 글자)이 본문에 그대로 들어 있다. 글은 빼지 않는다: 4자 이상인 곳마다 경고 하나(20곳까지),
+  /** 보이지 않게 적힌 글(흰 바탕의 흰 글자·3pt 미만 글자, PDF 는 그리지 않는 글자)이 본문에 그대로 들어 있다. 글은 빼지 않는다: 4자 이상인 곳마다 경고 하나(20곳까지),
    *  더 짧은 곳은 합쳐 20자 이상일 때 한 줄. 자리는 짧은 곳까지 모두 `IRBlock.invisibleText` */
   | "INVISIBLE_TEXT"
 

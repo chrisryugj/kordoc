@@ -66,6 +66,8 @@ import { validateOcrOptions } from "../ocr/options.js"
 import { splitContactTables } from "./contact-table.js"
 import { pushAll } from "./large-arrays.js"
 import { loadPdf, extractPdfMetadata, isHancomPdf, isPreciseGapProducer } from "./document-info.js"
+import { invisibleLog, reportInvisible } from "../invisible-text.js"
+import { notePdfInvisible } from "./invisible.js"
 export { isPreciseGapProducer, extractPdfMetadataOnly } from "./document-info.js"
 
 // 기존 공개 API 경로 유지 — 이동된 함수의 re-export
@@ -278,6 +280,8 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
       }
     }
 
+    // 보이지 않게 적힌 글(그리지 않는 글자·3pt 미만): 블록을 다 만든 뒤 알린다 (pdf/invisible.ts)
+    const invisible = invisibleLog()
     let parsedPages = 0
     /** 내용 스트림이 있는데 글·그림을 하나도 얻지 못한 쪽, 내용 스트림이 빈 쪽 */
     const unreadPages: number[] = [], emptyPages: number[] = []
@@ -298,6 +302,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         if (page.emptyContent) emptyPages.push(i)
         if (page.offPage && !page.items.length) offPagePages.push(i)
         if (page.aborted) warnings.push({ page: i, message: `페이지 ${i} 내용 스트림이 읽을 수 없는 피연산자·연산자에서 끝나 뒷부분을 읽지 않았습니다`, code: "PARTIAL_PARSE" })
+        if (page.faint) notePdfInvisible(invisible, page, i)
         if (page.decodeLimits) bombPages.add(i)
         if (page.decodeLimits) warnings.push({ page: i, message: `페이지 ${i}: 스트림 ${page.decodeLimits}개가 풀면 ${MAX_CONTENT_BYTES / 1048576}MB 를 넘어 읽지 않았습니다 (압축 폭탄 의심)`, code: "PARTIAL_PARSE" })
         if (page.clippedGlyphTexts) warnings.push({ page: i, message: `페이지 ${i}: 글리프 ${page.clippedGlyphTexts}개의 유니코드 매김(ToUnicode)이 ${MAX_GLYPH_TEXT}자를 넘어 앞 ${MAX_GLYPH_TEXT}자만 읽었습니다`, code: "PARTIAL_PARSE" })
@@ -1009,6 +1014,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     }
     const markdown = start ? [...parts, render(outBlocks.slice(start))].filter(Boolean).join("\n\n") : render(outBlocks)
     const outline = collectPdfOutline(outBlocks)
+    reportInvisible(invisible, blocks, warnings, { foundOnly: true })
 
     return {
       markdown,

@@ -81,6 +81,17 @@ export interface HayroTextPage extends PageText {
   aborted: boolean
   /** 이 쪽에서 처음 푼 스트림 가운데 풀린 크기 상한을 넘어 읽지 않은 것의 수 */
   decodeLimits: number
+  /** 그리지 않는 글자나 3pt 미만 글자가 있다 (pdf/invisible.ts 가 이런 쪽만 본다) */
+  faint: boolean
+}
+
+/** 글자 크기(글자 행렬의 세로 벡터)의 제곱: 한컴 PDF 의 3pt 글자는 2.98pt 로 나와 2.95pt 와 견준다. 0.5pt 아래 글자는 text-line.ts 가 출력에서 뺀다 */
+const TINY_MAX = (2.95 / UNITS_PER_EM) ** 2, TINY_MIN = (0.5 / UNITS_PER_EM) ** 2
+/** 글자 사건 하나가 보이지 않는 까닭: 그리지 않음(글 렌더 모드 3), 3pt 미만 */
+export function glyphInvisibility(ev: ArrayLike<number>, i: number): "mode" | "size" | undefined {
+  if (ev[i + 13] === 1) return "mode"
+  const size = ev[i + 5]! ** 2 + ev[i + 6]! ** 2
+  return size < TINY_MAX && size >= TINY_MIN ? "size" : undefined
 }
 
 export interface HayroFontInfo { name: string; subtype: string; composite: boolean; differences: Array<[number, string]>; toUnicode: Array<[number, string]> }
@@ -124,17 +135,20 @@ export const MAX_GLYPH_TEXT = 32
 
 /**
  * 사건열을 한 번 훑는다: 글리프가 가리키는 여러 글자 매김(문자열 표)을 앞 MAX_GLYPH_TEXT 자로 자르고(제자리, clipped 는 자른 문자열 수),
- * /ActualText 묶음이 있나(hasActualText, 없으면 applyActualText 를 건너뛴다), 글자·경로·그림·폼 그리기가 하나라도 있나(hasDraw)를 센다
+ * /ActualText 묶음이 있나(hasActualText, 없으면 applyActualText 를 건너뛴다), 글자·경로·그림·폼 그리기가 하나라도 있나(hasDraw),
+ * 보이지 않는 글자가 있나(faint)를 센다
  */
-function prepareEvents(ev: ArrayLike<number>, strs: string[]): { clipped: number; hasActualText: boolean; hasDraw: boolean } {
+function prepareEvents(ev: ArrayLike<number>, strs: string[]): { clipped: number; hasActualText: boolean; hasDraw: boolean; faint: boolean } {
   let clipped = 0
   let hasActualText = false
   let hasDraw = false
+  let faint = false
   let seen: Set<number> | undefined
   for (let i = 0; i < ev.length; i += eventLength(ev, i)) {
     const t = ev[i]!
     if (t === GLYPH) {
       hasDraw = true
+      if (!faint && glyphInvisibility(ev, i)) faint = true
       const cp = ev[i + 1]!
       if (cp < 0) {
         const k = -cp - 1
@@ -157,21 +171,21 @@ function prepareEvents(ev: ArrayLike<number>, strs: string[]): { clipped: number
       hasDraw = true
     }
   }
-  return { clipped, hasActualText, hasDraw }
+  return { clipped, hasActualText, hasDraw, faint }
 }
 
 /** 쪽(1부터)의 글 조각과 사건열 */
 export function hayroTextPage(doc: HayroDoc, pageNumber: number, diagonals?: Map<number, string>): HayroTextPage {
   const { events, strings, cut, ops, aborted, decodeLimits } = doc.events(pageNumber - 1)
   // /ActualText 로 바꾼 글(묶음 하나에 한 번씩 싣는다)은 자르지 않게 그 앞에서 자른다
-  const { clipped: clippedGlyphTexts, hasActualText, hasDraw } = prepareEvents(events, strings)
+  const { clipped: clippedGlyphTexts, hasActualText, hasDraw, faint } = prepareEvents(events, strings)
   if (hasActualText) applyActualText(events, strings)
   const context = cut || aborted || decodeLimits || clippedGlyphTexts ? undefined : diagonals
   const page = buildItems(events, strings, doc.pageView(pageNumber - 1), doc.pageRotate(pageNumber - 1), pageNumber, context)
   if (diagonals?.size) diagonals.delete(pageNumber)
   // 첫 연산자에서 멈춘 쪽은 센 일이 0 이어도 내용 스트림이 있다
   return { ...page, events, strings, cut, clippedGlyphTexts, unread: (ops > 0 || aborted) && !hasDraw,
-    emptyContent: ops === 0 && !aborted, aborted, decodeLimits }
+    emptyContent: ops === 0 && !aborted, aborted, decodeLimits, faint }
 }
 
 /** 글꼴 열쇠(hy_객체번호_세대)의 사전 정보 */

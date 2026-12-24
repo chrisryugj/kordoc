@@ -525,7 +525,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
     }
   }
   const memos = doc.memos.length ? locateMemoBlocks(flatBlocks, doc.memos, warnings) : undefined
-  reportInvisible(doc.invisible.log, flatBlocks, warnings, pageFilter ?? undefined)
+  reportInvisible(doc.invisible.log, flatBlocks, warnings, { pages: pageFilter ?? undefined })
   let chartSource: ReturnType<typeof prepareChartRenderSource> | undefined
   if (renderCharts) {
     if (sectionCap && sections.length === MAX_SECTIONS) {

@@ -2,7 +2,7 @@
  * 보이지 않게 적힌 글 알림: 흰 바탕에 흰 글자, 3pt 미만 글자. 파서가 읽으면서 아는 글자 모양과 바탕만으로 찾고 글은 빼지 않는다(원문 보존).
  * kordoc 을 쓰는 앱이 문서를 AI 에게 읽힐 때 사람 눈에 안 보이는 글(숨긴 지시문)을 가려 낼 수 있게 사실만 낸다: 어느 글이 왜 안 보이는지.
  * 로고 옆에 흰 글자로 적은 기관 이름처럼 해롭지 않은 것도 같이 걸린다. 가리는 것은 호출자 몫이다.
- * 파서(HWPX·HWP 5.x·DOCX)는 문단마다 noteInvisible 로 모으고, 블록을 다 만든 뒤 reportInvisible 이 블록 표지와 경고를 단다
+ * 파서(HWPX·HWP 5.x·DOCX·PDF)는 문단·줄마다 모으고(noteInvisible·addInvisible), 블록을 다 만든 뒤 reportInvisible 이 블록 표지와 경고를 단다
  */
 
 import type { IRBlock, InvisibleText, ParseWarning } from "./types.js"
@@ -60,6 +60,9 @@ interface InvisibleHit {
   /** 문단 글(블록을 찾는 데 쓴다). 한 문단의 곳들은 para 순번이 같다 */
   context: string
   para: number
+  /** PDF: 글이 시작하는 자리(블록 bbox 와 같은 좌표)와, 앞 곳에서 줄만 바뀌어 이어진 글인가(같은 블록이면 한 곳으로 센다) */
+  at?: { x: number; y: number }
+  goesOn?: boolean
 }
 
 /** 문서 하나의 보이지 않는 글 모음 */
@@ -88,13 +91,17 @@ export function noteInvisible(log: InvisibleLog, pieces: InvisiblePiece[], conte
   for (let i = 0; i < pieces.length;) {
     const { reason } = pieces[i], parts = [pieces[i].text]
     for (i++; i < pieces.length && !pieces[i].apart && pieces[i].reason === reason; i++) parts.push(pieces[i].text)
-    const text = parts.join("")
-    if (!/[\p{L}\p{N}]/u.test(text)) continue
-    const chars = squash(text).length
-    if (log.hits.length < MAX_INVISIBLE_HITS) log.hits.push({ text, chars, reason, context, para, ...(page !== undefined ? { page } : {}) })
-    else if (chars >= WARN_MIN_CHARS) log.more.long++
-    else { log.more.short++; log.more.shortChars += chars }
+    addInvisible(log, { text: parts.join(""), reason, context, para, ...(page !== undefined ? { page } : {}) })
   }
+}
+
+/** 곳 하나를 모은다 */
+export function addInvisible(log: InvisibleLog, hit: Omit<InvisibleHit, "chars">): void {
+  if (!/[\p{L}\p{N}]/u.test(hit.text)) return
+  const chars = squash(hit.text).length
+  if (log.hits.length < MAX_INVISIBLE_HITS) log.hits.push({ ...hit, chars })
+  else if (chars >= WARN_MIN_CHARS) log.more.long++
+  else { log.more.short++; log.more.shortChars += chars }
 }
 
 /** 블록 글: 표는 칸 글까지(칸 안 글을 그 표 블록에 달려고), 목록은 딸린 항목까지 */
@@ -110,8 +117,8 @@ interface BlockKey { lines: string; flat: string }
 
 /**
  * 곳마다 그 글이 든 블록 순번을 찾는 함수(못 찾으면 -1). 같은 쪽에서 문단 글과 같은 줄이 있는 블록 → 문단 글을 품은 블록 → 그 글만 품은 블록 차례로 보고,
- * 없으면 다른 쪽에서 본다(다른 쪽에서 품은 블록은 네 글자부터: 짧은 글은 어느 블록에나 있다). 문서 순서로 모았으니 앞 곳의 블록부터 끝까지
- * 보고 처음으로 돌아온다
+ * 없으면 다른 쪽에서 본다(다른 쪽에서 품은 블록은 네 글자부터: 짧은 글은 어느 블록에나 있다). 글 자리를 아는 PDF 는 같은 쪽 대신 그 자리를 품은
+ * 블록부터 본다. 문서 순서로 모았으니 앞 곳의 블록부터 끝까지 보고 처음으로 돌아온다
  */
 function blockFinder(blocks: IRBlock[]): (hit: InvisibleHit) => number {
   const keys: Array<BlockKey | undefined> = new Array(blocks.length)
@@ -121,13 +128,15 @@ function blockFinder(blocks: IRBlock[]): (hit: InvisibleHit) => number {
     if (prev && prev.hit.para === hit.para) return prev.at
     const own = squash(hit.text), whole = squash(hit.context), i = whole.indexOf(own)
     const context = whole.length <= KEY_MAX ? whole : whole.slice(Math.max(0, i - 40), Math.max(0, i - 40) + KEY_MAX)
-    const samePage = (b: IRBlock): boolean => hit.page === undefined || b.pageNumber === undefined || b.pageNumber === hit.page
+    const near = ({ bbox, pageNumber }: IRBlock): boolean => hit.at && bbox
+      ? bbox.page === hit.page && Math.abs(hit.at.x - bbox.x - bbox.width / 2) <= bbox.width / 2 + 2 && Math.abs(hit.at.y - bbox.y - bbox.height / 2) <= bbox.height / 2 + 2
+      : hit.page === undefined || pageNumber === undefined || pageNumber === hit.page
     // 앞 문단과 같은 글이면 그 다음 블록부터(같은 글을 문단마다 심은 문서)
     const start = prev && prev.context === context ? from + 1 : from
     const scan = (test: (key: BlockKey) => boolean, anyPage: boolean): number => {
       for (let n = 0; n < blocks.length && budget > 0; n++) {
         const j = (start + n) % blocks.length
-        if (!anyPage && !samePage(blocks[j])) continue
+        if (!anyPage && !near(blocks[j])) continue
         const key = keyAt(j)
         budget -= key.flat.length + 1
         if (test(key)) return j
@@ -135,7 +144,7 @@ function blockFinder(blocks: IRBlock[]): (hit: InvisibleHit) => number {
       return -1
     }
     let at = -1
-    for (const anyPage of [false, true]) {
+    for (const anyPage of hit.at && own.length < WARN_MIN_CHARS ? [false] : [false, true]) {
       if (at < 0 && context === whole) at = scan(k => k.lines.includes(`\n${context}\n`), anyPage)
       for (const text of [context, own.slice(0, KEY_MAX)]) {
         if (at < 0 && (!anyPage || text.length >= WARN_MIN_CHARS)) at = scan(k => k.flat.includes(text), anyPage)
@@ -147,29 +156,44 @@ function blockFinder(blocks: IRBlock[]): (hit: InvisibleHit) => number {
   }
 }
 
-const REASON_LABEL: Record<InvisibleReason, string> = { color: "흰 글자", size: `${INVISIBLE_PT}pt 미만 글자` }
+const REASON_LABEL: Record<InvisibleReason, string> = { color: "흰 글자", size: `${INVISIBLE_PT}pt 미만 글자`, mode: "그리지 않는 글자" }
+
+/** 결과에 없을 수 있는 글을 가리는 기준 */
+export interface InvisibleScope {
+  /** 쪽 범위로 거른 문서가 남긴 쪽. 쪽을 넘는 표는 뒤 쪽 행의 글도 시작 쪽으로 모이므로 다른 쪽 글도 블록에서 먼저 찾아 본다 */
+  pages?: { has(page: number): boolean }
+  /** 블록에서 찾은 글만 알린다: 쪽을 모르는 채 거른 DOCX, 머리글·쪽 번호를 걸러 내는 PDF */
+  foundOnly?: boolean
+}
 
 /**
  * 모은 곳마다 그 글이 든 블록에 `invisibleText` 를 달고, 4자 이상인 곳마다 경고(INVISIBLE_TEXT)를 낸다. 블록을 못 찾으면(틀 표 풀기가 글을 다시
  * 짠 경우 등) 경고만 낸다. 모은 것이 없으면 아무것도 하지 않는다
- * @param pages 쪽 범위로 거른 문서면 남긴 쪽: 걸러져 결과에 없는 글은 알리지 않는다(쪽을 넘는 표는 뒤 쪽 행도 시작 쪽으로 모이므로 블록에서 먼저 찾아 본다)
  */
-export function reportInvisible(log: InvisibleLog, blocks: IRBlock[], warnings: ParseWarning[], pages?: { has(page: number): boolean }): void {
+export function reportInvisible(log: InvisibleLog, blocks: IRBlock[], warnings: ParseWarning[], { pages, foundOnly }: InvisibleScope = {}): void {
   if (log.hits.length === 0) return
   const find = blockFinder(blocks)
-  const found: Array<{ entry: InvisibleText; page?: number }> = []
-  let { long, short, shortChars } = log.more
+  const places: Array<{ entry: InvisibleText; page?: number }> = []
+  let prevAt = -1
   for (const hit of log.hits) {
-    const kept = !pages || (hit.page !== undefined && pages.has(hit.page))
-    if (!kept && hit.page !== undefined && hit.chars < WARN_MIN_CHARS) continue
+    const outside = !!pages && !(hit.page !== undefined && pages.has(hit.page))
+    if (outside && hit.chars < WARN_MIN_CHARS) continue
     const at = find(hit)
-    if (!kept && at < 0) continue
-    const entry: InvisibleText = { text: unmark(hit.text).replace(/\s+/g, " ").trim().slice(0, SNIPPET), chars: hit.chars, reason: hit.reason }
+    if (at < 0 && (outside || foundOnly)) continue
+    const text = unmark(hit.text).replace(/\s+/g, " ").trim(), last = places[places.length - 1]?.entry
+    if (hit.goesOn && at === prevAt && last?.reason === hit.reason) {
+      last.text = `${last.text} ${text}`.slice(0, SNIPPET)
+      last.chars += hit.chars
+      continue
+    }
+    prevAt = at
+    const entry: InvisibleText = { text: text.slice(0, SNIPPET), chars: hit.chars, reason: hit.reason }
     if (at >= 0) (blocks[at].invisibleText ??= []).push(entry)
-    if (hit.chars < WARN_MIN_CHARS) { short++; shortChars += hit.chars; continue }
-    long++
-    found.push({ entry, page: (at >= 0 ? blocks[at].pageNumber : undefined) ?? hit.page })
+    places.push({ entry, page: (at >= 0 ? blocks[at].pageNumber : undefined) ?? hit.page })
   }
+  const found = places.filter(p => p.entry.chars >= WARN_MIN_CHARS), long = found.length + log.more.long
+  const short = places.length - found.length + log.more.short
+  const shortChars = places.reduce((n, p) => p.entry.chars < WARN_MIN_CHARS ? n + p.entry.chars : n, log.more.shortChars)
   found.slice(0, MAX_INVISIBLE_WARNINGS).forEach(({ entry, page }, n) => warnings.push({
     ...(page !== undefined ? { page } : {}),
     message: `보이지 않는 글 ${n + 1}/${long}곳(${REASON_LABEL[entry.reason]}, ${entry.chars}자): ${entry.text.slice(0, 40)}`,

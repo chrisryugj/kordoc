@@ -489,7 +489,7 @@ export async function parseDocxDocument(
   if (budgetWarning) warnings.push(budgetWarning)
   const markdown = blocksToMarkdown(blocks, { tableFormat: options?.tableFormat })
   // DOCX 실행은 쪽을 모른다: 쪽 범위로 거른 문서는 남은 블록에서 찾은 글만 알린다
-  reportInvisible(invisible, blocks, warnings, rendered && options?.pages ? new Set() : undefined)
+  reportInvisible(invisible, blocks, warnings, { foundOnly: rendered && !!options?.pages })
 
   // 메모(word/comments.xml) — 본문에 섞지 않고 결과 memos 로 (HWP·HWPX 메모와 같다)
   let memos: MemoNote[] = []

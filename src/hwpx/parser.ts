@@ -287,7 +287,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
 
   const markdown = textOnly ? "" : blocksToMarkdown(shown, { tableFormat: options?.tableFormat })
   const memos = shared.memos.list.length ? locateMemoBlocks(shown, shared.memos.list, warnings) : undefined
-  reportInvisible(shared.invisible.log, shown, warnings, pageFilter)
+  reportInvisible(shared.invisible.log, shown, warnings, { pages: pageFilter })
   const charts = await chartSource?.prepare({ pageMode: metadata.pageMode, pageCount: metadata.pageCount }, options?.pages, warnings)
   return { markdown, blocks: shown, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos, ...(charts && chartSource ? {
     nativeChartImages: charts.charts, chartRenderBuffer: charts.legacy,
