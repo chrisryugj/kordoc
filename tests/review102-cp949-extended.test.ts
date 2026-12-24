@@ -5,6 +5,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readRoster } from "../src/form/batch.js"
+import { decodeText } from "../src/render/wmf-svg.js"
 import { decodeCp949 } from "../src/shared/cp949.js"
 
 test("명단 CSV: 완성형 2,350자 밖의 이름도 CP949 에서 바르게 읽는다", async () => {
@@ -27,4 +28,9 @@ test("decodeCp949: 확장 영역 8,822자는 갂(8141)부터 힣(C652)까지 유
   const cut = Uint8Array.from([0xb0, 0xa1, 0x92, 0xde, 0x41, 0xb0]) // "가믜A" 뒤에서 잘린 글
   assert.equal(decodeCp949(cut), "가믜A\ufffd")
   assert.throws(() => decodeCp949(cut, true), TypeError)
+})
+
+test("WMF·EMF 도표의 한글 글꼴 글도 확장 완성형까지 읽는다", () => {
+  for (const charset of [1, 129]) assert.equal(decodeText(Uint8Array.from([0xbc, 0x84, 0xbd, 0xc3]), charset), "펲시")
+  assert.equal(decodeText(Uint8Array.from([0x93, 0xfa]), 128), "日", "다른 문자 집합은 그대로")
 })

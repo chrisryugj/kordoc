@@ -30,7 +30,7 @@ const stringObject = (id: number, bytes: Buffer) => [i32(id, string), u16(bytes.
 
 function fixture(visible: boolean) {
   // The first series has a CP949-only label. The second keeps a Unicode copy.
-  const first = Buffer.concat([Buffer.from("b9b0b0a1", "hex"), Buffer.from(" & <A>")])
+  const first = Buffer.concat([Buffer.from("b9b0b0a192de", "hex"), Buffer.from(" & <A>")])
   const second = Buffer.concat([Buffer.from("ANSI\0\0"), Buffer.from("비율 (%)\0", "utf16le")])
   const entry = (index: number, paint: number, rgb: string, nameBytes: Buffer) => {
     const style = Buffer.alloc(62)
@@ -85,7 +85,7 @@ test("legacy mixed chart restores the saved text and matching marker above the p
   const legend = doc.getElementsByTagName("g")[0]
   assert.ok(legend)
   const [first, second] = Array.from(legend.getElementsByTagName("text"))
-  assert.deepEqual([first.textContent, second.textContent], ["물가 & <A>", "비율 (%)"])
+  assert.deepEqual([first.textContent, second.textContent], ["물가믜 & <A>", "비율 (%)"])
   assert.ok(Number(first.getAttribute("x")) < Number(second.getAttribute("x")))
   assert.ok(Number(first.getAttribute("y")) < 120)
   assert.equal(first.getAttribute("y"), second.getAttribute("y"))

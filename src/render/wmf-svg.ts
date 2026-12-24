@@ -8,6 +8,7 @@
 
 import { dibToBmp } from "../image/wmf.js"
 import { bmpToRgba, encodePng, newPixelBudget, type PixelBudget } from "../image/transcode.js"
+import { decodeCp949 } from "../shared/cp949.js"
 
 const PLACEABLE = 0x9ac6cdd7
 
@@ -119,7 +120,8 @@ export const isDoubleByte = (charset: number): boolean => /^(euc-kr|shift_jis|gb
 const isRightToLeft = (charset: number): boolean => charset === 177 || charset === 178
 
 export function decodeText(bytes: Uint8Array, charset: number): string {
-  try { return new TextDecoder(CHARSETS[charset] ?? "euc-kr").decode(bytes) } catch { return new TextDecoder("latin1").decode(bytes) }
+  const label = CHARSETS[charset]
+  try { return label ? new TextDecoder(label).decode(bytes) : decodeCp949(bytes) } catch { return new TextDecoder("latin1").decode(bytes) }
 }
 
 /** WMF → SVG 글. WMF 가 아니거나 그릴 것이 없거나 손상되거나 상한(budget)을 넘으면 null */

@@ -112,9 +112,10 @@ describe("HWP5 요약 정보 메타데이터", () => {
   it("VT_LPSTR 는 PID_CODEPAGE 로 해석 — 949 = EUC-KR(코드 페이지가 뒤에 와도), 1200 = UTF-16LE, 없으면 UTF-8", () => {
     const euckr = parseHwp5Document(buildHwp5(summaryStream([
       [2, lpstr(Buffer.from("c7d1b1db20c1a6b8f1", "hex"))], // "한글 제목"
+      [4, lpstr(Buffer.from("bcb392de", "hex"))], // "설믜": 완성형 2,350자 밖의 글자
       [1, i2(949)],
     ]))).metadata
-    assert.equal(euckr.title, "한글 제목")
+    assert.deepEqual([euckr.title, euckr.author], ["한글 제목", "설믜"])
     const utf16Lpstr = Buffer.concat([u32(0x1e), u32(8), Buffer.from("김철수\0", "utf16le")]) // 크기 = 바이트 수(NUL 2바이트 포함)
     const unicode = parseHwp5Document(buildHwp5(summaryStream([[1, i2(1200)], [4, utf16Lpstr]]))).metadata
     assert.equal(unicode.author, "김철수")

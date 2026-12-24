@@ -1,11 +1,12 @@
 /** HWP5 메타데이터 추출 (best-effort):OLE2 SummaryInformation 속성 집합 (hwp5/parser.ts 에서 나눴다) */
 
+import { decodeCp949 } from "../shared/cp949.js"
 import { findCfb, type ReadCfbContainer } from "./cfb-read.js"
 import type { DocumentMetadata } from "../types.js"
 
 const VT_I2 = 0x02, VT_LPSTR = 0x1e, VT_LPWSTR = 0x1f, VT_FILETIME = 0x40
-/** VT_LPSTR 코드 페이지 → TextDecoder 레이블 (1250~1258 은 windows-N) */
-const CODE_PAGE_LABELS: Record<number, string> = { 949: "euc-kr", 932: "shift_jis", 936: "gbk", 950: "big5", 65001: "utf-8" }
+/** VT_LPSTR 코드 페이지 → TextDecoder 레이블 (949 는 decodeCp949, 1250~1258 은 windows-N) */
+const CODE_PAGE_LABELS: Record<number, string> = { 932: "shift_jis", 936: "gbk", 950: "big5", 65001: "utf-8" }
 
 /**
  * OLE2 SummaryInformation 스트림에서 제목/작성자/설명/키워드/날짜 추출.
@@ -88,7 +89,7 @@ function readPropString(data: Buffer, at: number, codePage: number): string | un
   if (unit === 2 || codePage === 1200) s = bytes.toString("utf16le")
   else {
     const label = CODE_PAGE_LABELS[codePage] ?? (codePage >= 1250 && codePage <= 1258 ? `windows-${codePage}` : "utf-8")
-    try { s = new TextDecoder(label).decode(bytes) } catch { s = bytes.toString("utf8") } // ICU 없는 Node:레이블 미지원
+    try { s = codePage === 949 ? decodeCp949(bytes) : new TextDecoder(label).decode(bytes) } catch { s = bytes.toString("utf8") } // ICU 없는 Node:레이블 미지원
   }
   const nul = s.indexOf("\0")
   return (nul >= 0 ? s.slice(0, nul) : s).trim() || undefined

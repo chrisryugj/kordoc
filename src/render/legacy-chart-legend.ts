@@ -1,5 +1,6 @@
 import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
 import { charWidthEm1000 } from "../hwpx/text-metrics.js"
+import { decodeCp949 } from "../shared/cp949.js"
 import { escapeHtml } from "../utils.js"
 import { DOMParser } from "../xml/dom.js"
 
@@ -36,7 +37,7 @@ function readText(data: Buffer): string {
     }
     data = data.subarray(0, separator)
   }
-  return new TextDecoder("euc-kr", { fatal: true }).decode(data)
+  return decodeCp949(data, true)
 }
 
 function seriesKind(data: Buffer, end: number, index: number, object: VtClass): Entry["kind"] | undefined {
