@@ -237,7 +237,7 @@ await markdownToHwpx(md, {
 
 ### 레이아웃 보존 렌더
 
-한컴이 HWPX 에 저장한 조판 캐시로 원본 모양을 그대로 그립니다(서버에 한컴 불필요). 캐시가 없는 생성본은 내장 reflow 엔진이 조판합니다. 수식 개체는 저장된 상자 자리에 분수·첨자·근호·행렬 모양으로 그립니다.
+한컴이 HWPX 에 저장한 조판 캐시로 원본 모양을 그대로 그립니다(서버에 한컴 불필요). 캐시가 없는 생성본은 내장 reflow 엔진이 조판합니다. 수식 개체는 저장된 상자 자리에 분수·첨자·근호·행렬 모양으로 그립니다. 차트와 엑셀 같은 OLE 개체는 한글이 문서에 함께 저장한 그림으로 그리고, 그 그림이 없는 차트는 차트 자료로 그립니다.
 
 ```typescript
 import { renderHwpxToSvg, renderDocument, extractRenderedRegions } from "kordoc"

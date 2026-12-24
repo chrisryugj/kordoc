@@ -325,7 +325,8 @@ export function drawPic(pic: Element, x: number, y: number, ctx: Ctx): void {
 
 /** 묶음 안 그림은 행렬(transform)에 뒤집기까지 들어 있다 */
 export function drawPicFrame(pic: Element, x: number, y: number, w: number, h: number, transform: string, ctx: Ctx, flipX = false, flipY = false): void {
-  const img = findFirst(pic, "img")
+  // 차트·OLE 개체는 참조가 개체 요소에 있다
+  const img = pic.hasAttribute("binaryItemIDRef") ? pic : findFirst(pic, "img")
   const ref = img?.getAttribute("binaryItemIDRef")
   const loaded = ref != null ? ctx.images.get(ref) : undefined
   const imgId = ctx.regions.add("image", bboxOf(ctx, x, y, w, h), { sourceId: ref ?? undefined, parentId: parentId(ctx) })

@@ -138,7 +138,7 @@ function cellLines(c: CellModel, bodyH?: number): [number, number][] {
 }
 
 /** 칸 안에 띄워 놓는 그림·도형 요소 */
-const FLOAT_SHAPES = new Set(["pic", "rect", "ellipse", "arc", "polygon", "curve", "container", "ole"])
+const FLOAT_SHAPES = new Set(["pic", "rect", "ellipse", "arc", "polygon", "curve", "container", "ole", "chart"])
 
 /** 개체 상자(바깥 여백과 캡션까지) 위에서 개체 위까지 */
 const leadOf = (el: Element): number => { const cap = captionOf(el); return num(findChildByLocalName(el, "outMargin"), "top") + (cap?.side === "TOP" ? cap.h + cap.gap : 0) }
@@ -695,7 +695,7 @@ function planRows(tbl: Element, cells: CellModel[], rowH: number[], ty: number, 
     const staleParts = !!boxes && hParts > 0 && page > 0 && rowCells.every(c => {
       const bs = boxes.get(c.el) ?? []
       if (!bs.length) return true
-      if (c.sub && ["tbl", "pic", "rect", "ellipse", "polygon", "line", "curve", "arc", "container", "equation", "ole"].some(t => findFirst(c.sub!, t))) return false
+      if (c.sub && ["tbl", "pic", "rect", "ellipse", "polygon", "line", "curve", "arc", "container", "equation", "ole", "chart"].some(t => findFirst(c.sub!, t))) return false
       return y + c.marginT + maxOf(bs.map(q => q.bottom)) + c.marginB + outB <= pageBottom
     })
     /** 줄 없는 조각의 칸 범위 */
@@ -841,7 +841,7 @@ function planRows(tbl: Element, cells: CellModel[], rowH: number[], ty: number, 
     // 갈라 저장한 병합 칸이라도 칸 글 전체(이은 줄 바닥)가 칸 첫 행 자리부터 이 쪽에 다 들면 저장 갈림은 다른 조판의 값이다(위 staleParts 와 같다.
     // rhwp task2287 교육과정 지도 한컴 2022 PDF 153쪽: 세 행 병합 칸 여덟 줄 가운데 끝 줄을 다음 쪽 0 에 저장했는데 칸 높이 11782 가 여덟 줄을 품고,
     // PDF 는 그 줄과 다음 행까지 153쪽에 찍었다. 가르면 렌더가 한 쪽 늘었다)
-    const staleTail = !!tail && page > 0 && out[tail.c.ra]?.length === 1 && !(tail.c.sub && ["tbl", "pic", "rect", "ellipse", "polygon", "line", "curve", "arc", "container", "equation", "ole"].some(t => findFirst(tail.c.sub!, t)))
+    const staleTail = !!tail && page > 0 && out[tail.c.ra]?.length === 1 && !(tail.c.sub && ["tbl", "pic", "rect", "ellipse", "polygon", "line", "curve", "arc", "container", "equation", "ole", "chart"].some(t => findFirst(tail.c.sub!, t)))
       && out[tail.c.ra][0].y + tail.c.marginT + maxOf(cellLineBoxes(tail.c, BODY_H).map(b => b.bottom)) + tail.c.marginB + outB <= pageBottom
     if (tail && !staleTail && out[tail.c.ra]?.length === 1 && out[tail.c.ra][0].page === page && out[tail.c.ra][0].y + tail.ext[0] <= pageBottom + 100 &&
       rowCells.every(c => cellContentExtent(c) + c.marginT + c.marginB <= pageBottom - y)) {
