@@ -29,7 +29,7 @@ export type SucceededJob = Extract<TerminalJob, { status: "succeeded" }>
 
 const claim = z.object({ id: jobId, options: z.string().transform((json: string) => queryOptions.parse(JSON.parse(json))), attempts: z.number() })
 const duplicate = z.object({ id: jobId, digest: z.string() })
-const counts = z.object({ jobs: z.number(), pending: z.number(), pendingBytes: z.number() })
+const counts = z.object({ retained: z.number(), pending: z.number(), pendingBytes: z.number() })
 const maxAttempts = 2
 
 export class JobStore {
@@ -132,14 +132,13 @@ export class JobStore {
 
   counts() {
     return counts.parse(this.db.prepare(`
-      SELECT COUNT(*) AS jobs, COUNT(*) FILTER (WHERE finished IS NULL) AS pending,
+      SELECT COUNT(*) FILTER (WHERE sync_only = 0) AS retained, COUNT(*) FILTER (WHERE finished IS NULL) AS pending,
              COALESCE(SUM(input_bytes) FILTER (WHERE finished IS NULL), 0) AS pendingBytes FROM jobs
     `).get())
   }
 
-  /** 가장 오래된 끝난 기록의 완료 시각. 끝난 기록이 없으면 undefined */
-  oldestFinished(): number | undefined {
-    const finished = this.db.prepare("SELECT MIN(finished) AS finished FROM jobs").get()?.finished
+  oldestRetainedCompletion(): number | undefined {
+    const finished = this.db.prepare("SELECT MIN(finished) AS finished FROM jobs WHERE sync_only = 0").get()?.finished
     return finished === null ? undefined : z.number().parse(finished)
   }
 

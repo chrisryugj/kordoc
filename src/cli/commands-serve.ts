@@ -24,7 +24,7 @@ export function registerServeCommand(program: Command): void {
     .option("--max-jobs <count>", "Maximum queued and running jobs, including upload reservations", int(1, 100_000), 1024)
     .option("--max-result-bytes <bytes>", "Maximum bytes per projected JSON result", int(1, 64 * MiB), 16 * MiB)
     .option("--max-retained-bytes <bytes>", "Maximum bytes in completed results", int(1, Number.MAX_SAFE_INTEGER), 512 * MiB)
-    .option("--max-retained-jobs <count>", "Maximum job records, including pending jobs", int(1, 100_000), 2048)
+    .option("--max-retained-jobs <count>", "Maximum pollable jobs, including async upload reservations and synchronous wait timeouts", int(1, 100_000), 2048)
     .option("--job-ttl-ms <ms>", "Retention time after a job finishes", int(1), 86_400_000)
     .option("--job-timeout-ms <ms>", "Time limit for each parser attempt", int(1), 120_000)
     .option("--sync-timeout-ms <ms>", "Time limit for a synchronous request to wait for a result", int(1), 15_000)
