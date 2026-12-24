@@ -14,7 +14,7 @@ import { checkDepth, child, DRAW, integer, literal, NS, OdtCorruptError, OFFICE,
 import { frameAlt, loadPictures, OdtImages } from "./pictures.js"
 import { loadObjects, type OdtFormula } from "./objects.js"
 import {
-  numberLabel, orderedLabel, readListStyles, readOutlineNumbering, type ListCounts, type ListLevel, type ListStyles, type OutlineNumbering,
+  MAX_OUTLINE_LEVEL, numberLabel, orderedLabel, readListStyles, readOutlineNumbering, type ListCounts, type ListLevel, type ListStyles, type OutlineNumbering,
 } from "./numbering.js"
 
 const META = NS + "meta:1.0"
@@ -280,8 +280,9 @@ class OdtReader {
   private readonly listIds = new Map<string, ListCounts>()
   /** 스타일 이름 → 그 스타일의 마지막 목록 번호 (continue-numbering) */
   private readonly lastLists = new Map<string, ListCounts>()
-  /** 제목 번호 양식의 수준별 마지막 번호 */
-  private readonly headingCounts: ListCounts = []
+  /** 제목 번호 양식의 수준별 마지막 번호. 글상자 안 제목은 본문과 따로 글상자끼리 세고, 도형 글의 제목은 번호가 없다(undefined). LibreOffice 화면과 같다 */
+  private headingCounts: ListCounts | undefined = []
+  private readonly boxHeadingCounts: ListCounts = []
   /** 숨긴 글(text:display="none")을 하나라도 내지 않았는가 — 경고용 */
   hiddenTextSkipped = false
   /** 메모(office:annotation), 문서 순서. 본문에는 섞지 않는다 */
@@ -305,27 +306,30 @@ class OdtReader {
   ) {}
 
   /**
-   * 목록 밖 제목의 번호(text:outline-style)를 세고 글 앞에 붙인다: DOCX 의 번호 매긴 제목("5.1 개요")과 같은 꼴. 번호는 LibreOffice 가 화면에
-   * 그릴 뿐 text:h 의 글에는 없어, 종전엔 "제1장 총칙" 이 "총칙" 으로 나왔다. 글 없는 제목도 센다
+   * 목록 밖 제목의 번호(text:outline-style)를 세고 보이는 라벨을 만드는 함수를 돌려준다: DOCX 의 번호 매긴 제목("5.1 개요")과 같은 꼴. 번호는
+   * LibreOffice 가 화면에 그릴 뿐 text:h 의 글에는 없어, 종전엔 "제1장 총칙" 이 "총칙" 으로 나왔다. 글 없는 제목도 세되 라벨은 글이 있을 때만 만든다
+   * (손상 파일의 1,000자 번호 모양 × 빈 제목 100만 개가 33초였다).
+   * 건너뛴 상위 수준은 시작값으로 센 것으로 둔다: 1수준보다 먼저 나온 2수준이 "1.1" 이면 뒤의 1수준은 "2" 다(LibreOffice 화면과 같다)
    */
-  private numberHeading(element: Element, blocks: IRBlock[], copies: number): void {
-    if (!this.outline || this.readingChrome || this.readingNote || this.readingMemo) return
-    if (this.outline.own.has(element.getAttributeNS(TEXT, "style-name") ?? "")) return
-    const listHeader = element.getAttributeNS(TEXT, "is-list-header")
-    if (listHeader === "true" || listHeader === "1") return
-    const level = Math.max(1, integer(element.getAttributeNS(TEXT, "outline-level")) ?? 1)
-    const style = this.outline.levels.get(level)
-    if (style?.type !== "ordered") return
+  private headingLabel(element: Element): (() => string) | undefined {
     const counts = this.headingCounts
+    if (!this.outline || !counts || this.readingChrome || this.readingNote || this.readingMemo) return undefined
+    if (this.outline.own.has(element.getAttributeNS(TEXT, "style-name") ?? "")) return undefined
+    const listHeader = element.getAttributeNS(TEXT, "is-list-header")
+    if (listHeader === "true" || listHeader === "1") return undefined
+    const level = Math.max(1, integer(element.getAttributeNS(TEXT, "outline-level")) ?? 1)
+    if (level > MAX_OUTLINE_LEVEL) return undefined
+    const { levels } = this.outline
+    const startOf = (at: number): number => { const l = levels.get(at); return l?.type === "ordered" ? l.start : 1 }
+    for (let at = 1; at < level; at++) counts[at] ??= startOf(at)
     const restart = element.getAttributeNS(TEXT, "restart-numbering")
-    const from = integer(element.getAttributeNS(TEXT, "start-value")) ?? (restart === "true" || restart === "1" ? style.start : undefined)
-    counts[level] = from !== undefined && from <= 999_999_999 ? from : (counts[level] ?? style.start - 1) + 1
+    const from = integer(element.getAttributeNS(TEXT, "start-value")) ?? (restart === "true" || restart === "1" ? startOf(level) : undefined)
+    counts[level] = from !== undefined && from <= 999_999_999 ? from : (counts[level] ?? startOf(level) - 1) + 1
     counts.length = level + 1
-    const heading = blocks.find(block => block.type === "heading")
-    const label = heading ? literal(numberLabel(style, level, counts, this.outline.levels)) : ""
-    if (!heading || !label) return
-    this.countText(label.length + 1, copies)
-    heading.text = `${label} ${heading.text}`
+    const style = levels.get(level)
+    if (style?.type !== "ordered") return undefined
+    const now = counts.slice() // 글상자 안 제목이 또 글상자를 품으면 라벨을 만들기 전에 세기가 바뀐다
+    return () => numberLabel(style, level, now, levels)
   }
 
   /** 머리글·바닥글 읽기(readingChrome). 스타일은 styles.xml 것으로 푼다: content.xml 과 styles.xml 의 자동 스타일은 이름이 같아도 따로다(ODF 1.3 3부 §3.15.3) */
@@ -366,7 +370,8 @@ class OdtReader {
     if (this.chars > MAX_TEXT_LENGTH) throw new KordocError("ODT 본문 글자 수 크기 초과")
   }
 
-  private readParagraph(element: Element, depth: number, copies: number): IRBlock[] {
+  /** label 은 제목 글 앞에 붙일 번호(headingLabel) */
+  private readParagraph(element: Element, depth: number, copies: number, label?: () => string): IRBlock[] {
     const blocks: IRBlock[] = []
     const parts: string[] = []
     const notes: Note[] = []
@@ -401,15 +406,19 @@ class OdtReader {
     }
     const emit = (keepEmpty: boolean): void => {
       const joined = parts.join("")
+      // 제목 번호는 메모의 문단 글에도 넣는다: 문단 글이 블록 글과 같아야 메모가 제 제목을 찾는다
+      const shown = joined && headingLevel !== undefined ? label?.() : ""
+      const number = shown ? `${shown} ` : ""
+      const paragraph = number + plain // 메모마다 새로 이으면 메모 수 × 문단 길이의 메모리가 든다
       for (const open of openMemos) {
-        open.memo.paragraph = plain
-        open.memo.offset = Math.min(open.start, plain.length)
+        open.memo.paragraph = paragraph
+        open.memo.offset = number.length + Math.min(open.start, plain.length)
         open.memo.anchor = plain.slice(open.start, open.end ?? plain.length).trim()
       }
       openMemos.length = 0
       plain = ""
       // span·CDATA 경계에서 나뉜 태그 모양 원문 글자까지 이스케이프한다. 첨자 표지는 그 뒤에 "<" 로(markScript)
-      const text = joined.includes(SCRIPT_LT) ? tidyScriptTags(escapeLiteralTags(joined).replaceAll(SCRIPT_LT, "<")) : escapeLiteralTags(joined)
+      const text = literal(number) + (joined.includes(SCRIPT_LT) ? tidyScriptTags(escapeLiteralTags(joined).replaceAll(SCRIPT_LT, "<")) : escapeLiteralTags(joined))
       this.countText(text.length - joined.length, copies)
       if (text || notes.length || keepEmpty) {
         const block: IRBlock = text && headingLevel !== undefined
@@ -599,13 +608,25 @@ class OdtReader {
     return table.rows && table.cols ? [{ type: "table", table }] : []
   }
 
+  /** 글상자·도형 안 글. headings 는 그 안 제목이 셀 번호(headingCounts) */
+  private boxBlocks(element: Element, depth: number, copies: number, headings: ListCounts | undefined): IRBlock[] {
+    const outer = this.headingCounts
+    this.headingCounts = headings
+    const blocks = this.blocks(element, depth, copies)
+    this.headingCounts = outer
+    return blocks
+  }
+
   private drawingBlocks(element: Element, depth: number, copies: number): IRBlock[] {
     checkDepth(depth)
-    if (TEXT_SHAPES.has(element.localName)) return this.blocks(element, depth + 1, copies)
+    if (TEXT_SHAPES.has(element.localName)) {
+      const box = element.localName === "custom-shape" && this.outline?.boxShapes.has(element.getAttributeNS(DRAW, "style-name") ?? "")
+      return this.boxBlocks(element, depth + 1, copies, box ? this.boxHeadingCounts : undefined)
+    }
     if (element.localName === "frame") {
       // ODF 1.4 §10.4.1: frame children are alternative renditions. Read the first supported one.
       for (const el of elementChildren(element)) {
-        if (el.namespaceURI === DRAW && el.localName === "text-box") return this.blocks(el, depth + 1, copies)
+        if (el.namespaceURI === DRAW && el.localName === "text-box") return this.boxBlocks(el, depth + 1, copies, this.boxHeadingCounts)
         // charts 옵션: 차트 개체를 표로. 차트가 아니거나 옵션이 꺼져 있으면 다음 대체 표현(미리보기 그림)을 읽는다
         if (el.namespaceURI === DRAW && el.localName === "object" && (this.charts?.size || this.formulas?.size)) {
           const path = packagePath(el.getAttributeNS(XLINK, "href") ?? "")
@@ -651,10 +672,9 @@ class OdtReader {
         switch (el.localName) {
           case "h":
           case "p": {
-            const read = this.readParagraph(el, depth + 1, copies)
             // 목록 안 제목은 그 목록의 번호를 받는다(readList)
-            if (el.localName === "h" && !outer) this.numberHeading(el, read, copies)
-            for (const block of read) blocks.push(block)
+            const label = el.localName === "h" && !outer ? this.headingLabel(el) : undefined
+            for (const block of this.readParagraph(el, depth + 1, copies, label)) blocks.push(block)
             break
           }
           case "list":

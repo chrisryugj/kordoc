@@ -69,7 +69,7 @@ function formatOdtNumber(n: number, format: OdtNumFmt): string {
 
 /**
  * 문서에 보이는 번호 라벨: 앞뒤 글(style:num-prefix·num-suffix)과 번호 글꼴, 상위 수준 번호(1.2.1). 아라비아 숫자뿐이면
- * 마크다운 순서 목록이 되도록 "N." 로 낸다. 번호 모양이 빈 수준은 "" (번호 없는 문단)이고 하위 라벨의 상위 자리에서도 뺀다.
+ * 마크다운 순서 목록이 되도록 "N." 로 낸다. 번호 모양이 빈 수준은 "" (번호 없는 문단)이고 하위 라벨의 상위 자리에서도 뺀다(numberLabel).
  */
 export function orderedLabel(style: OrderedLevel, level: number, counts: ListCounts, levels: Map<number, ListLevel>): string {
   const label = numberLabel(style, level, counts, levels)
@@ -79,13 +79,16 @@ export function orderedLabel(style: OrderedLevel, level: number, counts: ListCou
 /** 화면에 보이는 번호 그대로 (제목 번호는 "1 개요" 처럼 점을 덧붙이지 않는다) */
 export function numberLabel(style: OrderedLevel, level: number, counts: ListCounts, levels: Map<number, ListLevel>): string {
   if (style.format === "none") return ""
-  const number = (at: number): string => {
+  // LibreOffice 화면과 같다: 번호 모양이 빈 수준(undefined)은 다음 번호 앞까지의 이음 글째 빠져 "%1%.%2%" 가 "1" 이고,
+  // 글머리표 수준("")은 번호 자리만 비어 ".1" 이다
+  const number = (at: number): string | undefined => {
     const l = levels.get(at)
-    return l?.type === "ordered" && l.format !== "none" ? formatOdtNumber(Math.min(counts[at] ?? l.start, 999_999_999), l.format) : ""
+    if (l?.type === "unordered") return ""
+    return l && l.format !== "none" ? formatOdtNumber(Math.min(counts[at] ?? l.start, 999_999_999), l.format) : undefined
   }
   const first = Math.max(1, level - style.display + 1)
-  return (style.pattern?.replace(/%(\d{1,2})%/g, (_, at: string) => number(Number(at)))
-    ?? style.prefix + Array.from({ length: level - first + 1 }, (_, k) => number(first + k)).filter(Boolean).join(".") + style.suffix).trim()
+  return (style.pattern?.replace(/%(\d{1,2})%(?:([^%]*)(?=%))?/g, (_, at: string, gap = "") => { const n = number(Number(at)); return n === undefined ? "" : n + gap })
+    ?? style.prefix + Array.from({ length: level - first + 1 }, (_, k) => number(first + k)).filter(n => n !== undefined).join(".") + style.suffix).trim()
 }
 
 /**
@@ -100,6 +103,9 @@ function bulletBox(el: Element): string {
 
 export type ListStyles = Map<string, Map<number, ListLevel>>
 
+/** 번호 모양(loext:num-list-format)과 앞뒤 글의 길이 상한. 열 수준을 다 적어도 100자 안팎이다: 손상 파일의 "%1%" 20만 번이 제목·항목마다 되풀이되지 않게 */
+const MAX_PATTERN = 1000
+
 /** 번호 수준 하나: text:list-level-style-number 와 text:outline-level-style 은 번호 속성이 같다. noFormat 은 style:num-format 이 없을 때 */
 function readOrderedLevel(el: Element, level: number, noFormat: OrderedLevel["format"]): OrderedLevel {
   const start = integer(el.getAttributeNS(TEXT, "start-value"))
@@ -108,25 +114,28 @@ function readOrderedLevel(el: Element, level: number, noFormat: OrderedLevel["fo
     type: "ordered",
     start: start !== undefined && start <= 999_999_999 ? start : 1,
     format: format === null ? noFormat : numberFormat(format),
-    prefix: el.getAttributeNS(STYLE, "num-prefix") ?? "",
-    suffix: el.getAttributeNS(STYLE, "num-suffix") ?? "",
+    prefix: el.getAttributeNS(STYLE, "num-prefix")?.slice(0, MAX_PATTERN) ?? "",
+    suffix: el.getAttributeNS(STYLE, "num-suffix")?.slice(0, MAX_PATTERN) ?? "",
     display: Math.min(level, integer(el.getAttributeNS(TEXT, "display-levels")) || 1),
-    pattern: el.getAttributeNS(LOEXT, "num-list-format"),
+    pattern: el.getAttributeNS(LOEXT, "num-list-format")?.slice(0, MAX_PATTERN) ?? null,
   }
 }
 
 /** 제목 번호 수준 상한. LibreOffice 는 10 수준까지 쓴다: 손상 파일의 큰 수준 값이 번호 배열을 키우지 않게 */
-const MAX_OUTLINE_LEVEL = 10
+export const MAX_OUTLINE_LEVEL = 10
 
-/** 제목 번호 양식(LibreOffice "장 번호 매기기"): 수준별 번호와, 제 목록 양식을 따로 정해 이 번호를 받지 않는 문단 스타일 */
+/** 제목 번호 양식(LibreOffice "장 번호 매기기"): 수준별 번호와, 목록 이름을 따로 정했거나 비워서 이 번호를 받지 않는 문단 스타일 */
 export interface OutlineNumbering {
   levels: Map<number, ListLevel>
   own: Set<string>
+  /** 글상자가 든 도형의 그래픽 자동 스타일(부모가 "Frame"). LibreOffice 는 워드 글상자를 이런 draw:custom-shape 로 저장하고 안의 제목에 번호를 매긴다 */
+  boxShapes: Set<string>
 }
 
 /**
  * styles.xml 의 text:outline-style(ODF 1.3 3부 §16.36): 문단 스타일이 목록 양식을 정하지 않은 모든 제목에 거는 번호. 번호를 보이는 수준이 없으면
- * undefined. 문단 스타일의 style:list-style-name 은 부모에서 물려받고, 빈 값은 물려받지 않음이라 제목 번호를 그대로 받는다(§19.500)
+ * undefined. style:list-style-name 은 가장 가까운 스타일의 것을 쓴다. 다른 목록 이름도 빈 값도 제목 번호를 받지 않는다는 뜻이다: LibreOffice 는
+ * 번호를 끈 제목과, 제목 양식에서 파생돼 번호를 받지 않는 스타일에 빈 값을 적는다. 이 양식의 이름은 이름 있는 스타일에 적혔을 때만 번호를 받는다
  */
 export function readOutlineNumbering(styles: Element | undefined, content: Element): OutlineNumbering | undefined {
   const group = styles?.namespaceURI === OFFICE ? child(styles, OFFICE, "styles") : undefined
@@ -139,37 +148,45 @@ export function readOutlineNumbering(styles: Element | undefined, content: Eleme
   }
   if (![...levels.values()].some(l => l.type === "ordered" && l.format !== "none")) return undefined
   const outlineName = outline.getAttributeNS(STYLE, "name")
-  const declared = new Map<string, { list: string | null; parent: string }>()
+  const declared = new Map<string, { parent: string; own?: boolean }>()
+  const boxShapes = new Set<string>()
   for (const root of [styles, content]) {
     for (const g of root ? elementChildren(root) : []) {
       if (g.namespaceURI !== OFFICE || !["styles", "automatic-styles"].includes(g.localName)) continue
       // styles.xml 의 자동 스타일은 머리글·바닥글용이라 본문 제목이 쓰지 않는다(§3.15.3)
       if (root === styles && g.localName === "automatic-styles") continue
       for (const el of elementChildren(g)) {
-        const name = el.namespaceURI === STYLE && el.localName === "style" && el.getAttributeNS(STYLE, "family") === "paragraph" ? el.getAttributeNS(STYLE, "name") : null
-        if (name) declared.set(name, { list: el.getAttributeNS(STYLE, "list-style-name"), parent: el.getAttributeNS(STYLE, "parent-style-name") ?? "" })
+        const name = el.namespaceURI === STYLE && el.localName === "style" ? el.getAttributeNS(STYLE, "name") : null
+        const family = el.getAttributeNS(STYLE, "family")
+        if (name && family === "graphic" && g.localName === "automatic-styles" && el.getAttributeNS(STYLE, "parent-style-name") === "Frame") boxShapes.add(name)
+        if (!name || family !== "paragraph") continue
+        const list = el.getAttributeNS(STYLE, "list-style-name")
+        declared.set(name, {
+          parent: el.getAttributeNS(STYLE, "parent-style-name") ?? "",
+          ...(list === null ? {} : { own: list !== outlineName || g.localName === "automatic-styles" }),
+        })
       }
     }
   }
   // 사슬의 각 단은 한 번만 읽는다(readHiddenStyles 와 같다)
-  const resolved = new Map<string, string>()
+  const resolved = new Map<string, boolean>()
   const own = new Set<string>()
   for (const name of declared.keys()) {
     const path = new Set<string>()
-    let list = ""
+    let found = false
     for (let at = name; at;) {
       const known = resolved.get(at)
-      if (known !== undefined) { list = known; break }
+      if (known !== undefined) { found = known; break }
       const style = declared.get(at)
       if (!style || path.has(at)) break
       path.add(at)
-      if (style.list !== null) { list = style.list; break }
+      if (style.own !== undefined) { found = style.own; break }
       at = style.parent
     }
-    for (const step of path) resolved.set(step, list)
-    if (list && list !== outlineName) own.add(name)
+    for (const step of path) resolved.set(step, found)
+    if (found) own.add(name)
   }
-  return { levels, own }
+  return { levels, own, boxShapes }
 }
 
 export function readListStyles(...roots: (Element | undefined)[]): ListStyles {
