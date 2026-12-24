@@ -34,7 +34,7 @@ export function parseParagraph(
   const pPrEls = getChildElements(p, "pPr")
   let styleId = ""
   let numId = ""
-  let ilvl = 0
+  let directLevel: number | undefined
   // 문단에 직접 건 개요 수준 — 스타일보다 앞선다(Word 탐색 창과 같다). 9 는 본문 수준
   let directOutline: number | undefined
 
@@ -52,17 +52,19 @@ export function parseParagraph(
       const numIdEls = getChildElements(numPrEls[0], "numId")
       const ilvlEls = getChildElements(numPrEls[0], "ilvl")
       numId = numIdEls.length > 0 ? (getAttr(numIdEls[0], "val") ?? "") : ""
-      ilvl = ilvlEls.length > 0 ? parseInt(getAttr(ilvlEls[0], "val") ?? "0", 10) : 0
+      if (ilvlEls.length > 0) directLevel = parseInt(getAttr(ilvlEls[0], "val") ?? "0", 10)
     }
   }
 
   const { text, bold: hasBold, italic: hasItalic, footnoteText } = collectInline(p, footnotes, rels)
   const style = styles.get(styleId)
   // 번호 — 문단에 직접 건 numPr, 없으면 스타일의 numPr. 글 없는 문단도 번호는 센다(Word 와 같다)
-  // 스타일 numPr 에 ilvl 이 없으면 abstractNum 에서 이 스타일에 묶인 수준(w:lvl/w:pStyle)을 쓴다 — kats 부속서 "A.1"
+  // 스타일 numPr 에 ilvl 이 없으면 abstractNum 에서 이 스타일에 묶인 수준(w:lvl/w:pStyle)을 쓴다 — kats 부속서 "A.1".
+  // 문단에 수준(ilvl)만 직접 적었으면 목록은 스타일 것, 수준은 문단 것이다(종전엔 스타일 수준으로 세어 "가." 가 "2." 였다)
+  let ilvl = directLevel ?? 0
   if (!numId && style?.numId) {
     numId = style.numId
-    ilvl = style.ilvl ?? [...(numbering.get(numId)?.values() ?? [])].find(l => l.pStyle === styleId)?.level ?? ilvl
+    ilvl = directLevel ?? style.ilvl ?? [...(numbering.get(numId)?.values() ?? [])].find(l => l.pStyle === styleId)?.level ?? 0
   }
   const numDef = numId && numId !== "0" ? numbering.get(numId) : undefined
   const label = numDef ? counterOf(numbering).next(numId, ilvl, numDef) : undefined
