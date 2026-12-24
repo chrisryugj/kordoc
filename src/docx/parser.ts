@@ -24,7 +24,7 @@ import { openOoxml } from "../shared/ooxml-package.js"
 import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, joinDeletedParagraphs, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
 import { formFieldValue, HIDDEN_RUN_RE, markStyleHidden, parseFootnotes } from "./inline.js"
-import { collectTextboxParagraphs, endSection, parseParagraph, parseTable } from "./blocks.js"
+import { collectTextboxParagraphs, endSection, nestBulletItems, parseParagraph, parseTable } from "./blocks.js"
 import {
   MEDIA_PART_RE, NEVER_READ_RE, buildImageMap, emitParagraphGraphics, emitParagraphImages, imageAltOf, loadGraphicParts, xmlPartFile,
 } from "./images.js"
@@ -371,7 +371,7 @@ export async function parseDocxDocument(
     if (pieces) {
       for (const [offset, piece] of pieces.entries()) {
         const block = parseParagraph(piece, styles, numbering, footnotes, rels)
-        if (block) blocks.push({ ...block, pageNumber: page + offset })
+        if (block) { block.pageNumber = page + offset; blocks.push(block) } // 펼쳐 복사하면 목록 수준 표(WeakMap)에서 이 블록이 빠진다
       }
     } else if (localName === "p") {
       const block = parseParagraph(el, styles, numbering, footnotes, rels)
@@ -437,13 +437,18 @@ export async function parseDocxDocument(
     warnings.push({ code: "PAGE_BOUNDARY_APPROXIMATE", message: "이 DOCX 에는 쪽 나눔 정보가 없어 쪽 범위를 적용하지 못하고 문서 전체를 읽었습니다(Word 밖에서 만든 문서)." })
   }
 
+  // 글머리표 하위 수준을 앞 항목의 children 으로 — 쪽 범위로 거른 뒤(걸러지는 블록이 자식 안에 숨지 않게), 머리글·바닥글을 붙이기 전(본문만 중첩)
+  // 바닥글이 붙을 마지막 쪽: 중첩하기 전에 잰다 — 중첩하면 하위 항목이 최상위 블록 목록에서 빠져 그 쪽 번호가 안 보인다
+  const lastPage = blocks.reduce((m, b) => Math.max(m, b?.pageNumber ?? 0), 0)
+  nestBulletItems(blocks)
+
   // 머리글은 본문 앞, 바닥글은 문서 끝 (HWPX 머리말·꼬리말 배치와 같다)
   // 펼침 인자로 넘기지 않는다: 표 칸 예산에 걸린 머리글 표는 칸 글 문단 수십만 개일 수 있다
   const headerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "header", styles, numbering, footnotes, warnings, countText, tableBudget, prepare)
   if (headerBlocks.length) { const body = blocks.splice(0); for (const b of headerBlocks) blocks.push(b); for (const b of body) blocks.push(b) }
   const footerBlocks = await parseHeaderFooterBlocks(zip, doc, rels, "footer", styles, numbering, footnotes, warnings, countText, tableBudget, prepare)
   // 바닥글은 남은 본문의 마지막 쪽에 — 쪽 번호가 없으면 직전 블록(문서 끝 그림)의 쪽으로 붙는다
-  const lastPage = blocks.reduce((m, b) => Math.max(m, b.pageNumber ?? 0), 0)
+  // lastPage 는 위에서(nestBulletItems 앞) 쟀다
   if (lastPage > 0) for (const b of footerBlocks) b.pageNumber ??= lastPage
   for (const b of footerBlocks) blocks.push(b)
   if (rendered && options?.pages) {
