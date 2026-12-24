@@ -7,8 +7,12 @@ const at = (p: string) => pathToFileURL(REPO + p).href
 import { readFileSync, existsSync } from "node:fs"
 const [jsonPath] = process.argv.slice(2)
 const { renderHwpxPages } = await import(at("src/render/svg-render.ts"))
+const { faceClassForRaster, firstFamily, measureTextWidth } = await import(at("src/hwpx/text-metrics.ts"))
 const spans: Record<string, [string, number, number, number[]][][]> = JSON.parse(readFileSync(jsonPath, "utf8"))
 const unesc = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&")
+// 글자마다 자리를 적은 글(x 목록)의 x 는 글자 가운데라, 첫 글자 폭의 반을 빼 왼쪽 끝으로 바꾼다
+const leftOf = (x: string, size: number, attrs: string, first: string): number => !x.includes(" ") ? Number(x) :
+  parseFloat(x) - measureTextWidth(first, 1000, 100, { faceClass: faceClassForRaster(firstFamily(/ font-family="([^"]*)"/.exec(attrs)?.[1])) }) * size / 2000 * Number(/ data-sx="([^"]+)"/.exec(attrs)?.[1] ?? 1)
 const fineY: Record<string, number> = {}
 const byFs: Record<string, number[]> = {}
 let pairs = 0, okY = 0, okX = 0, ok = 0, dumpN = 0
@@ -22,7 +26,7 @@ for (const [pdf, pages] of Object.entries(spans)) {
   for (let k = 0; k < pages.length; k++) {
     const svg: string = flattenTranslate(r.pageSvgs.get(k + 1) ?? "")
     const ours = new Map<string, [number, number, number, number][]>()
-    for (const m of svg.matchAll(/<text x="([-\d.]+)" y="([-\d.]+)" font-size="([-\d.]+)"[^>]*>([^<]+)<\/text>/g)) { const raw = unesc(m[4]), t = raw.trim(); if (t.length >= 4) { const a = ours.get(t) ?? []; a.push([+m[1], +m[2], raw.length - raw.trimStart().length, +m[3]]); ours.set(t, a) } }
+    for (const m of svg.matchAll(/<text x="([-\d. ]+)" y="([-\d.]+)" font-size="([-\d.]+)"([^>]*)>([^<]+)<\/text>/g)) { const raw = unesc(m[5]), t = raw.trim(); if (t.length >= 4) { const a = ours.get(t) ?? []; a.push([leftOf(m[1], +m[3], m[4], raw[0]), +m[2], raw.length - raw.trimStart().length, +m[3]]); ours.set(t, a) } }
     const cnt = new Map<string, number>(); for (const [t] of pages[k]) cnt.set(t, (cnt.get(t) ?? 0) + 1)
     for (const [t, x0, y, lead] of pages[k]) {
       if (cnt.get(t) !== 1) continue

@@ -22,6 +22,13 @@ export function flattenTranslate(svg0: string): string {
   return svg.replace(/<g\b[^>]*>|<\/g>|<(use|text)\b([^>]*)>/g, (tag, el, attrs) => {
     if (tag.startsWith("<g")) { stack.push(cur); const m = /transform="([^"]+)"/.exec(tag); if (m) cur = mul(cur, parse(m[1])); return tag }
     if (tag === "</g>") { cur = stack.pop() ?? [1, 0, 0, 1, 0, 0]; return tag }
+    // 글자마다 자리(글자 가운데)를 적은 글(x 목록)은 제 배율(matrix)까지 건 자리로 바꾸고, 가로 배율은 data-sx 에 남긴다
+    const list = el === "text" ? /\bx="([-\d.]+(?: [-\d.]+)+)" y="([-\d.]+)"/.exec(attrs) : null
+    if (list) {
+      const own = / transform="([^"]+)"/.exec(attrs), m = own ? mul(cur, parse(own[1])) : cur, y = Number(list[2])
+      const to = (v: string) => [m[0] * Number(v) + m[2] * y + m[4], m[1] * Number(v) + m[3] * y + m[5]].map(n => Math.round(n * 100) / 100), pts = list[1].split(" ").map(to)
+      return `<text` + attrs.replace(own?.[0] ?? "", "").replace(list[0], `x="${pts.map(p => p[0]).join(" ")}" y="${pts[0][1]}"`) + ` data-sx="${Math.hypot(m[0], m[1])}">`
+    }
     if (cur.every((v, i) => v === [1, 0, 0, 1, 0, 0][i])) return tag
     const x = Number(/\bx="([-\d.]+)"/.exec(attrs)?.[1] ?? 0), y = Number(/\by="([-\d.]+)"/.exec(attrs)?.[1] ?? 0)
     const X = cur[0] * x + cur[2] * y + cur[4], Y = cur[1] * x + cur[3] * y + cur[5]
