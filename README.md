@@ -42,7 +42,7 @@ CLI는 설치 없이 `npx kordoc`으로 실행합니다. PDF 글은 패키지에
 
 | 쓰는 곳 | 방법 |
 | --- | --- |
-| Claude Desktop·Claude Code·Cursor·Codex 등 | `npx -y kordoc@latest setup`: 설치된 클라이언트를 찾아 MCP를 등록합니다 |
+| 별도 MCP 설치 | [클라이언트별 설정 안내](docs/usage.md) |
 | VS Code·Cursor | 아래 단추로 등록합니다 |
 | Agent skills 마켓플레이스 | [아래](#agent-skills) · `.agents/plugins` 지원 에이전트, Codex, Claude Code |
 | Claude 앱 | 플러그인 디렉터리에서 kordoc을 찾아 설치합니다 |
@@ -56,7 +56,7 @@ CLI는 설치 없이 `npx kordoc`으로 실행합니다. PDF 글은 패키지에
 
 Codex 목록은 [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)에서 확인할 수 있습니다.
 
-Codex는 스킬과 로컬 MCP 서버를 함께 설치합니다. [Claude 공식 디렉터리](https://claude.ai/customize/plugins/id/23a6b941-e118-4efc-8a7a-1e226272277a)와 Claude Code에서는 스킬을 설치합니다. MCP 서버도 필요하면 터미널에서 `npx -y kordoc@latest setup`을 실행하세요.
+Codex는 스킬과 로컬 MCP 서버를 함께 설치합니다. [Claude 공식 디렉터리](https://claude.ai/customize/plugins/id/23a6b941-e118-4efc-8a7a-1e226272277a)와 Claude Code에서는 스킬을 설치합니다. [Claude용 사용 안내](plugins/kordoc/README.md)에서 실행 환경과 예시를 확인하세요.
 
 ```sh
 codex plugin marketplace add chrisryugj/kordoc
@@ -145,10 +145,11 @@ await writeFile("보고서.hwpx", Buffer.from(hwpx))
 
 ## 최근 업데이트
 
-최신 배포: **[4.26.9](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.9)** · 2026-12-23
+최신 배포: **[4.26.10](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.10)** · 2026-12-24
 
 | 버전 | 바뀐 점 | 실측 변화 |
 | --- | --- | --- |
+| 4.26.10 | Claude 스킬 전용 안내서를 추가하고 Codex의 서버 설치 절차를 구분했습니다. |
 | 4.26.9 | **`patch` 가 수식이 든 문단과 칸의 글을 고칩니다.** 종전에는 수식이 하나라도 든 문단은 수식 밖 글도 고칠 수 없었습니다. HWP 5.x 는 겹친 글자(원 번호)와 형광펜이 든 문단도 고칩니다. 변경 추적으로 구역을 합친 HWP 의 글이 여러 번 나오지 않고, 그린 쪽에서 떠 있는 표가 앞 표나 본문과 겹치지 않습니다. 큰 그림이 쪽마다 나오는 문서를 그릴 때 메모리가 쪽 수만큼 늘지 않습니다 | 수식이 든 줄의 편집 적용 HWPX(24문서) 7 → **184건**, HWP(29문서) 19 → **336건**, 한컴 PDF 와 1pt 안에 놓인 낱말 88.10 → **88.74%**, 쪽 수가 같은 문서 4,562 → **4,566** |
 | 4.26.8 | **HWP·HWPX 를 그린 쪽이 한컴에서 저장한 PDF 와 더 가까워졌습니다.** 수식을 분수·첨자·행렬까지 조판하고, EMF 그림과 표 칸 안의 각주, 선택 상자와 단추를 그립니다. 쪽을 넘는 표를 한컴과 같은 줄에서 나누고, 글자는 글꼴마다 실제 폭으로 놓습니다. 본문에서 빠지던 명령 단추·콤보 상자의 글이 나오고, 안 채운 누름틀의 안내문은 값으로 나오지 않습니다. `patch` 로 새로 적은 링크는 HWPX 하이퍼링크가 되고, 변경 추적으로 지운 DOCX 칸 뒤의 칸이 밀리지 않습니다 | 한컴 PDF 와 1pt 안에 놓인 낱말 75.94 → **88.10%**(4,656문서), 쪽 수가 같은 문서 4,509 → **4,562**, 수식 글자가 0.1em 안에 놓인 비율(문서별 중앙값) 36 → **100%** |
 | 4.26.7 | **글자로 찍힌 PDF 워터마크를 본문과 표에서 떼어 그 쪽의 첫 문단으로 냅니다.** 종전에는 "대외비" 같은 사선 문구가 표의 행을 나누거나 문장 가운데 들어갔습니다. 스캔에 합성된 워터마크는 선택 옵션 `ocrWatermark` 와 `pageImages: "watermark-reduced"` 로 옅게 할 수 있습니다. 문단이 쪽마다 이어지는 수천 쪽 PDF 에서 메모리가 부족해 죽던 것도 고쳤습니다 | 사선 문구를 넣은 공문서 PDF 150건 가운데 문구 말고는 결과가 그대로인 문서 67 → **149건**, 1,500쪽 PDF 의 최대 메모리 2,474MB → **303MB** |
@@ -163,7 +164,7 @@ await writeFile("보고서.hwpx", Buffer.from(hwpx))
 `npx kordoc 문서.hwp -o 문서.md`를 실행합니다. 한컴오피스 없이 파일을 직접 읽으며, 여러 파일은 `npx kordoc *.hwpx -d ./output`으로 함께 바꿉니다.
 
 **Q. Claude·Cursor 같은 AI가 한글 문서를 읽게 하려면?**
-`npx -y kordoc@latest setup`으로 MCP를 등록하면 AI가 파일 경로만 받아 HWP·PDF·엑셀을 읽고, 비교하고, 양식을 채웁니다.
+Claude에서는 [KorDoc 스킬](plugins/kordoc/README.md)을 사용하세요. Cursor에서는 위의 설치 단추로 등록하세요.
 
 **Q. 인터넷이 막힌 폐쇄망에서도 되나요?**
 됩니다. `KORDOC_OFFLINE=1`이 외부 통신을 모두 막고, OCR도 API 키 없이 로컬 CPU에서 돕니다. [폐쇄망 설치](docs/offline-deployment.md)

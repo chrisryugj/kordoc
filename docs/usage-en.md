@@ -26,7 +26,7 @@ The agent-agnostic listing is [`.agents/plugins/marketplace.json`](../.agents/pl
 ```
 
 Codex: `codex plugin marketplace add chrisryugj/kordoc`, then `codex plugin add kordoc@kordoc`.
-The plugin includes the `kordoc` skill and registers its MCP server (`npx -y kordoc mcp`).
+The Claude plugin provides the [KorDoc skill](../plugins/kordoc/README.md) only. The Codex plugin registers both the skill and a local MCP server.
 The skill turns on by itself for `.hwp`/`.hwpx` files and official-document requests.
 
 ### Library · CLI

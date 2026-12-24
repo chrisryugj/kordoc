@@ -26,7 +26,7 @@ npx -y kordoc setup
 ```
 
 Codex: `codex plugin marketplace add chrisryugj/kordoc` 후 `codex plugin add kordoc@kordoc`.
-플러그인에는 `kordoc` 스킬이 들어 있으며 MCP 서버(`npx -y kordoc mcp`)를 등록합니다.
+Claude 플러그인은 [KorDoc 스킬](../plugins/kordoc/README.md)만 제공합니다. Codex 플러그인은 스킬과 로컬 MCP 서버를 함께 등록합니다.
 `.hwp`/`.hwpx` 파일이나 공문서 작성 요청에 스킬이 자동으로 켜집니다.
 
 ### 라이브러리 · CLI
