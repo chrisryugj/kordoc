@@ -230,6 +230,12 @@ const PHONE_SEP = "(?: {0,2}- {0,2}| {1,3}|[.·/~])"
 /** 전화번호 끝 경계 — 영숫자·@·하이픈이 붙으면 더 긴 코드(예산과목 064-1100-1131-301-210) */
 const PHONE_END = "(?![0-9A-Za-z@-])"
 
+/**
+ * 범위 꼬리가 붙은 끝 — "02-2345-7521-3"(7521~7523번), "(02)2345-7521-3". 하이픈 뒤 한두 자리에서 번호가 끝날 때만 받는다
+ * (예산과목 "064-1100-1131-301-210" 은 마디가 더 이어진다). 꼬리 숫자는 걸림·가림 밖에 둔다(rangeTailOk)
+ */
+const PHONE_END_OR_TAIL = `(?:${PHONE_END}|(?=-\\d{1,2}(?![0-9A-Za-z@-])))`
+
 /** 영문 전화 이름표에 바로 붙은 번호의 앞 경계 ("TEL02-450-1234", "H.P010-…") */
 const PHONE_LABEL_BEFORE = "(?<=(?<![A-Za-z])(?:[Tt]el|TEL|[Ff]ax|FAX|[Hh]\\.?[Pp]|[Mm]obile|[Pp]hone)\\.?)"
 
@@ -252,6 +258,19 @@ function phoneSepsOk(x: Match, s1: string, s2: string, mobile: boolean): boolean
 function phoneDigitsOk(pre: string, mid: string, last: string, bare: boolean): boolean {
   if (/^0+$/.test(mid + last)) return false
   return !bare || !/^0(?:2|3[1-3]|4[1-4]|5[1-5]|6[1-4])$/.test(pre) || mid[0] !== "0"
+}
+
+/**
+ * 하이픈 범위 꼬리("7521-3")를 받을지. 꼬리는 끝자리보다 커야 하고(7521~7523), 휴대전화(잇달은 번호가 없다)·붙여 쓴 번호·계좌 이름표나 은행 이름 뒤
+ * ("농협 031-1234-5678-09")·다른 번호 이름표 뒤(예산과목·코드)는 종전대로 받지 않는다. 하이픈으로만 이은 꼴(dashed)은 계좌와 모양이 같아,
+ * 이름표가 없으면 열 번호를 넘는 꼬리("031-1234-5612-34")를 계좌로 둔다(끝 마디만 남겨 더 많이 가린다)
+ */
+function rangeTailOk(x: Match, mobile: boolean, bare: boolean, dashed = false): boolean {
+  const t = /^-(\d{1,2})/.exec(after(x, 3))
+  if (!t) return true
+  if (mobile || bare || has(x, "account") || BANK_BEFORE.test(before(x, 24)) || (has(x, "other") && !has(x, "phone"))) return false
+  const run = Number(t[1]) - Number(g(x, "last").slice(-t[1].length))
+  return run > 0 && (!dashed || run <= 10 || has(x, "phone"))
 }
 
 /** 손으로 친 하이픈 (앞뒤 빈칸 0~2칸). 주민번호·전화 규칙과 같은 폭 */
@@ -416,10 +435,11 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
   // 뒤에 "-"가 붙으면 더 긴 코드(예산과목 064-1100-1131-301-210)의 일부라 제외.
   phone: [
     { // 국내 일반: 휴대폰·지역·070/080/060·050x 안심번호. 구분자 -·공백·온점(PHONE_SEP) 또는 무구분
-      re: new RegExp(`(?:(?<![0-9A-Za-z@+-])|${PHONE_LABEL_BEFORE})(?<pre>${PHONE_PREFIX})(?<s1>${PHONE_SEP}?)(?<mid>\\d{3,4})(?<s2>${PHONE_SEP}?)(?<last>\\d{4})${PHONE_END}`, "dg"),
+      re: new RegExp(`(?:(?<![0-9A-Za-z@+-])|${PHONE_LABEL_BEFORE})(?<pre>${PHONE_PREFIX})(?<s1>${PHONE_SEP}?)(?<mid>\\d{3,4})(?<s2>${PHONE_SEP}?)(?<last>\\d{4})${PHONE_END_OR_TAIL}`, "dg"),
       ok: (x) => {
         const pre = g(x, "pre")
         const bare = g(x, "s1") === ""
+        if (!rangeTailOk(x, pre.startsWith("01"), g(x, "s2") === "", true)) return false
         if (!phoneSepsOk(x, g(x, "s1"), g(x, "s2"), pre.startsWith("01"))) return false
         if (!phoneDigitsOk(pre, g(x, "mid"), g(x, "last"), bare)) return false
         if (serialBefore(x)) return false
@@ -432,18 +452,35 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
       mask: ["mid"],
     },
     { // 괄호 지역번호: (02) 123-4567, (042)481-6300
-      re: new RegExp(`(?<![0-9A-Za-z@])\\((?<pre>${PHONE_AREA})\\) ?(?<mid>\\d{3,4})(?<s2>${PHONE_SEP}?)(?<last>\\d{4})${PHONE_END}`, "dg"),
-      ok: (x) => phoneDigitsOk(g(x, "pre"), g(x, "mid"), g(x, "last"), false) && (g(x, "s2") !== "." || !/^\.\d/.test(after(x, 2))),
+      re: new RegExp(`(?<![0-9A-Za-z@])\\((?<pre>${PHONE_AREA})\\) ?(?<mid>\\d{3,4})(?<s2>${PHONE_SEP}?)(?<last>\\d{4})${PHONE_END_OR_TAIL}`, "dg"),
+      ok: (x) => phoneDigitsOk(g(x, "pre"), g(x, "mid"), g(x, "last"), false) && (g(x, "s2") !== "." || !/^\.\d/.test(after(x, 2)))
+        && rangeTailOk(x, false, g(x, "s2") === ""),
       mask: ["mid"],
     },
     { // 지역번호 뒤 닫는 괄호: 02)450-1234
-      re: new RegExp(`(?<![0-9A-Za-z@(+-])(?<!\\d\\.)(?<pre>${PHONE_AREA})\\) ?(?<mid>\\d{3,4})(?<s2>${PHONE_SEP})(?<last>\\d{4})${PHONE_END}`, "dg"),
-      ok: (x) => phoneDigitsOk(g(x, "pre"), g(x, "mid"), g(x, "last"), false) && (g(x, "s2") !== "." || !/^\.\d/.test(after(x, 2))),
+      re: new RegExp(`(?<![0-9A-Za-z@(+-])(?<!\\d\\.)(?<pre>${PHONE_AREA})\\) ?(?<mid>\\d{3,4})(?<s2>${PHONE_SEP})(?<last>\\d{4})${PHONE_END_OR_TAIL}`, "dg"),
+      ok: (x) => phoneDigitsOk(g(x, "pre"), g(x, "mid"), g(x, "last"), false) && (g(x, "s2") !== "." || !/^\.\d/.test(after(x, 2)))
+        && rangeTailOk(x, false, false),
       mask: ["mid"],
     },
-    { // 국제 표기: +82 10-1234-5678, +82-2-123-4567, +82 (0)10 1234 5678, +821012345678
-      re: new RegExp(`(?<![0-9A-Za-z@+])(?<cc>\\+82|\\(\\+82\\))(?<s0>[-. ]?)(?:\\(0\\) ?)?(?<pre>1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|80)(?<s1>${PHONE_SEP}?)(?<mid>\\d{3,4})(?<s2>${PHONE_SEP}?)(?<last>\\d{4})${PHONE_END}`, "dg"),
+    { // 국제 표기: +82 10-1234-5678, +82-2-123-4567, +82 (0)10 1234 5678, +821012345678, 지역번호를 괄호에 넣은 +82 (2) 345-3137
+      re: new RegExp(`(?<![0-9A-Za-z@+])(?<cc>\\+82|\\(\\+82\\))(?<s0>[-. ]?)(?:\\(0\\) ?)?\\(?(?<pre>1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|80)\\)?(?<s1>${PHONE_SEP}?)(?<mid>\\d{3,4})(?<s2>${PHONE_SEP}?)(?<last>\\d{4})${PHONE_END}`, "dg"),
       ok: (x) => phoneSepsOk(x, g(x, "s1"), g(x, "s2"), g(x, "pre")[0] === "1") && phoneDigitsOk("0" + g(x, "pre"), g(x, "mid"), g(x, "last"), g(x, "s1") === ""),
+      mask: ["mid"],
+    },
+    { // + 없이 적은 국제 번호 — "82-2-3456-1060"(하이픈으로 이은 것), 전화 라벨이 있으면 "82 (2) 3456-1060" 도. 휴대전화는 계좌 모양이라 라벨이 있을 때만
+      re: new RegExp(`(?<![0-9A-Za-z@+.-])(?<cc>82)(?<s0> ?- ?| ?(?=\\())\\(?(?<pre>1[016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|80)(?<s1>\\) ?-? ?|-)(?<mid>\\d{3,4})-(?<last>\\d{4})${PHONE_END}`, "dg"),
+      ok: (x) => phoneDigitsOk("0" + g(x, "pre"), g(x, "mid"), g(x, "last"), false) && (has(x, "phone") || (x.ctx().size === 0 && g(x, "s0") === "-" && g(x, "s1") === "-" && g(x, "pre")[0] !== "1")),
+      mask: ["mid"],
+    },
+    { // 0 을 영문 O 로 친 번호 — "O2-6362-3473"·"O1O-1234-5678"
+      re: new RegExp(`(?<![0-9A-Za-z@+.-])(?<pre>[Oo](?:1[Oo016789]|2|3[1-3]|4[1-4]|5[1-5]|6[1-4]|70|80)|01[Oo])-(?<mid>\\d{3,4})-(?<last>\\d{4})${PHONE_END}`, "dg"),
+      ok: (x) => !/^0+$/.test(g(x, "mid") + g(x, "last")) && !serialBefore(x) && !(has(x, "other") && !has(x, "phone")),
+      mask: ["mid"],
+    },
+    { // 자리를 잘못 나눈 번호 — "전화 052-4560-789"(052-456-0789). 전화 이름표 바로 뒤에서만
+      re: new RegExp(`(?<![0-9A-Za-z@+-])(?<pre>0(?:3[1-3]|4[1-4]|5[1-5]|6[1-4]|2))-(?<mid>\\d{4})-(?<last>\\d{3})${PHONE_END}`, "dg"),
+      ok: (x) => /(?:전\s?화|전\s?송|팩\s?스|연\s?락\s?처|☎|☏|(?<![A-Za-z])(?:tel|fax))[^0-9A-Za-z가-힣]{0,6}$/i.test(before(x, 24)),
       mask: ["mid"],
     },
     { // 82 를 붙여 쓴 국제 번호(821023456789). + 없이는 다른 숫자와 같아 전화 라벨이 있을 때만
