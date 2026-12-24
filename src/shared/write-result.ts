@@ -71,9 +71,15 @@ export async function unlinkSavedImages(
   if (!edited.some(savedIn) && !others.size) return { markdown, written }
   const extracted = await original(), { sameImage } = await import("../image/format.js")
   /** 저장한 파일이 원본의 같은 번호 그림 그대로인가. 파일이나 원본 그림이 없으면 undefined */
-  const untouched = async (url: string): Promise<boolean | undefined> => {
+  const compare = async (url: string): Promise<boolean | undefined> => {
     const image = extracted.images?.find(i => stemOf(i.filename) === stemOf(url)), data = image && await load(url)
     return data && await sameImage(data, image.data)
+  }
+  const compared = new Map<string, Promise<boolean | undefined>>()
+  const untouched = (url: string): Promise<boolean | undefined> => {
+    const same = compared.get(url) ?? compare(url)
+    compared.set(url, same)
+    return same
   }
   for (const folder of others) {
     let same = true

@@ -15,7 +15,7 @@ interface SharpImage {
   metadata(): Promise<{ width?: number; height?: number; pageHeight?: number }>
   rotate(): SharpImage
   ensureAlpha(): SharpImage
-  raw(): { toBuffer(): Promise<Buffer> }
+  raw(): { toBuffer(): Promise<Buffer>; toBuffer(opts: { resolveWithObject: true }): Promise<{ data: Buffer; info: { width: number; height: number } }> }
   png(): { toBuffer(): Promise<Buffer> }
   webp(opts: { lossless: true; exact: true; effort: number; quality: number }): { toBuffer(): Promise<Buffer> }
 }
