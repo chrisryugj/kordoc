@@ -33,3 +33,21 @@ it("ODT 번호 매긴 제목은 화면 번호 그대로: 점이 없는 번호에
   assert.ok(r.success)
   assert.deepEqual(r.markdown.trim().split(/\n+/), ["# 1 적용범위", "본문", "1. 보통 항목"])
 })
+
+it("ODT 번호 매긴 제목에 붙은 메모는 앞에 같은 글의 문단이 있어도 그 제목을 가리킨다", async () => {
+  const DC = "http://purl.org/dc/elements/1.1/"
+  const level = (suffix: string, prefix = "") => `<t:list-level-style-number t:level="1" s:num-format="1" s:num-prefix="${prefix}" s:num-suffix="${suffix}"/>`
+  const memo = (id: string, before: string, anchor: string) =>
+    `<t:h t:outline-level="1">${before}<o:annotation o:name="${id}"><t:p>확인</t:p></o:annotation>${anchor}<o:annotation-end o:name="${id}"/></t:h>`
+  const list = (style: string, inner: string) => `<t:list t:style-name="${style}"><t:list-item>${inner}</t:list-item></t:list>`
+  const zip = new JSZip()
+  zip.file("mimetype", "application/vnd.oasis.opendocument.text", { compression: "STORE" })
+  zip.file("content.xml", `<o:document-content ${NS} xmlns:dc="${DC}"><o:automatic-styles><t:list-style s:name="L">${level(".")}</t:list-style><t:list-style s:name="J">${level("장", "제")}</t:list-style></o:automatic-styles>`
+    + `<o:body><o:text><t:p>작성요령</t:p><t:p>총칙</t:p>${list("L", memo("a", "작성", "요령"))}<t:p>본문</t:p>${list("J", memo("b", "", "총칙"))}</o:text></o:body></o:document-content>`)
+  const r = await parse(await zip.generateAsync({ type: "arraybuffer" }))
+  assert.ok(r.success)
+  assert.deepEqual(r.memos?.map(m => [r.blocks[m.blockIndex!]?.text, m.paragraph, m.paragraph.slice(m.offset, m.offset + m.anchor.length)]), [
+    ["1. 작성요령", "1. 작성요령", "요령"],
+    ["제1장 총칙", "제1장 총칙", "총칙"],
+  ])
+})

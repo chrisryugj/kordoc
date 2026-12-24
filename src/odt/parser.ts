@@ -103,8 +103,8 @@ function readMetadata(root: Element | undefined, version: string | null): Docume
   return Object.keys(present).length ? present : undefined
 }
 
-/** 목록 항목 안에서 여는 하위 목록이 물려받는 것. resume 은 글 없는 상위 항목의 첫 하위 목록: 앞 번호를 잇는다 */
-interface OuterList { name: string; level: number; counts: ListCounts; resume: boolean }
+/** 목록 항목 안에서 여는 하위 목록이 물려받는 것. resume 은 글 없는 상위 항목의 첫 하위 목록: 앞 번호를 잇는다. label 은 항목의 첫 글이 제목이면 그 제목이 받을 번호 */
+interface OuterList { name: string; level: number; counts: ListCounts; resume: boolean; label?: () => string }
 
 /**
  * 글자 숨김을 정하는 스타일 — style:text-properties 의 text:display, 부모 스타일에서 물려받는다.
@@ -704,9 +704,11 @@ class OdtReader {
         switch (el.localName) {
           case "h":
           case "p": {
-            // 목록 안 제목은 그 목록의 번호를 받는다(readList)
-            const label = el.localName === "h" && !outer ? this.headingLabel(el) : undefined
-            for (const block of this.readParagraph(el, depth + 1, copies, label)) blocks.push(block)
+            // 목록 안 제목은 그 목록의 번호를 받는다: 항목의 첫 글일 때만(readList)
+            const label = el.localName !== "h" ? undefined : outer ? outer.label : this.headingLabel(el)
+            const read = this.readParagraph(el, depth + 1, copies, label)
+            if (outer && read.length) outer.label = undefined
+            for (const block of read) blocks.push(block)
             break
           }
           case "list":
@@ -777,8 +779,13 @@ class OdtReader {
       }
       const label = ordered && !shell ? orderedLabel(ordered, level, counts, levels) : "-"
       this.countText(label.length + 1, copies)
+      // "제1장 총칙"·"1.1 목적"·"2. 작성요령" 처럼 번호 매긴 제목은 DOCX 와 같이 라벨째 제목으로 낸다. "N." 라벨은 목록 항목이 되어
+      // 제목이 개요에서 빠지고, 하위 제목이 든 항목은 "2. # 작성요령 ## 2.1. 편집" 한 줄로 이어졌다. 번호는 제목을 읽는 자리에서 붙이고(메모의
+      // 문단 글에도 들어간다) 화면 그대로 쓴다: label 은 마크다운 목록이 되게 "1" 에도 점을 붙인 것이다
+      let titled = false
+      if (ordered && !shell && label) inner.label = () => { titled = true; return numberLabel(ordered, level, counts, levels) }
       const body = this.blocks(el, depth + 1, copies, inner)
-      if (shell && ordered) { // 글머리표 껍데기는 단계가 보이게 종전대로 빈 항목 아래에 둔다
+      if (titled || (shell && ordered)) { // 글머리표 껍데기는 단계가 보이게 종전대로 빈 항목 아래에 둔다
         for (const block of body) result.push(block)
         continue
       }
@@ -791,12 +798,6 @@ class OdtReader {
         if (!label) {
           // 번호 모양이 빈 수준은 번호 없는 문단 — DOCX numFmt="none" 과 같다
           if (first) result.push(first)
-          for (const block of body) result.push(block)
-        } else if (ordered && !first && body[0]?.type === "heading") {
-          // "제1장 총칙"·"1.1 목적"·"2. 작성요령" 처럼 번호 매긴 제목은 DOCX 와 같이 라벨째 제목으로 낸다. "N." 라벨은 목록 항목이 되어
-          // 제목이 개요에서 빠지고, 하위 제목이 든 항목은 "2. # 작성요령 ## 2.1. 편집" 한 줄로 이어졌다. 번호는 화면 그대로 쓴다: label 은
-          // 마크다운 목록이 되게 "1" 에도 점을 붙인 것이다
-          body[0].text = `${literal(numberLabel(ordered, level, counts, levels))} ${body[0].text}`
           for (const block of body) result.push(block)
         } else if (!ordered || /^\d+\.$/.test(label)) {
           result.push({ ...first, type: "list", listType: type, listMarker: label, text, ...(body.length ? { children: body } : {}) })
