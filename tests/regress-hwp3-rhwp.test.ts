@@ -106,10 +106,17 @@ describe("회귀 rhwp-3: 사적 graphic char 매핑 (e184718~aa8b47c)", () => {
     assert.equal(r.markdown, "①“A”→□■")
   })
 
-  it("미매핑 사적영역은 종전대로 조용히 skip (? 노이즈 금지)", () => {
-    const stream = u16seq([A, 0x0100, B]) // 0x0100: 매핑 없는 사적영역
-    const r = parseHwp3Document(buildHwp3(buildBody(stream, 3)))
+  it("미매핑 사적영역은 글에 넣지 않고(? 노이즈 금지) 몇 자가 빠졌는지 경고한다. 괘선 조각은 세지 않는다", () => {
+    const stream = u16seq([A, 0x0100, B, 0x0100, 0x3053]) // 0x0100: 매핑 없는 사적영역, 0x3053: 괘선 조각
+    const r = parseHwp3Document(buildHwp3(buildBody(stream, 5)))
     assert.equal(r.markdown, "AB")
+    assert.deepEqual(r.warnings?.map(w => [w.code, w.message]), [["PARTIAL_PARSE", "HWP3 글자 2개는 뜻을 모르는 코드라 글에서 빠졌습니다 (0x100)"]])
+  })
+
+  it("글자 겹치기(ch=23)는 10 byte 를 소비하고 두 자리 번호를 낸다 (종전 U+FFFC)", () => {
+    const stream = u16seq([23, 0x2e0b, 0x2e14, 0, 23, A, B])
+    const r = parseHwp3Document(buildHwp3(buildBody(stream, 7)))
+    assert.equal(r.markdown, "㉑AB")
   })
 })
 

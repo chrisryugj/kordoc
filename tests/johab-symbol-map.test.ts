@@ -7,7 +7,7 @@
 
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { decodeJohab, decodeJohabText, JOHAB_UNMAPPED } from "../src/hwp3/johab.js"
+import { decodeJohab, decodeJohabText, JOHAB_UNMAPPED, decodeOverlapText } from "../src/hwp3/johab.js"
 
 const decoded = (ch: number) => {
   const cp = decodeJohab(ch)
@@ -48,7 +48,7 @@ describe("hwp3/johab — 사적 graphic char", () => {
 
   it("규칙 정의역 밖의 사적 코드는 여전히 미매핑", () => {
     // rhwp #5860 이 "실측 근거 없는 값은 매핑하지 않는다"로 고정한 코드들.
-    for (const ch of [0x0085, 0x2059, 0x2f09]) assert.equal(decoded(ch), null)
+    for (const ch of [0x2059, 0x2f09, 0x20de, 0x21f8, 0x25f1]) assert.equal(decoded(ch), null)
     // 한자 규칙(0xFD 행)의 끝을 넘는 코드
     assert.equal(decoded(0x5318), null)
   })
@@ -111,6 +111,13 @@ describe("hwp3/johab — 사적 코드 실측 표 (rhwp #5555/#5860 + kordoc 실
     assert.equal(decoded(0x2219), "∙")
     assert.equal(decoded(0x2022), "•")
     assert.equal(decoded(0x2f17), "•")
+    // 부처 HWP3 문서에서 글자째 사라지던 코드 (한·영 / ○○○라는 / ••• / 공정 흐름도)
+    assert.equal(decoded(0x0085), "·")
+    assert.equal(decoded(0x2f10), "○")
+    assert.equal(decoded(0x2f07), "■")
+    assert.equal(decoded(0x2f18), "•")
+    assert.equal(decoded(0x21d3), "⇓")
+    assert.equal(decoded(0x21e8), "⇨")
   })
 
   it("원문자·괄호문자 계열", () => {
@@ -123,6 +130,20 @@ describe("hwp3/johab — 사적 코드 실측 표 (rhwp #5555/#5860 + kordoc 실
     assert.equal(decoded(0x2c26), "ⓕ")
     assert.equal(decoded(0x2c40), "㉠")
     assert.equal(decoded(0x2c42), "㉢")
+    assert.equal(decoded(0x2e08), "⑧")
+    assert.equal(decoded(0x2e09), "⑨")
+    assert.equal(decoded(0x2e41), "①") // 네모 1~9 도 원 숫자로 (shared/pua 와 같은 정책)
+    assert.equal(decoded(0x2e49), "⑨")
+    assert.equal(decoded(0x37b6), "⑯") // ⑮(0x36F5) 다음 서식 칸 번호
+    assert.equal(decoded(0x37ba), "⑳")
+  })
+
+  it("글자 겹치기: 십의 자리 + 일의 자리 조각은 한 번호, 그 밖은 겹친 글 그대로", () => {
+    assert.equal(decodeOverlapText([0x2e0b, 0x2e14, 0]), "㉑") // 식품접객업 관리대장 서식 "㉑ 참고사항"
+    assert.equal(decodeOverlapText([0x2e82, 0x2e8b, 0]), "㉑") // 다른 문서가 같은 칸을 가리킨 글
+    assert.equal(decodeOverlapText([0x2e4a, 0x2e53, 0]), "⑩") // 네모 1~9 장 번호 다음
+    assert.equal(decodeOverlapText([0x2f10, 0x41, 0]), "○A")
+    assert.equal(decodeOverlapText([0, 0, 0]), "")
   })
 
   it("괘선 조각 — 기호 규칙 정의역 밖의 사적 코드", () => {

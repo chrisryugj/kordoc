@@ -8,6 +8,7 @@
  * 출처: rhwp/src/parser/hwp3/johab.rs (MIT). 알고리즘 동일.
  */
 
+import { enclosedNumber } from "../shared/pua.js"
 import { JOHAB_SYMBOLS } from "./johab-symbols.js"
 
 // 인덱스 → 자모 위치. -1 은 invalid (KS X 1001 johab 정의).
@@ -307,12 +308,23 @@ function decodeHwp3Extra(ch: number): number {
     case 0x3151: return 0x2027 // ‧
     case 0x2f66: return 0x25b6 // ▶
     case 0x2191: return 0x2191 // ↑
+    // 아래 여섯은 부처 HWP3 문서 75건에서 글자째 사라지던 코드. 한 문서 안의 뜻이 하나로 정해지는 것만 싣는다
+    case 0x0085: return 0x00b7 // · 따옴표(0x0081~0x0084) 다음 코드 — "한·영 과학기술협력기금"·"장·중·단기" 35자
+    case 0x2f10: return 0x25cb // ○ 2F11(◦) 앞 큰 원 — "해당자만 ○ 표시"·"○○○라는 문제점이 있다" 206자
+    case 0x2f07: return 0x25a0 // ■ 2F06(■)과 2F08(▪) 사이 글머리
+    case 0x2f18: return 0x2022 // • 2F17(•) 다음 작은 점 — 글머리와 "1차년도 / 2차년도 / ••• / 계" 줄임 26자
+    case 0x21d3: return 0x21d3 // ⇓ 가공 공정 흐름도 (0x2190~0x2193·0x21b3 처럼 항등)
+    case 0x21e8: return 0x21e8 // ⇨
     // 사적 원문자·괄호문자 계열. 사적 코드는 일반식이 없어 실측 문서에서 연속으로
     // 확인된 구간만 싣는다 (sample11 ↔ hwp3-sample11-hwpx 문맥 정렬).
     //   0x2E01~0x2E07 → ①~⑦ 7코드 연속 일치, 0x2C21~0x2C26 → ⓐ~ⓕ (ⓒ~ⓕ 개수 일치),
     //   0x2C40~0x2C42 → ㉠~㉢
+    // 0x2E08 은 ⑦ 다음 항목, 0x2E41~0x2E49 는 장 번호 네모 1~9(마크다운은 원 숫자, shared/pua 와 같다), 0x37B6~0x37BA 는 서식 칸
+    // 번호 ⑮ 다음 다섯 칸으로 확인했다(그다음 칸은 글자 겹치기 21)
     default:
-      if (ch >= 0x2e01 && ch <= 0x2e07) return 0x2460 + (ch - 0x2e01)
+      if (ch >= 0x2e01 && ch <= 0x2e09) return 0x2460 + (ch - 0x2e01)
+      if (ch >= 0x2e41 && ch <= 0x2e49) return 0x2460 + (ch - 0x2e41)
+      if (ch >= 0x37b6 && ch <= 0x37ba) return 0x246f + (ch - 0x37b6)
       // 한컴이 PUA(U+F0288~F0291)로 보존하는 별도 원문자 글리프 계열. hwp3-sample11 의
       // NVRAM 라벨 줄에서 코드 개수와 변환본 PUA 개수가 정확히 일치한다
       // (0x2E00×2↔F0288×2, 0x2E0A×3↔F0289×3, 0x2E0B~0x2E12 각 1건↔F028A~F0291 각 1건).
@@ -323,6 +335,20 @@ function decodeHwp3Extra(ch: number): number {
       if (ch >= 0x2c40 && ch <= 0x2c42) return 0x3260 + (ch - 0x2c40)
       return decodeHwp3KscSymbol(ch) ?? decodeHwp3KscHanja(ch) ?? JOHAB_UNMAPPED
   }
+}
+
+/** 두 자리 번호 조각 묶음의 첫 코드(원 · 네모 · 다른 원). 십의 자리 1~9 아홉 코드 뒤에 일의 자리 0~9 열 코드가 이어진다. 앞 둘은 한컴이
+ *  U+F0289~F029B·U+F02BA~F02CC 로 보존하는 묶음과 차례가 같고, 셋째는 같은 서식 칸(별지 제14호의4서식 21 참고사항)을 두 문서가 각각
+ *  2E0B+2E14·2E82+2E8B 로 적어 확인했다 */
+const NUMBER_PIECES = [0x2e0a, 0x2e4a, 0x2e81]
+
+/** 글자 겹치기(ch=23)의 hchar 최대 셋(0 은 빈자리) → 글. 십의 자리 + 일의 자리 조각은 한 번호(㉑), 그 밖은 겹친 글 그대로
+ *  (HWP5·HWPX composeText 와 같은 계약) */
+export function decodeOverlapText(codes: readonly number[]): string {
+  const [a, b, ...rest] = codes.filter(c => c !== 0)
+  const base = NUMBER_PIECES.find(p => a >= p && a < p + 9 && b >= p + 9 && b < p + 19)
+  if (base !== undefined && rest.length === 0) return enclosedNumber((a - base + 1) * 10 + (b - base - 9))
+  return codes.map(c => (c === 0 ? "" : decodeJohabText(c) ?? "")).join("")
 }
 
 /**

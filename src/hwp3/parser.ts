@@ -36,7 +36,7 @@ import {
   type AddressedCell, type ParaObject,
 } from "../hwp5/ir-assemble.js"
 import { collectDrawingTextBoxLists } from "./drawing.js"
-import { decodeHwp3String, decodeJohabText } from "./johab.js"
+import { decodeHwp3String, decodeJohabText, decodeOverlapText } from "./johab.js"
 import { resolveImageBlocks } from "../hwp5/images.js"
 import { pushCapped } from "../shared/warning-cap.js"
 import { inlineImagesIntoMarkdown, type PixelBudget } from "../image/transcode.js"
@@ -106,7 +106,6 @@ const SIMPLE_CTRL: ReadonlyMap<number, CtrlSimple> = new Map([
   [20, { extraBytes: 6, extraHchar: 3, emit: null }],
   [21, { extraBytes: 6, extraHchar: 3, emit: null }],
   [22, { extraBytes: 22, extraHchar: 11, emit: "￼" }],
-  [23, { extraBytes: 8, extraHchar: 4, emit: "￼" }],
   // 하이픈 — 줄 끝 낱말 나눔 자리라 글로 내지 않는다(HWP5 CHAR_HYPHEN 과 같은 계약). 한컴 HWP5 변환본도 "Word-processor" 를
   // "Wordprocessor" 로 둔다(rhwp 표본 HWP3-password-123456 ↔ HWP5-nopassword-123456)
   [24, { extraBytes: 4, extraHchar: 2, emit: null }],
@@ -137,6 +136,8 @@ interface ParaContext {
   pictures: number
   /** 문서 표 격자 칸 예산 (HWP5·HWPX 와 같은 규칙, table/builder claimTableCells) */
   tableBudget: TableCellBudget
+  /** 뜻을 모르는 문자 코드 → 글에서 빠진 횟수. 글이 아닌 괘선 조각(0x3000~0x305F)은 세지 않는다 */
+  unknownChars: Map<number, number>
   /** 읽은 문단 수(깊이 무관). 본문이 있는데 0 이면 깨진 파일 */
   paragraphs: number
 }
@@ -205,7 +206,7 @@ export function parseHwp3Document(
 
   const bodyReader = new Reader(body)
   const ctx: ParaContext = { warnings, headerBlocks: [], footerBlocks: [], headerTexts: new Set(), pageNumbers: 0, noteSeq: [0, 0], depth: 0, picIds: new Map(), pictures: 0,
-    tableBudget: newTableCellBudget(), paragraphs: 0 }
+    tableBudget: newTableCellBudget(), unknownChars: new Map(), paragraphs: 0 }
   const bodyBlocks: IRBlock[] = []
   let binData = new Map<number, { data: Buffer; name: string }>()
   try {
@@ -224,6 +225,12 @@ export function parseHwp3Document(
   // 본문 바이트가 있는데 읽은 문단이 0 이면 서명 뒤가 깨진 파일로 본다(경고 없는 빈 성공이었다. 코퍼스 HWP3 101건은 이 경고 0)
   if (!ctx.paragraphs && body.length && !warnings.some(w => w.code === "PARTIAL_PARSE")) {
     warnings.push({ code: "PARTIAL_PARSE", message: `HWP3 본문 ${body.length}바이트에서 문단을 하나도 읽지 못했습니다. 손상된 파일이거나 HWP3 문서가 아닐 수 있습니다` })
+  }
+
+  if (ctx.unknownChars.size) {
+    const codes = [...ctx.unknownChars.keys()].slice(0, 5).map(c => `0x${c.toString(16)}`).join(", ")
+    const count = [...ctx.unknownChars.values()].reduce((a, b) => a + b, 0)
+    warnings.push({ code: "PARTIAL_PARSE", message: `HWP3 글자 ${count}개는 뜻을 모르는 코드라 글에서 빠졌습니다 (${codes}${ctx.unknownChars.size > 5 ? " 등" : ""})` })
   }
 
   // 그림 — 이름으로 짝지은 포함 그림 바이트를 HWP5 BinData 와 같은 경로로(image_NNN.ext). 바이트가 없는 그림은 경고만
@@ -442,7 +449,9 @@ function parseCharStream(reader: Reader, charCount: number, ctx: ParaContext, pa
     if (ch >= 32) {
       // 일반 hchar (ASCII < 0x80 영역도 u16 으로 들어옴).
       // 아래아 음절은 자모 2~3개가 되므로 문자열 단위로 받는다
-      para.text += escapeLiteralTags(escapeLiteralDollar(decodeJohabText(ch) ?? "")) // 리터럴 $ 는 \$ — $…$ 는 수식 전용
+      const decoded = decodeJohabText(ch)
+      if (decoded === null && (ch < 0x3000 || ch > 0x305f)) ctx.unknownChars.set(ch, (ctx.unknownChars.get(ch) ?? 0) + 1)
+      para.text += escapeLiteralTags(escapeLiteralDollar(decoded ?? "")) // 리터럴 $ 는 \$ — $…$ 는 수식 전용
       continue
     }
     if (ch === 9) {
@@ -469,6 +478,14 @@ function parseCharStream(reader: Reader, charCount: number, ctx: ParaContext, pa
         const level = Math.min(info[3], 6)
         para.outline = { level, numbers: Array.from({ length: 7 }, (_, k) => info.readUInt16LE(4 + k * 2)), custom: customOutline(info, level) }
       }
+      continue
+    }
+
+    if (ch === 23) {
+      // 글자 겹치기 — 겹칠 hchar 셋 + 닫기. 종전엔 U+FFFC 를 심어 "㉑ 참고사항" 의 번호가 대체 문자로 남았다
+      const info = reader.readBytes(8)
+      i += 4
+      para.text += escapeLiteralTags(escapeLiteralDollar(decodeOverlapText([0, 2, 4].map(k => info.readUInt16LE(k)))))
       continue
     }
 

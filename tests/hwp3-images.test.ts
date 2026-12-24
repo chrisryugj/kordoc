@@ -64,7 +64,7 @@ describe("HWP3 그림", () => {
 
 
   it("포함 그림 바이트를 이름으로 짝지어 image 블록·result.images 로", async () => {
-    const buf = doc([para(text("보고")), para(picture("E$$00000.png"))], [embedded("E$$00000.png", PNG)])
+    const buf = doc([para(text("Report")), para(picture("E$$00000.png"))], [embedded("E$$00000.png", PNG)])
     const r = parseHwp3Document(buf)
     assert.equal(r.images?.length, 1)
     assert.equal(r.images![0].mimeType, "image/png")
