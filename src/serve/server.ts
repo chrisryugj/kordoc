@@ -86,6 +86,7 @@ class ParseService {
   private failure?: Error
   private uploads = 0
   private reservedInputs = 0
+  private reservedRetainedJobs = 0
   private reservedInputBytes = 0
   private reservedResultBytes = 0
   private runningOcr = 0
@@ -267,12 +268,17 @@ class ParseService {
 
       const job = await this.waitForJob(id, gone)
       if (res.destroyed || gone.aborted) {
-        // 대기열에 있으면 아무도 받지 않을 파싱을 하지 않게 바로 지우고, 이미 도는 작업은 끝난 뒤 지운다.
         if (job) this.store.remove(id)
-        else if (!this.store.cancelQueued(id)) this.discardWhenFinished(id)
+        else this.discardPending(id)
         return
       }
       if (!job) {
+        this.store.prune(this.options.jobTtlMs)
+        const error = this.retentionError(this.store.counts().retained)
+        if (error) {
+          this.discardPending(id)
+          throw error
+        }
         this.store.publish(id)
         res.setHeader("Location", jobUrl(id))
         sendJson(res, 504, { jobId: id, error: { code: "WAIT_TIMEOUT", message: "The job is still processing." } })
@@ -331,6 +337,12 @@ class ParseService {
     throw new HttpError(404, "NOT_FOUND", "Endpoint not found.")
   }
 
+  private retentionError(retained: number) {
+    if (retained + this.reservedRetainedJobs < this.options.maxRetainedJobs) return
+    const oldest = this.store.oldestRetainedCompletion()
+    return capacity(oldest === undefined ? 1 : Math.max(1, Math.ceil((oldest + this.options.jobTtlMs - Date.now()) / 1000)))
+  }
+
   private async submit(req: IncomingMessage, res: ServerResponse, options: JobOptions, sync: boolean) {
     if (req.headers["content-type"]?.trim().toLowerCase() !== "application/octet-stream" || req.headers["content-encoding"] !== undefined) {
       throw new HttpError(415, "UNSUPPORTED_MEDIA_TYPE", "Send raw document bytes as application/octet-stream.")
@@ -357,16 +369,13 @@ class ParseService {
       reserved += grant
     }
     if (!existing) {
-      const { jobs, pending } = this.store.counts()
+      const { retained, pending } = this.store.counts()
       if (pending + this.reservedInputs >= this.options.maxJobs) throw capacity()
-      // 동기 요청은 응답과 함께 기록을 지우므로 끝난 기록 수 한도에 묶지 않는다.
-      // 비동기 요청은 가장 오래된 끝난 기록이 보관 기간을 다 채울 때까지 기다리라고 알린다.
-      if (!sync && jobs + this.reservedInputs >= this.options.maxRetainedJobs) {
-        const oldest = this.store.oldestFinished()
-        throw capacity(oldest === undefined ? 1 : Math.max(1, Math.ceil((oldest + this.options.jobTtlMs - Date.now()) / 1000)))
-      }
+      const error = sync ? undefined : this.retentionError(retained)
+      if (error) throw error
       if (length !== undefined) reserveBytes(length)
       this.reservedInputs++
+      if (!sync) this.reservedRetainedJobs++
     }
 
     this.uploads++
@@ -443,11 +452,15 @@ class ParseService {
       if (ownsFile && !inserted) this.store.removeInput(id)
       this.uploads--
       this.reservedInputBytes -= reserved
-      if (!existing) this.reservedInputs--
+      if (!existing) {
+        this.reservedInputs--
+        if (!sync) this.reservedRetainedJobs--
+      }
     }
   }
 
-  private discardWhenFinished(id: string) {
+  private discardPending(id: string) {
+    if (this.store.cancelQueued(id)) return
     this.waiters.set(id, () => {
       this.waiters.delete(id)
       this.store.remove(id)
