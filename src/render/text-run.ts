@@ -250,5 +250,7 @@ export function partAttrs(p: TextPart, x: number, y: number, st: RenderCharStyle
   if (st.outline) attrs.push(`fill="none"`, `stroke="${escape(st.color ?? "#000000")}"`, `stroke-width="0.12"`)
   else if (st.color) attrs.push(`fill="${escape(st.color)}"`)
   if (inked) attrs.push(`stroke="${escape(st.color ?? "#000000")}"`, `stroke-width="${pt(size * (p.zoom ?? 1) * 0.02)}"`)
+  // 크롬·엣지(145~159)는 맨 바깥 svg 에 적은 xml:space 를 글에 적용하지 않는다. 조각 앞·뒤 빈칸이 사라지고 폭 맞춤이 남은 글자를 그만큼 벌렸다
+  if (/^ | $| {2}/.test(p.text)) attrs.push(`xml:space="preserve"`)
   return { attrs, fit }
 }
