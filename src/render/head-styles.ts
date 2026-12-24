@@ -120,8 +120,9 @@ export interface RenderParaGeom {
   outline?: { level: number; defs: Map<string, NumberHeads> }
 }
 
-/** 글머리표. image 는 그림 글머리표의 그림 채움이고, 그림을 찾지 못하면 글자 ch 를 찍는다(한컴 PDF: 그림 정보가 없는 HWPX 는 같은 자리에 "●") */
-export interface BulletHead extends HeadLook { ch: string; image?: RenderBorderFill }
+/** 글머리표. image 는 그림 글머리표의 그림 채움이고, 그림을 찾지 못하면 글자 ch 를 찍는다(한컴 PDF: 그림 정보가 없는 HWPX 는 같은 자리에 "●").
+ *  mark 는 켜진 체크형 글머리표가 ch 대신 찍는 글자다. 빈 글이면 찍지 않고 자리만 지킨다(한컴 PDF: 켜진 글자가 없는 정의도 뒤 글은 같은 자리) */
+export interface BulletHead extends HeadLook { ch: string; image?: RenderBorderFill; mark?: string }
 
 /** 문단 머리(글머리표·번호) 모양 — hh:paraHead */
 export interface HeadLook {
@@ -588,6 +589,8 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
   const paraTabRef = new Map<string, string>()
   const paraBullet = new Map<string, string>()
   const bullets = new Map<string, NonNullable<RenderParaGeom["bullet"]>>()
+  /** 켜진(checked) 문단 모양과, 체크형 글머리표(paraHead checkable)의 켜진 글자 */
+  const paraChecked = new Set<string>(), checkedMark = new Map<string, string>()
   const paraNumber = new Map<string, { id?: string; level: number }>()
   /** 번호 정의 id → 수준 → 머리 */
   const numberings = new Map<string, NumberHeads>()
@@ -662,6 +665,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         const tab = el.getAttribute("tabPrIDRef")
         if (tab != null) paraTabRef.set(id, tab)
         const heading = findDeep(el, "heading")
+        if (el.getAttribute("checked") === "1") paraChecked.add(id)
         if (heading?.getAttribute("type") === "BULLET") paraBullet.set(id, heading.getAttribute("idRef") ?? "")
         else if (heading?.getAttribute("type") === "NUMBER") paraNumber.set(id, { id: heading.getAttribute("idRef") ?? "", level: (Number(heading.getAttribute("level")) || 0) + 1 })
         else if (heading?.getAttribute("type") === "OUTLINE") paraNumber.set(id, { level: (Number(heading.getAttribute("level")) || 0) + 1 })
@@ -672,6 +676,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
         const img = el.getAttribute("useImage") === "1" ? findChildByLocalName(el, "img") : null, ref = img?.getAttribute("binaryItemIDRef")
         // 1em 정사각형 안에 비율을 지켜 가운데 놓는다(한컴 PDF: 9pt 글에 60×60 그림이 9.00×8.99pt, 61×75 그림이 7.31×8.99pt)
         bullets.set(id, { ch: el.getAttribute("char") ?? "", ...(img && ref ? { image: { brush: { image: { ...parseImageLook(img), ref, mode: "ZOOM" } } } } : {}), ...headLook(findChildByLocalName(el, "paraHead")) })
+        if (!img && findChildByLocalName(el, "paraHead")?.getAttribute("checkable") === "1") checkedMark.set(id, el.getAttribute("checkedChar") ?? "")
       }
     } else if (tag === "numbering") {
       const id = el.getAttribute("id")
@@ -738,7 +743,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
     // 글머리표 문단인데 정의 번호가 0(정의 없음)이면 한컴은 기본 글머리표 ● 를 그 뒤 반 글자 간격과 함께 찍고 둘째 줄부터도 들인다
     // (rhwp issue8842 hpv_cohort 한컴 2020 PDF 7쪽: 11pt 문단의 ● 폭 11.03pt, 글은 16.4pt 들어가 시작하고 이어진 줄도 같다)
     const g = styles.paraGeom.get(id), bu = bullets.get(b) ?? (b === "0" ? DEFAULT_BULLET : undefined)
-    if (g && (bu?.ch || bu?.image)) g.bullet = bu
+    if (g && (bu?.ch || bu?.image)) g.bullet = paraChecked.has(id) && checkedMark.has(b) ? { ...bu, mark: checkedMark.get(b) } : bu
   }
   if (before2024) for (const st of styles.charPr.values()) st.before2024 = true
   if (early2024) for (const st of styles.charPr.values()) st.early2024 = true

@@ -198,6 +198,12 @@ describe("hwpToHwpx — 합성 문서", () => {
     assert.deepEqual([...(await sectionOf(await zip.generateAsync({ type: "uint8array" }))).matchAll(/<hp:p [^>]*paraPrIDRef="(\d+)"/g)].map(m => m[1]), ["0", "1"])
   })
 
+  it("체크형 글머리표의 켜짐은 속성2 비트 7 이다. 모두 꺼진 것으로 옮겨 ☑ 가 ☐ 로 나왔다", async () => {
+    const docInfo = Buffer.concat([paraShapeRec(0, 1 << 7), paraShapeRec(0, 0x7f), paraShapeRec(1)])
+    const header = await (await JSZip.loadAsync(await hwpToHwpx(buildHwp(paragraph("글"), docInfo)))).file("Contents/header.xml")!.async("string")
+    assert.deepEqual([...header.matchAll(/<hh:paraPr id="\d+"[^>]* checked="(\d)"/g)].map(m => m[1]), ["1", "0", "0"])
+  })
+
   it("글자 단위 여백은 (저장값 − 1) / 2 개다. 음수도 같다", async () => {
     // 한컴이 HWP 와 HWPX 로 저장한 짝(rhwp para-unit-01 내어쓰기 −1579 → −790, rowbreak-problem-pages −519 → −260)
     const saved = [-1579, -1580, 2001], docInfo = Buffer.concat(saved.map(v => paraShapeRec(v)))

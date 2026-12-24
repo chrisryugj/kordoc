@@ -301,8 +301,9 @@ function paraPr(r: Rec, id: number): string {
     + el("hh:border", [["borderFillIDRef", borderFillId], ["offsetLeft", off[0]], ["offsetRight", off[1]], ["offsetTop", off[2]],
       ["offsetBottom", off[3]], ["connect", bit(a1, 28)], ["ignoreMargin", bit(a1, 29)]])
   // 글 방향은 한글 2024 꼴로 적는다 — 속성2 비트 3 이 켜진 문단 모양은 LTR, 나머지는 AUTO(한글 2022 는 이 속성을 쓰지 않는다)
+  // 체크형 글머리표의 켜짐은 속성2 비트 7 이다(한글 2024 가 같은 문서를 HWP 와 HWPX 로 저장한 짝: 문단 모양 348개 가운데 켜진 10개만 이 비트가 1이다)
   return el("hh:paraPr", [["id", id], ["tabPrIDRef", tabDef], ["condense", bits(a1, 9, 7)], ["fontLineHeight", bit(a1, 22)],
-    ["snapToGrid", bit(a1, 8)], ["suppressLineNumbers", bit(a2, 2)], ["checked", 0], ["textDir", bit(a2, 3) ? "LTR" : "AUTO"]], inner)
+    ["snapToGrid", bit(a1, 8)], ["suppressLineNumbers", bit(a2, 2)], ["checked", bit(a2, 7)], ["textDir", bit(a2, 3) ? "LTR" : "AUTO"]], inner)
 }
 
 function style(r: Rec, id: number, paraIds: number[]): string {

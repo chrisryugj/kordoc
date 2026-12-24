@@ -274,7 +274,8 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead, oneLine = 
   // 줄 앞머리 — 한컴 lineseg 의 horzpos·horzsize 는 첫 줄 들여쓰기(양수 intent)·둘째 줄부터의 내어쓰기(음수 intent)·글머리표를 빼지 않는다
   // (들여쓰기 문단 645개·내어쓰기 문단 수천 개 전부 horzpos = 왼쪽 여백). 글은 그만큼 들어가서 시작하고, 양쪽 정렬도 남는 폭에 맞춘다.
   // 글머리표는 autoIndent 면 둘째 줄부터도 들인다
-  const firstPr = m.chars.find(c => c.ch !== "")?.prId ?? null
+  // 글이 없는 문단의 머리도 그 문단의 글자 모양이다(한컴 PDF: 16pt 빨강 빈 문단의 "☐" 가 16pt 빨강)
+  const firstPr = (m.chars.find(c => c.ch !== "") ?? m.runs[0])?.prId ?? null
   const bst = (bu?.charPrId != null ? styles.charPr.get(bu.charPrId) : firstPr != null ? styles.charPr.get(firstPr) : undefined) ?? DEFAULT_CHAR
   const head = bu ? paraHeadWidth(bu, bst) : undefined
   const plans: LinePlan[] = []
@@ -374,7 +375,7 @@ function planLines(m: ParaModel, styles: RenderStyles, bu?: ParaHead, oneLine = 
       if (align === "DISTRIBUTE") { if (gaps + nSp > 0) spaceAdd = charAdd = extra / (gaps + nSp) }
       else if (nSp > 0) spaceAdd = extra / nSp
       else if (!isLast && gaps > 0) charAdd = extra / gaps
-    } else if (nat.text + nat.obj > 0) {
+    } else if (nat.text + nat.obj > 0 || head) {
       const w = nat.text + nat.obj - lastSp
       if (align === "CENTER") xoff = Math.max(0, (lineW - w) / 2)
       else if (align === "RIGHT") xoff = Math.max(0, lineW - w)
@@ -535,7 +536,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       const hx = cursor - plan.bullet.w, hy = glyphY(bs.height), image = plan.bullet.head.image
       if (image && ctx.images.has(image.brush!.image!.ref)) emit(ctx, boxFillSvg(image, { x: hx, y: hy - bs.height * 0.85, w: bs.height, h: bs.height }, ctx.paint))
       // 문단 머리는 그 글자 모양으로 찍되 밑줄·취소선·음영은 글에만 건다
-      else drawText(ctx, plan.bullet.head.ch, hx, hy, { ...headStyle(plan.bullet.head, bs), underline: false, strike: undefined, shade: undefined })
+      else drawText(ctx, plan.bullet.head.mark ?? plan.bullet.head.ch, hx, hy, { ...headStyle(plan.bullet.head, bs), underline: false, strike: undefined, shade: undefined })
     }
     // 확장 평면 글자(서로게이트 쌍, 뒤 슬롯이 빈 자리)는 빈 자리에서 조각이 끊겨 글자마다 <text> 하나였다(확장 B 한자 59KB HWPX 가
     // SVG 2.5억 바이트). 서로게이트 빈 자리로만 갈린 잇단 조각은 꼴(x 밖 속성)이 같으면 한 <text> 안에 조각마다 <tspan x> 로 묶는다.

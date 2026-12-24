@@ -52,7 +52,7 @@ export function formatHeadNumber(n: number, format: string): string {
 }
 
 /** 줄 앞에 찍는 문단 머리. cells 는 예약 폭(useInstWidth="0")이 차지하는 반각 칸 수, latinDot 은 "•" 를 영문 칸 글꼴로 찍는 번호 머리 */
-export interface ParaHead extends HeadLook { ch: string; cells?: number; image?: RenderBorderFill; latinDot?: boolean }
+export interface ParaHead extends HeadLook { ch: string; cells?: number; image?: RenderBorderFill; mark?: string; latinDot?: boolean }
 
 /** 머리 글자의 글자 모양. 번호·개요 머리의 "•" 는 기호 칸이 아니라 영문 칸 HFT 글꼴로 찍힌다
  *  (rhwp issue8483 report: 한컴 2024 PDF 의 개요 머리 "•" 는 HCI Poppy 0.462em. 같은 글꼴 짝의 본문 "•" 는 한양신명조 1em) */
