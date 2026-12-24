@@ -51,6 +51,8 @@ export async function readRels(zip: JSZip, part: string): Promise<Array<{ id: st
 export interface SheetPartReads {
   seen: Set<string>
   repeats: number
+  /** 스레드 댓글 작성자 id → 표시 이름(xl/persons). 스레드 댓글이 있는 시트를 처음 만날 때 읽는다 */
+  persons?: Map<string, string>
 }
 
 export const sheetPartReads = (): SheetPartReads => ({ seen: new Set(), repeats: 0 })
