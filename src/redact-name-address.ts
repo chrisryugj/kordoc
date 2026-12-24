@@ -596,6 +596,20 @@ export const NAME_HEADER_RE = new RegExp(`^\\s*(?:${spaced(["성명", "이름", 
 const DEPT_HEADER_RE = /^\s*담\s?당\s*$/
 /** 열 머리글이 기관 붙은 직함인 결재란 ("진압2팀장 | 안전센터장" 아래 이름): 약한 문맥 */
 const TITLE_HEADER_RE = new RegExp(`^\\s*[가-힣0-9]{1,12}(?:${alt(ORG_TITLES.filter((t) => !["위원", "담당", "담당자"].includes(t)))})\\s*$`)
+/** 결재란의 머리 칸 — "장"·"관" 이나 직함으로 끝나는 글 ("★주무관"·"재산관리과장"·"교통운영관"·"행정1부시장 직무대리"·"공무직") */
+export const SIGNER_HEAD_RE = new RegExp(`^[^가-힣A-Za-z0-9]*(?:[가-힣A-Za-z0-9·\\s]{0,20}?(?:[가-힣]\\s?[장관]|${spaced([...ORG_TITLES, "군수", "지사", "이사", "감사", "대표", "교감", "주임", "대리"])})(?:\\s?직무\\s?(?:대리|대행))?|공무직)\\s*$`)
+/** 그 가운데 직함이 분명한 것 — 결재란 행에 하나는 있어야 한다 ("기관 | 현장" 은 결재란이 아니다) */
+export const SIGNER_TITLE_RE = new RegExp(`(?:${spaced([...ORG_TITLES.filter((t) => !["위원", "담당", "담당자"].includes(t)), "시장", "서장", "대장", "소방장"])})(?:\\s?직무\\s?(?:대리|대행))?\\s*$`)
+/**
+ * 결재란의 이름 칸에 다는 머리 글 (redact-table.ts headerLookup) — 직함뿐인 머리("주무관"·"과장") 아래도 여기서만 이름 자리다.
+ * 날짜가 바로 위아래 행에 있는 칸(SIGNOFF_NEAR)은 기관 붙은 직함 아래와 같은 약한 문맥으로 본다
+ */
+export const SIGNOFF_HEADER = "결재란"
+export const SIGNOFF_NEAR = "결재란 옆"
+/** 결재란 칸에 이름 대신 적는 세 글자 */
+const SIGNOFF_WORDS = new Set(["연가중", "연차중", "공가중", "조퇴중", "공석중", "공석임", "전결권", "주관함", "조치함", "이행함", "이상무"])
+/** 칸 머리의 결재 날짜 — "12/31<br>한가온"·"전결 07/31<br>代한가온" */
+const SIGN_DATE = "(?:(?:[전대후]\\s?결\\s?)?\\d{1,2}[/.]\\s?\\d{1,2}\\.?\\s*<br>\\s*)?"
 /** 나열 이음 — 앞 이름과 이 이름 사이 ("A, B", "A와 B") */
 const LIST_GAP_RE = /^(?:와|과|이나|나|이랑|랑)?\s{0,2}[,、·]?\s{0,2}$/
 
@@ -720,16 +734,18 @@ export const NAME_VARIANTS: readonly Variant[] = [
     ok: (x) => nameOk(x, g(x, "latin") || g(x, "cjk") ? 2 : 1),
   },
   { // 표 칸 전체가 이름 — 열 머리글이 성명·담당자·대표자 …
-    re: new RegExp(`(?:^|\\||<t[dh][^>]*>)\\s*(?<n>${hangulName(ALL_SURNAMES, () => "\\s*(?:\\||<\\/t[dh]>|$)")})`, "dg"),
+    re: new RegExp(`(?:^|\\||<t[dh][^>]*>)\\s*${SIGN_DATE}(?<n>${hangulName(ALL_SURNAMES, () => "\\s*(?:\\||<\\/t[dh]>|$)")})`, "dg"),
     span: "n", mask: NAME_MASK,
-    // 외자 이름("허준")도 받되 "…명" 두 글자("차명"·"지명")는 이름 열 아래로 보이는 서식 이름표다. 「담당」 열은 부서도 적어서
+    // 외자 이름("허준")도 받되 "…명" 두 글자("차명"·"지명")는 이름 열 아래로 보이는 서식 이름표다. 「담당」 열과 결재란은 부서도 적어서
     // ("기획국"·"정책국": 앞 두 글자가 사전 낱말 + 국) 그 꼴은 뺀다
     ok: (x) => {
       const h = x.header() ?? ""
-      if (!NAME_HEADER_RE.test(h)) return TITLE_HEADER_RE.test(h) && nameOk(x, 0)
       const n = nameOf(x)
+      const dept = n.length === 3 && n.endsWith("국") && STOP_WORDS.has(n.slice(0, 2))
+      if (h === SIGNOFF_HEADER || h === SIGNOFF_NEAR) return n.length > 2 && !dept && !SIGNOFF_WORDS.has(n) && nameOk(x, h === SIGNOFF_HEADER ? 1 : 0)
+      if (!NAME_HEADER_RE.test(h)) return TITLE_HEADER_RE.test(h) && nameOk(x, 0)
       if (n.length === 2 && n.endsWith("명")) return false
-      if (DEPT_HEADER_RE.test(h) && n.length === 3 && n.endsWith("국") && STOP_WORDS.has(n.slice(0, 2))) return false
+      if (DEPT_HEADER_RE.test(h) && dept) return false
       return nameOk(x, 1, true)
     },
   },
@@ -747,7 +763,7 @@ export const NAME_VARIANTS: readonly Variant[] = [
     ok: (x) => (!g(x, "pipe") || x.header() !== undefined) && nameOk(x, 0, true),
   },
   { // 결재란 대결 표지 — 칸 글이 "代" + 이름뿐 ("<td>代한도윤</td>": 결재권자 대신 서명한 사람, 코퍼스 실결재 문서)
-    re: new RegExp(`(?:^|\\||<t[dh][^>]*>)\\s*代\\s?(?<n>${hangulName(ALL_SURNAMES, () => "\\s*(?:\\||<\\/t[dh]>|$)")})`, "dg"),
+    re: new RegExp(`(?:^|\\||<t[dh][^>]*>)\\s*${SIGN_DATE}代\\s?(?<n>${hangulName(ALL_SURNAMES, () => "\\s*(?:\\||<\\/t[dh]>|$)")})`, "dg"),
     span: "n", mask: NAME_MASK,
     ok: (x) => nameOk(x, 0, true),
   },

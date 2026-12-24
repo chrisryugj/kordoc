@@ -6,7 +6,7 @@
  * 머리가 두 줄이거나 칸 안 표인 명단은 열 머리로만 걸리는 값(붙여 쓴 주민등록번호·계좌·여권·이름)이 하나도 가려지지 않았다
  * (코퍼스에서 이름·번호 열 머리가 있는 병합 표 541개 중 462개가 이 꼴).
  */
-import { NAME_HEADER_RE } from "./redact-name-address.js"
+import { NAME_HEADER_RE, SIGNER_HEAD_RE, SIGNER_TITLE_RE, SIGNOFF_HEADER, SIGNOFF_NEAR } from "./redact-name-address.js"
 import { labelsIn } from "./redact-rules.js"
 
 /** 격자 위의 칸 하나 (down: 세로로 덮는 행 수) */
@@ -187,13 +187,35 @@ export function markdownTableRows(markdown: string): MdCell[][] {
   return rows
 }
 
-/** 마크다운 자리 → 그 칸의 열 머리 글 (표 밖·머리 행은 undefined) */
+/** 결재했다는 표지 — 날짜("07/31"·"6. 25.". "1.5" 같은 수는 아님)·전결·대결·代 */
+const SIGNED_RE = /(?<![\d/])(?:0?[1-9]|1[0-2])(?:\s?\/\s?(?:0?[1-9]|[12]\d|3[01])(?![\d/])|\.\s?(?:0?[1-9]|[12]\d|3[01])\.)|[전대후]\s?결|代/
+/** 머리가 모두 직함인 행인가 (머리 칸이 빈 열은 넘긴다) */
+const isSignerRow = (row: readonly MdCell[]): boolean =>
+  row.every((c) => c.header !== undefined && (c.header.trim() === "" || SIGNER_HEAD_RE.test(c.header))) && row.some((c) => SIGNER_TITLE_RE.test(c.header!))
+/**
+ * 행마다 결재란의 이름 행인지 — 머리가 모두 직함이고("주무관 | 시설관리팀장 | 시설관리과장") 그 행에 결재 날짜나 전결·대결 표지가 있다("강가온 |
+ * 김가람 | 07/31"). 날짜가 바로 위아래 행에 있으면 SIGNOFF_NEAR(마지막 결재자는 날짜 아래 행에 온다). 직함뿐인 머리("주무관"·"과장")는
+ * 위임전결·점검표에도 흔해("전결"·"이상무"·"조치함") 열 머리만으로는 이름 자리로 보지 않는다
+ */
+function signoffRows(markdown: string, rows: ReadonlyArray<readonly MdCell[]>): Array<string | undefined> {
+  const signer = rows.map(isSignerRow)
+  const signed = rows.map((r, i) => signer[i] && r.some((c) => c.parts.some(([a, b]) => b - a <= 20 && SIGNED_RE.test(markdown.slice(a, b)))))
+  return rows.map((r, i) => {
+    if (!signer[i]) return undefined
+    if (signed[i] && r.length > 1) return SIGNOFF_HEADER
+    return signed[i] || signed[i - 1] || signed[i + 1] ? SIGNOFF_NEAR : undefined
+  })
+}
+
+/** 마크다운 자리 → 그 칸의 열 머리 글 (표 밖·머리 행은 undefined). 결재란의 이름 행은 머리 글 대신 SIGNOFF_HEADER·SIGNOFF_NEAR (이름 열인 "담당" 은 그대로) */
 export function headerLookup(markdown: string): (at: number) => string | undefined {
   const segs: Array<[number, number, string]> = []
   if (markdown.includes("|") || markdown.includes("<table")) {
-    for (const row of markdownTableRows(markdown)) for (const c of row) {
-      if (c.header !== undefined) for (const [a, b] of c.parts) segs.push([a, b, c.header])
-    }
+    const rows = markdownTableRows(markdown)
+    const signoff = signoffRows(markdown, rows)
+    rows.forEach((row, i) => {
+      for (const c of row) if (c.header !== undefined) for (const [a, b] of c.parts) segs.push([a, b, signoff[i] && c.header.trim() && !NAME_HEADER_RE.test(c.header) ? signoff[i]! : c.header])
+    })
   }
   segs.sort((x, y) => x[0] - y[0])
   return (at) => {
