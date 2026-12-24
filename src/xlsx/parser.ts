@@ -849,7 +849,7 @@ export async function parseXlsxDocument(
       })
       continue
     }
-    const first = readParts.get(sheetPath)
+    const first = readParts.get(sheetFile.name) // 대소문자만 다른 관계 이름도 같은 파트다
     if (first !== undefined) {
       warnings.push({
         page: i + 1,
@@ -858,7 +858,7 @@ export async function parseXlsxDocument(
       })
       continue
     }
-    readParts.set(sheetPath, sheet.name)
+    readParts.set(sheetFile.name, sheet.name)
 
     try {
       const sheetXml = await readZipEntry(sheetFile, "text")

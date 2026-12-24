@@ -81,11 +81,12 @@ export async function buildImageMap(
     const imgPath = target.startsWith("/") ? target.slice(1)
       : target.startsWith("word/") ? target
       : `word/${target}`
-    const known = byPart.get(imgPath)
-    if (known) { imageMap.set(embedId, known); continue }
-
     const imgFile = zip.file(imgPath)
     if (!imgFile) continue
+    // 경로가 아니라 파트 이름으로 센다: 대소문자만 다른 관계 이름도 같은 파트다(ooxml-package.ts linkParts)
+    const known = byPart.get(imgFile.name)
+    if (known) { imageMap.set(embedId, known); continue }
+
     // 그림이 아닌 미디어·OLE 파트(NEVER_READ_RE)는 ZIP 상한에서 빼고 세므로 풀지 않는다: 그림 관계가 .bin 을 가리키면
     // 90MB 짜리 셋(합계 270MB)을 상한(100MB) 밖에서 풀었다
     if (NEVER_READ_RE.test(imgPath)) {
@@ -113,7 +114,7 @@ export async function buildImageMap(
         images.push({ filename, data, mimeType, source: imgPath })
       }
       imageMap.set(embedId, filename)
-      byPart.set(imgPath, filename)
+      byPart.set(imgFile.name, filename)
     } catch (err) {
       const why = err instanceof Error ? err.message : String(err)
       pushCapped(warnings, "DOCX 그림", why, { code: "SKIPPED_IMAGE", message: `DOCX 이미지 추출 실패 (${imgPath}): ${why}` })
@@ -201,7 +202,7 @@ export async function loadGraphicParts(zip: JSZip, rels: Map<string, string>, wa
     const isChart = /(^|\/)charts\/chart\d*\.xml$/i.test(target), isDiagram = /(^|\/)diagrams\/data\d*\.xml$/i.test(target)
     if (!isChart && !isDiagram) continue
     const path = target.startsWith("/") ? target.slice(1) : `word/${target.replace(/^\.\//, "")}`
-    const key = `${isDiagram ? "d" : "c"}:${normalizePartPath(path)}`
+    const key = `${isDiagram ? "d" : "c"}:${normalizePartPath(zip.file(path)?.name ?? path)}`
     if (read.has(key)) {
       const blocks = read.get(key)
       if (blocks) out.set(id, blocks)

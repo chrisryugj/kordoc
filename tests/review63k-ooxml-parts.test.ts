@@ -56,6 +56,38 @@ test("DOCX 관계 60개가 같은 차트 파트를 가리켜도 그 파트는 �
   assert.ok(ms < ms1 * 3 + 300, `관계 60개 ${Math.round(ms)}ms, 관계 1개 ${Math.round(ms1)}ms: 관계마다 같은 파트를 다시 풀었다`)
 })
 
+test("DOCX 관계 이름이 대소문자만 달라도 같은 파트는 한 번만 푼다(그림·차트)", async () => {
+  // 이름마다 풀면 22KB DOCX(관계 40개)가 그림은 메모리 1,000MB, 차트는 CPU 4~5초였다
+  const spell = (word: string, k: number) => Array.from(word, (c, i) => (k >> i) & 1 ? c.toUpperCase() : c).join("")
+  let rels = "", body = ""
+  for (let k = 0; k < 5; k++) {
+    rels += `<Relationship Id="rI${k}" Type="${REL}/image" Target="media/${spell("image", k)}1.png"/>`
+    body += P(`<w:r><w:drawing><wp:inline><wp:extent cx="1" cy="1"/><wp:docPr id="${k + 1}" name="p"/><a:graphic><a:graphicData uri="x"><a:blip r:embed="rI${k}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`)
+  }
+  const pictures = await parse(await docx(body, rels, { "word/media/image1.png": new Uint8Array(1024) }))
+  assert.equal(pictures.images?.length ?? 0, 1, `같은 파트가 그림 ${pictures.images?.length}벌로 나왔다`)
+  assert.deepEqual((pictures.blocks ?? []).filter(b => b.type === "image").map(b => b.text), Array(5).fill(pictures.images![0].filename))
+
+  const pad = "<!--" + "A".repeat(10 * 1024 * 1024) + "-->"
+  const make = (n: number) => docx(P(R("본문") + DOCX_CHART_RUN("rC0") + DOCX_CHART_RUN(`rC${n - 1}`)),
+    Array.from({ length: n }, (_, k) => `<Relationship Id="rC${k}" Type="${REL}/chart" Target="${spell("charts", k)}/chart1.xml"/>`).join(""), { "word/charts/chart1.xml": CHART_XML("같은차트", pad) })
+  const one = await make(1), many = await make(60)
+  const [, ms1] = await timed(() => parse(one, { charts: true }))
+  const [r, ms] = await timed(() => parse(many, { charts: true }))
+  assert.equal(((r.markdown ?? "").match(/같은차트/g) ?? []).length, 2)
+  assert.ok(ms < ms1 * 3 + 300, `관계 60개 ${Math.round(ms)}ms, 관계 1개 ${Math.round(ms1)}ms: 이름마다 같은 파트를 다시 풀었다`)
+})
+
+test("XLSX 시트 관계 이름이 대소문자만 달라도 같은 시트는 한 번만 읽고 알린다", async () => {
+  const names = ["sheet1", "Sheet1", "SHEET1"]
+  const r = await parse(await xlsx("", {
+    "xl/workbook.xml": `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${REL}"><sheets>${names.map((_, k) => `<sheet name="S${k + 1}" sheetId="${k + 1}" r:id="rId${k + 1}"/>`).join("")}</sheets></workbook>`,
+    "xl/_rels/workbook.xml.rels": RELS(names.map((n, k) => `<Relationship Id="rId${k + 1}" Type="${REL}/worksheet" Target="worksheets/${n}.xml"/>`).join("")),
+  }))
+  assert.equal(((r.markdown ?? "").match(/칸 글/g) ?? []).length, 1, r.markdown)
+  assert.equal((r.warnings ?? []).filter(w => w.message.includes("다시 읽지 않았습니다")).length, 2, JSON.stringify(r.warnings))
+})
+
 test("DOCX 깨진 차트 파트는 건너뛰고 알린다(본문은 그대로)", async () => {
   const r = await parse(await docx(P(R("본문") + DOCX_CHART_RUN("rC0")), `<Relationship Id="rC0" Type="${REL}/chart" Target="charts/chart1.xml"/>`,
     { "word/charts/chart1.xml": "이건 XML 이 아니다" }), { charts: true })
