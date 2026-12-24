@@ -285,7 +285,7 @@ class ParseService {
         } else if (job.status === "failed") {
           let status = 500
           if (job.error === "WORKER_TIMEOUT") status = 504
-          else if (job.error === "WORKER_MEMORY_LIMIT") status = 422
+          else if (job.error === "WORKER_MEMORY_LIMIT" || job.error === "RESULT_TOO_LARGE") status = 422
           else if (parserErrorCode.safeParse(job.error).success && job.error !== "FILE_NOT_FOUND") status = 422
           sendJson(res, status, { error: jobError(job.error) })
         } else await this.sendResult(res, job, false, gone)
