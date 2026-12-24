@@ -56,13 +56,24 @@ describe("첨자 행", () => {
       ["* ①디스플레이, ②항공, ③물류, ④유통, ⑤조선, ⑥자동차, ⑦가전, ⑧화학, ⑨병원, ⑩호텔"])
   })
 
-  it("OCR 줄 위에 뜬 각주 표지는 본문 줄에 들고, 세로로 덜 겹친 쌓인 줄은 따로 둔다", () => {
+  it("위아래로 쌓인 OCR 한글 낱말은 첨자로 붙이지 않고, 각주 표지·분수·덧말은 종전대로 본문 줄에 든다", () => {
     const ocr = (text: string, x: number, y: number, w: number, h: number): NormItem => ({ text, x, y, w, h, fontSize: Math.round(h / 0.9), fontName: "ocr", isHidden: false })
-    // 표지 "1)" 은 줄 상자 안쪽 위에 다 겹친다
-    // 표지가 줄 위로 셋째쯤 떠 있어도 같다
-    for (const y of [756, 758]) assert.equal(mergeSuperscriptLines([[ocr("1)", 300, y, 8, 6)], [ocr("수집에 동의한 자료는 이용하지 않는다", 100, 750, 400, 12)]]).length, 1)
-    // 지도 이름표 "제주 / 빌레못동굴": 아랫줄 상자가 윗줄 높이의 절반만 문다
-    assert.equal(mergeSuperscriptLines([[ocr("제주", 170, 762, 14, 8)], [ocr("빌레못동굴", 159, 751, 36, 15)]]).length, 2)
+    const lines = (a: NormItem, b: NormItem) => mergeSuperscriptLines([[a], [b]]).length
+    // 지도 이름표와 말풍선 두 줄(수능 한국사·국어 쪽 그림의 좌표): 아랫줄 상자가 윗줄까지 물어 윗줄 높이의 88%·63% 가 겹친다
+    assert.equal(lines(ocr("제주", 170, 759, 14, 8), ocr("빌레못동굴", 159, 751, 36, 15)), 2)
+    assert.equal(lines(ocr("포기는금물!", 659, 948, 42, 8), ocr("‘상호 대차’로해결!", 638, 935, 81, 18)), 2)
+    // 줄 위에 뜬 각주 표지: 줄 상자 안에 다 들거나 절반만 물어도 붙는다
+    for (const y of [756, 759]) assert.equal(lines(ocr("1)", 300, y, 8, 6), ocr("수집에 동의한 자료는 이용하지 않는다", 100, 750, 400, 12)), 1)
+    assert.equal(lines(ocr("1)", 130, 757, 8, 6), ocr("동의", 118, 750, 22, 12)), 1)
+    // 분수의 분자·분모(수능 수학 쪽 좌표)
+    assert.equal(lines(ocr("(77,1d:133", 609, 940, 45, 16), ocr("8", 637, 936, 23, 12)), 1)
+    // 긴 줄 위 한글 덧말
+    assert.equal(lines(ocr("행안부", 174, 104, 22, 8), ocr("* 급경사지, 도로비탈면, 농지, 발전시설", 62, 98, 470, 12)), 1)
+    // 한 줄이 옆으로 갈린 두 조각은 한 줄이다
+    assert.equal(lines(ocr("작성", 222, 752, 20, 8), ocr("신청서 목록", 159, 750, 58, 12)), 1)
+    // 텍스트층 글은 이 규칙을 타지 않는다
+    const text = (i: NormItem): NormItem => ({ ...i, fontName: "F" })
+    assert.equal(lines(text(ocr("제주", 170, 759, 14, 8)), text(ocr("빌레못동굴", 159, 751, 36, 15))), 1)
   })
 
   it("라틴 글자·연산자 든 조각(적분 위끝 \"3a+x\")은 다음 글자 앞에 붙어 있어도 첨자 행으로 흡수하지 않는다", () => {

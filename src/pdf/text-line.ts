@@ -698,11 +698,12 @@ export function mergeSuperscriptLines(lines: NormItem[][]): NormItem[][] {
     const overlap = Math.min(a.top, b.top) - Math.max(a.bottom, b.bottom)
     const prevIsFrag = (isFrag(prev) || isMarkers(prev, curr)) && a.height <= b.height * 0.8 && overlap >= a.height * 0.5
     const currIsFrag = (isFrag(curr) || isMarkers(curr, prev)) && b.height <= a.height * 0.8 && overlap >= b.height * 0.5
-    // 위아래로 쌓인 OCR 줄은 첨자가 아니다: 가로로 절반 넘게 겹치고 세로로는 낮은 줄의 60% 도 안 겹친다. 지도 이름표 "제주 / 빌레못동굴" 의
-    // 아랫줄 상자가 윗줄까지 물어 키가 두 배라, 윗줄이 첨자로 붙어 "빌레못동굴제주" 로 뒤집혔다. 줄 위에 뜬 각주 표지("동의1)")는 세로로 거의
-    // 다 겹쳐 종전대로 본문 줄에 든다
-    const stacked = overlap < Math.min(a.height, b.height) * 0.6 &&
-      prev.some(o => o.fontName === "ocr" && curr.some(it => it.fontName === "ocr" && Math.min(it.x + it.w, o.x + o.w) - Math.max(it.x, o.x) > Math.min(it.w, o.w) * 0.5))
+    // 위아래로 쌓인 OCR 낱말은 첨자가 아니다: 둘 다 한글 낱말이고 가로로 절반 넘게 겹치며 폭이 세 배 안이다. 지도 이름표 "제주 / 빌레못동굴" 의
+    // 아랫줄 상자가 윗줄까지 물어 키가 두 배라, 윗줄이 첨자로 붙어 "빌레못동굴제주" 로 뒤집혔다. 각주 표지("동의1)")와 분수의 분자·분모는 한글
+    // 낱말이 아니라 종전대로 본문 줄에 든다
+    const word = (it: NormItem) => it.fontName === "ocr" && /[가-힣]{2}/.test(it.text)
+    const stacked = prev.some(o => word(o) && curr.some(it => word(it) && Math.max(it.w, o.w) <= Math.min(it.w, o.w) * 3 &&
+      Math.min(it.x + it.w, o.x + o.w) - Math.max(it.x, o.x) > Math.min(it.w, o.w) * 0.5))
     if ((prevIsFrag || currIsFrag) && !stacked) {
       result[result.length - 1] = [...prev, ...curr]
     } else {

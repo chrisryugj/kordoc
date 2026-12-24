@@ -29,7 +29,7 @@ describe("좁은 상자의 오른쪽 변에 붙은 OCR 글줄", () => {
     // 지도 이름표 "제주 / 빌레못동굴": 아랫줄 상자(높이 15)가 윗줄(높이 8)까지 물었다. 윗줄을 아랫줄의 첨자로 보고 이어 "빌레못동굴제주" 가 됐다
     const box = { horizontals: [line(157, 774, 196, 774), line(157, 753, 196, 753)], verticals: [line(157, 753, 157, 774), line(196, 753, 196, 774)] }
     const it2 = (text: string, x: number, y: number, w: number, h: number): NormItem => ({ text, x, y, w, h, fontSize: Math.round(h / 0.9), fontName: "ocr", isHidden: false })
-    const items = [it2("제주", 170, 762, 14, 8), it2("빌레못동굴", 159, 751, 36, 15), it2("아래 글", 100, 700, 60, 9)]
+    const items = [it2("제주", 170, 759, 14, 8), it2("빌레못동굴", 159, 751, 36, 15), it2("아래 글", 100, 700, 60, 9)]
     const out = extractPageBlocksWithLines(items, 1, { fnArray: [], argsArray: [] }, 595, 842, box).map(b => b.text ?? b.type).join(" ")
     assert.equal(out, "제주 빌레못동굴 아래 글")
   })
