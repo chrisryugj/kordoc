@@ -4,7 +4,6 @@ import { randomBytes } from "node:crypto"
 import { accessSync, chmodSync, constants, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { detectImageMime } from "../hwp5/images.js"
-import type { ImageFormat } from "../image/format.js"
 import type { ExtractedImage } from "../types.js"
 
 /**
@@ -53,12 +52,13 @@ const IMAGE_REF = /(!\[[^[\]\n]*\]\(|<img\s[^<>]*?\bsrc=")([^\s()"]+)/g
  * 다른 문서에서 뽑은 images/다른문서/image_001.png 와 사람이 적은 맨 image_001.png(./ 를 붙인다)는 바꿔 넣은 그림이다. 제자리인 그림에 맨 이름이 더
  * 많으면 표준 출력으로 뽑은 편집본(맨 이름이 원본 그림)이라 건드리지 않는다. written 은 폴더를 뗀 그림마다 적혀 있던 주소: 그림을 지우고 남은 자리에
  * 그 그림을 넣은 편집이면 patch 가 뗀 이름으로 새 그림을 찾는데, 편집본 옆의 같은 이름은 다른 그림이다.
- * 뽑은 파일을 두고 다른 이름에 고쳐 쓴 편집본은 폴더 이름으로 알 수 없다. 폴더의 그림(load)이 모두 원본의 같은 이름 그림과 바이트까지 같으면 이 문서를
- * 저장한 폴더로 본다. --image-format 으로 뽑은 폴더는 바이트가 달라, 원본도 그 형식으로 뽑아 견준다
+ * 뽑은 파일을 두고 다른 이름에 고쳐 쓴 편집본은 폴더 이름으로 알 수 없다. 폴더의 그림(load)이 모두 원본의 같은 번호 그림이면 이 문서를 저장한 폴더로 본다.
+ * 저장한 파일을 새 그림으로 덮어썼거나 그 자리에 확장자가 다른 새 그림을 둔 편집은 그대로 두어 patch 가 바꿔 넣게 한다. 종전엔 manifest.json 에 적힌 크기로만
+ * 가려, 바이트 수가 같은 새 그림이나 목록을 지운 폴더는 바뀐 것이 없다며 성공으로 끝났다
  */
 export async function unlinkSavedImages(
   markdown: string, docStems: string[],
-  original: (images: boolean, imageFormat?: ImageFormat) => Promise<{ markdown: string; images?: ExtractedImage[] }>, load: (url: string) => Promise<Uint8Array | undefined>,
+  original: () => Promise<{ markdown: string; images?: ExtractedImage[] }>, load: (url: string) => Promise<Uint8Array | undefined>,
 ): Promise<{ markdown: string; written: Map<string, string> }> {
   const written = new Map<string, string>()
   // 맥은 같은 파일 이름을 NFC·NFD 어느 쪽으로도 준다
@@ -69,19 +69,16 @@ export async function unlinkSavedImages(
   const edited = urls(markdown)
   const others = new Set(edited.flatMap(url => (savedIn(url) ? [] : /^images\/[^/]+\/(?=image_)/.exec(url) ?? [])))
   if (!edited.some(savedIn) && !others.size) return { markdown, written }
-  const extracted = await original(others.size > 0)
-  const sameAs = async (images: ExtractedImage[] | undefined, saved: Set<string>): Promise<boolean> => {
-    for (const url of saved) {
-      const image = images?.find(i => url.endsWith(`/${i.filename}`)), data = image && await load(url)
-      if (!data || Buffer.compare(data, image.data) !== 0) return false
-    }
-    return true
+  const extracted = await original(), { sameImage } = await import("../image/format.js")
+  /** 저장한 파일이 원본의 같은 번호 그림 그대로인가. 파일이나 원본 그림이 없으면 undefined */
+  const untouched = async (url: string): Promise<boolean | undefined> => {
+    const image = extracted.images?.find(i => stemOf(i.filename) === stemOf(url)), data = image && await load(url)
+    return data && await sameImage(data, image.data)
   }
-  const converted: Partial<Record<ImageFormat, ExtractedImage[]>> = {}
   for (const folder of others) {
-    const saved = new Set(edited.filter(u => u.startsWith(folder)))
-    const format = Array.from(saved, u => /\.(png|webp)$/.exec(u)?.[1] as ImageFormat | undefined).find(Boolean)
-    if (await sameAs(extracted.images, saved) || format && await sameAs(converted[format] ??= (await original(true, format)).images, saved)) folders.push(folder)
+    let same = true
+    for (const url of new Set(edited.filter(u => u.startsWith(folder)))) same &&= await untouched(url) === true
+    if (same) folders.push(folder)
   }
   const source = urls(extracted.markdown).map(stemOf), isBare = (url: string): boolean => url.startsWith("image_")
   /** 원본 추출과 같은 차례·같은 번호인 그림들. 그림을 더하거나 지워 수가 다르면 앞에서 짝지은 그림 뒤의 같은 번호와 짝짓는다 */
@@ -99,16 +96,12 @@ export async function unlinkSavedImages(
   if (!saved.size || saved.size < inPlace(isBare).size) return { markdown, written }
   // 그림을 더하거나 지우면서 저장한 그림을 다른 자리에도 쓴 편집은 무엇이 제자리인지 알 수 없다
   if (edited.length !== source.length && saved.size < edited.filter(savedIn).length) return { markdown, written }
-  // 저장한 파일을 같은 이름의 새 그림으로 덮어쓴 편집은 폴더를 떼면 바뀐 것이 없다며 성공으로 끝난다. 저장할 때 manifest.json 에 적은 크기와 다른 그림은 그대로
-  // 두어 건너뛰었다고 알린다. 원본의 그림과 바이트로 견주지 않는 것은 PNG 로 바꿔 저장한 그림이 Node·sharp 판마다 다를 수 있어서다
-  for (const folder of new Set(Array.from(saved, k => savedIn(edited[k])!))) {
-    const sizes = await load(`${folder}manifest.json`).then(list => new Map((JSON.parse(Buffer.from(list!).toString()) as { name: string; bytes: number }[])
-      .map(({ name, bytes }) => [folder + name, bytes]))).catch(() => undefined) // 목록이 없으면 견주지 않는다
-    if (sizes?.size) for (const k of saved) {
-      // 목록에 없는 이름은 확장자가 다른 새 그림이다(뽑은 image_001.png 자리에 둔 image_001.jpg)
-      const size = sizes.get(edited[k]), data = size === undefined ? undefined : await load(edited[k])
-      if (size === undefined || data && data.length !== size) saved.delete(k)
-    }
+  /** 저장할 때 적은 목록에 없는 이름인가(image_001.png 자리의 image_001.jpg). 목록이 없으면 알 수 없다 */
+  const unlisted = async (url: string): Promise<boolean> => load(`${savedIn(url)}manifest.json`)
+    .then(list => !(JSON.parse(Buffer.from(list!).toString()) as { name: string }[]).some(({ name }) => url === savedIn(url) + name)).catch(() => false)
+  for (const k of saved) {
+    const same = await untouched(edited[k]) ?? !await unlisted(edited[k])
+    if (!same) saved.delete(k)
   }
   let k = 0
   const unlinked = markdown.replace(IMAGE_REF, (all, lead: string, url: string) => {
