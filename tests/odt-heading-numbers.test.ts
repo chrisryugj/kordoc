@@ -121,6 +121,13 @@ describe("ODT 제목 번호 (text:outline-style)", () => {
     assert.deepEqual(await lines(shape("custom-shape", "gr2", "도형") + shape("rect", "gr1", "사각형"), CHAPTERS, { auto }), ["글", "# 도형", "글", "# 사각형"])
   })
 
+  it("라벨이 비는 긴 번호 모양을 제목마다 다시 풀지 않는다", async () => {
+    const started = process.cpuUsage()
+    assert.equal((await lines(h(1, "가").repeat(200_000), level(1, `s:num-format="1" x:num-list-format="${"%5%".repeat(333)}"`))).length, 200_000)
+    const { user, system } = process.cpuUsage(started)
+    assert.ok((user + system) / 1e6 < 6, `${(user + system) / 1e6}초`)
+  })
+
   it("목록 번호의 상위 수준: 번호 모양이 빈 수준은 이음 글째 빠지고, 글머리표 수준은 이음 글이 남는다", async () => {
     const second = (shape: string) => `<t:list-level-style-number t:level="2" s:num-format="1" s:num-suffix="." t:display-levels="2" ${shape}/>`
     const list = `<t:list t:style-name="L"><t:list-item><t:p>가</t:p><t:list><t:list-item><t:p>나</t:p></t:list-item><t:list-item><t:p>다</t:p></t:list-item></t:list></t:list-item></t:list>`

@@ -76,19 +76,38 @@ export function orderedLabel(style: OrderedLevel, level: number, counts: ListCou
   return style.format === "digit" && /^\d+$/.test(label) ? `${label}.` : label
 }
 
+/**
+ * 번호 모양(loext:num-list-format)을 글과 수준 자리(숫자)로 나눈 것. LibreOffice 화면과 같다: 번호 모양이 빈 수준은 다음 번호 앞까지의 이음 글째
+ * 빠져 "%1%.%2%" 가 "1" 이고, 글머리표 수준은 번호 자리만 비어 ".1" 이다. 수준마다 한 번만 나눈다: 라벨마다 풀면 라벨이 비는 1,000자 모양의
+ * 한 글자 제목 90만 개(25KB 파일)가 33초였다
+ */
+const PATTERN_PARTS = new WeakMap<OrderedLevel, Array<string | number>>()
+function patternParts(style: OrderedLevel, pattern: string, levels: Map<number, ListLevel>): Array<string | number> {
+  const parts: Array<string | number> = []
+  let from = 0
+  for (const m of pattern.matchAll(/%(\d{1,2})%(?:([^%]*)(?=%))?/g)) {
+    const at = Number(m[1]), l = levels.get(at)
+    parts.push(pattern.slice(from, m.index))
+    if (l?.type === "unordered") parts.push(m[2] ?? "")
+    else if (l && l.format !== "none") parts.push(at, m[2] ?? "")
+    from = m.index + m[0].length
+  }
+  const out = [...parts, pattern.slice(from)].filter(p => p !== "")
+  PATTERN_PARTS.set(style, out)
+  return out
+}
+
 /** 화면에 보이는 번호 그대로 (제목 번호는 "1 개요" 처럼 점을 덧붙이지 않는다) */
 export function numberLabel(style: OrderedLevel, level: number, counts: ListCounts, levels: Map<number, ListLevel>): string {
   if (style.format === "none") return ""
-  // LibreOffice 화면과 같다: 번호 모양이 빈 수준(undefined)은 다음 번호 앞까지의 이음 글째 빠져 "%1%.%2%" 가 "1" 이고,
-  // 글머리표 수준("")은 번호 자리만 비어 ".1" 이다
   const number = (at: number): string | undefined => {
     const l = levels.get(at)
     if (l?.type === "unordered") return ""
     return l && l.format !== "none" ? formatOdtNumber(Math.min(counts[at] ?? l.start, 999_999_999), l.format) : undefined
   }
+  if (style.pattern !== null) return (PATTERN_PARTS.get(style) ?? patternParts(style, style.pattern, levels)).map(p => typeof p === "number" ? number(p) : p).join("").trim()
   const first = Math.max(1, level - style.display + 1)
-  return (style.pattern?.replace(/%(\d{1,2})%(?:([^%]*)(?=%))?/g, (_, at: string, gap = "") => { const n = number(Number(at)); return n === undefined ? "" : n + gap })
-    ?? style.prefix + Array.from({ length: level - first + 1 }, (_, k) => number(first + k)).filter(n => n !== undefined).join(".") + style.suffix).trim()
+  return (style.prefix + Array.from({ length: level - first + 1 }, (_, k) => number(first + k)).filter(n => n !== undefined).join(".") + style.suffix).trim()
 }
 
 /**
