@@ -40,6 +40,51 @@ export function linkSavedImages(markdown: string, docStem: string): string {
   return markdown.replace(/(!\[image\]\(|<img\b[^<>]*\bsrc=")image_/g, (_match, prefix: string) => `${prefix}${savedFolder(docStem)}image_`)
 }
 
+/** 그림 참조의 주소 앞부분과 주소: ![..](주소), 병합 칸의 <img src="주소"> */
+const IMAGE_REF = /(!\[[^[\]\n]*\]\(|<img\s[^<>]*?\bsrc=")([^\s()"]+)/g
+
+/**
+ * linkSavedImages 의 역(patch 입구). patch 는 "image_001.png" 인 원본 추출과 견주므로, "kordoc 원본.hwpx -o 편집.md" 로 뽑은 편집본은 글을 하나도
+ * 고치지 않아도 그림마다 "이미지 변경은 미지원" 으로 건너뛰고 대체본까지 만들었다. 편집본·원본 이름(docStems)으로 저장한 폴더의 그림이 원본 추출과 같은
+ * 차례·같은 번호일 때만 폴더를 뗀다. 자리를 바꾼 그림까지 떼면 원본의 다른 그림과 이름이 같아져, 붙어 있는 두 그림을 서로 바꾼 편집이 추가·삭제로 짝지어졌다.
+ * 다른 문서에서 뽑은 images/다른문서/image_001.png 와 사람이 적은 맨 image_001.png(./ 를 붙인다)는 바꿔 넣은 그림이다. 제자리인 그림에 맨 이름이 더
+ * 많으면 표준 출력으로 뽑은 편집본(맨 이름이 원본 그림)이라 건드리지 않는다. written 은 폴더를 뗀 그림마다 적혀 있던 주소: 그림을 지우고 남은 자리에
+ * 그 그림을 넣은 편집이면 patch 가 뗀 이름으로 새 그림을 찾는데, 편집본 옆의 같은 이름은 다른 그림이다
+ */
+export async function unlinkSavedImages(markdown: string, docStems: string[], original: () => Promise<string>): Promise<{ markdown: string; written: Map<string, string> }> {
+  const written = new Map<string, string>()
+  // 맥은 같은 파일 이름을 NFC·NFD 어느 쪽으로도 준다
+  const folders = docStems.flatMap(s => [s, s.normalize("NFC"), s.normalize("NFD")]).map(savedFolder)
+  const savedIn = (url: string): string | undefined => folders.find(f => url.startsWith(`${f}image_`))
+  const urls = (md: string): string[] => Array.from(md.matchAll(IMAGE_REF), m => m[2])
+  const stemOf = (url: string): string => url.slice(url.lastIndexOf("/") + 1).replace(/\.[^.]*$/, "")
+  const edited = urls(markdown)
+  if (!edited.some(savedIn)) return { markdown, written }
+  const source = urls(await original()).map(stemOf), isBare = (url: string): boolean => url.startsWith("image_")
+  /** 원본 추출과 같은 차례·같은 번호인 그림들. 그림을 더하거나 지워 수가 다르면 앞에서 짝지은 그림 뒤의 같은 번호와 짝짓는다 */
+  const inPlace = (picked: (url: string) => unknown): Set<number> => {
+    const found = new Set<number>()
+    let last = -1
+    edited.forEach((url, k) => {
+      if (!picked(url)) return
+      const at = edited.length !== source.length ? source.indexOf(stemOf(url), last + 1) : source[k] === stemOf(url) ? k : -1
+      if (at >= 0) { found.add(k); last = at }
+    })
+    return found
+  }
+  const saved = inPlace(savedIn)
+  if (!saved.size || saved.size < inPlace(isBare).size) return { markdown, written }
+  // 그림을 더하거나 지우면서 저장한 그림을 다른 자리에도 쓴 편집은 무엇이 제자리인지 알 수 없다
+  if (edited.length !== source.length && saved.size < edited.filter(savedIn).length) return { markdown, written }
+  let k = 0
+  const unlinked = markdown.replace(IMAGE_REF, (all, lead: string, url: string) => {
+    if (!saved.has(k++)) return isBare(url) ? `${lead}./${url}` : all
+    written.set(stemOf(url), url)
+    return lead + url.slice(savedIn(url)!.length)
+  })
+  return { markdown: unlinked, written }
+}
+
 /** dir/images/<문서 이름>/ 에 그림과 manifest.json 을 쓰고 그 폴더를 돌려준다 */
 export function saveImageFiles(dir: string, docStem: string, images: ExtractedImage[]): string {
   const imgDir = resolve(dir, "images", docStem)
