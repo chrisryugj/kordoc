@@ -136,6 +136,11 @@ function extractRun(r: Element, depth = 0, children = effectiveChildElements(r),
     else if (matchesLocal(el, "sym")) text += symbolChar(getAttr(el, "font"), getAttr(el, "char"))
     // 줄 나눔 없는 하이픈 — Word 는 보이는 "-" 로 그린다("02-1234-5678"·"COVID-19"). 선택 하이픈(w:softHyphen)은 줄 끝에서만 보여 내지 않는다
     else if (matchesLocal(el, "noBreakHyphen")) text += "-"
+    // 이모지(Word 2016 부터): mc:Choice 에는 새 요소 w16se:symEx 의 부호로, mc:Fallback 에는 같은 글자가 w:t 로 있다("회의 😊" 가 "회의" 였다).
+    // 그림·글상자의 Fallback 은 w:pict 라 바로 아래 w:t 가 없다
+    else if (matchesLocal(el, "AlternateContent")) {
+      for (const t of getChildElements(el, "Fallback").flatMap(fb => getChildElements(fb, "t"))) text += escapeLiteralTags(escapeLiteralDollar(t.textContent ?? ""))
+    }
     // 윗주(w:ruby) — 본 글(rubyBase)만 낸다. 위에 작게 단 글(rt)은 HWP 덧말처럼 내지 않는다
     else if (matchesLocal(el, "ruby")) {
       if (depth >= MAX_RUBY_DEPTH) { markDepthCut(el); continue }
