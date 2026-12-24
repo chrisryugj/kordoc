@@ -86,7 +86,8 @@ describe("OCR runtime telemetry suppression before optional native imports", () 
           const {${className}} = await import(${JSON.stringify(url)});
           const engine = await ${className}.create();
           assert.deepEqual(globalThis.loadedRuntimeModules.sort(), ${JSON.stringify(expected)});
-          assert.equal(globalThis.createdSessions, ${kind === "ocr" ? 2 : 3});
+          // 줄 인식 세션은 워커가 연다. 워커는 이 스레드의 환경 변수를 물려받는다
+          assert.equal(globalThis.createdSessions, ${kind === "ocr" ? 1 : 3});
           assert.equal(process.env.ORT_DISABLE_TELEMETRY, "1");
           await engine.destroy();
         `, original)

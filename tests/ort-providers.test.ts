@@ -64,8 +64,10 @@ describe("KORDOC_ORT_PROVIDERS", () => {
     assert.deepEqual(ortProviderCandidates("auto", "freebsd", "x64"), [["cpu"]])
   })
 
-  for (const [kind, className, sessions] of [["ocr", "OcrEngine", 2], ["formula", "FormulaPipeline", 3]] as const) {
+  // EP 를 지정하면 OCR 은 줄 인식까지 이 스레드의 세션 둘로 돌고, 지정하지 않으면 검출만 여기서 돌고 줄 인식은 워커가 맡는다
+  for (const [kind, className, unset] of [["ocr", "OcrEngine", 1], ["formula", "FormulaPipeline", 3]] as const) {
     for (const [env, expected] of [[undefined, ["cpu"]], ["cuda,cpu", ["cuda", "cpu"]]] as const) {
+      const sessions = env ? (kind === "ocr" ? 2 : 3) : unset
       it(`${kind} sessions use ${expected.join(",")} when KORDOC_ORT_PROVIDERS=${env ?? "unset"}`, () => {
         const url = kind === "ocr" ? engineUrl : formulaUrl
         const result = child(`

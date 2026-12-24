@@ -31,57 +31,79 @@ export function bandBoxes(b: Box, bands: Array<{ y0: number; y1: number; x0: num
   return out
 }
 
-/**
- * 라인 crop → rec 입력 크기(높이 48, 비율 유지 폭) RGB. 회전은 crop 좌표계에서
- * (90 = 반시계 np.rot90, 270 = 시계). 리사이즈는 bilinear(반픽셀 중심, cv2 INTER_LINEAR 등가)
- * — 공식 전처리(cv2.resize 기본)와 같은 보간.
- */
-/** keep: 박스 로컬 [x0, x1)×[y0, y1) 밖은 배경 휘도 bg 로 칠한다 (rot 0 만 — 박스 끝에 걸린 이웃 줄 조각·상자 테두리 지우기). 180 = 거꾸로 */
-export function lineCrop(rgba: Uint8Array, pageW: number, box: Box, rot: 0 | 90 | 180 | 270, keep?: { x0: number; x1: number; y0: number; y1: number; bg: number }, stretch = 1): { rgb: Uint8Array; w: number } {
-  const srcW = rot === 0 || rot === 180 ? box.w : box.h
-  const srcH = rot === 0 || rot === 180 ? box.h : box.w
-  // stretch: 가로로 늘려 읽기 — 자간 좁은 글꼴의 같은 숫자 연속("000")을 CTC 가 한 자로 합치지 않게 (engine 숫자 자릿수 재인식)
-  const rw = Math.min(REC_MAX_WIDTH, Math.max(16, Math.round((srcW * REC_HEIGHT * stretch) / srcH)))
-  const rgb = new Uint8Array(rw * REC_HEIGHT * 3)
-  // 회전 좌표 → 페이지 픽셀
-  const at = (u: number, v: number): number => {
-    let px: number, py: number
-    if (rot === 0) { px = u; py = v }
-    else if (rot === 90) { px = box.w - 1 - v; py = u }
-    else if (rot === 180) { px = box.w - 1 - u; py = box.h - 1 - v }
-    else { px = v; py = box.h - 1 - u }
-    return ((box.y + py) * pageW + (box.x + px)) * 4
+/** rec 입력 크기로 줄인 줄 그림 — RGB, 높이 REC_HEIGHT */
+export interface LineCrop { rgb: Uint8Array; w: number }
+
+/** 출력 화소마다 읽을 원본 자리 — bilinear 반픽셀 중심 (at: 원본 좌표, lo·hi: 두 이웃, t: hi 쪽 몫) */
+function samples(src: number, n: number): { at: Float64Array; lo: Int32Array; hi: Int32Array; t: Float64Array } {
+  const at = new Float64Array(n), lo = new Int32Array(n), hi = new Int32Array(n), t = new Float64Array(n), f = src / n
+  for (let i = 0; i < n; i++) {
+    at[i] = Math.max(0, (i + 0.5) * f - 0.5)
+    lo[i] = Math.min(src - 1, Math.floor(at[i]))
+    hi[i] = Math.min(src - 1, lo[i] + 1)
+    t[i] = at[i] - lo[i]
   }
-  const fx = srcW / rw
-  const fy = srcH / REC_HEIGHT
-  for (let dy = 0; dy < REC_HEIGHT; dy++) {
-    let sy = (dy + 0.5) * fy - 0.5
-    if (sy < 0) sy = 0
-    const y0 = Math.min(srcH - 1, Math.floor(sy))
-    const y1 = Math.min(srcH - 1, y0 + 1)
-    const wy = sy - y0
-    for (let dx = 0; dx < rw; dx++) {
-      let sx = (dx + 0.5) * fx - 0.5
-      if (sx < 0) sx = 0
-      const x0 = Math.min(srcW - 1, Math.floor(sx))
-      const x1 = Math.min(srcW - 1, x0 + 1)
-      const wx = sx - x0
-      const i00 = at(x0, y0), i01 = at(x1, y0), i10 = at(x0, y1), i11 = at(x1, y1)
-      const o = (dy * rw + dx) * 3
-      if (keep && rot === 0 && (sx < keep.x0 || sx >= keep.x1 || sy < keep.y0 || sy >= keep.y1)) {
-        rgb[o] = rgb[o + 1] = rgb[o + 2] = keep.bg
-        continue
-      }
-      for (let c = 0; c < 3; c++) {
-        const top = rgba[i00 + c] * (1 - wx) + rgba[i01 + c] * wx
-        const bottom = rgba[i10 + c] * (1 - wx) + rgba[i11 + c] * wx
-        rgb[o + c] = Math.round(top * (1 - wy) + bottom * wy)
-      }
-    }
-  }
-  return { rgb, w: rw }
+  return { at, lo, hi, t }
 }
 
+/**
+ * 라인 crop → rec 입력 크기(높이 48, 비율 유지 폭) RGB. 회전은 crop 좌표계에서
+ * (90 = 반시계 np.rot90, 270 = 시계, 180 = 거꾸로). 리사이즈는 bilinear(반픽셀 중심, cv2 INTER_LINEAR 등가)
+ * — 공식 전처리(cv2.resize 기본)와 같은 보간.
+ * keep: 박스 로컬 [x0, x1)×[y0, y1) 밖은 배경 휘도 bg 로 칠한다 (rot 0 만 — 박스 끝에 걸린 이웃 줄 조각·상자 테두리 지우기)
+ */
+export function lineCrop(rgba: Uint8Array, pageW: number, box: Box, rot: 0 | 90 | 180 | 270, keep?: { x0: number; x1: number; y0: number; y1: number; bg: number }, stretch = 1): LineCrop {
+  const flat = rot === 0 || rot === 180
+  const srcW = flat ? box.w : box.h, srcH = flat ? box.h : box.w
+  // stretch: 가로로 늘려 읽기 — 자간 좁은 글꼴의 같은 숫자 연속("000")을 CTC 가 한 자로 합치지 않게 (engine 숫자 자릿수 재인식)
+  const w = Math.min(REC_MAX_WIDTH, Math.max(16, Math.round((srcW * REC_HEIGHT * stretch) / srcH)))
+  const rgb = new Uint8Array(w * REC_HEIGHT * 3)
+  // 회전 좌표 (u, v) 의 페이지 바이트 자리 = base + u·du + v·dv
+  const line = pageW * 4, left = box.x * 4, right = left + (box.w - 1) * 4, top = box.y * line, bottom = top + (box.h - 1) * line
+  const [base, du, dv] = rot === 0 ? [top + left, 4, line] : rot === 90 ? [top + right, line, -4] : rot === 180 ? [bottom + right, -4, -line] : [bottom + left, -line, 4]
+  const U = samples(srcW, w), V = samples(srcH, REC_HEIGHT)
+  const across = (out: Float64Array, v: number): Float64Array => {
+    const start = base + v * dv
+    for (let x = 0, o = 0; x < w; x++) {
+      const p = start + U.lo[x] * du, q = start + U.hi[x] * du, t = U.t[x], s = 1 - t
+      out[o++] = rgba[p] * s + rgba[q] * t
+      out[o++] = rgba[p + 1] * s + rgba[q + 1] * t
+      out[o++] = rgba[p + 2] * s + rgba[q + 2] * t
+    }
+    return out
+  }
+  // 가로로 보간한 원본 두 행 — 아래로 내려가며 앞 행을 이어 쓴다
+  let upper = new Float64Array(w * 3), lower = new Float64Array(w * 3), upperRow = -1, lowerRow = -1
+  const inked = keep && rot === 0 ? Uint8Array.from(U.at, u => u >= keep.x0 && u < keep.x1 ? 1 : 0) : null
+  for (let y = 0; y < REC_HEIGHT; y++) {
+    const o = y * w * 3
+    if (inked && (V.at[y] < keep!.y0 || V.at[y] >= keep!.y1)) { rgb.fill(keep!.bg, o, o + w * 3); continue }
+    if (upperRow !== V.lo[y]) {
+      if (lowerRow === V.lo[y]) { [upper, lower] = [lower, upper]; lowerRow = -1 } else across(upper, V.lo[y])
+      upperRow = V.lo[y]
+    }
+    if (lowerRow !== V.hi[y]) { across(lower, V.hi[y]); lowerRow = V.hi[y] }
+    const t = V.t[y], s = 1 - t
+    for (let k = 0; k < w * 3; k++) rgb[o + k] = Math.round(upper[k] * s + lower[k] * t)
+    if (inked) for (let x = 0; x < w; x++) if (!inked[x]) rgb.fill(keep!.bg, o + x * 3, o + x * 3 + 3)
+  }
+  return { rgb, w }
+}
+
+/**
+ * 줄 그림 → rec 입력 텐서 (CHW, BGR, (x/255-0.5)/0.5) — width 까지 오른쪽은 out 의 0 그대로 둔다 (공식 zero-pad 와 동일).
+ * 워커와 GPU 프로세스에 글로 넘겨 돌리므로(ort-pool) 이 함수 밖의 것을 쓰지 않는다
+ */
+export function fillRecInput(rgb: Uint8Array, w: number, width: number, out: Float32Array): void {
+  const plane = out.length / 3
+  for (let start = 0, i = 0; start < plane; start += width) {
+    for (let d = start, end = start + w; d < end; d++, i += 3) {
+      out[d] = rgb[i + 2] / 127.5 - 1
+      out[d + plane] = rgb[i + 1] / 127.5 - 1
+      out[d + plane * 2] = rgb[i] / 127.5 - 1
+    }
+  }
+}
 
 /** 칸 경계 세로선이 상자 끝에서 이만큼(상자 높이 배수) 안쪽이어야 가른다 — 이웃 칸 글자 하나("6,796몽")는 높이보다 좁다 */
 const CELL_RULE_MARGIN = 0.7

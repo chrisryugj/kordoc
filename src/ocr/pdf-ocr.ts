@@ -22,7 +22,7 @@ import type { LineSegment } from "../pdf/line-types.js"
 import { extractPageBlocksWithLines } from "../pdf/page-blocks.js"
 import { UNRULED_REGION_TABLES } from "../pdf/ocr-region-merge.js"
 import { detectRulingLines, rulingToPdfLines, type RulingLines } from "./ruling-lines.js"
-import { DEFAULT_OCR_TUNING, DET_MAX_LONG_SIDE, getOcrEngine, type PageRecognizer, type OcrItem, type OcrPageStats, type OcrTuning } from "./engine.js"
+import { above, CloseCall, DEFAULT_OCR_TUNING, DET_MAX_LONG_SIDE, getOcrEngine, type PageRecognizer, type OcrItem, type OcrPageStats, type OcrTuning } from "./engine.js"
 import { deskewPage, rotateOcrPage, verticalsStraightened } from "./deskew.js"
 import type { PageImageSink, PageRaster } from "./page-images.js"
 import { copyOcrTextGaps, ocrTextGaps, rememberOcrTextGaps } from "./text-gaps.js"
@@ -109,11 +109,29 @@ export function builtinOcrConfig(o: ParseOptions | undefined): Readonly<BuiltinO
   }
 }
 
-/** 쪽 인식 — 손글씨 rec 가 있으면(기본·`ocrRec: "auto"`) 확신도 낮은 쪽을 손글씨 rec 로 다시 읽어 더 확신하는 쪽을 쓴다(stats 도 고른 쪽 것으로) */
+type CellRules = Array<{ x1: number; y1: number; y2: number; thicknessPx: number }>
+type RowRules = Array<{ x1: number; x2: number; y1: number; thicknessPx: number }>
+
+/** 쪽 인식 — 줄을 GPU 로 읽다가 그 오차로 판정이 갈릴 만한 비교를 만나면(CloseCall) CPU 로만 다시 읽는다. 어느 쪽이든 CPU 로 읽은 결과와 같다 */
 export async function recognizeOcrPage(
   engine: PageRecognizer, config: Readonly<BuiltinOcrConfig>, tuning: Readonly<OcrTuning>,
-  rgba: Uint8Array, width: number, height: number, stats: OcrPageStats,
-  cellRules?: Array<{ x1: number; y1: number; y2: number; thicknessPx: number }>, rowRules?: Array<{ x1: number; x2: number; y1: number; thicknessPx: number }>,
+  rgba: Uint8Array, width: number, height: number, stats: OcrPageStats, cellRules?: CellRules, rowRules?: RowRules,
+): Promise<OcrItem[]> {
+  const trial: OcrPageStats = { ...stats, ...(stats.dropped && { dropped: [...stats.dropped] }) }
+  try {
+    const items = await readOcrPage(engine, config, { approx: true, ...tuning }, rgba, width, height, trial, cellRules, rowRules)
+    Object.assign(stats, trial)
+    return items
+  } catch (e) {
+    if (!(e instanceof CloseCall)) throw e
+    return readOcrPage(engine, config, tuning, rgba, width, height, stats, cellRules, rowRules)
+  }
+}
+
+/** 손글씨 rec 가 있으면(기본·`ocrRec: "auto"`) 확신도 낮은 쪽을 손글씨 rec 로 다시 읽어 더 확신하는 쪽을 쓴다(stats 도 고른 쪽 것으로) */
+async function readOcrPage(
+  engine: PageRecognizer, config: Readonly<BuiltinOcrConfig>, tuning: Readonly<OcrTuning>,
+  rgba: Uint8Array, width: number, height: number, stats: OcrPageStats, cellRules?: CellRules, rowRules?: RowRules,
 ): Promise<OcrItem[]> {
   const read = async (t: Readonly<OcrTuning>, st: OcrPageStats) => {
     const items = await engine.recognizePage(rgba, width, height, st, t, cellRules, rowRules)
@@ -128,7 +146,8 @@ export async function recognizeOcrPage(
   if (!tuning.redetect || stats.pageRotation || tuning.detLongSide >= DET_MAX_LONG_SIDE || stats.droppedLowConf < REDETECT.minDropped || stats.droppedLowConf < (items.length + stats.droppedLowConf) * REDETECT.minShare) return items
   const bigStats: OcrPageStats = { droppedLowConf: 0, ...(stats.dropped ? { dropped: [] } : {}) }
   const big = await read({ ...tuning, detLongSide: Math.min(DET_MAX_LONG_SIDE, Math.round(tuning.detLongSide * REDETECT.scale)) }, bigStats)
-  if (bigStats.pageRotation || bigStats.droppedLowConf >= stats.droppedLowConf || meanConfidence(big) <= meanConfidence(items)) return items
+  const slack = Math.max(stats.slack ?? 0, bigStats.slack ?? 0)
+  if (bigStats.pageRotation || bigStats.droppedLowConf >= stats.droppedLowConf || !above(meanConfidence(big), meanConfidence(items), { slack })) return items
   Object.assign(stats, bigStats)
   return big
 }
@@ -136,8 +155,7 @@ export async function recognizeOcrPage(
 /** 확신도 낮은 쪽을 손글씨 rec 로 다시 읽어 더 확신하는 쪽을 쓴다(stats 도 고른 쪽 것으로) */
 async function withHandwritingRec(
   items: OcrItem[], config: Readonly<BuiltinOcrConfig>, tuning: Readonly<OcrTuning>,
-  rgba: Uint8Array, width: number, height: number, stats: OcrPageStats,
-  cellRules?: Array<{ x1: number; y1: number; y2: number; thicknessPx: number }>, rowRules?: Array<{ x1: number; x2: number; y1: number; thicknessPx: number }>,
+  rgba: Uint8Array, width: number, height: number, stats: OcrPageStats, cellRules?: CellRules, rowRules?: RowRules,
 ): Promise<OcrItem[]> {
   if (!config.handwriting) return items
   // 검출 상자가 없는 쪽(빈 쪽)은 다시 읽지 않는다. 같은 검출기로 다시 읽어도 글이 없는데, 글자 수 0 이라 평균 확신도가 0 으로 잡혀
@@ -145,7 +163,7 @@ async function withHandwritingRec(
   if (stats.detected === 0) return items
   const auto: NonNullable<BuiltinOcrConfig["autoRec"]> = config.autoRec ?? AUTO_REC
   const base = meanConfidence(items)
-  if (base >= auto.pageConf) return items
+  if (!above(auto.pageConf, base, stats)) return items
   const altStats: OcrPageStats = { droppedLowConf: 0, ...(stats.dropped ? { dropped: [] } : {}) }
   let alt: OcrItem[]
   try {
@@ -156,13 +174,13 @@ async function withHandwritingRec(
     alt = await (await getOcrEngine(config.handwriting)).recognizePage(rgba, width, height, altStats, tuning, cellRules, rowRules)
   } catch (e) {
     // 기본 설정은 손글씨 rec 를 고르지 않았다 — 받기(오프라인)·인식 실패는 기본 rec 결과로 둔다
-    if (!auto.lazy) throw e
+    if (!auto.lazy || e instanceof CloseCall) throw e
     return items
   }
-  const altMean = meanConfidence(alt)
-  if (altMean - base < auto.gain) return items
-  if (auto.altConf !== undefined && altMean - base < (auto.sureGain ?? Infinity)) {
-    if (altMean < auto.altConf) return items
+  const altMean = meanConfidence(alt), both = { slack: Math.max(stats.slack ?? 0, altStats.slack ?? 0) }
+  if (above(auto.gain, altMean - base, both)) return items
+  if (auto.altConf !== undefined && above(auto.sureGain ?? Infinity, altMean - base, both)) {
+    if (above(auto.altConf, altMean, altStats)) return items
     const text = (xs: OcrItem[]) => xs.map(it => it.text).join("").replace(/\s/g, "")
     const a = text(items), b = text(alt)
     if (a.length < (auto.minChars ?? 0) || 1 - similarity(a, b) < (auto.minDiff ?? 0)) return items
@@ -507,9 +525,8 @@ function halve(src: Uint8Array, w: number, h: number): { rgba: Uint8Array; width
   return { rgba: out, width: W, height: H }
 }
 
-/** 그림 영역만 읽을 때 — 끝자락 지우기를 끈다 (engine OcrTuning.trimEdges 주석) */
-const REGION_TUNING: Readonly<OcrTuning> = Object.freeze({ ...DEFAULT_OCR_TUNING, trimEdges: false, orientPage: false, redetect: false })
-const regionTuning = (t: Readonly<OcrTuning>): Readonly<OcrTuning> => t === DEFAULT_OCR_TUNING ? REGION_TUNING : { ...t, trimEdges: false, orientPage: false, redetect: false }
+/** 그림 영역만 읽을 때 — 끝자락 지우기를 끈다 (engine OcrTuning.trimEdges 주석). 두 배로 다시 읽은 것과 신뢰도를 견주므로 CPU 로만 읽는다 */
+const regionTuning = (t: Readonly<OcrTuning>): Readonly<OcrTuning> => ({ ...t, trimEdges: false, orientPage: false, redetect: false, approx: false })
 
 function meanConfidence(items: OcrItem[]): number {
   let n = 0, sum = 0
@@ -553,7 +570,7 @@ async function closerReads(
   rgba: Uint8Array, rw: number, rh: number, pdfH: number, hi: number,
   regions: Array<{ x1: number; y1: number; x2: number; y2: number }>,
   engine: PageRecognizer,
-  tuning: Readonly<OcrTuning> = REGION_TUNING,
+  tuning: Readonly<OcrTuning>,
 ): Promise<Array<OcrItem[] | null>> {
   const out: Array<OcrItem[] | null> = []
   for (const r of regions) {

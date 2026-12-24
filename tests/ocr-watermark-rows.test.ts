@@ -30,7 +30,7 @@ it("보정으로 겹쳐 잡힌 빈 글줄만 복원하고 번호·저신뢰 줄�
   const detected = [...boxes, { x: 80, y: 142, w: 190, h: 32 }]
   engine.detect = async () => detected
   let neighborConfidence = 0.98
-  engine.recognizeJobs = async (_data: Uint8Array, _w: number, jobs: LineJob[], _batch: number, n: number, chars?: number) =>
+  engine.recognizeJobs = async (_data: Uint8Array, _w: number, jobs: LineJob[], n: number, chars?: number) =>
     jobs.map(({ box }) => {
       const cy = box.y + box.h / 2
       if (!rows.includes(cy)) return null

@@ -10,7 +10,7 @@
  *         DBPostProcess thresh 0.3 / box_thresh 0.6 / unclip_ratio 1.5
  *  - rec: BGR, 높이 48 고정 비율 리사이즈 + 우측 zero-pad(최소 폭 320), (x/255-0.5)/0.5,
  *         CTC 디코드 (blank=0, 1..N=사전, N+1=공백), text_score 0.5.
- *         배치(recBatch>1)는 공식처럼 폭 비율로 정렬해 묶고 배치 최대 폭까지 zero-pad — 기본은 1
+ *         줄마다 따로 계산한다(ort-pool.ts). 공식처럼 여러 줄을 최대 폭까지 채워 묶으면 결과가 달라지고 CPU 에서는 더 느렸다
  * DB 후처리의 contour+minAreaRect 는 축정렬 connected-component bbox 로 근사
  * (공문서 스캔은 수평 텍스트가 지배적).
  *
@@ -28,6 +28,7 @@
  */
 
 import type { InferenceSession } from "onnxruntime-node"
+import { createHash } from "crypto"
 import { readFile } from "fs/promises"
 import { basename } from "path"
 import { KordocError } from "../utils.js"
@@ -36,18 +37,19 @@ import { arrowGlyph, edgeTrim, leadingBullet, tallInkCount, tallInkRuns, grayCro
 import { restoreGlyphs, ringAsks, ringGlyph, trimInklessEnds } from "./glyph-restore.js"
 import type { RingRead } from "./glyph-restore.js"
 import { dropNestedFragments, isDotFragment, joinLeaderItems, restoreBulletItems, restoreSymbols } from "./postprocess.js"
-import { bandBoxes, splitBoxAtCellRules, splitBoxAtRowRules, lineCrop, type Box, REC_HEIGHT } from "./crop.js"
+import { bandBoxes, splitBoxAtCellRules, splitBoxAtRowRules, lineCrop, fillRecInput, type Box, type LineCrop, REC_HEIGHT } from "./crop.js"
+import { giveUpOrtPool, type LineInput, type LineOutput, type ModelRef, ortPool } from "./ort-pool.js"
 import { mergeRowOverlaps, mergedParts } from "./row-merge.js"
 import { createOrtSession, disableOrtTelemetry, ortProvidersSetting } from "./runtime-env.js"
 import { findOcrTextGaps, rememberOcrTextGaps } from "./text-gaps.js"
 import { ctcCandidates } from "./ctc-beam.js"
 import type { OcrChar, OcrLineCandidate } from "../types.js"
-import { type OcrItem, type OcrPageStats, type OcrTuning, DEFAULT_OCR_TUNING, DET_MIN_SIZE, NUMBER_STRETCH, DET_MAX_BOXES, REC_MIN_WIDTH, REC_BATCH_MAX_PIXELS, TALL_RATIO, SOLE_BAND_RATIO, ROTATE_RATIO, ORIENT_MIN_BOXES, ORIENT_TALL_SHARE, ORIENT_SAMPLE, ORIENT_MIN_CONF, ORIENT_GAIN, FLIP_MIN_BOXES, FLIP_WIDE_RATIO, KEEP_MARGIN, RETRY_SCORE, MULTI_LINE_RATIO, WEAK_LINE_SCORE, TALL_LINE_RATIO, TALL_LINE_SCORE, MARK_GLYPH, LOW_MARK_SCORE, STACK_WORD_GAP, LEADER_MIN_DOTS, LEADER_CONTEXT, detInputSize, MIN_INK_RATIO, DET_MEAN, DET_STD, type SharpFactory, type LineJob } from "./engine-params.js"
+import { type OcrItem, type OcrPageStats, type OcrTuning, DEFAULT_OCR_TUNING, DET_MIN_SIZE, NUMBER_STRETCH, DET_MAX_BOXES, REC_MIN_WIDTH, MAX_READS, TALL_RATIO, SOLE_BAND_RATIO, ROTATE_RATIO, ORIENT_MIN_BOXES, ORIENT_TALL_SHARE, ORIENT_SAMPLE, ORIENT_MIN_CONF, ORIENT_GAIN, FLIP_MIN_BOXES, FLIP_WIDE_RATIO, KEEP_MARGIN, RETRY_SCORE, MULTI_LINE_RATIO, WEAK_LINE_SCORE, TALL_LINE_RATIO, TALL_LINE_SCORE, MARK_GLYPH, LOW_MARK_SCORE, STACK_WORD_GAP, LEADER_MIN_DOTS, LEADER_CONTEXT, detInputSize, MIN_INK_RATIO, DET_MEAN, DET_STD, type SharpFactory, type LineJob, above, CloseCall } from "./engine-params.js"
 import { badThousands, singleNumberText, NUMBER_PAIR, DECIMAL_PAIR, rereadDecimalPair, rereadNumberText } from "./number-reread.js"
 import { rowHeadDashes, rowTailBoxes, joinGapLeaders, rowHeadBoxes, valleyRow, midBlankRow, placeholderSquares, footerInkBox, closingParens } from "./row-marks.js"
-import { median, type CharScore, lineChars, joinChars, ctcDecode, componentBoxes } from "./engine-decode.js"
+import { median, type CharScore, lineChars, joinChars, ctcDecode, componentBoxes, decodeSteps, topSteps } from "./engine-decode.js"
 import { tryImport, verifiedBytes } from "./engine-load.js"
-export { DEFAULT_OCR_TUNING, DET_MAX_LONG_SIDE, detInputSize } from "./engine-params.js"
+export { DEFAULT_OCR_TUNING, DET_MAX_LONG_SIDE, detInputSize, above, CloseCall } from "./engine-params.js"
 export type { OcrItem, OcrPageStats, OcrTuning } from "./engine-params.js"
 export { badThousands, singleNumberText, rereadDecimalPair, rereadNumberText } from "./number-reread.js"
 export { rowHeadDashes, rowTailBoxes, joinGapLeaders, rowHeadBoxes, valleyRow, midBlankRow, placeholderSquares, footerInkBox, closingParens } from "./row-marks.js"
@@ -60,25 +62,18 @@ export type PageRecognizer = Pick<OcrEngine, "recognizePage">
 const tallCh = (c: string) => !/[\s.,:;\u00b7\u2026'"\u2018-\u201d`\-_~]/.test(c)
 
 export class OcrEngine {
-  private det: InferenceSession
-  private rec: InferenceSession
-  private dict: string[]
-  private ort: typeof import("onnxruntime-node")
-  private sharp: SharpFactory
+  /** 읽은 crop — 화소가 같으면 다시 계산하지 않는다 (readCrop) */
+  private reads = new Map<string, Promise<CropRead | null>>()
 
-  private constructor(parts: {
-    det: InferenceSession
-    rec: InferenceSession
-    dict: string[]
-    ort: typeof import("onnxruntime-node")
-    sharp: SharpFactory
-  }) {
-    this.det = parts.det
-    this.rec = parts.rec
-    this.dict = parts.dict
-    this.ort = parts.ort
-    this.sharp = parts.sharp
-  }
+  private constructor(
+    private det: InferenceSession,
+    /** 이 스레드에서 읽을 때만 여는 rec 세션 */
+    private recSession: { opened?: Promise<InferenceSession>; open: () => Promise<InferenceSession> },
+    private recModel: ModelRef,
+    private dict: string[],
+    private ort: typeof import("onnxruntime-node"),
+    private sharp: SharpFactory,
+  ) {}
 
   static async create(models: OcrModelSelection = DEFAULT_OCR_MODELS): Promise<OcrEngine> {
     disableOrtTelemetry()
@@ -113,10 +108,12 @@ export class OcrEngine {
           if (!eps) throw e
           throw new KordocError(`OCR 세션을 만들지 못했습니다 — KORDOC_ORT_PROVIDERS(${eps}) 를 확인하세요: ${(e as Error).message}`)
         })
-    const [det, rec, dictYml] = await Promise.all([
+    const rec: OcrEngine["recSession"] = { open: () => rec.opened ??= session(models.rec, recBytes) }
+    const [det, dictYml] = await Promise.all([
       session(models.det, detBytes),
-      session(models.rec, recBytes),
       dictBytes ? new TextDecoder().decode(dictBytes) : readFile(ocrSourcePath(models.dict), "utf-8"),
+      // 로컬 모델과 직접 지정한 EP 는 열어 봐야 맞는지 안다. 내장 모델은 워커가 연다
+      recBytes || eps ? rec.open() : undefined,
     ])
     const dict = parseCharacterDict(dictYml)
     if (dict.length === 0) {
@@ -125,13 +122,16 @@ export class OcrEngine {
         : new KordocError(`OCR 사전 파싱 실패 — ${basename(models.dict.file.path)} 에 PostProcess.character_dict 목록이 없습니다`)
     }
 
-    return new OcrEngine({ det, rec, dict, ort: ortMod, sharp: sharpMod })
+    // 내장 rec 모델은 그래프 끝이 Softmax 라 출력이 확률이다. 로컬 모델은 모른다
+    const recModel = { softmax: "spec" in models.rec, key: ocrSelectionKey({ det: models.rec, rec: models.rec, dict: models.rec }), source: recBytes ?? ocrSourcePath(models.rec) }
+    return new OcrEngine(det, rec, recModel, dict, ortMod, sharpMod)
   }
 
   /** onnxruntime-node 1.14+ InferenceSession.release() — 구버전은 무시 */
   async destroy(): Promise<void> {
-    for (const s of [this.det, this.rec]) {
-      const rel = (s as unknown as { release?: () => Promise<void> }).release
+    this.reads.clear()
+    for (const s of [this.det, await this.recSession.opened]) {
+      const rel = (s as unknown as { release?: () => Promise<void> } | undefined)?.release
       if (typeof rel === "function") {
         try { await rel.call(s) } catch { /* ignore */ }
       }
@@ -176,6 +176,8 @@ export class OcrEngine {
     rowRules: Array<{ x1: number; x2: number; y1: number; thicknessPx: number }> = [],
   ): Promise<OcrItem[]> {
     if (width < DET_MIN_SIZE || height < DET_MIN_SIZE) return []
+    const page: Reading = { exact: !tuning.approx, slack: 0 }
+    const read = (jobs: LineJob[], nBest = 0, nAlternatives?: number) => this.recognizeJobs(rgba, width, jobs, nBest, nAlternatives, page)
     const detected = await this.detect(rgba, width, height, tuning, stats)
     if (stats) stats.detected = detected.length
     // 가로 표를 90° 눕혀 찍은 쪽(통계 간행물 가로 표) — 글줄 상자 대부분이 세로로 길다. 키 큰 상자 몇 개를 그대로·90°·270° 로 읽어
@@ -185,12 +187,12 @@ export class OcrEngine {
       if (tall.length >= detected.length * ORIENT_TALL_SHARE) {
         const sample = [...tall].sort((a, b) => b.h - a.h).slice(0, ORIENT_SAMPLE)
         const rots = [0, 90, 270] as const
-        const probe = await this.recognizeJobs(rgba, width, sample.flatMap((box, group) => rots.map(rot => ({ box, rot, group }))), tuning.recBatch)
+        const probe = await read(sample.flatMap((box, group) => rots.map(rot => ({ box, rot, group }))))
         const mean = (k: number) => sample.reduce((sum, _, i) => sum + (probe[i * rots.length + k]?.confidence ?? 0), 0) / sample.length
         const [m0, m90, m270] = rots.map((_, k) => mean(k))
         const best = Math.max(m90, m270)
-        if (best >= ORIENT_MIN_CONF && best >= m0 + ORIENT_GAIN) {
-          stats.pageRotation = m90 >= m270 ? 90 : 270
+        if (!above(ORIENT_MIN_CONF, best, page) && !above(m0 + ORIENT_GAIN, best, page)) {
+          stats.pageRotation = above(m270, m90, page) ? 270 : 90
           return []
         }
       }
@@ -201,16 +203,16 @@ export class OcrEngine {
       const wide = detected.filter(b => b.w >= b.h * FLIP_WIDE_RATIO)
       if (wide.length >= FLIP_MIN_BOXES) {
         const sample = [...wide].sort((a, b) => b.w - a.w).slice(0, ORIENT_SAMPLE)
-        const probe = await this.recognizeJobs(rgba, width, sample.flatMap((box, group) => ([0, 180] as const).map(rot => ({ box, rot, group }))), tuning.recBatch)
+        const probe = await read(sample.flatMap((box, group) => ([0, 180] as const).map(rot => ({ box, rot, group }))))
         const mean = (k: number) => sample.reduce((sum, _, i) => sum + (probe[i * 2 + k]?.confidence ?? 0), 0) / sample.length
-        if (mean(1) >= ORIENT_MIN_CONF && mean(1) >= mean(0) + ORIENT_GAIN) {
+        if (!above(ORIENT_MIN_CONF, mean(1), page) && !above(mean(0) + ORIENT_GAIN, mean(1), page)) {
           stats.pageRotation = 180
           return []
         }
       }
     }
     // 검출기가 글자 중간에서 끊은 글줄은 가르기 전에 다시 잇는다(row-merge.ts) — 칸 경계를 넘어 이어진 상자는 아래에서 경계선에 다시 갈린다
-    const lines = tuning.postprocess ? await this.confirmRowMerges(rgba, width, detected, mergeRowOverlaps(rgba, width, detected), tuning) : detected
+    const lines = tuning.postprocess ? await this.confirmRowMerges(rgba, width, detected, mergeRowOverlaps(rgba, width, detected), tuning, page) : detected
     const rows = rowRules.length ? lines.flatMap(b => splitBoxAtRowRules(b, rowRules)) : lines
     const boxes = cellRules.length ? rows.flatMap(b => splitBoxAtCellRules(b, cellRules)) : rows
     const footer = tuning.postprocess ? footerInkBox(rgba, width, height, boxes) : null
@@ -291,7 +293,7 @@ export class OcrEngine {
     }
 
     if (footer) jobs.push({ box: footer, rot: 0, group: group++, footer: true })
-    const results = await this.recognizeJobs(rgba, width, jobs, tuning.recBatch, tuning.lineCandidates, tuning.chars)
+    const results = await read(jobs, tuning.lineCandidates, tuning.chars)
     /** 읽기 후보를 받은 줄과 그때의 글 — 끝에서 글이 그대로인 줄에만 후보를 단다(이어 붙이거나 다시 읽어 고친 줄은 그 상자의 후보가 아니다) */
     const candidatesOf = tuning.lineCandidates ? new Map<OcrItem, { text: string; list: OcrLineCandidate[] }>() : undefined
     /** 글자를 받은 줄 — 후보와 같이 끝에서 글이 글자를 이은 것과 같은 줄에만 단다 */
@@ -306,7 +308,7 @@ export class OcrEngine {
       const r = results[i]
       if (!r) return
       const cur = best.get(job.group)
-      if (!cur || score(job, r.confidence) > score(cur.job, cur.confidence)) best.set(job.group, { job, ...r })
+      if (!cur || above(score(job, r.confidence), score(cur.job, cur.confidence), page)) best.set(job.group, { job, ...r })
     })
     // 지운 crop 만 줄 머리 가운뎃점을 읽은 그룹 — 원본 crop 은 윗줄 끝자락에 묻혀 "·" 를 놓쳤다("·군의원" → "군의원", 선관위 사례집 표
     // 칸). 공백 빼고 나머지 글이 같으면 원본 결과 앞에 "·" 를 붙인다
@@ -336,7 +338,7 @@ export class OcrEngine {
         const pad = Math.round(b.h / 2 - Math.min(b.h, anchor.box.h) / 3)
         return [{ ...job, box: { ...b, y: b.y + pad, h: b.h - pad * 2 } }]
       })
-      const reads = narrow.length ? await this.recognizeJobs(rgba, width, narrow, tuning.recBatch, tuning.lineCandidates, tuning.chars) : []
+      const reads = narrow.length ? await read(narrow, tuning.lineCandidates, tuning.chars) : []
       reads.forEach((r, i) => {
         if (!r || r.confidence < RETRY_SCORE || (r.text.match(/\p{L}/gu) ?? []).length < 4) return
         const job = narrow[i]
@@ -355,7 +357,7 @@ export class OcrEngine {
     const ringReads = new Map<LineJob, RingRead[]>()
     if (tuning.postprocess) {
       const asks = [...best.values()].flatMap(r => r.job.rot === 0 ? ringAsks(rgba, width, r.job.box, r.text, r.steps, r.stepPx).map(a => ({ ...a, job: r.job })) : [])
-      const res = asks.length ? await this.recognizeJobs(rgba, width, asks.map((a, k) => ({ box: a.box, rot: 0 as const, group: k })), tuning.recBatch) : []
+      const res = asks.length ? await read(asks.map((a, k) => ({ box: a.box, rot: 0 as const, group: k }))) : []
       asks.forEach((a, k) => {
         const glyph = res[k] ? ringGlyph(res[k]!.text, a.jamo, res[k]!.confidence) : null
         if (glyph) ringReads.set(a.job, [...ringReads.get(a.job) ?? [], { x0: a.x0, x1: a.x1, glyph }])
@@ -454,11 +456,11 @@ export class OcrEngine {
       // 수 하나만 든 상자만 — 여러 값이 붙은 상자("7,3022,6071,364…")를 다시 읽으면 틈 정보가 바뀌어 칸 가르기가 흔들렸다(통계표)
       const fix = items.filter(it => boxOf.has(it) && singleNumberText(it.text) && badThousands(it.text))
       if (!fix.length) break
-      const res = await this.recognizeJobs(rgba, width, fix.map((it, k) => ({ box: boxOf.get(it)!, rot: 0 as const, group: k, stretch })), tuning.recBatch)
+      const res = await read(fix.map((it, k) => ({ box: boxOf.get(it)!, rot: 0 as const, group: k, stretch })))
       fix.forEach((it, k) => {
         const r = res[k]
         // 다시 읽어도 수 하나여야 — 공백 없이 붙은 여러 값("6,8052,2951…")이 띄어 읽히면 그 줄만 모양이 달라져 행 펼치기가 깨졌다
-        if (!r || /\s/.test(r.text.trim()) || badThousands(r.text) || r.confidence < it.confidence - 0.05) return
+        if (!r || /\s/.test(r.text.trim()) || badThousands(r.text) || above(it.confidence - 0.05, r.confidence, page)) return
         const merged = rereadNumberText(it.text, r.text)
         if (merged === null) return
         it.text = merged
@@ -472,10 +474,10 @@ export class OcrEngine {
     if (pairs.length >= 5 && pairs.length - undotted.length >= pairs.length * 0.6) {
       for (const stretch of NUMBER_STRETCH) {
         if (!undotted.length) break
-        const res = await this.recognizeJobs(rgba, width, undotted.map((it, k) => ({ box: boxOf.get(it)!, rot: 0 as const, group: k, stretch })), tuning.recBatch)
+        const res = await read(undotted.map((it, k) => ({ box: boxOf.get(it)!, rot: 0 as const, group: k, stretch })))
         undotted = undotted.filter((it, k) => {
           const r = res[k]
-          const fixed = r && r.confidence >= it.confidence - 0.05 ? rereadDecimalPair(it.text, r.text) : null
+          const fixed = r && !above(it.confidence - 0.05, r.confidence, page) ? rereadDecimalPair(it.text, r.text) : null
           if (fixed === null) return true
           it.text = fixed
           return false
@@ -499,7 +501,7 @@ export class OcrEngine {
         const cut = midBlankRow(gray, b.w, b.h, inkStats(gray)) ?? valleyRow(gray, b.w, b.h, inkStats(gray))
         if (cut) halves.push({ it, top: { ...b, h: cut[0] }, bottom: { ...b, y: b.y + cut[1], h: b.h - cut[1] } })
       }
-      const res = halves.length ? await this.recognizeJobs(rgba, width, halves.flatMap((hv, k) => [{ box: hv.top, rot: 0 as const, group: 2 * k }, { box: hv.bottom, rot: 0 as const, group: 2 * k + 1 }]), tuning.recBatch) : []
+      const res = halves.length ? await read(halves.flatMap((hv, k) => [{ box: hv.top, rot: 0 as const, group: 2 * k }, { box: hv.bottom, rot: 0 as const, group: 2 * k + 1 }])) : []
       halves.forEach((hv, k) => {
         const a = res[2 * k], c = res[2 * k + 1]
         const need = Math.max(hv.it.confidence + 0.1, 0.85)
@@ -507,7 +509,7 @@ export class OcrEngine {
         const covered = (bx: Box) => items.some(o => o !== hv.it && Math.max(0, Math.min(bx.x + bx.w, o.x + o.w) - Math.max(bx.x, o.x)) * Math.max(0, Math.min(bx.y + bx.h, o.y + o.h) - Math.max(bx.y, o.y)) * 2 > bx.w * bx.h)
         const parts: OcrItem[] = []
         for (const [r, box] of [[a, hv.top], [c, hv.bottom]] as const) {
-          if (r && r.confidence >= need && r.text.trim()) parts.push({ text: restoreSymbols(restoreGlyphs(rgba, width, box, r.text, r.steps, r.stepPx).trim()), ...this.itemBox(rgba, width, box, tuning), confidence: r.confidence })
+          if (r && !above(need, r.confidence, page) && r.text.trim()) parts.push({ text: restoreSymbols(restoreGlyphs(rgba, width, box, r.text, r.steps, r.stepPx).trim()), ...this.itemBox(rgba, width, box, tuning), confidence: r.confidence })
           else if (!covered(box)) return
         }
         if (parts.length) items.splice(items.indexOf(hv.it), 1, ...parts)
@@ -546,12 +548,12 @@ export class OcrEngine {
         return parts && parts.length >= 2 ? [{ it, parts }] : []
       })
       const flat = weak.flatMap(w => w.parts)
-      const res = flat.length ? await this.recognizeJobs(rgba, width, flat.map((box, k) => ({ box, rot: 0 as const, group: k })), tuning.recBatch) : []
+      const res = flat.length ? await read(flat.map((box, k) => ({ box, rot: 0 as const, group: k }))) : []
       let k = 0
       for (const w of weak) {
         const rs = res.slice(k, k += w.parts.length)
         if (rs.some(r => !r || r.confidence < RETRY_SCORE || !r.text.trim())) continue
-        if (rs.reduce((s, r) => s + r!.confidence, 0) / rs.length < w.it.confidence + 0.15) continue
+        if (above(w.it.confidence + 0.15, rs.reduce((s, r) => s + r!.confidence, 0) / rs.length, page)) continue
         const parts = w.parts.map((box, i) => ({ text: restoreSymbols(restoreGlyphs(rgba, width, box, rs[i]!.text, rs[i]!.steps, rs[i]!.stepPx).trim()), ...this.itemBox(rgba, width, box, tuning), confidence: rs[i]!.confidence }))
         items.splice(items.indexOf(w.it), 1, ...parts)
       }
@@ -582,7 +584,7 @@ export class OcrEngine {
       // 이미 읽힌 아이템과 반 넘게 겹치는 줄은 뺀다 — 검출기가 두 줄 상자와 아랫줄 상자를 함께 내 "봉림동" 이 두 번 들어갔다(창원 계획)
       const overlap = (a: Box, o: OcrItem) => Math.max(0, Math.min(a.x + a.w, o.x + o.w) - Math.max(a.x, o.x)) * Math.max(0, Math.min(a.y + a.h, o.y + o.h) - Math.max(a.y, o.y))
       for (let k = subs.length - 1; k >= 0; k--) if (subs[k].h < 8 || items.some(o => overlap(subs[k], o) * 2 > subs[k].w * subs[k].h)) subs.splice(k, 1)
-      const res = subs.length ? await this.recognizeJobs(rgba, width, subs.map((box, k) => ({ box, rot: 0 as const, group: k })), tuning.recBatch) : []
+      const res = subs.length ? await read(subs.map((box, k) => ({ box, rot: 0 as const, group: k }))) : []
       subs.forEach((box, k) => {
         const r = res[k]
         // 문턱은 본 인식보다 높게 — 그림 속 작은 글("e-learning" → "eleanig" 0.79)이 붙었다(나라배움터 계획)
@@ -598,7 +600,7 @@ export class OcrEngine {
       })
       const free = stacks.filter(st => !items.some(o => overlap(st.box, o) * 2 > st.box.w * st.box.h))
       const parts = free.flatMap(st => st.parts)
-      const partRes = parts.length ? await this.recognizeJobs(rgba, width, parts.map((box, k) => ({ box, rot: 0 as const, group: k })), tuning.recBatch) : []
+      const partRes = parts.length ? await read(parts.map((box, k) => ({ box, rot: 0 as const, group: k }))) : []
       let k = 0
       for (const st of free) {
         const rs = partRes.slice(k, k += st.parts.length)
@@ -637,7 +639,7 @@ export class OcrEngine {
       leaderEnds.set(item, { lead: text.startsWith("\u2026"), trail: j.trailDots })
     }
     if (leaderEnds.size) items = joinLeaderItems(items, leaderEnds)
-    if (tuning.postprocess) items = dropNestedFragments(items)
+    if (tuning.postprocess) items = dropNestedFragments(items, (a, b) => above(a, b, page))
     if (tuning.postprocess) for (const it of items) this.outerSquare(rgba, width, it, items)
     if (tuning.postprocess) items.push(...closingParens(rgba, width, items))
     if (tuning.postprocess) items.push(...placeholderSquares(rgba, width, height, items))
@@ -647,7 +649,7 @@ export class OcrEngine {
       // 아이템 줄 오른쪽, 같은 높이 띠에 상자 밖 잉크 무리가 하나뿐이면 다시 인식해 숫자만 받는다
       const tails = rowTailBoxes(rgba, width, items)
       if (tails.length) {
-        const res = await this.recognizeJobs(rgba, width, tails.map((box, k) => ({ box, rot: 0 as const, group: k })), tuning.recBatch)
+        const res = await read(tails.map((box, k) => ({ box, rot: 0 as const, group: k })))
         tails.forEach((box, k) => {
           const t = res[k]?.text.trim() ?? ""
           if (/^\d{1,4}$/.test(t) && (res[k]?.confidence ?? 0) >= tuning.textScore) items.push({ text: t, ...this.itemBox(rgba, width, box, tuning), confidence: res[k]!.confidence })
@@ -656,7 +658,7 @@ export class OcrEngine {
       // 줄 머리 장 번호 — 같은 방식으로 앞쪽 무리를 다시 인식해 번호 꼴("Ⅱ."·"III."·"3.")만 받는다
       const heads = rowHeadBoxes(rgba, width, items)
       if (heads.length) {
-        const res = await this.recognizeJobs(rgba, width, heads.map((box, k) => ({ box, rot: 0 as const, group: k })), tuning.recBatch)
+        const res = await read(heads.map((box, k) => ({ box, rot: 0 as const, group: k })))
         heads.forEach((box, k) => {
           const t = res[k]?.text.trim() ?? ""
           if (/^(?:[IVXⅠ-Ⅻ]{1,4}|\d{1,2})\s?\.$/.test(t) && (res[k]?.confidence ?? 0) >= tuning.textScore) items.push({ text: t, ...this.itemBox(rgba, width, box, tuning), confidence: res[k]!.confidence })
@@ -669,6 +671,7 @@ export class OcrEngine {
     if (candidatesOf) for (const it of items) { const c = candidatesOf.get(it); if (c && c.text === it.text) it.candidates = c.list }
     if (charsOf) for (const it of items) { const c = charsOf.get(it); const list = c && joinChars(c, it.text); if (list) it.chars = list }
     items.sort((a, b) => (a.y - b.y) || (a.x - b.x))
+    if (stats) stats.slack = page.slack
     return items
   }
 
@@ -677,7 +680,7 @@ export class OcrEngine {
    * null. 신뢰도 문턱은 부르는 쪽이 건다
    */
   async recognizeLines(rgba: Uint8Array, width: number, boxes: Box[], tuning: Readonly<OcrTuning> = DEFAULT_OCR_TUNING): Promise<Array<OcrItem | null>> {
-    const res = await this.recognizeJobs(rgba, width, boxes.map((box, k) => ({ box, rot: 0 as const, group: k })), tuning.recBatch)
+    const res = await this.recognizeJobs(rgba, width, boxes.map((box, k) => ({ box, rot: 0 as const, group: k })))
     return boxes.map((box, k) => {
       const r = res[k]
       let text = r ? restoreSymbols(restoreGlyphs(rgba, width, box, r.text, r.steps, r.stepPx).trim()) : ""
@@ -769,7 +772,7 @@ export class OcrEngine {
    * 담으면서 가장 흐린 원 상자보다 또렷할 때만("02-01-01 고" 0.91 + "교통수단별 …" → "02-01-01 교통수단별 …" 0.98) 받는다.
    * 원 상자도 본 경로처럼 끝자락 지운 crop 과 그대로를 둘 다 읽어 높은 쪽으로 견준다
    */
-  private async confirmRowMerges(rgba: Uint8Array, width: number, detected: Box[], merged: Box[], tuning: Readonly<OcrTuning>): Promise<Box[]> {
+  private async confirmRowMerges(rgba: Uint8Array, width: number, detected: Box[], merged: Box[], tuning: Readonly<OcrTuning>, page: Reading = CPU_ONLY): Promise<Box[]> {
     const parts = mergedParts(detected, merged)
     if (!parts.size) return merged
     const jobs: LineJob[] = []
@@ -782,19 +785,19 @@ export class OcrEngine {
       jobs.push({ box: b, rot: 0, group: groupOf.size })
       groupOf.set(b, groupOf.size)
     }
-    const res = await this.recognizeJobs(rgba, width, jobs, tuning.recBatch)
+    const res = await this.recognizeJobs(rgba, width, jobs, 0, undefined, page)
     const best = new Map<number, { text: string; spaces: number; score: number }>()
     jobs.forEach((job, i) => {
       const r = res[i], raw = r?.text.trim() ?? "", text = raw.replace(/\s/g, "")
       const score = text ? r!.confidence - (job.keep ? KEEP_MARGIN : 0) : 0
-      if (!best.has(job.group) || score > best.get(job.group)!.score) best.set(job.group, { text, spaces: raw.length - text.length, score })
+      if (!best.has(job.group) || above(score, best.get(job.group)!.score, page)) best.set(job.group, { text, spaces: raw.length - text.length, score })
     })
     const read = (b: Box) => best.get(groupOf.get(b)!)!
     return merged.flatMap(u => {
       const own = parts.get(u)
       if (!own) return [u]
       // 안 읽힌 원 상자(점·선 조각)는 신뢰도 견줌에서 뺀다 — 넣으면 가장 흐린 쪽이 0 이 되어 무엇이든 받는다
-      const whole = read(u), each = own.map(read), scores = each.map(r => r.score).filter(v => v > 0)
+      const whole = read(u), each = own.map(read), scores = each.map(r => r.score).filter(v => v !== 0 && above(v, 0, page))
       if (!scores.length) return [u]
       // 이음매에서 먼 바깥 절반은 합쳐 읽어도 그대로여야 한다 — 맨 왼쪽 상자 글의 앞 절반으로 시작하고 맨 오른쪽 상자 글의 뒤 절반으로 끝난다
       const first = each[own.indexOf(own.reduce((a, b) => (b.x < a.x ? b : a)))].text, last = each[own.indexOf(own.reduce((a, b) => (b.x > a.x ? b : a)))].text
@@ -803,83 +806,107 @@ export class OcrEngine {
       const kept = own.every((b, i) => whole.text.includes(each[i].text.slice(own.some(o => o.x < b.x) ? 1 : 0, own.some(o => o.x > b.x) ? -1 : undefined)))
       // 합친 crop 은 원 상자보다 높아 글자가 작게 들어간다 — 낱말 사이가 붙어 읽히면(이음매마다 하나는 조각 글자 옆 공백일 수 있다) 되돌린다
       const spaced = whole.spaces >= each.reduce((n, r) => n + r.spaces, 0) - (own.length - 1)
-      return ends && spaced && (whole.score > Math.max(...scores) || kept && whole.score > Math.min(...scores)) ? [u] : own
+      return ends && spaced && (above(whole.score, Math.max(...scores), page) || kept && above(whole.score, Math.min(...scores), page)) ? [u] : own
     })
   }
 
-  /** 라인 작업들을 폭 비율 순으로 배치 인식 — 결과는 jobs 순서 */
+  /** 라인 작업들을 인식한다 — 결과는 jobs 순서 */
   private async recognizeJobs(
     rgba: Uint8Array,
     pageW: number,
     jobs: LineJob[],
-    batchSize: number,
     /** 줄마다 읽기 후보를 이 개수까지 함께 구한다 (0 이면 구하지 않는다) */
     nBest = 0,
     /** 글자마다 신뢰도와 대안 이 개수까지를 함께 구한다 (없으면 구하지 않는다) */
     nAlternatives?: number,
-  ): Promise<Array<{ text: string; confidence: number; steps: number[]; stepPx: number; candidates?: OcrLineCandidate[]; charScores?: CharScore[] } | null>> {
+    page: Reading = CPU_ONLY,
+  ): Promise<Array<LineRead | null>> {
     const crops = jobs.map(j => lineCrop(rgba, pageW, j.box, j.rot, j.keep, j.stretch))
-    const order = crops.map((_, i) => i).sort((a, b) => crops[a].w - crops[b].w)
-    const results: Array<{ text: string; confidence: number; steps: number[]; stepPx: number; candidates?: OcrLineCandidate[]; charScores?: CharScore[] } | null> = new Array(jobs.length).fill(null)
-    const plane = REC_HEIGHT
-    for (let s = 0; s < order.length;) {
-      // 폭 오름차순이라 배치 마지막 원소가 최대 폭
-      let e = s + 1
-      while (e < order.length && e - s < Math.max(1, batchSize)
-        && (e - s + 1) * Math.max(REC_MIN_WIDTH, crops[order[e]].w) * plane <= REC_BATCH_MAX_PIXELS) e++
-      const idx = order.slice(s, e)
-      const bw = Math.max(REC_MIN_WIDTH, crops[idx[idx.length - 1]].w)
-      const n = idx.length
-      const chw = 3 * REC_HEIGHT * bw
-      const input = new Float32Array(n * chw) // pad 영역 0 (공식 zero-pad 와 동일)
-      idx.forEach((ci, k) => {
-        const c = crops[ci]
-        const base = k * chw
-        const p = REC_HEIGHT * bw
-        for (let y = 0; y < REC_HEIGHT; y++) {
-          for (let x = 0; x < c.w; x++) {
-            const src = (y * c.w + x) * 3
-            const dst = base + y * bw + x
-            // HWC RGB → CHW BGR, (x/255-0.5)/0.5
-            input[dst] = c.rgb[src + 2] / 127.5 - 1
-            input[dst + p] = c.rgb[src + 1] / 127.5 - 1
-            input[dst + 2 * p] = c.rgb[src] / 127.5 - 1
-          }
-        }
-      })
-      const tensor = new this.ort.Tensor("float32", input, [n, 3, REC_HEIGHT, bw])
-      const out = await this.rec.run({ [this.rec.inputNames[0]]: tensor })
-      const logits = out[this.rec.outputNames[0]]
-      const [, T, C] = logits.dims as number[]
-      // CTC 클래스 = blank + 사전 + 공백 — 사전과 짝이 아닌 rec 모델은 글자를 엉뚱하게 옮긴다(로컬 모델 교체 시 실수)
-      if (C !== this.dict.length + 2) throw new KordocError(`OCR rec 출력 클래스 ${C}개가 사전 ${this.dict.length}자 + 2 와 다릅니다 — 모델에 맞는 사전(ocrRecDict)을 지정하세요`)
-      const data = logits.data as Float32Array
-      idx.forEach((ci, k) => {
-        const r = ctcDecode(data.subarray(k * T * C, (k + 1) * T * C), T, C, this.dict, nAlternatives)
-        // CTC 시점 하나가 덮는 원본 픽셀 폭 — crop 은 높이 48 로 줄인 뒤 bw 까지 오른쪽을 채웠다 (회전 crop 은 세로 축)
-        const job = jobs[ci], src = job.rot === 0 ? job.box.w : job.box.h
-        // 채운 자리(crop 폭 밖)에 찍힌 글자 — CTC 는 짧은 박스의 진짜 끝 글자도 마지막 시점에 찍어("54" → 시점 36·39) 자리만으로는 못 가른다.
-        // crop 안 키 큰 잉크 덩어리보다 키 큰 글자가 많을 때 남는 것만 지어낸 것으로 버린다 — 칸에 "/" 하나만 든 박스가 "/)"·"(/:)" 로
-        // 읽혔다(여수 인원표). 점·쉼표류는 덩어리로 안 세니 그대로 둔다. "(cid:9)" 환각은 restoreSymbols 가 통째로 걷도록 손대지 않는다.
-        // crop 안 글자가 두 자 이하인 작은 박스만 — 긴 낱말은 그림 성분이 글자 높이를 부풀려 소문자를 덩어리로 못 세었다("ToContent" → "ToCont")
-        let kept = r
-        const last = (crops[ci].w * T) / bw + 1
-        const chars = r ? [...r.text] : []
-        if (r && job.rot === 0 && chars.length === r.steps.length && r.steps.some(t => t > last) && !r.text.includes("(cid:")) {
-          const g = grayCrop(rgba, pageW, job.box)
-          const inside = chars.filter((c, i) => r.steps[i] <= last && tallCh(c)).length
-          let budget = inside <= 2 ? tallInkCount(g, job.box.w, job.box.h, inkStats(g)) - inside : Infinity
-          const keep = chars.map((c, i) => r.steps[i] <= last || !tallCh(c) || budget-- > 0)
-          if (!keep.every(Boolean)) kept = { ...r, text: chars.filter((_, i) => keep[i]).join(""), steps: r.steps.filter((_, i) => keep[i]), ...(r.charScores && { charScores: r.charScores.filter((_, i) => keep[i]) }) }
-        }
-        results[ci] = kept && { ...kept, stepPx: (bw / T) * (src / crops[ci].w) }
-        const candidates = nBest > 0 && results[ci] ? ctcCandidates(data.subarray(k * T * C, (k + 1) * T * C), T, C, this.dict, nBest) : undefined
-        if (candidates?.length) results[ci]!.candidates = candidates
-      })
-      s = e
-    }
+    const results: Array<LineRead | null> = new Array(jobs.length).fill(null)
+    // 긴 줄부터 맡겨야 여러 워커가 엇비슷하게 끝난다
+    const order = crops.map((_, i) => i).sort((a, b) => crops[b].w - crops[a].w)
+    await Promise.all(order.map(async i => {
+      const r = await this.readCrop(crops[i], nBest, nAlternatives, page.exact)
+      if (!r) return
+      if (r.slack > page.slack) page.slack = r.slack
+      results[i] = placeRead(r, rgba, pageW, jobs[i], crops[i].w)
+    }))
     return results
   }
+
+  /**
+   * crop 하나의 글. 방향 표본·이어 붙이기 판정이 읽은 crop 을 본 인식이 또 읽으므로(영수증 줄의 25%) 같은 화소는 한 번만 계산한다.
+   * exact 면 GPU 로 읽어 둔 것은 쓰지 않는다
+   */
+  private async readCrop(crop: LineCrop, nBest: number, nAlternatives: number | undefined, exact: boolean): Promise<CropRead | null> {
+    const key = `${crop.w}:${nBest}:${nAlternatives}:${createHash("sha1").update(crop.rgb).digest("base64")}`
+    let read = this.reads.get(key)
+    if (!read || (exact && (await read)?.slack)) {
+      read = this.inferCrop(crop, nBest, nAlternatives, exact)
+      read.catch(() => this.reads.delete(key))
+      this.reads.set(key, read)
+      if (this.reads.size > MAX_READS) this.reads.delete(this.reads.keys().next().value!)
+    }
+    return read
+  }
+
+  private async inferCrop({ rgb, w }: LineCrop, nBest: number, nAlternatives: number | undefined, exact: boolean): Promise<CropRead | null> {
+    const width = Math.max(REC_MIN_WIDTH, w), full = nBest > 0 || nAlternatives !== undefined
+    const { T, C, steps, data, approx } = await this.computeLine({ rgb, w, width, full }, exact)
+    // CTC 클래스 = blank + 사전 + 공백 — 사전과 짝이 아닌 rec 모델은 글자를 엉뚱하게 옮긴다(로컬 모델 교체 시 실수)
+    if (C !== this.dict.length + 2) throw new KordocError(`OCR rec 출력 클래스 ${C}개가 사전 ${this.dict.length}자 + 2 와 다릅니다 — 모델에 맞는 사전(ocrRecDict)을 지정하세요`)
+    const read = steps ? decodeSteps(steps, this.dict) : { spread: 0, ...ctcDecode(data!, T, C, this.dict, nAlternatives, this.recModel.softmax) }
+    const { spread = 0, text, confidence = 0 } = read ?? {}, slack = approx ? GPU_SLACK * spread + 2e-6 : 0
+    // GPU 로 읽은 줄은 글자가 갈릴 수 있거나 신뢰도가 문턱(모두 0.05 의 배수)에 붙었으면 CPU 로 다시 읽는다
+    if (approx && (steps!.close || confidence < 0.975 && Math.abs(confidence * 20 - Math.round(confidence * 20)) <= slack * 20)) return this.inferCrop({ rgb, w }, nBest, nAlternatives, true)
+    if (!text) return null
+    const candidates = nBest > 0 ? ctcCandidates(data!, T, C, this.dict, nBest) : undefined
+    const { spread: _, ...rest } = read as NonNullable<ReturnType<typeof decodeSteps>>
+    return { ...rest, slack, stepW: width / T, end: (w * T) / width + 1, ...(candidates?.length ? { candidates } : {}) }
+  }
+
+  /** rec 모델 계산 — 워커 풀에서, 풀을 못 쓰면 이 스레드에서 */
+  private async computeLine(line: LineInput, exact: boolean): Promise<LineOutput> {
+    try {
+      const out = await ortPool()?.read(this.recModel, line, exact)
+      if (out) return out
+    } catch (e) { giveUpOrtPool(e) }
+    const rec = await this.recSession.open(), x = new Float32Array(3 * REC_HEIGHT * line.width)
+    fillRecInput(line.rgb, line.w, line.width, x)
+    const out = (await rec.run({ [rec.inputNames[0]]: new this.ort.Tensor("float32", x, [1, 3, REC_HEIGHT, line.width]) }))[rec.outputNames[0]]
+    const data = out.data as Float32Array, [, T, C] = out.dims
+    return line.full ? { T, C, data } : { T, C, steps: topSteps(data, 0, T, C, this.recModel.softmax) }
+  }
+}
+
+/** 쪽 하나를 읽는 동안: exact 면 CPU 로만 읽는다. slack 은 지금까지 GPU 로 읽은 신뢰도의 오차 상한(engine-params above) */
+interface Reading { exact: boolean; slack: number }
+const CPU_ONLY: Reading = Object.freeze({ exact: true, slack: 0 })
+
+/** GPU 신뢰도의 오차 상한 = 이 값 × p(1-p) 의 평균 + 2e-6 — 실제 줄 3,575개에서 CPU 와의 차가 이 상한의 19% 를 넘지 않았다 */
+const GPU_SLACK = 0.015
+
+/** crop 하나를 읽은 결과 — stepW 는 CTC 시점 하나가 덮는 모델 입력 폭, end 는 crop 이 끝나고 채운 자리가 시작하는 시점, slack 은 신뢰도 오차 상한(CPU 로 읽었으면 0) */
+type CropRead = NonNullable<ReturnType<typeof ctcDecode>> & { stepW: number; end: number; slack: number; candidates?: OcrLineCandidate[] }
+/** 줄 하나를 읽은 결과 — stepPx 는 CTC 시점 하나가 덮는 원본 픽셀 폭 */
+interface LineRead { text: string; confidence: number; steps: number[]; stepPx: number; candidates?: OcrLineCandidate[]; charScores?: CharScore[] }
+
+/** crop 결과를 쪽의 줄로 옮긴다: 시점 폭을 원본 픽셀로 바꾸고, 채운 자리(crop 폭 밖)에 지어낸 글자를 버린다 */
+function placeRead({ stepW, end, slack: _, ...r }: CropRead, rgba: Uint8Array, pageW: number, job: LineJob, cropW: number): LineRead {
+  // crop 은 높이 48 로 줄인 뒤 모델 입력 폭까지 오른쪽을 채웠다 (회전 crop 은 세로 축)
+  const placed: LineRead = { ...r, stepPx: stepW * ((job.rot === 0 ? job.box.w : job.box.h) / cropW) }
+  // CTC 는 짧은 박스의 진짜 끝 글자도 마지막 시점에 찍어("54" → 시점 36·39) 자리만으로는 못 가른다. crop 안 키 큰 잉크 덩어리보다 키 큰 글자가 많을
+  // 때 남는 것만 지어낸 것으로 버린다 — 칸에 "/" 하나만 든 박스가 "/)"·"(/:)" 로 읽혔다(여수 인원표). 점·쉼표류는 덩어리로 안 세니 그대로 둔다.
+  // "(cid:9)" 환각은 restoreSymbols 가 통째로 걷도록 손대지 않는다. crop 안 글자가 두 자 이하인 작은 박스만 — 긴 낱말은 그림 성분이 글자 높이를
+  // 부풀려 소문자를 덩어리로 못 세었다("ToContent" → "ToCont")
+  const chars = [...r.text]
+  if (job.rot !== 0 || chars.length !== r.steps.length || !r.steps.some(t => t > end) || r.text.includes("(cid:")) return placed
+  const inside = chars.filter((c, i) => r.steps[i] <= end && tallCh(c)).length
+  if (inside > 2) return placed
+  const g = grayCrop(rgba, pageW, job.box)
+  let budget = tallInkCount(g, job.box.w, job.box.h, inkStats(g)) - inside
+  const keep = chars.map((c, i) => r.steps[i] <= end || !tallCh(c) || budget-- > 0)
+  return { ...placed, text: chars.filter((_, i) => keep[i]).join(""), steps: r.steps.filter((_, i) => keep[i]), ...(r.charScores && { charScores: r.charScores.filter((_, i) => keep[i]) }) }
 }
 
 // ─── 엔진 캐시 (watch/서버 장기 실행에서 세션 재사용) — 모델 선택마다 하나 ───

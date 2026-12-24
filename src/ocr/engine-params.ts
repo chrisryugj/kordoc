@@ -27,6 +27,8 @@ export interface OcrPageStats {
   truncatedBoxes?: number
   /** 주면 저신뢰로 버린 줄을 여기에 모은다 (ocrLines "all") — 없으면 세기만 */
   dropped?: OcrItem[]
+  /** GPU 로 읽은 줄이 있으면 신뢰도의 오차 상한 (above) — 쪽 신뢰도끼리 견줄 때 쓴다 */
+  slack?: number
   /** 가로 표를 눕혀 찍은 쪽으로 보여 인식하지 않고 돌릴 각만 적었다(orientPage) — 호출측이 래스터를 돌려(rotateQuarter) 다시 부른다 */
   pageRotation?: 90 | 180 | 270
 }
@@ -43,10 +45,6 @@ export interface OcrTuning {
   detUnclip: number
   /** 인식 신뢰도 하한 (공식 drop_score) */
   textScore: number
-  /** rec 배치 크기. 공식 rec_batch_num 은 6 이지만 onnxruntime CPU 에선 배치(최대 폭까지
-   *  zero-pad)가 오히려 느리다 — 코퍼스 16쪽 교대 실측 1: 0.57 · 4: 0.93 · 8: 0.87 s/page,
-   *  정확도 차는 박스 내 CER 0.08pp (2026-09-23). 기본 1 */
-  recBatch: number
   /** 키 큰 박스 행 밴드 분할 */
   splitTall: boolean
   /** 한 줄 박스에 걸린 이웃 줄 끝자락·상자 테두리를 지운 crop 도 인식 (line-split edgeTrim). 그림 영역만 읽을 때는 끈다 —
@@ -71,6 +69,8 @@ export interface OcrTuning {
   redetect: boolean
   /** 줄마다 읽기 후보를 이 개수까지 낸다 (ParseOptions.ocrLineCandidates, ctc-beam.ts) — 없으면 후보를 구하지 않는다 */
   lineCandidates?: number
+  /** 줄을 GPU 로 읽어도 된다 — CloseCall 을 받아 CPU 로 다시 읽는 곳(pdf-ocr recognizeOcrPage)만 켠다 */
+  approx?: boolean
   /** 글자마다 신뢰도·상자를 내고, 대안을 이 개수까지 함께 낸다 (ParseOptions.ocrChars) — 0 이면 대안 없이, 없으면 글자를 내지 않는다 */
   chars?: number
 }
@@ -81,7 +81,6 @@ export const DEFAULT_OCR_TUNING: Readonly<OcrTuning> = Object.freeze({
   detBoxThresh: 0.6,
   detUnclip: 1.5,
   textScore: 0.5,
-  recBatch: 1,
   splitTall: true,
   trimEdges: true,
   minInkContrast: 35,
@@ -92,13 +91,25 @@ export const DEFAULT_OCR_TUNING: Readonly<OcrTuning> = Object.freeze({
   redetect: true,
 })
 
+/** GPU 로 읽은 신뢰도의 오차로 갈릴 만큼 붙은 비교를 만났다 — 쪽을 CPU 로 다시 읽어 정한다 */
+export class CloseCall extends Error {}
+
+/**
+ * a > b. a·b 는 신뢰도 하나씩(또는 그 평균)에 상수를 더하거나 뺀 값이고 slack 은 신뢰도 하나의 오차 상한이다. 붙었으면 CloseCall.
+ * 상수 문턱(모두 0.05 의 배수)과 견줄 때는 그냥 견준다: 문턱에 붙은 줄은 읽을 때 이미 CPU 로 다시 읽었다(engine inferCrop)
+ */
+export function above(a: number, b: number, { slack = 0 }: { slack?: number }): boolean {
+  if (slack && Math.abs(a - b) <= slack * 2) throw new CloseCall()
+  return a > b
+}
+
 export const DET_MIN_SIZE = 3
 /** 숫자 자릿수 재인식의 가로 배율 — 앞 배율로 안 바로 서면 다음 배율로 */
 export const NUMBER_STRETCH = [1.6, 2.2]
 export const DET_MAX_BOXES = 3000
 export const REC_MIN_WIDTH = 320
-/** 배치 텐서 폭 합 상한 — 긴 줄 여러 개를 한 텐서로 묶어 메모리가 튀지 않게 */
-export const REC_BATCH_MAX_PIXELS = 48 * 16000
+/** 엔진이 기억하는 읽은 crop 수 — 한 줄에 1KB 안팎 */
+export const MAX_READS = 4096
 /** 키 큰 박스 판정 (공식 파이프라인의 세로 판정 h/w ≥ 1.5 와 같은 문턱) */
 export const TALL_RATIO = 1.5
 /** 세로로 긴 상자에서 띠가 하나만 남았을 때 그 띠만 읽는 높이 비율 상한(나머지는 이웃 줄 조각) */
