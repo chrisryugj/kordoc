@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto"
 import { accessSync, chmodSync, constants, lstatSync, mkdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { detectImageMime } from "../hwp5/images.js"
+import type { ImageFormat } from "../image/format.js"
 import type { ExtractedImage } from "../types.js"
 
 /**
@@ -53,11 +54,11 @@ const IMAGE_REF = /(!\[[^[\]\n]*\]\(|<img\s[^<>]*?\bsrc=")([^\s()"]+)/g
  * 많으면 표준 출력으로 뽑은 편집본(맨 이름이 원본 그림)이라 건드리지 않는다. written 은 폴더를 뗀 그림마다 적혀 있던 주소: 그림을 지우고 남은 자리에
  * 그 그림을 넣은 편집이면 patch 가 뗀 이름으로 새 그림을 찾는데, 편집본 옆의 같은 이름은 다른 그림이다.
  * 뽑은 파일을 두고 다른 이름에 고쳐 쓴 편집본은 폴더 이름으로 알 수 없다. 폴더의 그림(load)이 모두 원본의 같은 이름 그림과 바이트까지 같으면 이 문서를
- * 저장한 폴더로 본다
+ * 저장한 폴더로 본다. --image-format 으로 뽑은 폴더는 바이트가 달라, 원본도 그 형식으로 뽑아 견준다
  */
 export async function unlinkSavedImages(
   markdown: string, docStems: string[],
-  original: (images: boolean) => Promise<{ markdown: string; images?: ExtractedImage[] }>, load: (url: string) => Promise<Uint8Array | undefined>,
+  original: (images: boolean, imageFormat?: ImageFormat) => Promise<{ markdown: string; images?: ExtractedImage[] }>, load: (url: string) => Promise<Uint8Array | undefined>,
 ): Promise<{ markdown: string; written: Map<string, string> }> {
   const written = new Map<string, string>()
   // 맥은 같은 파일 이름을 NFC·NFD 어느 쪽으로도 준다
@@ -69,14 +70,18 @@ export async function unlinkSavedImages(
   const others = new Set(edited.flatMap(url => (savedIn(url) ? [] : /^images\/[^/]+\/(?=image_)/.exec(url) ?? [])))
   if (!edited.some(savedIn) && !others.size) return { markdown, written }
   const extracted = await original(others.size > 0)
-  const isOriginal = async (url: string): Promise<boolean> => {
-    const image = extracted.images?.find(i => url.endsWith(`/${i.filename}`)), data = image && await load(url)
-    return !!data && Buffer.compare(data, image.data) === 0
+  const sameAs = async (images: ExtractedImage[] | undefined, saved: Set<string>): Promise<boolean> => {
+    for (const url of saved) {
+      const image = images?.find(i => url.endsWith(`/${i.filename}`)), data = image && await load(url)
+      if (!data || Buffer.compare(data, image.data) !== 0) return false
+    }
+    return true
   }
+  const converted: Partial<Record<ImageFormat, ExtractedImage[]>> = {}
   for (const folder of others) {
-    let same = true
-    for (const url of new Set(edited.filter(u => u.startsWith(folder)))) same &&= await isOriginal(url)
-    if (same) folders.push(folder)
+    const saved = new Set(edited.filter(u => u.startsWith(folder)))
+    const format = Array.from(saved, u => /\.(png|webp)$/.exec(u)?.[1] as ImageFormat | undefined).find(Boolean)
+    if (await sameAs(extracted.images, saved) || format && await sameAs(converted[format] ??= (await original(true, format)).images, saved)) folders.push(folder)
   }
   const source = urls(extracted.markdown).map(stemOf), isBare = (url: string): boolean => url.startsWith("image_")
   /** 원본 추출과 같은 차례·같은 번호인 그림들. 그림을 더하거나 지워 수가 다르면 앞에서 짝지은 그림 뒤의 같은 번호와 짝짓는다 */

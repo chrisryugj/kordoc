@@ -560,8 +560,8 @@ export function registerDocCommands(program: Command): void {
         const editedDir = dirname(resolve(edited)), imageDir = opts.imageDir ? resolve(String(opts.imageDir)) : editedDir
         const text = decodeText(await readInputFile(resolve(edited)))
         const [beside, given] = [editedDir, imageDir].map(dir => patchImageLoader(text, dir))
-        const { markdown: editedMarkdown, written } = await unlinkSavedImages(text, [edited, original].map(f => basename(f).replace(/\.[^.]+$/, "")), async images => {
-          const source = format === "hwp" || format === "hwpx" ? await parse(originalBuf.buffer as ArrayBuffer, { layoutTables: "keep", images, reflowPages: false }) : undefined
+        const { markdown: editedMarkdown, written } = await unlinkSavedImages(text, [edited, original].map(f => basename(f).replace(/\.[^.]+$/, "")), async (images, imageFormat) => {
+          const source = format === "hwp" || format === "hwpx" ? await parse(originalBuf.buffer as ArrayBuffer, { layoutTables: "keep", images, imageFormat, reflowPages: false }) : undefined
           return source?.success ? source : { markdown: "" }
         }, async url => await beside(url) ?? await given(url).catch(() => undefined))
 
