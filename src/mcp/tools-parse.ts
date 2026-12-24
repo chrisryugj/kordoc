@@ -276,7 +276,7 @@ export function registerParseTools(mcp: McpServer): void {
         let effectiveFormat: ReturnType<typeof detectFormat> = format
         if (format === "hwpx") {
           const zipFormat = await inspectZipFormat(buffer)
-          if (zipFormat !== "unknown") effectiveFormat = zipFormat === "unsupported-odf" ? "unknown" : zipFormat
+          if (zipFormat !== "unknown") effectiveFormat = zipFormat === "unsupported-odf" || zipFormat === "unsupported-ooxml" ? "unknown" : zipFormat
         } else if (format === "hwp") {
           const ole2Format = inspectOle2Format(buffer)
           if (ole2Format === "xls" || ole2Format === "ppt") effectiveFormat = ole2Format

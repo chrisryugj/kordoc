@@ -7,7 +7,7 @@
  * 발표자 노트 → 인용(quote) 문단. 구역(p14:sectionLst) 이름 → 그 구역 첫 슬라이드 앞 1단 제목(슬라이드가 든 구역이 둘 이상일 때만). 쪽 번호·날짜·바닥글 개체 틀은 내용이 아니라 버린다.
  */
 
-import JSZip from "jszip"
+import type JSZip from "jszip"
 import { DOMParser, warnInto } from "../xml/dom.js"
 import type {
   CellContext, IRBlock, DocumentMetadata, InternalParseResult,
@@ -34,6 +34,7 @@ import { locateMemoBlocks, memoBudget } from "../memo-notes.js"
 import { blockTextLength, spendText, textBudget, xmlTextLength, type TextBudget } from "../text-budget.js"
 import { REL_COMMENTS, REL_COMMENT_AUTHORS, commentAuthors, slideComments } from "./comments.js"
 import { nameTable } from "../shared/name-table.js"
+import { openOoxml } from "../shared/ooxml-package.js"
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 (DOCX 와 같은 값) */
 const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
@@ -895,11 +896,11 @@ export async function parsePptxDocument(
   // QR(qrCodes)은 images: false 여도 그림을 읽는다 — 바이트는 parse() 가 뗀다
   precheckZipSize(buffer, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES, { re: MEDIA_PART_RE, skip: options?.images === false && !options?.qrCodes, never: NEVER_READ_RE })
 
-  const zip = await JSZip.loadAsync(buffer)
+  const warnings: ParseWarning[] = []
+  const zip = await openOoxml(buffer, "pptx", warnings)
   if (!zip.file("ppt/presentation.xml")) {
     throw new KordocError("유효하지 않은 PPTX 파일: ppt/presentation.xml이 없습니다")
   }
-  const warnings: ParseWarning[] = []
   const blocks: IRBlock[] = []
   const imageNames = new Map<string, string>()
   const images: ExtractedImage[] = []

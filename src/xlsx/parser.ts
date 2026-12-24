@@ -5,7 +5,6 @@
  * 각 시트 → heading(시트명) + table(데이터) 블록.
  */
 
-import JSZip from "jszip"
 import { DOMParser, warnInto } from "../xml/dom.js"
 import type {
   IRBlock, IRTable, IRCell, DocumentMetadata, InternalParseResult,
@@ -25,6 +24,7 @@ import { elementChildren, localName } from "../shared/xml.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 import { percentDecimals, percentText, type PercentDigits } from "./percent-format.js"
 import { nameTable } from "../shared/name-table.js"
+import { openOoxml } from "../shared/ooxml-package.js"
 export { percentDecimals, percentText, type PercentDigits }
 
 // ─── 상수 ────────────────────────────────────────────
@@ -631,8 +631,9 @@ function parseWorksheet(
   part?: string,
   digitXfs?: Map<number, DigitFormat>,
   percentXfs?: Map<number, PercentDigits>,
-): { rows: Map<number, string[]>; merges: SheetMerge[]; maxCol: number; links: SheetLink[] } {
+): { rows: Map<number, string[]>; merges: SheetMerge[]; maxCol: number; links: SheetLink[]; lost: number } {
   const rows = new Map<number, string[]>()
+  let lost = 0 // 공유 문자열에 없는 번호를 가리켜 글을 잃은 칸
   const links: SheetLink[] = [] // HYPERLINK 수식 칸의 주소
   let maxCol = -1
   let prevRow = -1 // 직전 행 번호 — r 부재 행의 순차 유도용 (ECMA-376: r은 optional)
@@ -669,6 +670,7 @@ function parseWorksheet(
             // shared string
             const idx = parseInt(raw, 10)
             value = sharedStrings[idx] ?? ""
+            if (sharedStrings[idx] === undefined) lost++
           } else if (type === "b") {
             value = raw === "1" ? "TRUE" : "FALSE"
           } else if (type === "str") {
@@ -741,7 +743,7 @@ function parseWorksheet(
     }
   }
 
-  return { rows, merges, maxCol, links }
+  return { rows, merges, maxCol, links, lost }
 }
 
 // ─── 메인 파서 ─────────────────────────────────────────
@@ -753,8 +755,8 @@ export async function parseXlsxDocument(
   // ZIP bomb 사전 검사
   precheckZipSize(buffer, MAX_DECOMPRESS_SIZE)
 
-  const zip = await JSZip.loadAsync(buffer)
   const warnings: ParseWarning[] = []
+  const zip = await openOoxml(buffer, "xlsx", warnings)
 
   // XLSX 구조 검증
   const workbookFile = zip.file("xl/workbook.xml")
@@ -860,7 +862,8 @@ export async function parseXlsxDocument(
 
     try {
       const sheetXml = await readZipEntry(sheetFile, "text")
-      const { rows, merges, maxCol, links } = parseWorksheet(sheetXml, sharedStrings, dateXfs, date1904, warnings, sheetPath, digitXfs, percentXfs)
+      const { rows, merges, maxCol, links, lost } = parseWorksheet(sheetXml, sharedStrings, dateXfs, date1904, warnings, sheetPath, digitXfs, percentXfs)
+      if (lost) warnings.push({ page: i + 1, message: `시트 "${sheet.name}": 공유 문자열에 없는 번호를 가리키는 칸 ${lost}개의 글을 읽지 못했습니다`, code: "PARTIAL_PARSE" })
       await applySheetLinks(zip, sheetPath, sheetXml, rows, links)  // 칸 하이퍼링크·HYPERLINK 수식 → "[글](주소)"
       const sheetBlocks = sheetToBlocks(sheet.name, rows, maxCol, merges, i, warnings, options?.keepTrailingEmptyCols, textBudget)
       for (const b of sheetBlocks) blocks.push(b) // 표 칸 예산에 걸린 시트는 칸 글 문단 수십만 개라 펼침 인자로 넘기지 않는다

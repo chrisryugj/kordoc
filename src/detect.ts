@@ -4,6 +4,7 @@ import JSZip from "jszip"
 import type { FileType } from "./types.js"
 import { parseLenientCfb } from "./hwp5/cfb-lenient.js"
 import { readZipEntry } from "./hwpx/parser-shared.js"
+import { ooxmlKind, readsInnerZip } from "./shared/ooxml-package.js"
 
 /** 매직 바이트 뷰 생성 (복사 없이 view) */
 function magicBytes(buffer: ArrayBuffer): Uint8Array {
@@ -148,9 +149,10 @@ export function detectOle2Format(buffer: ArrayBuffer): "hwp" | "xls" | "unknown"
 
 /**
  * detectOle2Format 에 HWP·XLS 스트림이 없는 OLE2 를 더 가른다: Word 97-2003(WordDocument 스트림)·PowerPoint 97-2003
- * ("PowerPoint Document")·그 밖 OLE2("other-ole2"). 컨테이너를 못 읽거나 항목이 없으면 "unknown"(손상 HWP 는 HWP 파서가 복구한다)
+ * ("PowerPoint Document")·암호를 건 DOCX·XLSX·PPTX([MS-OFFCRYPTO] 2.3.4.4 EncryptedPackage 스트림)·그 밖 OLE2("other-ole2").
+ * 컨테이너를 못 읽거나 항목이 없으면 "unknown"(손상 HWP 는 HWP 파서가 복구한다)
  */
-export function inspectOle2Format(buffer: ArrayBuffer): "hwp" | "xls" | "doc" | "ppt" | "other-ole2" | "unknown" {
+export function inspectOle2Format(buffer: ArrayBuffer): "hwp" | "xls" | "doc" | "ppt" | "encrypted-ooxml" | "other-ole2" | "unknown" {
   try {
     const cfb = parseLenientCfb(Buffer.from(buffer))
     const names = cfb.entries().map(e => e.name)
@@ -160,6 +162,7 @@ export function inspectOle2Format(buffer: ArrayBuffer): "hwp" | "xls" | "doc" | 
     if (names.some(n => n === "DocInfo" || n.startsWith("Section"))) return "hwp"
     if (names.includes("WordDocument")) return "doc"
     if (names.includes("PowerPoint Document")) return "ppt"
+    if (names.includes("EncryptedPackage")) return "encrypted-ooxml"
     return names.length ? "other-ole2" : "unknown"
   } catch {
     return "unknown"
@@ -169,6 +172,7 @@ export function inspectOle2Format(buffer: ArrayBuffer): "hwp" | "xls" | "doc" | 
 /** HWP·XLS 스트림이 없는 OLE2 를 사람에게 보일 이름(CLI 진행 줄·MCP detect_format). 공개 판별 값 detectOle2Format 은 unknown 그대로 */
 export const UNSUPPORTED_OLE2_LABEL: Partial<Record<ReturnType<typeof inspectOle2Format>, string>> = {
   doc: "지원하지 않는 형식(워드 .doc)",
+  "encrypted-ooxml": "암호로 보호된 Office 문서",
   "other-ole2": "지원하지 않는 형식(HWP·XLS·PPT 아닌 OLE2)",
 }
 
@@ -177,7 +181,7 @@ const ODF_MIME_PREFIX = "application/vnd.oasis.opendocument."
 const MAX_ZIP_MIME_BYTES = 256
 
 type ZipFormat = "hwpx" | "xlsx" | "docx" | "pptx" | "odt" | "unknown"
-type ZipInspection = ZipFormat | "unsupported-odf"
+type ZipInspection = ZipFormat | "unsupported-odf" | "unsupported-ooxml"
 
 export function readZipMimeType(file: JSZip.JSZipObject): Promise<string> {
   return readZipEntry(file, "text", 0, MAX_ZIP_MIME_BYTES)
@@ -188,14 +192,15 @@ function openDocumentFormat(mime: string): "odt" | "unsupported-odf" | "unknown"
   return mime.startsWith(ODF_MIME_PREFIX) ? "unsupported-odf" : "unknown"
 }
 
-/** ZIP 내부 구조 기반 포맷 세분화. 지원하지 않는 ODF 는 unknown 으로 반환한다. */
+/** ZIP 내부 구조 기반 포맷 세분화. 지원하지 않는 ODF·OOXML 은 unknown 으로 반환한다. */
 export async function detectZipFormat(buffer: ArrayBuffer): Promise<ZipFormat> {
   const format = await inspectZipFormat(buffer)
-  return format === "unsupported-odf" ? "unknown" : format
+  return format === "unsupported-odf" || format === "unsupported-ooxml" ? "unknown" : format
 }
 
 export async function inspectZipFormat(buffer: ArrayBuffer): Promise<ZipInspection> {
   try {
+    if (readsInnerZip(buffer)) throw new Error("끝이 잘린 ZIP")
     const zip = await JSZip.loadAsync(buffer)
     if (zip.file("xl/workbook.xml")) return "xlsx"
     if (zip.file("word/document.xml")) return "docx"
@@ -206,14 +211,15 @@ export async function inspectZipFormat(buffer: ArrayBuffer): Promise<ZipInspecti
       if (odf !== "unknown") return odf
     }
     if (zip.file("Contents/content.hpf") || marker) return "hwpx"
-    return Object.keys(zip.files).some(f => f.startsWith("Contents/")) ? "hwpx" : "unknown"
+    return Object.keys(zip.files).some(f => f.startsWith("Contents/")) ? "hwpx" : await ooxmlKind(zip) ?? "unknown"
   } catch {
     // 끝이 잘려 중앙 디렉터리를 못 읽어도 지역 헤더의 파일 이름은 남는다: 잘린 DOCX·PPTX·XLSX 를 "손상된 HWPX" 로 알렸다
     if (isZipFile(buffer)) {
       const raw = Buffer.from(buffer)
-      if (raw.indexOf("xl/workbook.xml") >= 0) return "xlsx"
-      if (raw.indexOf("word/document.xml") >= 0) return "docx"
-      if (raw.indexOf("ppt/presentation.xml") >= 0) return "pptx"
+      // 첨부로 든 문서의 이름도 걸리므로 가장 앞에 나온 이름으로 정한다. mimetype 으로 시작하는 파일은 HWPX·ODF 다
+      const names = raw.indexOf("mimetype") === 30 ? [] : ([["xl/workbook", "xlsx"], ["word/document", "docx"], ["ppt/presentation", "pptx"]] as const)
+        .map(([name, kind]) => ({ at: raw.indexOf(name), kind })).filter(m => m.at >= 0).sort((a, b) => a.at - b.at)
+      if (names.length) return names[0].kind
     }
     // ODF 1.4 §3.3: 중앙 디렉터리가 손상되어도 첫 무압축 엔트리에서 문서 종류를 읽을 수 있다.
     if (!isZipFile(buffer) || buffer.byteLength < 38) return "unknown"

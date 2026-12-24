@@ -5,7 +5,7 @@
  * w:p → paragraph/heading, w:tbl → table, w:drawing → image.
  */
 
-import JSZip from "jszip"
+import type JSZip from "jszip"
 import type {
   IRBlock, DocumentMetadata, InternalParseResult,
   ParseOptions, ParseWarning, InlineStyle, MemoNote,
@@ -20,6 +20,7 @@ import { collectDocxInvisible, docxGrounds, INVISIBLE_RUN_HINT, type DocxGrounds
 import { blockTextLength, spendText, textBudget, xmlTextLength } from "../text-budget.js"
 import { parsePageRange } from "../page-range.js"
 import { depthCutWarning } from "../shared/xml.js"
+import { openOoxml } from "../shared/ooxml-package.js"
 import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
 import { formFieldValue, HIDDEN_RUN_RE, parseFootnotes } from "./inline.js"
@@ -209,8 +210,8 @@ export async function parseDocxDocument(
   const readImages = options?.images !== false || !!options?.qrCodes
   precheckZipSize(buffer, MAX_DECOMPRESS_SIZE, undefined, { re: MEDIA_PART_RE, skip: !readImages, never: NEVER_READ_RE })
 
-  const zip = await JSZip.loadAsync(buffer)
   const warnings: ParseWarning[] = []
+  const zip = await openOoxml(buffer, "docx", warnings)
 
   // DOCX 구조 검증
   const docFile = zip.file("word/document.xml")
