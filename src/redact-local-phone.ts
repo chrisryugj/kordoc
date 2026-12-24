@@ -7,7 +7,7 @@
  * 알 수 있는 자리에서만 받는다(전화 114곳 가운데 112곳을 가리고 다른 292곳은 하나도 걸리지 않는다):
  * - 같은 줄·칸 앞 24자 안의 전화 이름표(☎·전화·연락처·문의·팩스·TEL …). 사이 글자는 여섯 자까지("구입문의 자료실 789-0141")
  * - 바로 앞의 전송·교환·내선·직통·담당, 괄호에 적은 지역번호("[042] 481-1234")
- * - 이름표뿐인 앞 칸("| 연락처 | 2345-6789 |"), 전화 열의 칸
+ * - 이름표뿐인 앞 칸("| 연락처 | 2345-6789 |"), 전화 열의 칸(번호 하나뿐인 칸이면 날짜 모양 "2039-0308" 도), 결문 표의 "/전송" 옆 칸
  * - 직위·부서 뒤 괄호("대변인실(2345-9543∼48)"), 직위와 이름 바로 뒤("홍보담당관 김가온 345-7070")
  * - 앞 전화에 이어 적은 번호("02-353-1234, 352-1234"), 뒤가 "…으로 문의"
  * 이름표 없는 맨 번호, 이름만 있는 괄호("정원(2200-2500)" 과 갈리지 않는다), 이름 칸 옆 칸, 부서 바로 뒤("당직실 789-2600")는 받지 않는다.
@@ -33,6 +33,15 @@ const TIGHT_RE = /(?:전\s?송|교\s?환|내\s?선|직\s?통|담\s?당\s?자?)[\
 const LABEL_CELL_RE = /(?:전화(?:번호)?|연락처|문의처|휴대폰(?:번호)?|핸드폰(?:번호)?|팩스(?:번호)?|電話(?:番號)?|TEL|FAX|H\.?P)(?:\([^()]{0,6}\))?[:：]?$|^[☎☏℡✆]$/i
 /** 전화 열의 머리 (빈칸을 뺀 글) */
 const PHONE_HEAD_RE = /전화|연락처|문의처|휴대폰|핸드폰|팩스|내선|직통|TEL|FAX|[☎☏]/i
+/**
+ * 누구의 번호인지 한 낱말로 이어 적은 이름표 (빈칸을 뺀 글) — "회원 연락처"·"시설관리 담당자 연락처"·"접수기관 전화번호"·"신고접수 전화". 앞의 "회원"·"관리"·
+ * "접수" 는 다른 번호의 이름(OTHER_RE)이 아니다. "전화"·"팩스" 로만 끝나면 건수를 센 열("일평균 접수 전화")일 수 있어 사람·창구 뒤만 받고, 다른 것과 함께 적은
+ * 머리("접수번호⏎연락처"·"생년월일⏎전화번호")와 세는 머리("접수 건수 전화")는 받지 않는다
+ */
+const WHOSE_RE = new RegExp("^(?!.*(?:번호.|건수|횟수|세대수|인원|수량|금액|규격|생년|일자|날짜|사번|학번))(?:[가-힣]{1,24}(?:연락처|(?:전화|팩스)번호|(?:휴대|핸드)(?:폰|전화)(?:번호)?)" +
+  "|(?:[가-힣]{0,12}(?:회원|관리자|접수자|등록자|주문자|담당자?|담당관|관리사무소|관리실)|(?:신고|민원|상담|예약|신청|불편|고장)?접수처?)(?:전화|팩스))$")
+/** 다른 번호·날짜를 말하는 앞 칸 ("접수번호: | 2026-0312"·"등록일 | 2026-0312"): 전화 열 아래에 끼어든 다른 항목의 행이다 */
+const OTHER_ITEM_RE = /(?:번호?|No\.?|일자|날짜|기준일|(?:접수|발송|시행|등록|작성|발급|설치|구입|처리|완료|변경|확인|신청|제출)일?)(?:\([^()]*\))?[:：]?$/i
 /** 전화를 세거나 값을 매긴 칸·열 ("전화 상담 건수"·"전화 요금") */
 const COUNT_HEAD_RE = /건수|횟수|요금|금액|비용|시간|수량|통화량|\(원\)/
 /** 이름표와 번호 사이, 앞 전화와 번호 사이, 앞 칸·열 머리에 있으면 다른 번호나 수다 ("전화 접수번호 2026-1234"·"010-1234-5678, 사번 2019-0123") */
@@ -63,6 +72,8 @@ const WHO_AFTER_RE = new RegExp(`${POSITION}(?:\\s*[:：]\\s*|\\s+)${PERSON}\\s?
 const WHO_BEFORE_RE = new RegExp(`(?<![가-힣])${PERSON}\\s?${POSITION}\\s?[:：]?\\s?$`)
 
 const YEAR_RE = /^(?:19|20)\d\d$/
+/** 연도로 보는 국번. 2051 부터는 뒤도 연도일 때만 연도다("2051-2060"): "2072-0301"·"2099-0114" 는 서울 국번에 흔하다 */
+const YEAR_MID_RE = /^20(?:[0-4]\d|50)$/
 const MONTH_DAY_RE = /^(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/
 /** 줄·칸의 경계: 줄바꿈(JSON 글의 \n 포함), 칸 사이, 태그. 칸 안 <br> 도 태그라 여기서 끊긴다 */
 const BOUND_RE = /\r?\n|\\n|\||<[^<>]{0,80}>/g
@@ -89,6 +100,12 @@ function textBefore(s: string, at: number): { own: string; prev: string } {
   if (!gap) return { own, prev: "" }
   const before = head.slice(0, gap.index)
   return { own, prev: before.slice(lastBound(before)).trim() }
+}
+
+/** 같은 행의 앞 칸들 (가까운 칸부터, 빈칸과 태그를 뺀 글) */
+function cellsBefore(s: string, at: number): string[] {
+  const row = s.slice(Math.max(0, at - 300), at).replace(/^[^]*(?:\n|<tr\b[^<>]*>)/i, "")
+  return row.split(/\||<\/t[dh]\s*>\s*<t[dh]\b[^<>]*>/i).map((c) => tight(c.replace(/<[^<>]*>/g, ""))).reverse().slice(1)
 }
 
 /** 가장 가까운 이름표 뒤의 글 */
@@ -139,15 +156,30 @@ export function localPhoneOk(x: Match): boolean {
   if (gapOk(marked) && !/\d{4}/.test(marked!)) return true
   // ☎ 뒤가 아니면 연도 둘("2025-2026")·연도와 월일("2026-1224")·백 단위로 끝나는 두 수("2000-3000")는 범위·날짜다.
   // 그 밖의 연도 모양("2026-1234")은 낱말 이름표에 바로 붙었을 때만 전화로 본다
-  const year = YEAR_RE.test(mid)
-  if ((year && (YEAR_RE.test(last) || MONTH_DAY_RE.test(last))) || (mid.endsWith("00") && last.endsWith("00"))) return false
-  if (gapOk(behind(own, WORD_RE), year ? 0 : 6) || gapOk(behind(own, LETTER_RE), year ? 0 : 6)) return true
+  const year = YEAR_MID_RE.test(mid)
+  const head = tight(x.header() ?? "")
+  const other = (label: string): boolean => (COUNT_HEAD_RE.test(label) || OTHER_RE.test(label)) && !WHOSE_RE.test(label)
+  const date = year && MONTH_DAY_RE.test(last)
+  if (date || (YEAR_RE.test(mid) && YEAR_RE.test(last)) || (mid.endsWith("00") && last.endsWith("00"))) {
+    // 이름표로 끝나는 머리("연락처"·"사무실 전화") 아래 번호 하나뿐인 칸(칸 안 줄)이면 날짜 모양과, 뒤 수가 작아 범위가 아닌 것("6900-4600"·"2088-2011")은 번호다.
+    // 머리가 "전화" 뿐이면 접수 경로를 센 열일 수 있어 날짜 모양만. 머리가 왼쪽 칸에서 온 것("전화번호 | 2026-0312", 열 머리는 "변경일")은 아니다
+    return (date || (!year && Number(mid) > Number(last))) && own.trim() === "" && /^\s*(?:$|[|<]|\\n|\r?\n)/.test(after)
+      && LABEL_CELL_RE.test(head) && !(date ? /^안전화$/ : /^(?:안?전화|팩스)$/).test(head) && !other(head)
+      && !OTHER_ITEM_RE.test(tight(prev)) && !cellsBefore(s, at).includes(head)
+  }
+  // "2071-2100" 은 기후 전망 기간에 흔하다
+  const reach = year || (YEAR_RE.test(mid) && last === "2100") ? 0 : 6
+  if (gapOk(behind(own, WORD_RE), reach) || gapOk(behind(own, LETTER_RE), reach)) return true
   if (TIGHT_RE.test(own) || AREA_BEFORE_RE.test(own) || whoBefore(own)) return true
   if (ASK_AFTER_RE.test(after) && !OTHER_RE.test(own.slice(-12))) return true
   if (chained(x, s, at, mid, year)) return true
-  const head = tight(x.header() ?? "")
-  if (COUNT_HEAD_RE.test(head) || OTHER_RE.test(head)) return false
-  // 앞 칸은 이름표로 끝나는 짧은 칸일 때만: "전화 문의가 많은 민원" 칸 옆의 수는 전화가 아니다
-  if (prev.length <= 14 && letters(own) <= 2 && own.length <= 6 && !COUNT_HEAD_RE.test(prev) && !OTHER_RE.test(prev) && LABEL_CELL_RE.test(tight(prev))) return true
-  return PHONE_HEAD_RE.test(head)
+  if (letters(own) <= 2 && own.length <= 6) {
+    // 결문 표 "| 전화 | 345-6780 | /전송 | 345-6781 |". 앞 두 칸이 전화와 그 번호(빈칸일 수 있다)일 때만이다("전화 | 3,210 | 전송 | 512-1024" 는 아니다).
+    // 결재선 행("예산과장")이 열 머리로 읽히는 표라 머리는 보지 않는다
+    const [send, tel, label] = cellsBefore(s, at)
+    if (/^\/?전송$/.test(send ?? "") && /^전화(?:번호)?$/.test(label ?? "") && /^$|-\d{4}/.test(tel)) return true
+    // 앞 칸은 이름표로 끝나는 짧은 칸일 때만: "전화 문의가 많은 민원" 칸 옆의 수는 전화가 아니다
+    if (prev.length <= 14 && LABEL_CELL_RE.test(tight(prev)) && !other(tight(prev)) && !other(head)) return true
+  }
+  return PHONE_HEAD_RE.test(head) && !other(head)
 }
