@@ -140,7 +140,7 @@ function chained(x: Match, s: string, at: number, mid: string, year: boolean): b
 
 /** 직위·이름이 앞에 있나. 이름 자리의 낱말("담당 인원수"·"주무관 성과급")은 사람이 아니다. year: 국번이 연도 모양 */
 function whoBefore(own: string, year: boolean): boolean {
-  if (WHO_PAREN_RE.test(own)) return !(year && OFFICE_PAREN_RE.test(own))
+  if (WHO_PAREN_RE.test(own)) return !(year && OFFICE_PAREN_RE.test(own)) || gapOk(behind(own, WORD_RE))
   const m = WHO_AFTER_RE.exec(own) ?? WHO_BEFORE_RE.exec(own)
   return !!m && !notPersonName(m.groups!.who) && !/^(?:성과|인건|연구|인원|전결|기본|공제|지급|전체)|[급액]$/.test(m.groups!.who)
 }
