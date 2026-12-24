@@ -602,6 +602,19 @@ export function cellValueSlot(text: string): ValueSlot | null {
   return body ? { start: lead, end: lead + body.length, fill: bare } : { start: 0, end: head.length, fill: v => bare(v) + " " }
 }
 
+/** 칸 안 이름표 줄(isInCellLabelRow) 칸의 값 자리: 쌍점 뒤. 인쇄된 날인·성별 표지(cellValueSlot)와 단위("금액: 천원")·딸린 이름표 괄호
+ *  ("담당자: (전화번호: )")는 두고 그 앞에 적는다. 안내 괄호("(예: 1990. 1. 1.)")는 값으로 바꾼다 */
+export function inCellSlot(text: string): ValueSlot {
+  const at = text.search(/[:：]/) + 1, rest = text.slice(at), slot = cellValueSlot(text)
+  if (slot && !text.slice(at, slot.start).trim()) return slot // 쌍점이 둘이면("담당자: 홍길동 (전화: 02-0) (인)") 뒤 쌍점을 고른다
+  const m = /[(（]([^()（）:：]{2,20})[:：][^()（）]*[)）]\s*$/.exec(rest)
+  const note = m && isLabelCell(m[1]) && !/^(?:예시|보기|참고)$/.test(m[1].trim()) ? m.index : -1
+  const unit = note < 0 ? cellValueSlot(rest) : null
+  const body = rest.slice(0, note >= 0 ? note : unit?.end), lead = body.length - body.trimStart().length
+  if (!body.trim()) return { start: at, end: at + body.length, fill: v => " " + (unit ? unit.fill(v) : note >= 0 ? v + " " : v) }
+  return { start: at + lead, end: at + body.trimEnd().length, fill: unit ? unit.fill : v => v }
+}
+
 /** 칸이 모두 이름표인 행("구 분 | 위원장 | 위 원 | 간 사"): 옆 칸은 다음 머리라 값 자리가 아니다. 종전엔 "위 원" 값이 "간 사" 머리 칸을
  *  덮었다. 칸 셋 이상만 본다(두 칸 행 "성명 | 미기재" 는 라벨-값 서식). 날짜 자리표시·날인·단위·칸 안 이름표 칸은 값 자리라 이름표로 세지 않는다.
  *  짧은 한글 값도 이름표 꼴이라 "이름표 | 값" 짝으로 읽히는 행(isLabelValuePairs)은 뺀다. rowHead: 첫 칸이 여러 행에 걸친 행 머리 */

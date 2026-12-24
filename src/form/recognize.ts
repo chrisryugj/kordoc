@@ -1,7 +1,7 @@
 /** 양식(서식) 필드 인식 — 테이블 기반 label-value 패턴 매칭 */
 
 import type { IRBlock, IRCell, IRTable, FormField, FormResult } from "../types.js"
-import { scanInlineSegments, normalizeLabel, isAllLabelRow, isKeywordLabel, labelBase, pairValueCells } from "./match.js"
+import { scanInlineSegments, normalizeLabel, isAllLabelRow, isKeywordLabel, labelBase, pairValueCells, inCellSlot } from "./match.js"
 import { processChartMap } from "./process-chart.js"
 
 /** 한국 공문서 필드 라벨 키워드 */
@@ -132,18 +132,21 @@ export function singleColumnHeads(texts: string[]): number[] {
   return only && (isBlankValue(texts[0]) || (size(only) <= 2 && !isKeywordLabel(only))) ? [] : out
 }
 
-/** 칸에 이름과 쌍점만 있는 글("성명:"·"생년월일 :"): 값 자리는 쌍점 뒤 */
-const IN_CELL_LABEL_RE = /^\s*([^:：\s][^:：]{0,24}?)\s*[:：]\s*$/
+/** 칸에 「이름: 값」 한 줄만 있는 글("성명:"·"생년월일 : 1990. 1. 1."·"성명: ____"): 값 자리는 쌍점 뒤 */
+const IN_CELL_LABEL_RE = /^\s*([^:：\s][^:：]{0,24}?)\s*[:：]\s*(\S.*)?$/
 
-/** 칸 안 이름표의 이름("성명:" → "성명"). 이름과 쌍점만 있는 한 줄 칸이 아니면 undefined */
+/** 칸 안 이름표의 이름("성명:"·"성명: 홍길동" → "성명"). 「이름: 값」 한 줄 칸이 아니면 undefined. 괄호 안 쌍점("매출액(단위: 원)")은 이름표
+ *  쌍점이 아니고, 쌍점 뒤에 이름표가 또 있는 칸("성명:    생년월일:")은 값으로 뒤 이름표를 덮지 않게 뺀다. 값 자리는 inCellSlot */
 export function inCellLabel(text: string): string | undefined {
-  const m = IN_CELL_LABEL_RE.exec(text)
-  return m && !text.trim().includes("\n") && isTailLabel(m[1]) ? m[1] : undefined
+  const m = IN_CELL_LABEL_RE.exec(text.trimEnd())
+  if (!m || text.trim().includes("\n") || /[(（][^)）]*$/.test(m[1]) || !isTailLabel(m[1])) return undefined
+  return /[가-힣A-Za-z]\s*[:：]/.test((m[2] ?? "").replace(/[(（][^()（）]*[)）]/g, "")) ? undefined : m[1]
 }
 
 /**
- * 칸마다 이름과 쌍점만 있는 줄("성명: | 생년월일:"): 칸 둘 이상이 모두 그 꼴이면 값 자리는 옆 칸이 아니라 각 칸의 쌍점 뒤다.
- * 종전엔 첫 칸 "성명" 의 값으로 옆 칸 "생년월일:" 을 읽었고, 채우면 끝 칸만 들어가고 앞 칸은 못 맞췄다
+ * 칸마다 제 이름표와 쌍점이 있는 줄("성명: | 생년월일:"): 칸 둘 이상이 모두 그 꼴이면 값 자리는 옆 칸이 아니라 각 칸의 쌍점 뒤다.
+ * 종전엔 첫 칸 "성명" 의 값으로 옆 칸 "생년월일:" 을 읽었고, 채우면 끝 칸만 들어가고 앞 칸은 못 맞췄다. 이미 값·밑줄·괄호 안내가 든 칸
+ * ("성명: 홍길동 | 생년월일: ____")도 같다: 한 번 채운 줄을 다시 읽거나 고쳐 채우지 못했다
  */
 export function isInCellLabelRow(texts: string[]): boolean {
   return texts.length >= 2 && texts.every(t => inCellLabel(t) !== undefined)
@@ -418,23 +421,26 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
         while (c < table.cols && covered[r][c]) c++
         return c
       }
-      // 칸이 모두 이름표인 행("구 분 | 위원장 | 위 원 | 간 사")의 옆 칸은 다음 머리다. 채우기도 그 칸에 쓰지 않는다(isAllLabelRow).
-      // 종전엔 dry-run 이 "총무과장 = 서울물연구원장" 같은 짝을 내 채우기 결과와 어긋났다
       const anchors = table.cells[r]?.filter((_, c) => !covered[r][c]) ?? []
-      // 여러 행에 걸친 행 머리가 있는 행("성명(2행) | 김철수 | 연락처", 다시 채운 서식)은 짝 판정이 갈려 종전대로 본다
-      if ((anchors[0]?.rowSpan ?? 1) === 1 && isAllLabelRow(anchors.map(x => x?.text ?? ""), false)) continue
-      // 칸 셋 이상이 모두 이름표인 목록 머리 행: 아래 끝 칸 규칙(이름 뒤가 값 자리)을 쓰지 않는다
-      const listHead = anchors.length > 2 && isAllLabelRow(anchors.map(x => x?.text ?? ""), false)
-      // 칸마다 이름과 쌍점만 있는 줄("성명: | 생년월일:")은 칸마다 제 값 자리(쌍점 뒤)를 가진 칸이다. 옆 칸을 값으로 읽지 않는다
+      // 칸마다 제 이름표와 쌍점이 있는 줄("성명: | 생년월일:")은 칸마다 제 값 자리(쌍점 뒤)를 가진 칸이다. 옆 칸을 값으로 읽지 않는다
       // 첫 행이 모두 이름표이고 둘째 행이 값으로 시작하는 표의 첫 행은 채우기가 열 머리로 본다(아래 칸에 쓴다): 종전대로 둔다
       if (!(r === 0 && headerData) && isInCellLabelRow(anchors.map(x => x?.text ?? ""))) {
         for (let c = 0; c < table.cols; c++) {
           const cell = covered[r][c] ? undefined : table.cells[r]?.[c]
-          // 이름 글은 종전 규칙이 내던 꼴 그대로: 끝 칸은 이름만("접수일시"), 앞 칸은 쌍점만 뗀다("접수번호 ")
-          if (cell) fields.push({ label: c + cell.colSpan === table.cols ? inCellLabel(cell.text)! : cell.text.trim().replace(/[:：]\s*$/, ""), value: "", row: r, col: c })
+          if (!cell) continue
+          const { start, end } = inCellSlot(cell.text)
+          // 쌍점으로 끝나는 앞 칸의 이름 글은 종전 규칙이 내던 꼴 그대로 쌍점만 뗀다("접수번호 ")
+          const label = c + cell.colSpan < table.cols && /[:：]\s*$/.test(cell.text) ? cell.text.trim().replace(/[:：]\s*$/, "") : inCellLabel(cell.text)!
+          fields.push({ label, value: cell.text.slice(start, end).trim(), row: r, col: c })
         }
         continue
       }
+      // 칸이 모두 이름표인 행("구 분 | 위원장 | 위 원 | 간 사")의 옆 칸은 다음 머리다. 채우기도 그 칸에 쓰지 않는다(isAllLabelRow).
+      // 종전엔 dry-run 이 "총무과장 = 서울물연구원장" 같은 짝을 내 채우기 결과와 어긋났다
+      // 여러 행에 걸친 행 머리가 있는 행("성명(2행) | 김철수 | 연락처", 다시 채운 서식)은 짝 판정이 갈려 종전대로 본다
+      if ((anchors[0]?.rowSpan ?? 1) === 1 && isAllLabelRow(anchors.map(x => x?.text ?? ""), false)) continue
+      // 칸 셋 이상이 모두 이름표인 목록 머리 행: 아래 끝 칸 규칙(이름 뒤가 값 자리)을 쓰지 않는다
+      const listHead = anchors.length > 2 && isAllLabelRow(anchors.map(x => x?.text ?? ""), false)
       for (let c = 0; c < table.cols - 1; c++) {
         if (covered[r][c] || pairValues.has(c)) continue
         const labelCell = table.cells[r]?.[c]

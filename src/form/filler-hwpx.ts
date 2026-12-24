@@ -27,7 +27,7 @@ import { processChartRows } from "./process-chart.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
-import { normalizeLabel, labelBase, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, isAllLabelRow, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite } from "./match.js"
+import { normalizeLabel, labelBase, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, inCellSlot, isAllLabelRow, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite } from "./match.js"
 import type { FormField } from "../types.js"
 
 /** 이름표 칸 안 번호 자리 「(증) 제      호」: 제와 호 사이 빈칸 */
@@ -361,8 +361,8 @@ export async function fillHwpx(
       return true
     }
 
-    /** 칸 안 이름표 줄의 칸("성명(한글):"): 이름이 키와 꼭 같으면 쌍점 뒤에 값을 적는다. 스칼라는 첫 등장만 (filler.ts fillInCellLabels 와 같은 규칙).
-     *  인라인 이름표 읽기(전략 3)는 쌍점 앞이 글자인 이름만 읽어 괄호로 끝나는 이름을 못 채운다 */
+    /** 칸 안 이름표 줄의 칸("성명(한글):"): 이름이 키와 꼭 같으면 쌍점 뒤에 값을 적는다(이미 든 값은 바꾼다). 스칼라는 첫 등장만 (filler.ts
+     *  fillInCellLabels 와 같은 규칙). 인라인 이름표 읽기(전략 3)는 쌍점 앞이 글자인 이름만 읽어 괄호로 끝나는 이름을 못 채운다 */
     const fillInCellColon = (table: ScanTable, cell: ScanCell, rowIdx: number, colIdx: number): void => {
       const paras = cell.paragraphs.filter(p => !p.inTextbox && matchText(p).trim())
       if (paras.length !== 1 || cell.tables.length > 0) return
@@ -370,16 +370,18 @@ export async function fillHwpx(
       const name = inCellLabel(text)
       const key = name === undefined ? "" : normalizeLabel(name)
       if (!key || blockedLabels?.has(key) || !cursor.has(key) || (!cursor.isArray(key) && matchedLabels.has(key))) return
-      const l = led(paras[0])
-      if (l.fullText !== undefined || l.ranges.length > 0) return
+      const l = led(paras[0]), slot = inCellSlot(text.trimEnd()), end = slot.end === text.trimEnd().length ? text.length : slot.end
+      if (l.fullText !== undefined || l.ranges.some(r => r.start < end && slot.start < r.end)) return
+      const current = text.slice(slot.start, end), target = targetOf(table, cell, rowIdx, colIdx), why = keepReason([current], false)
+      if (why) { kept.push({ key, label: name!, text: current, reason: why, where: "뒤", target }); return } // 고르기 칸("성별: □ 남 □ 여")
       const value = cursor.consume(key)
       if (value === undefined) return
-      l.ranges.push({ start: text.trimEnd().length, end: text.length, replacement: " " + value })
+      l.ranges.push({ start: slot.start, end, replacement: slot.fill(value) })
       l.filledIdx.push(filled.length)
       l.matchKeys.push(key)
       matchedLabels.add(key)
-      markFirst(key, "")
-      filled.push({ label: name!, value, row: rowIdx, col: colIdx, key, target: targetOf(table, cell, rowIdx, colIdx) })
+      markFirst(key, current)
+      filled.push({ label: name!, value, row: rowIdx, col: colIdx, key, target })
     }
     // ── 전략 1 + 2: 표 단위 인터리브 (v3.0 DOM 버전과 동일 순서) ──
     for (const table of allTables) {
@@ -417,8 +419,8 @@ export async function fillHwpx(
       // 1열 표: 이름표 아래 빈 행이 값 자리 (singleColumnHeads, 인식과 같은 규칙). 종전엔 첫 행 이름표만 채웠다
       const singleHeads = table.rows.length >= 2 && table.rows.every(row => row.length === 1 && row[0].colSpan === table.rows[0][0].colSpan)
         ? singleColumnHeads(table.rows.map(row => cellLabelText(row[0]))) : []
-      // 칸마다 이름과 쌍점만 있는 줄: 열 머리 행(아래가 값 자리)이 아니면 칸 안 쌍점 뒤가 값 자리
-      const inCellRows = new Set(table.rows.filter((row, r) => !skipRows.has(r) && isInCellLabelRow(row.map(cellLabelText))))
+      // 칸마다 제 이름표와 쌍점이 있는 줄: 열 머리 행(아래가 값 자리)이 아니면 칸 안 쌍점 뒤가 값 자리
+      const inCellRows = new Set(table.rows.filter((row, r) => !skipRows.has(r) && isInCellLabelRow(row.map(cellLabelText)) && isInCellLabelRow(row.map(c => cellLines(c).join("\n")))))
 
       // 이름표·값·이름표·값 꼴 표의 값 열 칸은 이름표가 아니다 (pairValueCells, 인식과 같은 규칙). 병합 없는 고른 격자만
       const pairValues = pairValueCells(table.rows.every(row => row.every(c => c.rowSpan <= 1 && c.colSpan <= 1)) ? table.rows.map(row => row.map(cellLabelText)) : [])
@@ -429,15 +431,15 @@ export async function fillHwpx(
       for (let rowIdx = 0; rowIdx < table.rows.length; rowIdx++) {
         if (skipRows.has(rowIdx) || inProcess(rowIdx)) continue
         const cells = table.rows[rowIdx]
-        // 칸이 모두 이름표인 행: 옆 칸은 다음 머리라 값 칸이 아니다(isAllLabelRow). 첫 행이면 열 머리라 아래 전략 2 가 머리 아래 칸에
-        // 쓰고, 표 가운데 행이면 칸 안 라벨 채우기만 한다("신청인 | 성명(법인명) | 생년월일(법인등록번호)")
-        const allLabels = isAllLabelRow(cells.map(cellLabelText), (cells[0]?.rowSpan ?? 1) > 1)
-        if (allLabels && rowIdx === 0 && firstRowAllLabels) continue
-        // 칸마다 이름과 쌍점만 있는 줄("성명: | 생년월일:")은 칸 안 쌍점 뒤가 값 자리다: 옆 칸에 쓰지 않는다
+        // 칸마다 제 이름표와 쌍점이 있는 줄("성명: | 생년월일:")은 칸 안 쌍점 뒤가 값 자리다: 옆 칸에 쓰지 않는다
         if (inCellRows.has(cells)) {
           for (let colIdx = 0; colIdx < cells.length; colIdx++) fillInCellColon(table, cells[colIdx], rowIdx, colIdx)
           continue
         }
+        // 칸이 모두 이름표인 행: 옆 칸은 다음 머리라 값 칸이 아니다(isAllLabelRow). 첫 행이면 열 머리라 아래 전략 2 가 머리 아래 칸에
+        // 쓰고, 표 가운데 행이면 칸 안 라벨 채우기만 한다("신청인 | 성명(법인명) | 생년월일(법인등록번호)")
+        const allLabels = isAllLabelRow(cells.map(cellLabelText), (cells[0]?.rowSpan ?? 1) > 1)
+        if (allLabels && rowIdx === 0 && firstRowAllLabels) continue
         for (let colIdx = 0; colIdx < cells.length; colIdx++) {
           if (pairValues.has(colIdx)) continue
           const labelText = cellLabelText(cells[colIdx])
