@@ -93,6 +93,7 @@ export function parseParagraph(
     const block: IRBlock = label == null ? { type: "list", text: box ? `${box} ${text}` : text, listType: "unordered" }
       : { type: "list", text: `${label} ${text}`, listType: /^\d+\.$/.test(label) ? "ordered" : "unordered" }
     if (label == null) bulletItems.add(block)
+    listLevels.set(block, Number.isFinite(ilvl) ? Math.min(Math.max(ilvl, 0), MAX_LIST_LEVEL) : 0)
     if (footnoteText) block.footnoteText = footnoteText
     return block
   }
@@ -294,6 +295,40 @@ export function parseTable(
 
 /** 글머리표(numFmt bullet) 항목: 번호 라벨이 없어 글에 표지가 붙지 않은 목록 블록 */
 const bulletItems = new WeakSet<IRBlock>()
+
+/** 목록 블록 → 그 문단의 목록 수준(w:ilvl, 0~MAX_LIST_LEVEL). 블록에는 수준 칸이 없어 본문 중첩(nestBulletItems)이 여기서 읽는다 */
+const listLevels = new WeakMap<IRBlock, number>()
+/** OOXML 목록 수준은 0~8. 더 큰 값은 8 로 묶는다: 수준이 하나씩 커지는 문서가 자식 사슬을 수만 단으로 만들어 마크다운·청크 재귀가 넘치지 않게 */
+const MAX_LIST_LEVEL = 8
+
+/**
+ * 본문 블록열에서 글머리표 항목을 바로 앞의 더 낮은 수준 목록 항목의 children 으로 옮긴다(ODT·PPTX 하위 목록과 같은 꼴 — 마크다운이 들여 쓴다).
+ * 번호 항목은 옮기지 않는다. 목록이 아닌 블록을 만나면 중첩을 끊는다. 쪽 범위로 거른 뒤에 불러야 걸러지는 블록이 자식 안에 숨지 않는다.
+ * 자식에 목록 표지 "-" 를 단다: 한 줄 자식 경로는 각주(footnoteText)를 버리지만 표지 목록 경로(listToMarkdown)는 싣는다
+ */
+export function nestBulletItems(blocks: IRBlock[]): void {
+  const top: IRBlock[] = []
+  // 지금 열린 항목들: 수준이 오르는 사슬(맨 뒤가 바로 앞 항목)
+  let open: Array<{ block: IRBlock; level: number }> = []
+  for (const block of blocks) {
+    const level = listLevels.get(block)
+    if (level === undefined) { top.push(block); open = []; continue }
+    while (open.length && open[open.length - 1].level >= level) open.pop()
+    const parent = open[open.length - 1]?.block
+    if (parent && bulletItems.has(block)) {
+      block.listMarker = "-"
+      parent.children ??= []
+      parent.children.push(block)
+      open.push({ block, level })
+    } else {
+      // 옮기지 않은 항목은 맨 위에 남는다: 뒤 항목이 그 앞 부모의 자식으로 끼어 순서가 바뀌지 않게 사슬을 이 항목 하나로 다시 시작
+      top.push(block)
+      open = [{ block, level }]
+    }
+  }
+  blocks.length = 0
+  for (const b of top) blocks.push(b)
+}
 
 /** 칸 글 한 줄: 글머리표 항목은 본문 목록과 같은 "- " 를 앞에 둔다(번호 항목은 라벨이 이미 글 앞에 있다).
  *  칸은 평문이라 목록 블록의 표지가 빠져 글머리표 항목이 보통 문단과 구별되지 않았다 */
