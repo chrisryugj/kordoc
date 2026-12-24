@@ -8,7 +8,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { extractFormFields, fillForm, markdownToHwpx, parse } from "../src/index.js"
-import { isUnitLabelBeside, singleColumnHeads, isInCellLabelRow, isLabelCell } from "../src/form/recognize.js"
+import { isUnitLabelBeside, singleColumnHeads, isInCellLabelRow, isLabelCell, isDatePlaceholder } from "../src/form/recognize.js"
 import { pairValueCells } from "../src/form/match.js"
 
 async function fieldsOf(md: string): Promise<Array<[string, string]>> {
@@ -153,4 +153,15 @@ test("1열 표: 본문 옆 표지·제목 상자·장 제목은 이름표가 아
   assert.deepEqual(singleColumnHeads(["키워드", "", "기대효과", ""]), [0, 2])
   assert.deepEqual(singleColumnHeads(["", "신청 사유", "", "첨부 서류", ""]), [1, 3])
   assert.deepEqual(await fieldsOf("| 강화 |\n|---|\n|  |\n"), [])
+})
+
+test("「일 시」 는 날짜 자리표시가 아니라 이름표다", async () => {
+  assert.equal(isDatePlaceholder("일 시"), false)
+  for (const t of ["년 월 일 시 분", "월 일", "년 월 일 ~ 년 월 일"]) assert.equal(isDatePlaceholder(t), true, t)
+  // 머리 행: 종전엔 "일 시 → 장 소", "장 소 → 대 상" 처럼 머리끼리 짝지었다. 지금은 아래 값
+  assert.deepEqual(await fieldsOf("| 일 시 | 매입대상 종목 | 규 모 |\n|---|---|---|\n| 9. 16. 10:40 | 국고02875 외 4종 | 15,000억원 |\n"), [["일 시", "9. 16. 10:40"], ["매입대상 종목", "국고02875 외 4종"], ["규 모", "15,000억원"]])
+  // 표 가운데 이름표 행과 1열 표: 「장 소」 값이 "일 시" 를 덮지 않는다
+  const row = "| 회의 개요 | 가 | 나 | 다 |\n|---|---|---|---|\n| 장 소 | 일 시 | 대 상 | 비 고 |\n| 본관 | 3일 | 김가온 | 없음 |\n"
+  for (const r of await fillBoth(row, { 장소: "별관" })) assert.ok(r.md.includes("| 장 소 | 일 시 | 대 상 | 비 고 |"), `${r.fmt}: ${r.md}`)
+  assert.deepEqual(singleColumnHeads(["장 소", "일 시", "참 여 자"]), [])
 })
