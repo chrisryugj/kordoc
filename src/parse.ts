@@ -1,5 +1,6 @@
 import { stripScriptTags } from "./script-tags.js"
 import { toPlainMarkdown } from "./plain-markdown.js"
+import { joinSpacedLabels } from "./spaced-labels.js"
 import { parsePageRange, pageRangeError } from "./page-range.js"
 import { toHtmlTables } from "./html-tables.js"
 import { htmlCellLinks } from "./html-cell-links.js"
@@ -126,6 +127,10 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
   // plain: 그림 자리 표시·링크 URL·밑줄/굵게 표기를 걷은 글 위주 Markdown (블록 IR 은 그대로)
   if (out.success && opts?.plain) {
     out = { ...out, markdown: toPlainMarkdown(out.markdown), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: toPlainMarkdown(p.markdown) })) } : {}) }
+  }
+  // joinSpacedLabels: 폭을 맞추려고 띄어 친 이름표("성 명"·"○ 사 업 비 :")를 붙인다 (블록 IR 은 그대로, 모든 형식이 같은 함수)
+  if (out.success && opts?.joinSpacedLabels) {
+    out = { ...out, markdown: joinSpacedLabels(out.markdown), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: joinSpacedLabels(p.markdown) })) } : {}) }
   }
   // htmlTables: 모든 표를 태그마다 한 줄씩 들여쓴 HTML 로 (파이프 표 포함)
   if (out.success && opts?.htmlTables) {
