@@ -3,7 +3,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { markdownToHwpx, parse } from "../src/index.js"
@@ -13,7 +13,7 @@ const png = (n: number) => Buffer.from("89504e470d0a1a0a0000000d4948445200000001
 
 test("unlinkSavedImages: 원본과 같은 차례·같은 번호인 저장 그림의 폴더만 뗀다", async () => {
   const md = '![image](image_001.png)\n\n<table><tr><td><img src="image_002.jpg" alt="image"></td></tr></table>\n\n![image](image_003.png)'
-  const unlink = async (text: string, stems: string[], original = md) => (await unlinkSavedImages(text, stems, async () => original)).markdown
+  const unlink = async (text: string, stems: string[], original = md) => (await unlinkSavedImages(text, stems, async () => ({ markdown: original }), async () => undefined)).markdown
   for (const stem of ["편집", "내 문서 (1)", "50% #1", "a.b+c$&"]) {
     const linked = linkSavedImages(md, stem)
     assert.notEqual(linked, md)
@@ -31,7 +31,27 @@ test("unlinkSavedImages: 원본과 같은 차례·같은 번호인 저장 그림
   // 표준 출력으로 뽑은 편집본의 맨 이름은 원본 그림이다. 저장한 그림을 바꿔 넣거나 더해도 건드리지 않는다. 제자리인 그림이 없는 편집본(마지막)도 그대로 둔다
   const moved = md.replace("image_001.png", own(2)).replace("image_002.jpg", own(3)).replace("(image_003.png", "(image_001.png")
   for (const text of [md.replace("image_001.png", own(2)), md.replace("image_003.png", own(1)), `${md}\n\n![image](${own(2)})`, moved]) assert.equal(await unlink(text, ["편집"]), text)
-  for (const text of [md, "![image](images/B/image_001.png)", "본문의 images/편집/image_001.png 글자"]) assert.equal((await unlinkSavedImages(text, ["편집"], () => assert.fail("원본을 읽을 일이 없다"))).markdown, text)
+  for (const text of [md, "본문의 images/편집/image_001.png 글자"]) assert.equal((await unlinkSavedImages(text, ["편집"], () => assert.fail("원본을 읽을 일이 없다"), async () => undefined)).markdown, text)
+})
+
+test("unlinkSavedImages: 이름이 다른 폴더는 그림이 모두 원본의 같은 번호와 같을 때만 이 문서를 저장한 폴더로 본다", async () => {
+  const md = '![image](image_001.png)\n\n<table><tr><td><img src="image_002.png" alt="image"></td></tr></table>', linked = linkSavedImages(md, "뽑은 글")
+  const images = [1, 2].map(n => ({ filename: `image_00${n}.png`, data: new Uint8Array(png(n)), mimeType: "image/png" })), url = (n: number) => `images/뽑은%20글/image_00${n}.png`
+  const unlink = async (text: string, files: Record<string, Buffer>) => (await unlinkSavedImages(text, ["고친 글", "원본"], async want => ({ markdown: md, ...(want ? { images } : {}) }), async u => files[u])).markdown
+  assert.equal(await unlink(linked, { [url(1)]: png(1), [url(2)]: png(2) }), md)
+  for (const files of [{ [url(1)]: png(1), [url(2)]: png(9) }, { [url(1)]: png(1) }, {}]) assert.equal(await unlink(linked, files), linked, "한 장이라도 다르거나 읽지 못하면 그대로")
+})
+
+test("unlinkSavedImages: 저장할 때와 크기가 다른 그림은 새 그림으로 덮어쓴 것이라 그대로 둔다", async () => {
+  const md = "![image](image_001.png)\n\n![image](image_002.png)", folder = "images/편집/", other = Buffer.concat([png(2), png(2)])
+  const list = JSON.stringify([1, 2].map(n => ({ name: `image_00${n}.png`, bytes: png(n).length })))
+  const unlink = async (second: Buffer, manifest?: string) => {
+    const files: Record<string, Buffer | undefined> = { "image_001.png": png(1), "image_002.png": second, "manifest.json": manifest === undefined ? undefined : Buffer.from(manifest) }
+    return (await unlinkSavedImages(linkSavedImages(md, "편집"), ["편집"], async () => ({ markdown: md }), async u => files[u.replace(folder, "")])).markdown
+  }
+  assert.equal(await unlink(png(2), list), md)
+  assert.equal(await unlink(other, list), md.replace("image_002.png", `${folder}image_002.png`))
+  for (const manifest of [undefined, "", "{}", "[]"]) assert.equal(await unlink(other, manifest), md, "적어 둔 크기가 없으면 견주지 않는다")
 })
 
 test("CLI: -o 로 뽑아 글만 고친 편집본은 그대로 반영되고, 바꿔 넣은 그림은 적힌 경로의 그림이 들어간다", async () => {
@@ -47,9 +67,9 @@ test("CLI: -o 로 뽑아 글만 고친 편집본은 그대로 반영되고, 바�
     assert.equal(run(p("다른.hwpx"), "-d", dir, "--silent").status, 0)
     for (const [n, x] of [[1, 7], [2, 8]]) writeFileSync(p(`image_00${n}.png`), png(x))
     const md = readFileSync(p("내 편집 (1).md"), "utf8"), own = (n: number) => `images/내%20편집%20%281%29/image_00${n}.png`
-    const patch = async (text: string) => {
-      writeFileSync(p("내 편집 (1).md"), text)
-      const r = run("patch", p("원본.hwpx"), p("내 편집 (1).md"), "-o", p("결과.hwpx"), "--json", "--silent"), report = JSON.parse(r.stdout)
+    const patch = async (text: string, name = "내 편집 (1).md", ...options: string[]) => {
+      writeFileSync(p(name), text)
+      const r = run("patch", p("원본.hwpx"), p(name), "-o", p("결과.hwpx"), "--json", "--silent", ...options), report = JSON.parse(r.stdout)
       const again = await parse(readFileSync(p("결과.hwpx")))
       assert.ok(again.success)
       return { status: r.status, applied: report.applied, skipped: report.skipped.length, rewrite: existsSync(p("결과.rewrite.hwpx")), images: again.images!.map(i => [1, 2, 3, 4, 5, 6, 7, 8].find(n => png(n).equals(Buffer.from(i.data)))) }
@@ -59,10 +79,24 @@ test("CLI: -o 로 뽑아 글만 고친 편집본은 그대로 반영되고, 바�
     assert.deepEqual(await patch(md.replace(own(1), "images/다른/image_002.png")), done(1, 5, 2, 3), "다른 문서에서 뽑은 그림")
     assert.deepEqual(await patch(md.replace(own(1), "image_002.png")), done(1, 8, 2, 3), "편집본 옆에 둔 새 그림")
     assert.deepEqual(await patch(md.replace(own(1), "@").replace(own(2), own(1)).replace("@", own(2))), done(2, 2, 1, 3), "붙어 있는 두 그림을 서로 바꿈")
+    // 뽑은 파일을 두고 다른 이름에 고쳐 쓴 편집본
+    assert.deepEqual(await patch(md.replace("끝 문단", "끝 문단 고침"), "고친 글.md"), done(1, 1, 2, 3))
+    assert.deepEqual(await patch(md.replace(own(1), "images/다른/image_002.png").replace(own(3), own(2)), "고친 글.md"), done(2, 5, 2, 2))
+    mkdirSync(p("새 폴더"))
+    writeFileSync(p("새 폴더/새.png"), png(7))
+    assert.deepEqual(await patch(md.replace(own(1), "새.png"), "고친 글.md", "--image-dir", p("새 폴더")), done(1, 7, 2, 3), "새 그림 폴더를 따로 줘도 저장한 그림은 편집본 옆에서 찾는다")
+    assert.deepEqual(await patch(md.replace("끝 문단", "끝 문단 고침"), "새 폴더/고친 글.md", "--image-dir", dir), done(1, 1, 2, 3), "다른 폴더에 고쳐 쓰고 뽑은 폴더를 줌")
     const bare = md.replaceAll(own(1).replace("image_001.png", ""), "")
     assert.deepEqual(await patch(bare.replace("image_001.png", own(2)).replace("끝 문단", "끝 문단 고침")), done(2, 2, 2, 3), "표준 출력으로 뽑은 편집본에 저장한 그림을 바꿔 넣음")
     // 둘째 그림을 지우고 셋째 자리에 넣은 편집: 옆에 둔 같은 이름의 새 그림이 아니라 저장한 그림이 들어간다(지우기는 제자리 미지원이라 대체본이 나온다)
     assert.deepEqual(await patch(md.replace(`![image](${own(2)})\n\n`, "").replace(own(3), own(2))), { status: 2, applied: 1, skipped: 1, rewrite: true, images: [1, 2, 2] })
+    const other = await patch(md.replaceAll("images/내%20편집%20%281%29/", "images/다른/"), "고친 글.md")
+    assert.deepEqual([other.status, other.applied, other.skipped], [2, 0, 3], "모두 다른 문서의 그림이면 바뀐 그림이다")
+    // 저장한 그림 파일을 같은 이름의 새 그림으로 덮어쓴 편집: 종전처럼 그 그림만 건너뛰었다고 알린다
+    writeFileSync(p("images/내 편집 (1)/image_002.png"), Buffer.concat([png(8), png(8)]))
+    const over = await patch(md.replace("끝 문단", "끝 문단 고침"))
+    assert.deepEqual([over.status, over.applied, over.skipped], [2, 1, 1])
+    writeFileSync(p("images/내 편집 (1)/image_002.png"), png(2))
     // 번호까지 같은 새 그림은 종전처럼 건너뛰었다고 알린다(말없이 성공으로 끝나지 않는다)
     for (const url of ["images/다른/image_001.png", "image_001.png"]) {
       const { status, applied, skipped } = await patch(md.replace(own(1), url))

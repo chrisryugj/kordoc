@@ -49,9 +49,14 @@ const IMAGE_REF = /(!\[[^[\]\n]*\]\(|<img\s[^<>]*?\bsrc=")([^\s()"]+)/g
  * 차례·같은 번호일 때만 폴더를 뗀다. 자리를 바꾼 그림까지 떼면 원본의 다른 그림과 이름이 같아져, 붙어 있는 두 그림을 서로 바꾼 편집이 추가·삭제로 짝지어졌다.
  * 다른 문서에서 뽑은 images/다른문서/image_001.png 와 사람이 적은 맨 image_001.png(./ 를 붙인다)는 바꿔 넣은 그림이다. 제자리인 그림에 맨 이름이 더
  * 많으면 표준 출력으로 뽑은 편집본(맨 이름이 원본 그림)이라 건드리지 않는다. written 은 폴더를 뗀 그림마다 적혀 있던 주소: 그림을 지우고 남은 자리에
- * 그 그림을 넣은 편집이면 patch 가 뗀 이름으로 새 그림을 찾는데, 편집본 옆의 같은 이름은 다른 그림이다
+ * 그 그림을 넣은 편집이면 patch 가 뗀 이름으로 새 그림을 찾는데, 편집본 옆의 같은 이름은 다른 그림이다.
+ * 뽑은 파일을 두고 다른 이름에 고쳐 쓴 편집본은 폴더 이름으로 알 수 없다. 폴더의 그림(load)이 모두 원본의 같은 이름 그림과 바이트까지 같으면 이 문서를
+ * 저장한 폴더로 본다
  */
-export async function unlinkSavedImages(markdown: string, docStems: string[], original: () => Promise<string>): Promise<{ markdown: string; written: Map<string, string> }> {
+export async function unlinkSavedImages(
+  markdown: string, docStems: string[],
+  original: (images: boolean) => Promise<{ markdown: string; images?: ExtractedImage[] }>, load: (url: string) => Promise<Uint8Array | undefined>,
+): Promise<{ markdown: string; written: Map<string, string> }> {
   const written = new Map<string, string>()
   // 맥은 같은 파일 이름을 NFC·NFD 어느 쪽으로도 준다
   const folders = docStems.flatMap(s => [s, s.normalize("NFC"), s.normalize("NFD")]).map(savedFolder)
@@ -59,8 +64,19 @@ export async function unlinkSavedImages(markdown: string, docStems: string[], or
   const urls = (md: string): string[] => Array.from(md.matchAll(IMAGE_REF), m => m[2])
   const stemOf = (url: string): string => url.slice(url.lastIndexOf("/") + 1).replace(/\.[^.]*$/, "")
   const edited = urls(markdown)
-  if (!edited.some(savedIn)) return { markdown, written }
-  const source = urls(await original()).map(stemOf), isBare = (url: string): boolean => url.startsWith("image_")
+  const others = new Set(edited.flatMap(url => (savedIn(url) ? [] : /^images\/[^/]+\/(?=image_)/.exec(url) ?? [])))
+  if (!edited.some(savedIn) && !others.size) return { markdown, written }
+  const extracted = await original(others.size > 0)
+  const isOriginal = async (url: string): Promise<boolean> => {
+    const image = extracted.images?.find(i => url.endsWith(`/${i.filename}`)), data = image && await load(url)
+    return !!data && Buffer.compare(data, image.data) === 0
+  }
+  for (const folder of others) {
+    let same = true
+    for (const url of new Set(edited.filter(u => u.startsWith(folder)))) same &&= await isOriginal(url)
+    if (same) folders.push(folder)
+  }
+  const source = urls(extracted.markdown).map(stemOf), isBare = (url: string): boolean => url.startsWith("image_")
   /** 원본 추출과 같은 차례·같은 번호인 그림들. 그림을 더하거나 지워 수가 다르면 앞에서 짝지은 그림 뒤의 같은 번호와 짝짓는다 */
   const inPlace = (picked: (url: string) => unknown): Set<number> => {
     const found = new Set<number>()
@@ -76,6 +92,16 @@ export async function unlinkSavedImages(markdown: string, docStems: string[], or
   if (!saved.size || saved.size < inPlace(isBare).size) return { markdown, written }
   // 그림을 더하거나 지우면서 저장한 그림을 다른 자리에도 쓴 편집은 무엇이 제자리인지 알 수 없다
   if (edited.length !== source.length && saved.size < edited.filter(savedIn).length) return { markdown, written }
+  // 저장한 파일을 같은 이름의 새 그림으로 덮어쓴 편집은 폴더를 떼면 바뀐 것이 없다며 성공으로 끝난다. 저장할 때 manifest.json 에 적은 크기와 다른 그림은 그대로
+  // 두어 건너뛰었다고 알린다. 원본의 그림과 바이트로 견주지 않는 것은 PNG 로 바꿔 저장한 그림이 Node·sharp 판마다 다를 수 있어서다
+  for (const folder of new Set(Array.from(saved, k => savedIn(edited[k])!))) {
+    const sizes = await load(`${folder}manifest.json`).then(list => new Map((JSON.parse(Buffer.from(list!).toString()) as { name: string; bytes: number }[])
+      .map(({ name, bytes }) => [folder + name, bytes]))).catch(() => undefined) // 목록이 없으면 견주지 않는다
+    for (const k of saved) {
+      const data = sizes?.has(edited[k]) ? await load(edited[k]) : undefined
+      if (data && data.length !== sizes!.get(edited[k])) saved.delete(k)
+    }
+  }
   let k = 0
   const unlinked = markdown.replace(IMAGE_REF, (all, lead: string, url: string) => {
     if (!saved.has(k++)) return isBare(url) ? `${lead}./${url}` : all
