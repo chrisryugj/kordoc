@@ -56,6 +56,11 @@ export function sanitizeError(err: unknown): string {
   return "문서 처리 중 오류가 발생했습니다"
 }
 
+/** 글을 end 자(UTF-16)에서 자를 자리. 두 자리 글자(이모지·확장 한자) 한가운데면 한 자 앞: 반쪽은 JSON 에 "\ud83d" 로 나가 엄격한 파서가 못 읽는다 */
+export function cutIndex(text: string, end: number): number {
+  return end > 0 && /^[\uD800-\uDBFF][\uDC00-\uDFFF]/.test(text.slice(end - 1, end + 1)) ? end - 1 : end
+}
+
 /**
  * ZIP 엔트리 경로의 경로 순회 여부 판별.
  * 백슬래시 정규화, .., 절대경로, Windows 드라이브 문자 모두 차단.

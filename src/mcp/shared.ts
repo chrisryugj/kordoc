@@ -6,7 +6,7 @@ import { randomBytes } from "crypto"
 import { readInputFile } from "../shared/input-file.js"
 import { resolve, isAbsolute, extname, dirname, basename, join } from "path"
 import { detectFormat } from "../index.js"
-import { toArrayBuffer, sanitizeError, classifyError, KordocError, PASSWORD_OPTION_HINT } from "../utils.js"
+import { toArrayBuffer, sanitizeError, classifyError, cutIndex, KordocError, PASSWORD_OPTION_HINT } from "../utils.js"
 import { assertWithinRoot, onDisk } from "../shared/offline.js"
 import { assertToolActive } from "./limits.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -203,7 +203,9 @@ export { assertNotLockedHwpx } from "../hwpx/crypto.js"
 /**
  * 도구 응답의 암호 문서 안내를 그 도구에 맞게 바꾼다. 라이브러리 안내("password 옵션에 열기 암호를 지정하세요")는 password 인자가
  * 있는 도구(parse_document·render_document·convert_to_hwpx)에만 맞아, 다른 도구는 없는 인자를 주고 같은 오류를 되풀이했다.
- * 쓰기 도구에 password 를 더하면 암호를 푼 사본을 남기게 되므로 인자는 더하지 않고 안내만 바꾼다
+ * 쓰기 도구에 password 를 더하면 암호를 푼 사본을 남기게 되므로 인자는 더하지 않고 안내만 바꾼다.
+ * 응답 글의 반쪽 글자(두 자리 글자의 한쪽, 자른 요약 줄이나 깨진 문서에서 온다)도 여기서 U+FFFD 로 바꾼다: JSON 의 "\ud83d" 를 파이썬·러스트
+ * MCP 클라이언트가 읽지 못해 답을 통째로 버리고 그 호출은 시간 상한까지 멈췄다
  */
 export function withPasswordHints(server: McpServer): McpServer {
   const tool = (name: string, ...args: unknown[]): unknown => {
@@ -214,7 +216,9 @@ export function withPasswordHints(server: McpServer): McpServer {
     const cb = args.at(-1) as (...a: unknown[]) => Promise<{ content?: Array<{ type: string; text?: string }> }>
     args[args.length - 1] = async (...a: unknown[]) => {
       const res = await cb(...a)
-      for (const c of res?.content ?? []) if (c.type === "text" && c.text?.includes(PASSWORD_OPTION_HINT)) c.text = c.text.replaceAll(PASSWORD_OPTION_HINT, hint)
+      for (const c of res?.content ?? []) if (c.type === "text" && c.text) {
+        c.text = (c.text.replaceAll(PASSWORD_OPTION_HINT, hint) as string & { toWellFormed(): string }).toWellFormed()
+      }
       return res
     }
     return Reflect.apply(server.tool, server, [name, ...args])
@@ -225,13 +229,14 @@ export function withPasswordHints(server: McpServer): McpServer {
 /** MCP 응답 본문 상한 — 사진 몇 장·대형 문서로 클라이언트 도구 응답 한도를 넘기지 않게 */
 export const MAX_RESPONSE_CHARS = 200_000
 /** resume: 본문 글자 자리(char_offset)로 이어 읽는 도구면 다음 자리: 쪽 정보 없는 문서(Word 밖 DOCX)는 쪽 범위로 나눌 수 없어
- *  parse_pages 안내로는 뒤 글을 끝내 읽지 못했다 */
-export function capResponseText(text: string, maxChars = MAX_RESPONSE_CHARS, resume?: { from: number; head: number }): string {
+ *  parse_pages 안내로는 뒤 글을 끝내 읽지 못했다. 쪽으로 나눠 읽을 수 없는 도구는 안내 문장을 준다 */
+export function capResponseText(text: string, maxChars = MAX_RESPONSE_CHARS, resume?: { from: number; head: number } | string): string {
   if (text.length <= maxChars) return text
-  const how = resume
-    ? `parse_document 에 char_offset 을 ${resume.from + maxChars - resume.head} 로 주어 이어 읽으세요`
+  const end = cutIndex(text, maxChars)
+  const how = typeof resume === "string" ? resume : resume
+    ? `parse_document 에 char_offset 을 ${resume.from + end - resume.head} 로 주어 이어 읽으세요`
     : "parse_pages로 페이지 범위를 나눠 읽으세요"
-  return text.slice(0, maxChars) +
+  return text.slice(0, end) +
     `\n\n… [응답이 ${maxChars.toLocaleString()}자 상한을 넘어 절단됨 (전체 ${text.length.toLocaleString()}자): ${how}]`
 }
 

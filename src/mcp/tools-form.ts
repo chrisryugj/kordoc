@@ -8,7 +8,7 @@ import { parse, detectFormat, detectZipFormat, detectOle2Format, blocksToMarkdow
 import { fillWithUniqueGuard, normalizeLabel, type FillInput, type FillValue } from "../form/match.js"
 import { readRoster, fillRoster } from "../form/batch.js"
 import { MAX_SEAL_MM, MAX_SHIFT_MM } from "../form/seal.js"
-import { KordocError } from "../utils.js"
+import { KordocError, cutIndex } from "../utils.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { assertWithinRoot } from "../shared/offline.js"
 import { patchImageLoader } from "../shared/generate-images.js"
@@ -166,7 +166,7 @@ export function registerFormTools(mcp: McpServer): void {
         return {
           content: [{ type: "text", text: jsonPage(
             JSON.stringify(form, null, 2), "fields", form.fields, { confidence: form.confidence }, field_offset,
-            (f, keep) => ({ ...f, value: f.value.slice(0, Math.floor(f.value.length * keep)), value_truncated: true }), MAX_RESPONSE_CHARS) }],
+            (f, keep) => ({ ...f, value: f.value.slice(0, cutIndex(f.value, Math.floor(f.value.length * keep))), value_truncated: true }), MAX_RESPONSE_CHARS) }],
         }
       } catch (err) {
         return {

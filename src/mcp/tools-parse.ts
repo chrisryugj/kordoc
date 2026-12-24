@@ -2,7 +2,7 @@
 
 import { z } from "zod"
 import { parse, detectFormat, detectZipFormat, blocksToMarkdown, compare } from "../index.js"
-import { KordocError } from "../utils.js"
+import { KordocError, cutIndex } from "../utils.js"
 import { extractHwp5MetadataOnly } from "../hwp5/parser.js"
 import { extractHwpxMetadataOnly } from "../hwpx/parser.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
@@ -50,8 +50,15 @@ export function chunkPage<T extends { text: string }>(chunks: T[], offset: numbe
     if ((table?.cells || table?.rowPages) && page([one], next).length - maxChars > c.text.length) {
       one = { ...one, table: { rows: table.rows, cols: table.cols }, ...(table.cells ? { cells_truncated: true } : {}), ...(table.rowPages ? { row_pages_truncated: true } : {}) }
     }
-    const over = page([one], next).length - maxChars
-    return over > 0 ? page([{ ...one, text: c.text.slice(0, Math.max(0, c.text.length - over - 64)), text_truncated: true }], next) : page([one], next)
+    if (page([one], next).length <= maxChars) return page([one], next)
+    // 상한 안에 드는 가장 긴 앞부분을 JSON 글 길이로 찾는다. 종전엔 넘친 JSON 길이를 글 길이에서 빼서, 줄바꿈("\n" 두 자)이 많은 청크는 글이 ""였다
+    const cut = (n: number) => page([{ ...one, text: c.text.slice(0, cutIndex(c.text, n)), text_truncated: true }], next)
+    let fits = 0
+    for (let lo = 0, hi = Math.min(c.text.length, maxChars); lo <= hi;) {
+      const mid = (lo + hi) >> 1
+      if (cut(mid).length <= maxChars) { fits = mid; lo = mid + 1 } else hi = mid - 1
+    }
+    return cut(fits)
   }
   let out = page(chunks.slice(from, end), end < chunks.length ? end : undefined)
   while (out.length > maxChars && end > from + 1) out = page(chunks.slice(from, --end), end)
@@ -493,7 +500,7 @@ export function registerParseTools(mcp: McpServer): void {
 
   server.tool(
     "parse_chunks",
-    "문서를 RAG용 구조 청크 JSON으로 파싱합니다. 헤딩·개조식 위계(□○- / 1.·가.·1))가 breadcrumb 경로로 보존되고 표는 독립 청크로 나옵니다. 임베딩·인덱싱 전처리용. 자르기(토큰 상한·오버랩)는 소비자 몫입니다. 응답이 200,000자를 넘거나 chunk_offset 을 주면 청크 경계에서 끊은 { total, offset, next_offset, chunks } 객체로 답합니다: next_offset 을 chunk_offset 에 넣어 이어 받으세요.",
+    "문서를 RAG용 구조 청크 JSON으로 파싱합니다. 헤딩·개조식 위계(□○- / 1.·가.·1))가 breadcrumb 경로로 보존되고 표는 독립 청크로 나옵니다. 임베딩·인덱싱 전처리용. 자르기(토큰 상한·오버랩)는 소비자 몫입니다. 응답이 200,000자를 넘거나 chunk_offset 을 주면 청크 경계에서 끊은 { total, offset, next_offset, chunks } 객체로 답합니다: next_offset 을 chunk_offset 에 넣어 이어 받으세요. 청크 하나가 상한보다 크면 앞부분만 싣고 text_truncated 를 답니다(제목 없는 긴 문서): granularity: \"block\" 으로 나눠 받으세요.",
     {
       file_path: z.string().min(1).describe("대상 문서의 절대 경로 (HWP/HWPX/PDF/XLSX/DOCX/ODT)"),
       granularity: z.enum(["section", "block"]).default("section").describe("section=같은 breadcrumb 아래 연속 텍스트 병합(기본), block=IRBlock 1개=청크 1개"),
