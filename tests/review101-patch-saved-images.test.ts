@@ -52,6 +52,9 @@ test("unlinkSavedImages: 저장할 때와 크기가 다른 그림은 새 그림�
   assert.equal(await unlink(png(2), list), md)
   assert.equal(await unlink(other, list), md.replace("image_002.png", `${folder}image_002.png`))
   for (const manifest of [undefined, "", "{}", "[]"]) assert.equal(await unlink(other, manifest), md, "적어 둔 크기가 없으면 견주지 않는다")
+  // 뽑은 image_002.png 자리에 새 그림을 image_002.jpg 로 저장하고 링크도 바꾼 편집본: 목록에 없는 이름이라 새 그림이다
+  const jpg = linkSavedImages(md, "편집").replace("image_002.png", "image_002.jpg"), files: Record<string, Buffer> = { "image_001.png": png(1), "image_002.jpg": png(2), "manifest.json": Buffer.from(list) }
+  assert.equal((await unlinkSavedImages(jpg, ["편집"], async () => ({ markdown: md }), async u => files[u.replace(folder, "")])).markdown, md.replace("image_002.png", `${folder}image_002.jpg`))
 })
 
 test("CLI: -o 로 뽑아 글만 고친 편집본은 그대로 반영되고, 바꿔 넣은 그림은 적힌 경로의 그림이 들어간다", async () => {

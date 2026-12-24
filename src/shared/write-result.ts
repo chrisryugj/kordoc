@@ -25,7 +25,7 @@ export function writeResult(path: string, data: string | Uint8Array): void {
   } catch (err) {
     try { rmSync(temp, { force: true }) } catch { /* 백신이 잡고 있는 임시 파일: 결과 쓰기가 먼저다 */ }
     const { code } = err as NodeJS.ErrnoException
-    if (old && code !== "ENOSPC" && code !== "EDQUOT" && code !== "EFBIG") return writeFileSync(target, data)
+    if (code !== "ENOSPC" && code !== "EDQUOT" && code !== "EFBIG") return writeFileSync(target, data)
     throw Object.assign(err as Error, { path }) // 임시 이름이 아니라 결과 이름으로 알린다
   }
 }
@@ -97,9 +97,10 @@ export async function unlinkSavedImages(
   for (const folder of new Set(Array.from(saved, k => savedIn(edited[k])!))) {
     const sizes = await load(`${folder}manifest.json`).then(list => new Map((JSON.parse(Buffer.from(list!).toString()) as { name: string; bytes: number }[])
       .map(({ name, bytes }) => [folder + name, bytes]))).catch(() => undefined) // 목록이 없으면 견주지 않는다
-    for (const k of saved) {
-      const data = sizes?.has(edited[k]) ? await load(edited[k]) : undefined
-      if (data && data.length !== sizes!.get(edited[k])) saved.delete(k)
+    if (sizes?.size) for (const k of saved) {
+      // 목록에 없는 이름은 확장자가 다른 새 그림이다(뽑은 image_001.png 자리에 둔 image_001.jpg)
+      const size = sizes.get(edited[k]), data = size === undefined ? undefined : await load(edited[k])
+      if (size === undefined || data && data.length !== size) saved.delete(k)
     }
   }
   let k = 0

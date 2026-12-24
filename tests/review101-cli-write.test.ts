@@ -68,8 +68,8 @@ describe("CLI 결과 쓰기", () => {
     const { renameSync, rmSync: remove } = fs
     fs.renameSync = fs.rmSync = () => { throw Object.assign(new Error("EBUSY"), { code: "EBUSY" }) }
     syncBuiltinESMExports()
-    try { writeResult(p("busy", "x.md"), "새 글") } finally { Object.assign(fs, { renameSync, rmSync: remove }); syncBuiltinESMExports() }
-    assert.equal(readFileSync(p("busy", "x.md"), "utf8"), "새 글")
+    try { for (const name of ["x.md", "처음 만드는 파일.md"]) writeResult(p("busy", name), "새 글") } finally { Object.assign(fs, { renameSync, rmSync: remove }); syncBuiltinESMExports() }
+    for (const name of ["x.md", "처음 만드는 파일.md"]) assert.equal(readFileSync(p("busy", name), "utf8"), "새 글")
   })
 
   it("가. 읽기 전용 결과는 덮지 않고, 새 파일을 못 만드는 폴더의 있는 파일은 종전처럼 쓴다", { skip: NO_PERMS }, () => {
