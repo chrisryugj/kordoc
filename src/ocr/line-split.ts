@@ -411,15 +411,23 @@ export function edgeTrim(gray: Uint8Array, w: number, h: number, ink: InkStats):
   return y0 > 0 || y1 < h || x0 > 0 || x1 < w ? { x0, x1, y0, y1 } : null
 }
 
-/** 키 큰 잉크 덩어리 수 — 글자 높이 절반 이상 성분을 x 가 겹치는 것끼리 묶어 센다(한 글자 = 한 덩어리, 점·쉼표는 안 셈) */
-export function tallInkCount(gray: Uint8Array, w: number, h: number, ink: InkStats): number {
+/** 키 큰 잉크 덩어리의 가로 구간: 글자 높이 절반 이상 성분을 x 가 겹치는 것끼리 묶는다(한 글자 = 한 덩어리, 점·쉼표는 안 셈) */
+export function tallInkRuns(gray: Uint8Array, w: number, h: number, ink: InkStats): Array<{ x0: number; x1: number }> {
   const { comps } = components(gray, w, h, ink)
   let charH = 0
   for (const c of comps) charH = Math.max(charH, c.y1 - c.y0)
-  const tall = comps.filter(c => c.y1 - c.y0 >= charH * 0.5).sort((a, b) => a.x0 - b.x0)
-  let n = 0, end = -1
-  for (const c of tall) { if (c.x0 >= end) n++; end = Math.max(end, c.x1) }
-  return n
+  const runs: Array<{ x0: number; x1: number }> = []
+  for (const c of comps.filter(c => c.y1 - c.y0 >= charH * 0.5).sort((a, b) => a.x0 - b.x0)) {
+    const last = runs[runs.length - 1]
+    if (last && c.x0 < last.x1) last.x1 = Math.max(last.x1, c.x1)
+    else runs.push({ x0: c.x0, x1: c.x1 })
+  }
+  return runs
+}
+
+/** 키 큰 잉크 덩어리 수 (tallInkRuns) */
+export function tallInkCount(gray: Uint8Array, w: number, h: number, ink: InkStats): number {
+  return tallInkRuns(gray, w, h, ink).length
 }
 
 /** 세로로 쌓인 글자로 볼 잉크 키/폭 비 — 한 글자는 1 안팎, 두 글자 세로쓰기는 2 안팎 */

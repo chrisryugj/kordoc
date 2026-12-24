@@ -38,6 +38,7 @@ import { splitOcrContactColumns } from "./ocr-contact-columns.js"
 import { splitOcrJoinedHeaders } from "./ocr-header-split.js"
 import { splitOcrProseRows } from "./ocr-prose-rows.js"
 import { rescueEmptyCells } from "./empty-cell-rescue.js"
+import { rereadStackedCells } from "./stacked-cell-lines.js"
 import { KordocError, OPTIONAL_DEP_INSTALL_HINT } from "../utils.js"
 
 /** OCR 렌더 스케일 (72dpi × 3 = 216dpi) — 10pt 본문이 rec 입력 높이(48px)에 근접 */
@@ -361,6 +362,11 @@ export async function ocrOnePage(
     }
     // 쪽 검출이 놓친 빈 칸 글 — 괘선 칸만 잘라 다시 읽는다(empty-cell-rescue). 그림 영역·벡터 글자 쪽은 쪽 래스터를 다 읽지 않는다
     if (ruling && !regions && !vectorOps && config.tuning.postprocess) items = [...items, ...await rescueEmptyCells(engine!, tuning, upright, rw, rh, ruling, items)]
+    // 좁은 닫힌 상자에 쌓인 줄 가운데 검출이 놓친 줄: 상자 안을 줄 띠로 갈라 다시 읽는다(stacked-cell-lines)
+    if (ruling && !regions && !vectorOps && config.tuning.postprocess) {
+      const stacked = await rereadStackedCells(engine!, tuning, upright, rw, rh, ruling, items)
+      if (stacked.add.length) items = [...items.filter(it => !stacked.drop.has(it)), ...stacked.add]
+    }
     const filtered = input !== upright && config.tuning.postprocess
     if (filtered) restoreWatermarkLeads(items, upright, rw)
     if (stats.droppedLowConf > 0) {

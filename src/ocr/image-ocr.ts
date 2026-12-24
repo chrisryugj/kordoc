@@ -13,6 +13,7 @@
 import { restoreWatermarkLeads } from "./watermark-lines.js"
 import { WatermarkFilter } from "./watermark.js"
 import { rescueEmptyCells } from "./empty-cell-rescue.js"
+import { rereadStackedCells } from "./stacked-cell-lines.js"
 import type { ExtractedImage, IRBlock, OcrPageLines, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, OPTIONAL_DEP_INSTALL_HINT } from "../utils.js"
 import { getOcrEngine, type OcrPageStats } from "./engine.js"
@@ -134,6 +135,11 @@ export async function parseImageDocument(
   }
   // 쪽 검출이 놓친 빈 칸 글 — 괘선 칸만 잘라 다시 읽는다(empty-cell-rescue)
   if (config.tuning.postprocess) items = [...items, ...await rescueEmptyCells(engine, config.tuning, data, width, height, ruling, items)]
+  // 좁은 닫힌 상자에 쌓인 줄 가운데 검출이 놓친 줄: 상자 안을 줄 띠로 갈라 다시 읽는다(stacked-cell-lines)
+  if (config.tuning.postprocess) {
+    const stacked = await rereadStackedCells(engine, config.tuning, data, width, height, ruling, items)
+    if (stacked.add.length) items = [...items.filter(it => !stacked.drop.has(it)), ...stacked.add]
+  }
   const filtered = input !== data && config.tuning.postprocess
   if (filtered) restoreWatermarkLeads(items, data, width)
   // 수식 OCR(선택) — 수식 자리 글상자를 $LaTeX$ 로 (image-formula)

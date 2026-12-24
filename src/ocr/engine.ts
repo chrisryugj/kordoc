@@ -32,7 +32,7 @@ import { readFile } from "fs/promises"
 import { basename } from "path"
 import { KordocError } from "../utils.js"
 import { DEFAULT_OCR_MODELS, type OcrModelSelection, type OcrModelSource, ocrSelectionKey, ocrSourcePath, parseCharacterDict } from "./models.js"
-import { arrowGlyph, edgeTrim, leadingBullet, tallInkCount, grayCrop, inkBounds, inkStats, leaderRuns, leadingTriangle, leadingRing, splitRowBands, stackedGlyphBands, valleyBands } from "./line-split.js"
+import { arrowGlyph, edgeTrim, leadingBullet, tallInkCount, tallInkRuns, grayCrop, inkBounds, inkStats, leaderRuns, leadingTriangle, leadingRing, splitRowBands, stackedGlyphBands, valleyBands } from "./line-split.js"
 import { restoreGlyphs, ringAsks, ringGlyph, trimInklessEnds } from "./glyph-restore.js"
 import type { RingRead } from "./glyph-restore.js"
 import { dropNestedFragments, isDotFragment, joinLeaderItems, restoreBulletItems, restoreSymbols } from "./postprocess.js"
@@ -55,6 +55,9 @@ export { lineChars, ctcDecode, componentBoxes } from "./engine-decode.js"
 export type { CharScore } from "./engine-decode.js"
 
 export type PageRecognizer = Pick<OcrEngine, "recognizePage">
+
+/** 키 큰 잉크 덩어리(tallInkCount)로 세어지는 글자: 점·쉼표·따옴표·붙임표 말고 전부 */
+const tallCh = (c: string) => !/[\s.,:;\u00b7\u2026'"\u2018-\u201d`\-_~]/.test(c)
 
 export class OcrEngine {
   private det: InferenceSession
@@ -669,6 +672,32 @@ export class OcrEngine {
     return items
   }
 
+  /**
+   * 주어진 줄 상자를 검출 없이 읽는다: 괘선 상자 안을 줄 띠로 가른 쪽이 부른다(stacked-cell-lines). 글이 안 나왔거나 부호를 못 읽은 상자는
+   * null. 신뢰도 문턱은 부르는 쪽이 건다
+   */
+  async recognizeLines(rgba: Uint8Array, width: number, boxes: Box[], tuning: Readonly<OcrTuning> = DEFAULT_OCR_TUNING): Promise<Array<OcrItem | null>> {
+    const res = await this.recognizeJobs(rgba, width, boxes.map((box, k) => ({ box, rot: 0 as const, group: k })), tuning.recBatch)
+    return boxes.map((box, k) => {
+      const r = res[k]
+      let text = r ? restoreSymbols(restoreGlyphs(rgba, width, box, r.text, r.steps, r.stepPx).trim()) : ""
+      if (!r || !text) return null
+      if (/\d/.test(text)) {
+        const g = grayCrop(rgba, width, box), ink = inkStats(g), runs = tallInkRuns(g, box.w, box.h, ink)
+        // 숫자 앞 △·▲ 는 사전 밖이라 빈칸으로 빠진다: 맨 앞 모양으로 되살린다(recognizePage 와 같은 규칙)
+        if (/^\d/.test(text)) text = (leadingTriangle(g, box.w, box.h, ink) ?? "") + text
+        // 그래도 못 읽은 키 큰 글자가 남았으면 부호를 모르는 줄이라 버린다: 부호 빠진 감액은 확신해 읽은 그럴듯한 증액이 된다("△26.7%" → "26.7%").
+        // 첫 숫자 앞에 읽힌 글자(여는 괄호)보다 많은 덩어리나 괄호 하나치고 넓은 덩어리(괄호와 △ 가 붙음)가 서 있거나("(△3명)" → "(3명)"), 줄 전체의
+        // 덩어리가 글자보다 많으면 못 읽은 것이다. 줄 전체 비교는 한글 없는 줄만: 한글은 한 글자가 여러 덩어리다
+        const chars = [...r.text], at = chars.findIndex(c => /\d/.test(c)), left = (r.steps[at] + 0.5) * r.stepPx - box.h * 0.4
+        const head = runs.filter(x => (x.x0 + x.x1) / 2 < left)
+        if (/^[([]?\s*\d/.test(text) && (head.length > chars.slice(0, at).filter(tallCh).length || head.some(x => x.x1 - x.x0 > box.h * 0.5))) return null
+        if (!/[가-힣]/.test(text) && runs.length > [...text].filter(tallCh).length) return null
+      }
+      return { text, ...this.itemBox(rgba, width, box, tuning), confidence: r.confidence }
+    })
+  }
+
   /** 결과 좌표 — det 박스 그대로 또는 박스 안 잉크 외곽 (tightBoxes) */
   private itemBox(rgba: Uint8Array, width: number, b: Box, tuning: Readonly<OcrTuning>): Box {
     if (!tuning.tightBoxes) return b
@@ -837,7 +866,6 @@ export class OcrEngine {
         const last = (crops[ci].w * T) / bw + 1
         const chars = r ? [...r.text] : []
         if (r && job.rot === 0 && chars.length === r.steps.length && r.steps.some(t => t > last) && !r.text.includes("(cid:")) {
-          const tallCh = (c: string) => !/[\s.,:;\u00b7\u2026'"\u2018-\u201d`\-_~]/.test(c)
           const g = grayCrop(rgba, pageW, job.box)
           const inside = chars.filter((c, i) => r.steps[i] <= last && tallCh(c)).length
           let budget = inside <= 2 ? tallInkCount(g, job.box.w, job.box.h, inkStats(g)) - inside : Infinity
