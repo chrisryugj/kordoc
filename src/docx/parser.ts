@@ -295,8 +295,8 @@ export async function parseDocxDocument(
     collectDocxInvisible(part, grounds, invisible)
   }
   const prepare = async (part: Document, xml: string): Promise<void> => {
+    if (part !== doc) markStyleHidden(part, xml, styles) // 문단을 잇기 전에: 이은 문단의 글은 저마다 제 문단 스타일로 숨는다
     if (/[<:](?:del|moveFrom)\s/.test(xml)) joinDeletedParagraphs(part)
-    if (part !== doc) markStyleHidden(part, xml, styles)
     if (dropPlaceholders) await dropPlaceholders(part, xml)
     if (INVISIBLE_RUN_HINT.test(xml)) await noteInvisibleRuns(part)
   }

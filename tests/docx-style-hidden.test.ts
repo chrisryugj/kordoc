@@ -35,6 +35,19 @@ it("숨긴 스타일이 있는 문서에서 한 문단의 실행이 많아도 �
   assert.equal(r.success && r.markdown.trim(), "가".repeat(n))
 })
 
+it("표지를 지워 이은 문단의 글은 본문·머리글·바닥글 모두 저마다 제 문단 스타일로 숨는다", async () => {
+  // 머리글은 문단을 이은 뒤에 숨김을 보아, 숨긴 글이 나오거나("숨긴 보통") 보이는 글이 사라졌다("앞")
+  const DEL = `<w:rPr><w:del w:id="1" w:author="a"/></w:rPr>`
+  const gone = (pr: string, inner: string) => P(`<w:pPr>${pr}${DEL}</w:pPr>${inner}`)
+  const body = gone(`<w:pStyle w:val="z"/>`, R("숨긴 ")) + P(R("보통")) + gone("", R("앞")) + para("z", R("숨긴 뒤"))
+  const part = (tag: string, kind: string) => [`word/${kind}1.xml`, WPART(tag, body)]
+  const rels = ["styles", "header", "footer"].map(k => `<Relationship Id="${k}" Type="${REL}/${k}" Target="${k === "styles" ? k : `${k}1`}.xml"/>`).join("")
+  const refs = `<w:sectPr><w:headerReference w:type="default" r:id="header"/><w:footerReference w:type="default" r:id="footer"/></w:sectPr>`
+  const r = await parse(await docx(body + refs, rels, { "word/styles.xml": styles, ...Object.fromEntries([part("hdr", "header"), part("ftr", "footer")]) }))
+  assert.ok(r.success)
+  assert.equal(r.markdown.trim(), "보통\n\n앞\n\n보통\n\n앞\n\n보통\n\n앞")
+})
+
 it("쓰지 않는 숨긴 스타일이 많아도 본문을 한 번만 훑고, 글 속 따옴표가 있어도 쓰인 스타일을 찾는다", async () => {
   // 스타일마다 본문을 처음부터 찾아 스타일 2만 개(75KB 파일)에 6초가 걸렸다
   const many = WPART("styles", Array.from({ length: 60_000 }, (_, i) => style("character", `H${i}`, VANISH)).join(""))
