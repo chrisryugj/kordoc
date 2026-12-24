@@ -220,11 +220,11 @@ function patchParagraph(
       if (normForMatch(noteMatch[1]) !== normForMatch(block.footnoteText)) {
         // 각주 글을 고친 편집 — 각주 본문 문단에 싣는다(주석 안 표는 격자 표기라 미지원). 못 실으면 알리고 본문만
         noteApplied = !block.footnoteBlocks && stageNoteEdit(mapping.para, block.footnoteText, noteMatch[1], ctx)
-        if (block.footnoteBlocks) ctx.skipped.push({ reasonCode: "FOOTNOTE_TEXT", reason: NOTE_TEXT_UNSUPPORTED, before: block.footnoteText, after: noteMatch[1] })
+        if (block.footnoteBlocks) ctx.skipped.push({ reasonCode: "FOOTNOTE_TEXT", reason: NOTE_TEXT_UNSUPPORTED, before: summarize(block.footnoteText), after: summarize(noteMatch[1]) })
         noteEdited = true
       }
     } else {
-      ctx.skipped.push({ reasonCode: "FOOTNOTE_MARK", reason: "각주 표기 삭제는 미지원 — 각주 유지, 본문만 적용", before: `(주: ${block.footnoteText})` })
+      ctx.skipped.push({ reasonCode: "FOOTNOTE_MARK", reason: "각주 표기 삭제는 미지원 — 각주 유지, 본문만 적용", before: summarize(`(주: ${block.footnoteText})`) })
     }
   }
 
@@ -232,7 +232,7 @@ function patchParagraph(
   if (mapping.noteMarks?.length) {
     const r = removeNoteMarks(newPlain, mapping.noteMarks)
     newPlain = r.text
-    if (r.missing.length) ctx.skipped.push({ reasonCode: "FOOTNOTE_MARK", reason: "각주 참조 부호 삭제는 미지원 — 각주 유지, 본문만 적용", before: r.missing.join(" ") })
+    if (r.missing.length) ctx.skipped.push({ reasonCode: "FOOTNOTE_MARK", reason: "각주 참조 부호 삭제는 미지원 — 각주 유지, 본문만 적용", before: summarize(r.missing.join(" ")) })
   }
 
   // 자동번호·글머리표 접두 — 레코드에 없는 텍스트이므로 떼고 기록

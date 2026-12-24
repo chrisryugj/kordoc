@@ -8,7 +8,7 @@
 
 import { deflateRawSync } from "zlib"
 import type { ExtractedImage, PatchSkip, PatchSkipCode } from "../types.js"
-import type { MdUnit } from "./markdown-units.js"
+import { summarize, type MdUnit } from "./markdown-units.js"
 import { TAG_BIN_DATA, TAG_SHAPE_COMPONENT_PICTURE } from "../hwp5/record.js"
 import { imageUseCount, readSwapImage, settleSwapName, swapImageInfo, SWAP_SKIP, type ImageSwap, type PatchImageSource } from "./image-swap.js"
 
@@ -41,7 +41,7 @@ export async function applyHwp5ImageSwaps(args: {
   const out: Hwp5SwapResult = { streams: [], docInfoDirty: false, applied: 0 }
   const bins = args.docInfoRead.filter(r => r.tagId === TAG_BIN_DATA)
   for (const swap of swaps) {
-    const skip = (reasonCode: PatchSkipCode, reason: string) => { skipped.push({ reasonCode, reason, before: `![image](${swap.origName})`, after: `![image](${swap.url})` }) }
+    const skip = (reasonCode: PatchSkipCode, reason: string) => { skipped.push({ reasonCode, reason, before: `![image](${swap.origName})`, after: summarize(`![image](${swap.url})`) }) }
     const name = images.find(i => i.filename === swap.origName)?.source
     const storageId = name ? parseInt(name.match(/^BIN([0-9A-Fa-f]{4,8})/)?.[1] ?? "", 16) : NaN
     const binIdx = bins.findIndex(r => r.data.length >= 6 && (r.data.readUInt16LE(0) & 0xf) !== 0 && r.data.readUInt16LE(2) === storageId)

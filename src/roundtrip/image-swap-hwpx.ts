@@ -6,7 +6,7 @@
 
 import type JSZip from "jszip"
 import type { ExtractedImage, PatchSkip, PatchSkipCode } from "../types.js"
-import type { MdUnit } from "./markdown-units.js"
+import { summarize, type MdUnit } from "./markdown-units.js"
 import type { SpliceEdit } from "./source-map.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { imageUseCount, readSwapImage, settleSwapName, swapImageInfo, SWAP_SKIP, type ImageSwap, type PatchImageSource } from "./image-swap.js"
@@ -43,7 +43,7 @@ export async function applyHwpxImageSwaps(args: {
   for (const f of zip.file(/\.xml$/i)) if (!/section\d+\.xml$/i.test(f.name) && !/^META-INF\//i.test(f.name)) others.push(await readZipEntry(f, "text"))
 
   for (const swap of swaps) {
-    const skip = (reasonCode: PatchSkipCode, reason: string) => { skipped.push({ reasonCode, reason, before: `![image](${swap.origName})`, after: `![image](${swap.url})` }) }
+    const skip = (reasonCode: PatchSkipCode, reason: string) => { skipped.push({ reasonCode, reason, before: `![image](${swap.origName})`, after: summarize(`![image](${swap.url})`) }) }
     // 교체 단계에서 난 예외(새 그림 값 읽기 등)는 이 그림만 건너뛴다. 패치 전체가 예외로 끝나지 않게
     try {
       const img = images.find(i => i.filename === swap.origName)

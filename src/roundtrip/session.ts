@@ -544,7 +544,7 @@ export class HwpxSession {
       const r = removeNoteMarks(newPlain, mapping.noteMarks)
       newPlain = r.text
       origPlain = removeNoteMarks(origPlain, mapping.noteMarks).text
-      if (r.missing.length) skipped.push({ reasonCode: "FOOTNOTE_MARK", reason: "각주 참조 부호 삭제는 미지원 — 각주 유지, 본문만 적용", before: r.missing.join(" ") })
+      if (r.missing.length) skipped.push({ reasonCode: "FOOTNOTE_MARK", reason: "각주 참조 부호 삭제는 미지원 — 각주 유지, 본문만 적용", before: summarize(r.missing.join(" ")) })
     }
 
     // 자동번호·글머리표 접두 — XML에 없는 텍스트이므로 떼고 기록 (patcher와 동일 규칙)

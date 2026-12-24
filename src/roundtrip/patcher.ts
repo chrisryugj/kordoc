@@ -860,7 +860,7 @@ function patchParagraphUnit(
         // 각주 글을 고친 편집 — 각주 본문 문단에 싣는다(주석 안 표는 격자 표기라 미지원). 못 실으면 알리고 본문만
         const sp = block.footnoteBlocks ? { reasonCode: "FOOTNOTE_TEXT" as const, reason: NOTE_TEXT_UNSUPPORTED }
           : noteEditSplices(mapping.para, ctx.scans[mapping.para.sectionIndex]?.xml, mdNote ?? block.footnoteText, noteMatch[1])
-        if (!Array.isArray(sp)) ctx.skipped.push({ ...sp, before: block.footnoteText, after: noteMatch[1] })
+        if (!Array.isArray(sp)) ctx.skipped.push({ ...sp, before: summarize(block.footnoteText), after: summarize(noteMatch[1]) })
         else if (sp.length) {
           ctx.sectionSplices[mapping.para.sectionIndex].push(...sp)
           noteApplied = true
@@ -868,7 +868,7 @@ function patchParagraphUnit(
         noteEdited = true
       }
     } else {
-      ctx.skipped.push({ reasonCode: "FOOTNOTE_MARK", reason: "각주 표기 삭제는 미지원 — 각주 유지, 본문만 적용", before: `(주: ${block.footnoteText})` })
+      ctx.skipped.push({ reasonCode: "FOOTNOTE_MARK", reason: "각주 표기 삭제는 미지원 — 각주 유지, 본문만 적용", before: summarize(`(주: ${block.footnoteText})`) })
     }
   }
 
@@ -877,7 +877,7 @@ function patchParagraphUnit(
     origPlain = removeNoteMarks(origPlain, mapping.noteMarks).text
     const r = removeNoteMarks(newPlain, mapping.noteMarks)
     newPlain = r.text
-    if (r.missing.length) ctx.skipped.push({ reasonCode: "FOOTNOTE_MARK", reason: "각주 참조 부호 삭제는 미지원 — 각주 유지, 본문만 적용", before: r.missing.join(" ") })
+    if (r.missing.length) ctx.skipped.push({ reasonCode: "FOOTNOTE_MARK", reason: "각주 참조 부호 삭제는 미지원 — 각주 유지, 본문만 적용", before: summarize(r.missing.join(" ")) })
   }
 
   // 자동번호·글머리표 접두 — XML에 없는 텍스트이므로 떼고 기록
