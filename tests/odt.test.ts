@@ -261,7 +261,7 @@ describe("ODT", () => {
     assert.equal(parsed.blocks[0]?.children?.[0]?.children?.[0]?.listType, "ordered")
     const html = new MarkdownIt().render(parsed.markdown)
     assert.match(html, /<ol start="3">[\s\S]*<ul>[\s\S]*<ol start="8">\s*<li>가장 안쪽<\/li>/)
-    assert.match(html, /<li>\s*<h2>일곱째 제목<\/h2>\s*<\/li>/)
+    assert.match(html, /<\/ol>\s*<h2>7\. 일곱째 제목<\/h2>/)
     const chunkHtml = new MarkdownIt().render(blocksToChunks(parsed.blocks).find(c => c.text.includes("가장 안쪽"))?.text ?? "")
     assert.match(chunkHtml, /<ol start="8">\s*<li>가장 안쪽<\/li>/)
   })

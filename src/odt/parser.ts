@@ -762,12 +762,13 @@ class OdtReader {
           // 번호 모양이 빈 수준은 번호 없는 문단 — DOCX numFmt="none" 과 같다
           if (first) result.push(first)
           for (const block of body) result.push(block)
-        } else if (!ordered || /^\d+\.$/.test(label)) {
-          result.push({ ...first, type: "list", listType: type, listMarker: label, text, ...(body.length ? { children: body } : {}) })
-        } else if (!first && body[0]?.type === "heading") {
-          // "제1장 총칙"·"1.1 목적" 처럼 번호 매긴 제목은 DOCX 와 같이 라벨째 제목으로 낸다
+        } else if (ordered && !first && body[0]?.type === "heading") {
+          // "제1장 총칙"·"1.1 목적"·"2. 작성요령" 처럼 번호 매긴 제목은 DOCX 와 같이 라벨째 제목으로 낸다. "N." 라벨은 목록 항목이 되어
+          // 제목이 개요에서 빠지고, 하위 제목이 든 항목은 "2. # 작성요령 ## 2.1. 편집" 한 줄로 이어졌다
           body[0].text = `${literal(label)} ${body[0].text}`
           for (const block of body) result.push(block)
+        } else if (!ordered || /^\d+\.$/.test(label)) {
+          result.push({ ...first, type: "list", listType: type, listMarker: label, text, ...(body.length ? { children: body } : {}) })
         } else {
           // "가."·"①"·"(1)" 같은 라벨은 DOCX 와 같이 글 앞에 붙인 목록으로 낸다
           const labelled = text ? `${literal(label)} ${text}` : literal(label)
