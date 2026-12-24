@@ -6,7 +6,7 @@ import { isIP, type Socket } from "node:net"
 import { Readable } from "node:stream"
 import { pipeline } from "node:stream/promises"
 import { setTimeout as delay } from "node:timers/promises"
-import { JobStore, type SucceededJob, type TerminalJob } from "./store.js"
+import { JobStore, ResultStorageUnavailable, type SucceededJob, type TerminalJob } from "./store.js"
 import { jobError, jobId, parserErrorCode, type JobOptions, type ServeOptions } from "./types.js"
 import { ParseWorker } from "./worker.js"
 import { HttpError, capacity, checkedOptions, isLoopback, isLoopbackHeader, isResourceLimit, sendError, sendJson } from "./http.js"
@@ -206,6 +206,7 @@ class ParseService {
       if (res.headersSent) res.destroy()
     })
     const task = this.route(req, res, this.gone.get(req.socket)!).catch(error => {
+      if (error instanceof ResultStorageUnavailable) error = new HttpError(503, "RESULT_STORAGE_UNAVAILABLE", error.message)
       if (res.headersSent) res.destroy()
       else if (error instanceof HttpError) sendError(res, error)
       else sendError(res, new HttpError(500, "INTERNAL_ERROR", "The service could not complete the request."))
@@ -479,6 +480,7 @@ class ParseService {
       result = this.store.openResult(job)
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+        this.store.forgetMissingResult(job.id)
         throw new HttpError(404, "NOT_FOUND", "Job result not found.")
       }
       if (isResourceLimit(error)) throw capacity()

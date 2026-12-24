@@ -32,9 +32,12 @@ const duplicate = z.object({ id: jobId, digest: z.string() })
 const counts = z.object({ jobs: z.number(), pending: z.number(), pendingBytes: z.number() })
 const maxAttempts = 2
 
+export class ResultStorageUnavailable extends Error {}
+
 export class JobStore {
   private readonly db: Database
   private readonly files: string
+  private readonly filesIdentity: { dev: bigint; ino: bigint }
 
   constructor(dataDir: string) {
     const dir = resolve(dataDir)
@@ -91,7 +94,9 @@ export class JobStore {
         this.db.exec("ALTER TABLE jobs ADD COLUMN sync_only INTEGER NOT NULL DEFAULT 0")
       }
       mkdirSync(this.files, { mode: 0o700, recursive: true })
-      if (!lstatSync(this.files).isDirectory()) throw new Error("The service files directory must be a local directory.")
+      const files = lstatSync(this.files, { bigint: true })
+      if (!files.isDirectory()) throw new Error("The service files directory must be a local directory.")
+      this.filesIdentity = { dev: files.dev, ino: files.ino }
     } catch (error) {
       this.db.close()
       throw error
@@ -104,7 +109,7 @@ export class JobStore {
       WHERE status = 'running' AND attempts >= ?
     `).run(Date.now(), maxAttempts)
     this.db.exec("UPDATE jobs SET status = 'queued' WHERE status = 'running'")
-    this.cleanOrphans()
+    this.reconcileFiles()
   }
 
   unpublishedJobs() {
@@ -126,8 +131,11 @@ export class JobStore {
   }
 
   findKey(key: string) {
-    const found = this.db.prepare("SELECT id, digest FROM jobs WHERE request_key = ?").get(key)
-    return found ? duplicate.parse(found) : undefined
+    const found = this.db.prepare("SELECT id, digest, status FROM jobs WHERE request_key = ?").get(key)
+    if (!found) return
+    const job = duplicate.parse(found)
+    if (found.status === "succeeded" && this.forgetMissingResult(job.id)) return
+    return job
   }
 
   counts() {
@@ -219,6 +227,24 @@ export class JobStore {
     return createReadStream(path, { fd: openSync(path, "r") })
   }
 
+  forgetMissingResult(id: string): boolean {
+    // 상위 디렉터리가 사라지거나 바뀌어도 파일 조회는 ENOENT다. 이때는 기록과 키를 보존한다.
+    const path = this.resultPath(id)
+    try {
+      if (statSync(path, { throwIfNoEntry: false })) return false
+      const dir = lstatSync(this.files, { bigint: true })
+      if (dir.dev !== this.filesIdentity.dev || dir.ino !== this.filesIdentity.ino) {
+        throw new Error("The service files directory changed.")
+      }
+      // 처음 조회한 뒤 디렉터리가 복구됐을 수 있다.
+      if (statSync(path, { throwIfNoEntry: false })) return false
+    } catch (cause) {
+      throw new ResultStorageUnavailable("The service files directory is unavailable.", { cause })
+    }
+    this.db.prepare("DELETE FROM jobs WHERE id = ? AND status = 'succeeded'").run(id)
+    return true
+  }
+
   private resultPath(id: string): string {
     return join(this.files, id + ".json")
   }
@@ -254,14 +280,26 @@ export class JobStore {
     this.db.close()
   }
 
-  private cleanOrphans() {
+  private reconcileFiles() {
+    const missing = new Set(this.db.prepare("SELECT id FROM jobs WHERE status = 'succeeded'").all()
+      .map(job => jobId.parse(job.id)))
     for (const entry of readdirSync(this.files, { withFileTypes: true })) {
       if (!entry.isFile()) continue
       const file = /^([^.]+)\.(upload|json)$/.exec(entry.name)
       if (!file || !jobId.safeParse(file[1]).success) continue
-      const job = this.get(file[1])
-      if (file[2] === "upload" ? job?.status === "queued" : job?.status === "succeeded") continue
+      if (file[2] === "json") {
+        if (missing.delete(file[1])) continue
+      } else if (this.get(file[1])?.status === "queued") continue
       rmSync(join(this.files, entry.name))
+    }
+    if (!missing.size) return
+    this.db.exec("BEGIN")
+    try {
+      for (const id of missing) this.forgetMissingResult(id)
+      this.db.exec("COMMIT")
+    } catch (error) {
+      this.db.exec("ROLLBACK")
+      throw error
     }
   }
 }
