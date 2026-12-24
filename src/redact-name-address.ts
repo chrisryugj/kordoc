@@ -206,12 +206,12 @@ function countedPhrase(x: Match): boolean {
 
 /**
  * 도로명과 건물번호 사이에서 줄(<br>)이 갈린 주소인가. 낱말과 수가 줄로 갈린 글("위주로<br>10")과 모양이 같아 시·도와 시·군·구를 다 적었고 번호 뒤가
- * 줄·칸 끝이나 쉼표, 한글로 시작하는 괄호("(자양동)". "1200 (m)" 은 길이)일 때만
+ * 줄·칸 끝이나 쉼표, 괄호("(자양동)"·"(101동 1004호)"·"(A-201)")일 때만. 한글도 숫자도 없이 단위만 든 괄호("1200 (m)")는 길이다
  */
 function brokenRoadOk(x: Match): boolean {
   const end = x.m.indices!.groups!.no![1]
   const word = /([가-힣]+)[ \t]?<br>/.exec(g(x, "rest"))?.[1] ?? ""
-  return FULL_REGION_RE.test(g(x, "region")) && !NOT_ROAD.has(word) && /^\s*(?:$|[\n|<,]|\([가-힣])/.test(x.m.input!.slice(end, end + 24))
+  return FULL_REGION_RE.test(g(x, "region")) && !NOT_ROAD.has(word) && /^\s*(?:$|[\n|<,]|\((?![^()가-힣\d]*2?\)))/.test(x.m.input!.slice(end, end + 24))
 }
 
 /** 열 머리글이 이것이면 칸이 주소인 자리 ("주소", "주 소", "사업장 소재지", "주소(도로명)") */
