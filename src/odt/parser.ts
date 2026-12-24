@@ -10,6 +10,8 @@ import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { mathSpan } from "../math-span.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 import { MAX_DOC_TEXT } from "../text-budget.js"
+import { sanitizePua } from "../table/md-escape.js"
+import { symbolChar } from "../docx/symbol-font.js"
 import { checkDepth, child, DRAW, integer, literal, NS, OdtCorruptError, OFFICE, packagePath, readXml, STYLE, TABLE, tableRows, TEXT, XLINK } from "./common.js"
 import { frameAlt, loadPictures, OdtImages } from "./pictures.js"
 import { loadObjects, type OdtFormula } from "./objects.js"
@@ -30,6 +32,8 @@ const BLOCK_WRAPPERS = new Set([
   "section", "index-body", "index-title", "table-of-content", "alphabetical-index",
   "illustration-index", "table-index", "object-index", "user-index", "bibliography", "numbered-paragraph",
 ])
+const FO = NS + "xsl-fo-compatible:1.0"
+
 /**
  * 글(text:p·text:list)을 품을 수 있는 ODF 도형: 사각형·선·꺾은선·다각형·정다각형·패스·원·타원·연결선·말풍선·치수선·사용자 정의 도형.
  * 종전엔 custom-shape 만 읽어 나머지 도형 안 글이 경고 없이 사라졌다
@@ -208,6 +212,29 @@ function textPosition(value: string): ScriptKind | null {
   return shift > 0 ? "sup" : shift < 0 ? "sub" : null
 }
 
+/** 글자 스타일 이름 → 기호 글꼴 이름(Symbol·Wingdings·Webdings). LibreOffice 는 기호 글자를 그 글꼴을 적은 자동 스타일의 span 에 둔다 */
+function readSymbolFonts(...roots: (Element | undefined)[]): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const root of roots) {
+    for (const group of root ? elementChildren(root) : []) {
+      if (group.namespaceURI !== OFFICE || !["styles", "automatic-styles"].includes(group.localName)) continue
+      for (const el of elementChildren(group)) {
+        const props = el.namespaceURI === STYLE && el.localName === "style" ? child(el, STYLE, "text-properties") : undefined
+        const font = (props?.getAttributeNS(FO, "font-family") || props?.getAttributeNS(STYLE, "font-name") || "").replace(/^['"]|['"]$/g, "")
+        if (/^(?:symbol|wingdings|webdings)/i.test(font)) out.set(el.getAttributeNS(STYLE, "name") ?? "", font)
+      }
+    }
+  }
+  return out
+}
+
+/** 기호 글꼴 글자(U+F020~F0FF)와 한컴 기호(보조 사용자 영역)를 유니코드로: DOCX·HWPX 와 같은 표를 쓴다. 블록이 preserveWhitespace 라
+ *  렌더러의 글 정리(sanitizeText)를 지나지 않아 읽을 수 없는 글자가 그대로 나왔다 */
+function symbolGlyphs(text: string, font: string | undefined): string {
+  if (!/[\uE000-\uF8FF\uDB80-\uDBFF]/.test(text)) return text
+  return sanitizePua(font ? text.replace(/[\uf020-\uf0ff]/g, c => symbolChar(font, c.charCodeAt(0).toString(16))) : text)
+}
+
 /**
  * 첨자 표지의 "<" 자리. 문단 끝 escapeLiteralTags(span 경계에서 나뉜 원문 글자 "<sub>" 까지)가 파서 표지를 건드리지 않게
  * 표지에는 이 글자를 쓰고 이스케이프 뒤 "<" 로 바꾼다. U+FFFE·U+FFFF 는 XML 글자가 아니라 원문에서 걷는다
@@ -295,6 +322,8 @@ class OdtReader {
   truncatedTables = 0
   /** 문서 표 칸 예산(HWP·HWPX 와 같은 claimTableCells): 격자가 칸 수의 64배를 넘는 표는 세우지 않는다 */
   readonly tableBudget = newTableCellBudget()
+  /** 글자 스타일 → 기호 글꼴 */
+  symbolFonts: Map<string, string> = new Map()
 
   constructor(
     private styles: ListStyles,
@@ -336,15 +365,16 @@ class OdtReader {
 
   /** 머리글·바닥글 읽기(readingChrome). 스타일은 styles.xml 것으로 푼다: content.xml 과 styles.xml 의 자동 스타일은 이름이 같아도 따로다(ODF 1.3 3부 §3.15.3) */
   readChrome(root: Element | undefined, read: () => void): void {
-    const saved = [this.styles, this.hiddenStyles, this.scriptStyles] as const
+    const saved = [this.styles, this.hiddenStyles, this.scriptStyles, this.symbolFonts] as const
     this.styles = readListStyles(root)
     this.hiddenStyles = readHiddenStyles(root)
     this.scriptStyles = readScriptStyles(root)
+    this.symbolFonts = readSymbolFonts(root)
     this.readingChrome = true
     try {
       read()
     } finally {
-      [this.styles, this.hiddenStyles, this.scriptStyles] = saved
+      [this.styles, this.hiddenStyles, this.scriptStyles, this.symbolFonts] = saved
       this.readingChrome = false
     }
   }
@@ -462,7 +492,7 @@ class OdtReader {
           const whitespace = /[ \t\n\r]+/g
           const value = (node.nodeValue ?? "").replace(whitespace, " ")
           if (value.startsWith(" ")) pendingSpace = true
-          const bare = value.replace(/^ | $/g, "")
+          const bare = symbolGlyphs(value.replace(/^ | $/g, ""), this.symbolFonts.get(el.getAttributeNS(TEXT, "style-name") ?? ""))
           const piece = escapeLiteralDollar(bare.replace(/[\uFFFE\uFFFF]/g, ""))
           add(script ? markScript(piece, script) : piece, bare)
           if (value.endsWith(" ")) pendingSpace = true
@@ -1008,6 +1038,7 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
   // 차트는 charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다(DOCX 와 같다). 수식은 늘 읽는다
   const { charts, formulas } = await loadObjects(zip, text, !!options?.charts && options.layoutTables !== "keep", warnings)
   const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content), readScriptStyles(styles, content), pictures, charts, formulas, readOutlineNumbering(styles, content))
+  reader.symbolFonts = readSymbolFonts(styles, content)
   const blocks = reader.blocks(text)
   // 머리글은 본문 뒤에 읽는다: 목록 번호 상태(이어지는 번호)를 본문보다 먼저 바꾸지 않게
   const header = chromeBlocks(reader, styles, content, "header")
