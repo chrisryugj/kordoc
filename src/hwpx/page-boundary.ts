@@ -23,7 +23,7 @@
  * 별도 프리패스를 유지한다 — 신호 1 규칙을 고치면 양쪽을 함께 검토할 것.
  */
 
-import { buildPara } from "../render/para-model.js"
+import { buildPara, hasControl } from "../render/para-model.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
 import { applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
@@ -243,7 +243,11 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   /** 첫 빈 줄 감추기를 끈 구역은 본문을 넘은 빈 문단도 다음 쪽이다. 다음 줄이 되돌아가지 않을 때만(렌더 svg-section 의 누적 저장 줄 쪽 나눔과 같다.
    *  감추기를 켠 구역의 넘친 빈 문단과 되돌아가기 앞의 빈 문단은 앞 쪽 바닥 아래에 남는다. rhwp issue7486 pr7487 한컴 2020 PDF: 빈 문단만 쌓아 저장한
    *  구역 아홉이 2 ~ 5쪽인데 parse 쪽 수는 1 이었다) */
-  const blankSpills = (section && findDescendant(section, "visibility"))?.getAttribute("hideFirstEmptyLine") !== "1"
+  const blankSpills = !multiCol && (section && findDescendant(section, "visibility"))?.getAttribute("hideFirstEmptyLine") !== "1"
+  /** 글·컨트롤이 있는 마지막 쪽(없으면 첫 쪽)의 줄 끝과 그 쪽 글 줄이 모두 본문 안에 드는가 */
+  let full = { page: 0, end: 0, fits: true }
+  /** 그 뒤 쪽에 처음 놓인 빈 문단의 줄 높이, 그 빈 문단들 가운데 넘쳐서 넘긴 것(blankSpills)이 있는가, 쪽·단 나누기가 있는가 */
+  let tail: { h: number; spilled: boolean; broke: boolean } | undefined
   /** 다시 흘리는 구간 (reflowFrom 문단부터 다음 쪽 나누기 앞까지) */
   let rf: PageReflow | undefined
 
@@ -393,9 +397,13 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
       // 글 없는 문단의 위아래 배치 개체가 본문 아래 끝을 넘으면 개체는 다음 쪽(floatPastBody)
       const past = !brk && ((pastBody(v, vs, prevV, pageTopV, body) && (blankPara ? blankSpills && paraFirst && !nextBack(line, v) && flatText()
         : numAttr(s, "flags") >= 2 ** 31 || (paraFirst && flatText()))) || (paraFirst && overObjs.length > 0 && floatPastBody(v, overObjs, body, nextFirstV, prevSegEnd)))
+      // 쪽 나누기 문단이 되돌아가지 않고 앞 쪽에 이어 저장됐으면 새 쪽 위는 그 첫 줄이고(렌더 svg-section 과 같다), 넘친 줄이라도 쪽을 또 넘기지 않는다
+      const turned = paraFirst && brokeByExplicit
+      const topGap = turned && !floatObj && !multiCol ? v - (spaceBefore?.(p.getAttribute("paraPrIDRef") ?? "") ?? 0) : 0
       if (brk) pageTopV = 0
+      else if (topGap > 300) pageTopV = topGap
       else if (past) pageTopV = v
-      if (past) { cur += 1; if (!paraFirst) (breaks ??= []).push({ line, page: cur }) }
+      if (past && !turned) { cur += 1; if (!paraFirst) (breaks ??= []).push({ line, page: cur }) }
       if (paraFirst && pending && pending.movedFrom !== undefined && v > pending.movedFrom && !brokeByExplicit && paraText(p).trim() === "") {
         // 통째 다음 쪽으로 간 표 뒤 빈 문단이 앵커 줄 아래(앵커 쪽 바닥)에 저장됐다: 빈 문단은 종전처럼 표 끝 쪽(앵커 문단 뒤 cur 에 더한 쪽)에
         // 두고, 표 끝 쪽 판정은 다음 문단에서 한다. 다음 문단이 흘린 표 바닥에서 300 넘게 떨어졌으면 종전처럼 되돌아갈 때 그다음 쪽(issue5941
@@ -450,6 +458,16 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
       if (paraFirst && !brk && !past && !multiCol) {
         const o = spillObjs.find(o => o.vertOffset >= 0 && v + o.vertOffset + o.outTop + o.height + o.outBottom > body)
         if (o) floatSpill = { el: o.el, page: cur, need: o.height }
+      }
+      const th = numAttr(s, "textheight")
+      if (cur > full.page && (!blankPara || hasControl(p))) { full = { page: cur, end: 0, fits: true }; tail = undefined }
+      if (cur > full.page) {
+        tail ??= { h: th, spilled: false, broke: false }
+        tail.spilled ||= past
+        tail.broke ||= explicit || p.getAttribute("columnBreak") === "1"
+      } else {
+        full.end = Math.max(full.end, v - pageTopV + th + sp)
+        full.fits &&= blankPara || v - pageTopV + th <= body
       }
       paraFirst = false
       prevV = v
@@ -715,6 +733,9 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
       suppressMidReset = false
     }
   }
+  // 넘친 빈 문단으로 넘긴 끝 쪽은 마지막 내용 쪽의 줄 끝에 빈 줄을 이어도 본문 안에 들거나 그 쪽 글 줄이 이미 넘쳤으면 없는 쪽이다(렌더 section-prep.ts
+  // trimTrailingBlankPages 의 쪽 나누기 아닌 갈래와 같다: 앞 줄과 떨어져 본문 밖에 저장된 끝 빈 문단. 각주 영역은 보지 않는다)
+  if (tail?.spilled && !tail.broke && !(full.fits && full.end + tail.h > body)) cur = full.page
   // 구역 끝까지 쪽을 넘기지 않았어도 미룬 표는 다음 쪽을 차지한다
   if (deferPages) floatEnd = Math.max(floatEnd, cur + deferPages)
   if (rf) {
