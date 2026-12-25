@@ -51,9 +51,10 @@ export function mergeCells(ranges: Array<[number, number, number, number]>): Buf
   return out
 }
 /** BoundSheet8: lbPlyPos(4) hsState(1) dt(1) cch(1) flags(1=UTF-16) 이름 */
-function boundSheet(name: string, pos: number): Buffer {
+function boundSheet(name: string, pos: number, state = 0): Buffer {
   const d = Buffer.alloc(8)
   d.writeUInt32LE(pos, 0)
+  d[4] = state
   d[6] = name.length
   d[7] = 1
   return rec(0x0085, Buffer.concat([d, Buffer.from(name, "utf16le")]))
@@ -82,11 +83,11 @@ export function formats(codes: string[]): Buffer[] {
 }
 
 /** 시트마다 셀 레코드 목록 → XLS 파일 바이트 (Globals: BOF·globals·BoundSheet8·EOF, 시트: BOF·레코드·EOF) */
-export function makeXls(sheets: Array<{ name: string; records: Buffer[] }>, globals: Buffer[] = []): ArrayBuffer {
+export function makeXls(sheets: Array<{ name: string; records: Buffer[]; state?: number }>, globals: Buffer[] = []): ArrayBuffer {
   const head = Buffer.concat([bof(0x0005), ...globals])
   const bodies = sheets.map(s => Buffer.concat([bof(0x0010), ...s.records, EOF]))
   let pos = head.length + sheets.reduce((n, s) => n + boundSheet(s.name, 0).length, 0) + EOF.length
-  const bounds = sheets.map((s, i) => { const b = boundSheet(s.name, pos); pos += bodies[i].length; return b })
+  const bounds = sheets.map((s, i) => { const b = boundSheet(s.name, pos, s.state); pos += bodies[i].length; return b })
   const cfb = CFB.utils.cfb_new()
   CFB.utils.cfb_add(cfb, "/Workbook", Buffer.concat([head, ...bounds, EOF, ...bodies]))
   const out = CFB.write(cfb, { type: "buffer" })

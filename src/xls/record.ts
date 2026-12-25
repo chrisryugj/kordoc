@@ -24,6 +24,7 @@ export const OP_FILEPASS = 0x002f
 export const OP_FORMAT = 0x041e
 export const OP_XF = 0x00e0
 export const OP_FONT = 0x0031
+export const OP_PALETTE = 0x0092
 
 // Worksheet 서브스트림 — 셀
 export const OP_NUMBER = 0x0203
@@ -38,6 +39,10 @@ export const OP_BLANK = 0x0201
 export const OP_MULBLANK = 0x00be
 export const OP_MERGECELLS = 0x00e5
 export const OP_ROW = 0x0208
+export const OP_COLINFO = 0x007d
+export const OP_CONDFMT = 0x01b0
+export const OP_CONDFMT12 = 0x0879
+export const OP_BKHIM = 0x00e9
 export const OP_SHRFMLA = 0x04bc
 export const OP_ARRAY = 0x0221
 export const OP_HLINK = 0x01b8

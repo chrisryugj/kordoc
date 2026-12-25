@@ -5,6 +5,7 @@
  * 각 시트 → heading(시트명) + table(데이터) 블록.
  */
 
+import type JSZip from "jszip"
 import { DOMParser, warnInto } from "../xml/dom.js"
 import type {
   IRBlock, IRTable, IRCell, DocumentMetadata, InternalParseResult,
@@ -15,7 +16,7 @@ import { blocksToMarkdown, escapeLiteralDollar, MAX_TABLE_CELLS, newTableCellBud
 import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
 import { MAX_SHEET_COLS, MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetMerge, type SheetTextBudget } from "./sheet-blocks.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
-import { sheetChartBlocks, sheetDrawingItems, sheetPartReads } from "./sheet-charts.js"
+import { readRels, resolvePart, sheetChartBlocks, sheetDrawingItems, sheetPartReads } from "./sheet-charts.js"
 import { XlsxImages } from "./sheet-pictures.js"
 import { sheetComments } from "./sheet-comments.js"
 import { applySheetLinks, hyperlinkFormula, type SheetLink } from "./sheet-links.js"
@@ -25,6 +26,11 @@ import { locateMemoBlocks } from "../memo-notes.js"
 import { percentDecimals, percentText, type PercentDigits } from "./percent-format.js"
 import { nameTable } from "../shared/name-table.js"
 import { openOoxml } from "../shared/ooxml-package.js"
+import { invisibleLog, reportInvisible } from "../invisible-text.js"
+import {
+  hiddenTexts, hidingStyles, invisibleCells, markCell, MAX_RICH_STRINGS, mayHide, noteSheetInvisible, readHidingStyles, readSheetHides, sheetHides, tablePaint, textRuns,
+  type HidingStyles, type SheetHides, type TextRun,
+} from "./invisible.js"
 export { percentDecimals, percentText, type PercentDigits }
 
 // ─── 상수 ────────────────────────────────────────────
@@ -254,6 +260,41 @@ function parseSharedStrings(xml: string, warnings?: ParseWarning[]): string[] {
   }
   if (start < end || !strings.length) take(root[0] + xml.slice(start, end) + close)
   return strings
+}
+
+/**
+ * 제 글꼴이 있는 조각이 든 공유 문자열 → 조각들(보이지 않는 글 찾기, invisible.ts). 안 보이는 글꼴이 든 문자열만 모은다: 칸 서식에 안 보이는
+ * 글꼴이 있으면 보이는 조각도 가려야 하니 조각이 든 문자열을 다 모은다. 문자열 수백만 개를 다시 읽지 않게 그 자리만 DOM 으로 세운다
+ */
+function sharedTextRuns(xml: string, hiding: HidingStyles): Map<number, TextRun[]> {
+  const runs = new Map<number, TextRun[]>()
+  const root = /<([\w.-]+:)?sst\b[^>]*>/.exec(xml)
+  if (!root || !/<(?:[\w.-]+:)?rPr\b/.test(xml) || /<!\[CDATA\[|<!--/.test(xml)) return runs
+  const every = [...hiding.xfs.values()].some(x => x.font)
+  const fonts = elementSpans(xml, "rPr")?.filter(([, from, to]) => every || mayHide(xml.slice(from, to))) ?? []
+  const items = fonts.length ? elementSpans(xml, "si") : null
+  if (!items) return runs
+  let part = "", picked: number[] = []
+  const take = () => {
+    const doc = parseXml(`${root[0]}${part}</${root[1] ?? ""}sst>`)
+    getElements(doc.documentElement, "si").forEach((si, n) => {
+      const pieces = textRuns(si, hiding.palette, cellText)
+      if (pieces) runs.set(picked[n], pieces)
+    })
+    part = ""
+    picked = []
+  }
+  let at = 0
+  for (const [from] of fonts) {
+    while (at < items.length && items[at][3] <= from) at++
+    if (at >= items.length || runs.size + picked.length >= MAX_RICH_STRINGS) break
+    if (items[at][0] > from || picked[picked.length - 1] === at) continue
+    part += xml.slice(items[at][0], items[at][3])
+    picked.push(at)
+    if (part.length >= CHUNK_CHARS) take()
+  }
+  if (picked.length) take()
+  return runs
 }
 
 // ─── 날짜 서식 판정 ────────────────────────────────────
@@ -515,9 +556,10 @@ export function digitFormat(code: string): DigitFormat | null {
   }
 }
 
-/** styles.xml → cellXfs 인덱스별 날짜 서식 종류 (날짜 아닌 xf는 미포함). digitXfs 를 주면 0 채움 숫자 서식도 채운다 */
-function parseStyleDateXfs(xml: string, warnings?: ParseWarning[], digitXfs?: Map<number, DigitFormat>, percentXfs?: Map<number, PercentDigits>): Map<number, DateKind> {
+/** styles.xml → cellXfs 인덱스별 날짜 서식 종류 (날짜 아닌 xf는 미포함). digitXfs 를 주면 0 채움 숫자 서식도, hiding 을 주면 글을 안 보이게 하는 서식도 채운다 */
+function parseStyleDateXfs(xml: string, warnings?: ParseWarning[], digitXfs?: Map<number, DigitFormat>, percentXfs?: Map<number, PercentDigits>, hiding?: HidingStyles): Map<number, DateKind> {
   const doc = parseXml(xml, warnings, "xl/styles.xml")
+  if (hiding) readHidingStyles(doc, hiding)
   const customFormats = new Map<number, string>()
   for (const el of getElements(doc.documentElement, "numFmt")) {
     const id = parseInt(el.getAttribute("numFmtId") ?? "", 10)
@@ -547,6 +589,7 @@ interface SheetInfo {
   name: string
   sheetId: string
   rId: string
+  hidden: boolean
 }
 
 const NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -561,6 +604,7 @@ function parseWorkbook(xml: string, warnings?: ParseWarning[]): { sheets: SheetI
       name: el.getAttribute("name") ?? `Sheet${sheets.length + 1}`,
       sheetId: el.getAttribute("sheetId") ?? "",
       rId: el.getAttributeNS(NS_REL, "id") ?? el.getAttributeNS(NS_REL_STRICT, "id") ?? el.getAttribute("r:id") ?? "",
+      hidden: /^(?:veryH|h)idden$/.test(el.getAttribute("state") ?? ""),
     })
   }
   // workbookPr date1904 — 날짜 시리얼 기준 체계
@@ -621,16 +665,18 @@ function* sheetXmlChunks(xml: string): Generator<string> {
   yield root[0] + head + xml.slice(bodyEnd + sdClose.length)
 }
 
-/** 워크시트 XML → 행별 칸 글(희소, 행 번호 → 열별 글) + 병합. 표로 펼치는 건 sheet-blocks */
+/** 워크시트 XML → 행별 칸 글(희소, 행 번호 → 열별 글) + 병합. 표로 펼치는 건 sheet-blocks. 글을 안 보이게 하는 것은 hides 에 모은다 */
 function parseWorksheet(
   xml: string,
   sharedStrings: string[],
   dateXfs: Map<number, DateKind>,
   date1904: boolean,
-  warnings?: ParseWarning[],
-  part?: string,
-  digitXfs?: Map<number, DigitFormat>,
-  percentXfs?: Map<number, PercentDigits>,
+  warnings: ParseWarning[] | undefined,
+  part: string | undefined,
+  digitXfs: Map<number, DigitFormat> | undefined,
+  percentXfs: Map<number, PercentDigits> | undefined,
+  hiding: HidingStyles,
+  hides: SheetHides,
 ): { rows: Map<number, string[]>; merges: SheetMerge[]; maxCol: number; links: SheetLink[]; lost: number } {
   const rows = new Map<number, string[]>()
   let lost = 0 // 공유 문자열에 없는 번호를 가리켜 글을 잃은 칸
@@ -648,6 +694,7 @@ function parseWorksheet(
       const rowNum = rAttr !== null ? parseInt(rAttr, 10) - 1 : prevRow + 1
       if (rowNum < 0 || rowNum >= MAX_SHEET_ROWS) continue
       if (Number.isFinite(rowNum)) prevRow = rowNum
+      if (/^(?:1|true)$/.test(rowEl.getAttribute("hidden") ?? "")) hides.rows.add(rowNum)
 
       const cells = getElements(rowEl, "c")
       let prevCol = -1 // 직전 셀 열 — r 부재 셀의 순차 유도용
@@ -662,7 +709,7 @@ function parseWorksheet(
         const type = cellEl.getAttribute("t")
         const vElements = getElements(cellEl, "v")
         const fElements = getElements(cellEl, "f")
-        let value = ""
+        let value = "", runs: TextRun[] | undefined
 
         if (vElements.length > 0) {
           const raw = getTextContent(vElements[0])
@@ -670,6 +717,7 @@ function parseWorksheet(
             // shared string
             const idx = parseInt(raw, 10)
             value = sharedStrings[idx] ?? ""
+            runs = hiding.runs.get(idx)
             if (sharedStrings[idx] === undefined) lost++
           } else if (type === "b") {
             value = raw === "1" ? "TRUE" : "FALSE"
@@ -701,6 +749,7 @@ function parseWorksheet(
           const isEl = getElements(cellEl, "is")
           if (isEl.length > 0) {
             value = collectRichText(isEl[0])
+            runs = textRuns(isEl[0], hiding.palette, cellText)
           }
         }
 
@@ -719,11 +768,15 @@ function parseWorksheet(
         let row = rows.get(pos.row)
         if (!row) rows.set(pos.row, (row = []))
         row[pos.col] = value
+        const look = hiding.xfs.get(+(cellEl.getAttribute("s") ?? 0))
+        if (value && (look || runs)) markCell(hides, pos.row, pos.col, look, type === "b" || type === "e" ? "other" : type === null || type === "n" || type === "d" ? "number" : "text", runs)
 
         if (pos.col > maxCol) maxCol = pos.col
       }
     }
   }
+
+  if (doc) readSheetHides(doc.documentElement, hiding.dxfs, hides)
 
   // 병합 셀 파싱
   const merges: SheetMerge[] = []
@@ -744,6 +797,17 @@ function parseWorksheet(
   }
 
   return { rows, merges, maxCol, links, lost }
+}
+
+/** 시트의 표 서식(xl/tables/tableN.xml)이 칠하는 범위들 */
+async function tablePaints(zip: JSZip, sheetPath: string): Promise<SheetMerge[]> {
+  const parts = new Set((await readRels(zip, sheetPath)).filter(r => r.type.endsWith("/table")).map(r => resolvePart(sheetPath, r.target)))
+  const out: SheetMerge[] = []
+  for (const part of parts) {
+    const file = zip.file(part)
+    if (file) out.push(...tablePaint(parseXml(await readZipEntry(file, "text")).documentElement))
+  }
+  return out
 }
 
 // ─── 메인 파서 ─────────────────────────────────────────
@@ -767,11 +831,9 @@ export async function parseXlsxDocument(
   }
 
   // 1. 공유 문자열 로드
-  let sharedStrings: string[] = []
   const ssFile = zip.file("xl/sharedStrings.xml")
-  if (ssFile) {
-    sharedStrings = parseSharedStrings(await readZipEntry(ssFile, "text"), warnings)
-  }
+  let stringsXml = ssFile ? await readZipEntry(ssFile, "text") : ""
+  const sharedStrings = stringsXml ? parseSharedStrings(stringsXml, warnings) : []
 
   // 2. 시트 목록 로드
   const { sheets, date1904 } = parseWorkbook(await readZipEntry(workbookFile, "text"), warnings)
@@ -783,10 +845,11 @@ export async function parseXlsxDocument(
   let dateXfs = new Map<number, DateKind>()
   const digitXfs = new Map<number, DigitFormat>()
   const percentXfs = new Map<number, PercentDigits>()
+  const hiding = hidingStyles()
   const stylesFile = zip.file("xl/styles.xml")
   if (stylesFile) {
     try {
-      dateXfs = parseStyleDateXfs(await readZipEntry(stylesFile, "text"), warnings, digitXfs, options?.xlsxPercent ? percentXfs : undefined)
+      dateXfs = parseStyleDateXfs(await readZipEntry(stylesFile, "text"), warnings, digitXfs, options?.xlsxPercent ? percentXfs : undefined, hiding)
     } catch {
       // 날짜 판정 실패해도 파싱은 계속 — 대신 날짜 셀이 시리얼 숫자로 노출됨을 경고로 남긴다
       warnings.push({
@@ -795,6 +858,9 @@ export async function parseXlsxDocument(
       })
     }
   }
+
+  hiding.runs = sharedTextRuns(stringsXml, hiding)
+  stringsXml = ""
 
   // 3. 관계 매핑 (rId → 파일 경로)
   let relsMap = new Map<string, string>()
@@ -823,6 +889,7 @@ export async function parseXlsxDocument(
   const pictures = new XlsxImages(zip, warnings, options?.images !== false || !!options?.qrCodes)
   // 읽은 시트 파트 → 처음 읽은 시트 이름. 시트 여럿이 같은 파트를 가리키면(관계 Target 이 같다) 같은 표를 시트 수만큼 다시 만들었다(658KB 별칭 30개 31초·1.9GB)
   const readParts = new Map<string, string>()
+  const invisible = invisibleLog()
   for (let i = 0; i < processedSheets; i++) {
     if (pageFilter && !pageFilter.has(i + 1)) continue
 
@@ -864,11 +931,15 @@ export async function parseXlsxDocument(
 
     try {
       const sheetXml = await readZipEntry(sheetFile, "text")
-      const { rows, merges, maxCol, links, lost } = parseWorksheet(sheetXml, sharedStrings, dateXfs, date1904, warnings, sheetPath, digitXfs, percentXfs)
+      const hides = sheetHides(sheet.hidden)
+      const { rows, merges, maxCol, links, lost } = parseWorksheet(sheetXml, sharedStrings, dateXfs, date1904, warnings, sheetPath, digitXfs, percentXfs, hiding, hides)
       if (lost) warnings.push({ page: i + 1, message: `시트 "${sheet.name}": 공유 문자열에 없는 번호를 가리키는 칸 ${lost}개의 글을 읽지 못했습니다`, code: "PARTIAL_PARSE" })
+      if (hides.cells.size) hides.painted.push(...await tablePaints(zip, sheetPath))
+      const unseen = invisibleCells(rows, merges, hides)
       await applySheetLinks(zip, sheetPath, sheetXml, rows, links)  // 칸 하이퍼링크·HYPERLINK 수식 → "[글](주소)"
       const sheetBlocks = sheetToBlocks(sheet.name, rows, maxCol, merges, i, warnings, options?.keepTrailingEmptyCols, textBudget)
       for (const b of sheetBlocks) blocks.push(b) // 표 칸 예산에 걸린 시트는 칸 글 문단 수십만 개라 펼침 인자로 넘기지 않는다
+      noteSheetInvisible(invisible, unseen, i + 1, sheetBlocks.find(b => b.type === "table"))
       // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다 — 표 서수가 시트 표와 어긋난다
       const repeats = partReads.repeats, cut = textBudget.shapeCut ?? 0
       if (options?.charts && options.layoutTables !== "keep") {
@@ -882,7 +953,11 @@ export async function parseXlsxDocument(
       // 도형·글상자 글과 그림: 시트 표 뒤에 그리기 파트에 놓인 차례대로(칸 밖에 띄운 글도 문서 내용이다). 도형 글은 시트 표와 같은 글자 예산에 든다
       // 그림은 xlsxImages 를 켰을 때만(본문 칸 밖 자료, 끄면 출력 불변)
       for (const item of await sheetDrawingItems(zip, sheetPath, partReads, textBudget, options?.xlsxImages === true, !!options?.imageAlt)) {
-        if (item.kind === "text") { blocks.push({ type: "paragraph", text: item.text, pageNumber: i + 1 }); continue }
+        if (item.kind === "text") {
+          blocks.push({ type: "paragraph", text: item.text, pageNumber: i + 1 })
+          if (sheet.hidden) noteSheetInvisible(invisible, hiddenTexts([item.text]), i + 1, blocks[blocks.length - 1])
+          continue
+        }
         const filename = await pictures.name(item.part, i + 1)
         if (filename) blocks.push({ type: "image", text: filename, pageNumber: i + 1, ...(item.alt ? { alt: item.alt } : {}) })
       }
@@ -941,6 +1016,7 @@ export async function parseXlsxDocument(
     } catch { /* 메타데이터 실패는 무시 */ }
   }
 
+  reportInvisible(invisible, blocks, warnings)
   const markdown = blocksToMarkdown(blocks, { tableFormat: options?.tableFormat })
   const located = memos.length ? locateMemoBlocks(blocks, memos, warnings) : []
 

@@ -80,8 +80,8 @@ export function workbookStorageBlocks(storage: Buffer, warnings?: ParseWarning[]
 export function workbookTables(r: InternalParseResult, warnings?: ParseWarning[]): IRBlock[] {
   const out: IRBlock[] = []
   let sheet = ""
-  // 시트 글자 예산에 걸려 행을 뺀 시트는 바깥 문서 경고로 알린다(개체 안 쪽 번호는 시트 순번이라 싣지 않는다)
-  for (const w of r.warnings ?? []) if (w.code === "PARTIAL_PARSE" && w.message.includes(SHEET_TEXT_CUT)) warnings?.push({ code: w.code, message: `엑셀 개체 ${w.message}` })
+  // 시트 글자 예산에 걸려 행을 뺀 시트와 보이지 않는 글은 바깥 문서 경고로 알린다(개체 안 쪽 번호는 시트 순번이라 싣지 않는다)
+  for (const w of r.warnings ?? []) if (w.code === "INVISIBLE_TEXT" || (w.code === "PARTIAL_PARSE" && w.message.includes(SHEET_TEXT_CUT))) warnings?.push({ code: w.code, message: `엑셀 개체 ${w.message}` })
   // 표 칸 예산에 걸려 표 대신 칸 글 문단을 낸 시트는 캡션 줄과 칸 글 줄을 문단 하나로 낸다(표만 고르면 그 시트 글이 빠진다.
   // 칸 글이 수십만 줄이어도 블록은 시트마다 하나라 부른 쪽이 펼쳐 넣어도 된다)
   const refused = new Set((r.warnings ?? []).filter(w => w.code === "TRUNCATED_TABLE" && w.message.endsWith(SHEET_TABLE_REFUSED)).map(w => w.page))

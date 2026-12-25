@@ -35,7 +35,7 @@ import {
   OP_CODEPAGE,
   OP_DATE1904,
   OP_FORMAT,
-  OP_XF, OP_FONT,
+  OP_XF, OP_FONT, OP_PALETTE,
   DT_GLOBALS,
   DT_WORKSHEET,
   type BiffRecord,
@@ -51,6 +51,9 @@ import { sheetPictureBlocks, workbookPictures } from "./pictures.js"
 import { recordBudget } from "../ppt/record.js"
 import { linkSheetCells } from "../xlsx/sheet-links.js"
 import { locateMemoBlocks } from "../memo-notes.js"
+import { invisibleLog, reportInvisible, type InvisibleLog } from "../invisible-text.js"
+import { hiddenTexts, invisibleCells, noteSheetInvisible, sheetHides, type SheetHides } from "../xlsx/invisible.js"
+import { fontAt, xlsHiding, type XlsHiding } from "./invisible.js"
 
 /** 문서 정보 스트림에서 읽는 바이트 상한: 제목·지은이·날짜는 앞쪽에 있고 뒤는 미리보기 그림이다 */
 const MAX_SUMMARY_BYTES = 1024 * 1024
@@ -63,6 +66,8 @@ interface BoundSheet {
   lbPlyPos: number
   /** 0=Worksheet, 1=Chart, 2=Macro */
   dt: number
+  /** 숨긴 시트(hsState 1 = 숨김, 2 = 아주 숨김) */
+  hidden: boolean
 }
 
 /**
@@ -74,6 +79,7 @@ interface BoundSheet {
 function decodeBoundSheet(data: Buffer): BoundSheet | null {
   if (data.length < 8) return null
   const lbPlyPos = data.readUInt32LE(0)
+  const hidden = (data.readUInt8(4) & 0x03) !== 0
   const dt = data.readUInt8(5)
   const cch = data.readUInt8(6)
   const flags = data.readUInt8(7)
@@ -92,7 +98,7 @@ function decodeBoundSheet(data: Buffer): BoundSheet | null {
     name = decodeUtf16Le(padded)
   }
 
-  return { name, lbPlyPos, dt }
+  return { name, lbPlyPos, dt, hidden }
 }
 
 // ─── Globals 처리 ────────────────────────────────
@@ -110,6 +116,8 @@ interface GlobalsResult {
   digitXfs: Map<number, DigitFormat>
   /** XF 인덱스(ixfe) → 백분율 서식 소수 자리 (xlsxPercent 옵션일 때만 채움) */
   percentXfs: Map<number, PercentDigits>
+  /** 글을 안 보이게 하는 서식 (invisible.ts) */
+  hiding: XlsHiding
   /** DATE1904 레코드 — 1904 날짜 체계 */
   date1904: boolean
   /** Globals 서브스트림이 끝난 records 인덱스 */
@@ -145,8 +153,9 @@ function processGlobals(records: BiffRecord[], percent = false): GlobalsResult {
   let encrypted = false
   let date1904 = false
   const customFormats = new Map<number, string>()
-  const xfFmtIds: number[] = [] // XF 레코드 순서 = ixfe 인덱스
-  const fontScripts: Array<ScriptKind | null> = [] // Font 레코드 순서의 sss
+  const xfs: Buffer[] = [] // XF 레코드 순서 = ixfe 인덱스
+  const fonts: Buffer[] = [] // Font 레코드 순서 = 글꼴 번호 (fontAt)
+  let palette: Buffer | undefined
 
   // 첫 BOF는 records[0]이어야 함
   const firstBof = records[0]
@@ -178,12 +187,11 @@ function processGlobals(records: BiffRecord[], percent = false): GlobalsResult {
       const f = decodeFormatRecord(r.data)
       if (f) customFormats.set(f.ifmt, f.code)
     } else if (r.opcode === OP_FONT) {
-      // Font: dyHeight(2) flags(2) icv(2) bls(2) sss(2) …, sss 1 = 위첨자, 2 = 아래첨자 ([MS-XLS] 2.4.122)
-      const sss = r.data.length >= 10 ? r.data.readUInt16LE(8) : 0
-      fontScripts.push(sss === 1 ? "sup" : sss === 2 ? "sub" : null)
+      fonts.push(r.data)
+    } else if (r.opcode === OP_PALETTE) {
+      palette = r.data
     } else if (r.opcode === OP_XF && r.data.length >= 4) {
-      // XF 구조: ifnt(2) ifmt(2) ... — ifmt만 필요
-      xfFmtIds.push(r.data.readUInt16LE(2))
+      xfs.push(r.data)
     }
     i++
   }
@@ -192,23 +200,29 @@ function processGlobals(records: BiffRecord[], percent = false): GlobalsResult {
   const dateXfs = new Map<number, DateKind>()
   const digitXfs = new Map<number, DigitFormat>()
   const percentXfs = new Map<number, PercentDigits>()
-  for (let k = 0; k < xfFmtIds.length; k++) {
-    const kind = dateKindOfFmt(xfFmtIds[k], customFormats)
+  for (let k = 0; k < xfs.length; k++) {
+    const ifmt = xfs[k].readUInt16LE(2) // XF: ifnt(2) ifmt(2) …
+    const kind = dateKindOfFmt(ifmt, customFormats)
     if (kind) dateXfs.set(k, kind)
-    const digits = digitFormat(customFormats.get(xfFmtIds[k]) ?? "")
+    const digits = digitFormat(customFormats.get(ifmt) ?? "")
     if (digits) digitXfs.set(k, digits)
     // 백분율 서식: 내장 9 "0%"·10 "0.00%"([MS-XLS] 2.4.126 Format 의 내장 서식 번호는 XLSX numFmtId 와 같다)·% 든 사용자 서식
-    const pct = percent && !kind ? percentDecimals(xfFmtIds[k], customFormats) : null
+    const pct = percent && !kind ? percentDecimals(ifmt, customFormats) : null
     if (pct) percentXfs.set(k, pct)
   }
 
   // SST는 Globals 내부 어딘가 — 전체 records 검색하되 첫 EOF 이전만
   const globalsRecords = records.slice(0, i)
-  // FontIndex: 4 는 없는 번호라 4 보다 크면 하나 앞 Font 레코드 ([MS-XLS] 2.5.129)
-  const scriptOf = fontScripts.some(Boolean) ? (ifnt: number) => (ifnt === 4 ? null : fontScripts[ifnt > 4 ? ifnt - 1 : ifnt] ?? null) : undefined
-  const { strings: sst, runs: sstRuns } = decodeSSTRuns(globalsRecords, scriptOf)
+  // Font: dyHeight(2) flags(2) icv(2) bls(2) sss(2) …, sss 1 = 위첨자, 2 = 아래첨자 ([MS-XLS] 2.4.122)
+  const fontScripts = fonts.map((d): ScriptKind | null => {
+    const sss = d.length >= 10 ? d.readUInt16LE(8) : 0
+    return sss === 1 ? "sup" : sss === 2 ? "sub" : null
+  })
+  const scriptOf = fontScripts.some(Boolean) ? (ifnt: number) => fontAt(fontScripts, ifnt) ?? null : undefined
+  const hiding = xlsHiding(fonts, xfs, palette, customFormats)
+  const { strings: sst, runs: sstRuns } = decodeSSTRuns(globalsRecords, scriptOf, hiding)
 
-  return { sheets, sst, sstRuns, codePage, encrypted, dateXfs, digitXfs, percentXfs, date1904, endIndex: i }
+  return { sheets, sst, sstRuns, codePage, encrypted, dateXfs, digitXfs, percentXfs, hiding, date1904, endIndex: i }
 }
 
 // ─── 시트 BOF 인덱스 찾기 ─────────────────────────
@@ -255,8 +269,10 @@ function rawSheetToBlocks(
   sheet: RawSheet,
   sheetIndex: number,
   warnings: ParseWarning[],
-  keepAnchoredEmptyCols?: boolean,
-  textBudget?: SheetTextBudget,
+  keepAnchoredEmptyCols: boolean | undefined,
+  textBudget: SheetTextBudget,
+  hides: SheetHides,
+  invisible: InvisibleLog,
 ): IRBlock[] {
   const rows = new Map<number, string[]>()
   let maxCol = -1
@@ -270,11 +286,14 @@ function rawSheetToBlocks(
   const merges = sheet.merges
     .filter(m => m.c1 < BIFF8_COLS)
     .map(m => ({ r1: m.r1, c1: m.c1, r2: m.r2, c2: Math.min(m.c2, BIFF8_COLS - 1) }))
+  const unseen = invisibleCells(rows, merges, hides)
   // 칸 하이퍼링크 → "[글](주소)" (XLSX 칸 링크와 같은 도우미)
   if (sheet.links) linkSheetCells(rows, sheet.links)
   // 종전과 같이 병합 끝 열까지 표 폭에 넣는다 (셀 없는 병합 머리 행도 열이 산다)
   for (const m of merges) if (m.c2 > maxCol) maxCol = m.c2
-  return sheetToBlocks(sheetName, rows, maxCol, merges, sheetIndex, warnings, keepAnchoredEmptyCols, textBudget)
+  const blocks = sheetToBlocks(sheetName, rows, maxCol, merges, sheetIndex, warnings, keepAnchoredEmptyCols, textBudget)
+  noteSheetInvisible(invisible, unseen, sheetIndex + 1, blocks.find(b => b.type === "table"))
+  return blocks
 }
 
 // ─── 메인 ─────────────────────────────────────────
@@ -377,6 +396,7 @@ export function parseXlsDocumentSync(
 
   // 6. 각 시트 처리
   const allBlocks: IRBlock[] = []
+  const invisible = invisibleLog()
   const memos: MemoNote[] = []
   // 바깥 문서가 준 글자 예산(OLE 엑셀 개체)이 있으면 그것을 같이 쓴다
   const textBudget: SheetTextBudget = sheetText ?? { left: MAX_SHEET_TEXT }
@@ -418,17 +438,21 @@ export function parseXlsDocumentSync(
     readBofs.set(bofIdx, meta.name)
 
     try {
-      const { sheet } = extractSheetCells(records, bofIdx, globals.sst, convertNum, globals.sstRuns)
+      const hides = sheetHides(meta.hidden)
+      const { sheet } = extractSheetCells(records, bofIdx, globals.sst, convertNum, globals.sstRuns, { styles: globals.hiding.styles, hides })
       if (sheet.capped) {
         warnings.push({ page: i + 1, message: `시트 "${meta.name}": 칸이 표 칸 상한(${MAX_TABLE_CELLS.toLocaleString("en-US")}개)을 넘어 뒤 칸은 읽지 않았습니다`, code: "TRUNCATED_TABLE" })
       }
       if (sheet.mergesCapped) {
         warnings.push({ page: i + 1, message: `시트 "${meta.name}": 병합이 표 칸 상한(${MAX_TABLE_CELLS.toLocaleString("en-US")}개)을 넘어 뒤 병합은 읽지 않았습니다`, code: "TRUNCATED_TABLE" })
       }
-      const blocks = rawSheetToBlocks(meta.name, sheet, i, warnings, options?.keepTrailingEmptyCols, textBudget)
+      const blocks = rawSheetToBlocks(meta.name, sheet, i, warnings, options?.keepTrailingEmptyCols, textBudget, hides, invisible)
       for (const b of blocks) allBlocks.push(b) // 표 칸 예산에 걸린 시트는 칸 글 문단 수십만 개라 펼침 인자로 넘기지 않는다
       // 글상자·도형·체크 상자 글 — 시트 표 뒤 문단으로(칸 밖에 띄운 글도 문서 내용이다)
-      for (const text of sheetTextObjects(records, bofIdx)) allBlocks.push({ type: "paragraph", text, pageNumber: i + 1 })
+      for (const text of sheetTextObjects(records, bofIdx)) {
+        allBlocks.push({ type: "paragraph", text, pageNumber: i + 1 })
+        if (meta.hidden) noteSheetInvisible(invisible, hiddenTexts([text]), i + 1, allBlocks[allBlocks.length - 1])
+      }
       // 그림 — 글상자 글 뒤에 그리는 차례대로
       if (store) {
         for (const b of sheetPictureBlocks(records, bofIdx, store, i + 1, warnings, drawingBudget, options?.imageAlt === true)) {
@@ -458,6 +482,7 @@ export function parseXlsDocumentSync(
     if (summary) summaryInfoMetadata(summary, metadata)
   } catch { /* 시트 글은 이미 읽었다 */ }
   const located = memos.length ? locateMemoBlocks(allBlocks, memos, warnings) : []
+  reportInvisible(invisible, allBlocks, warnings)
   if (drawingBudget.exhausted) warnings.push({ message: "XLS 그리기 레코드가 상한을 넘어 뒤 그림은 읽지 않았습니다", code: "PARTIAL_PARSE" })
 
   return {
