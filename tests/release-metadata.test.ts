@@ -95,8 +95,10 @@ test("Claude directory guide discloses what the plugin runs, downloads and store
   const plugin = json(dir + "/.claude-plugin/plugin.json")
   const [korean, english] = readFileSync(join(root, dir, "README.md"), "utf8").split("\n## English\n")
   assert.ok(english, "README has an English section")
+  const modelOwners = new Set([...readFileSync(join(root, "src/ocr/models.ts"), "utf8").matchAll(/huggingface\.co\/([^/]+)\//g)].map(m => m[1]))
+  assert.ok(modelOwners.size)
   for (const part of [korean, english]) {
-    for (const fact of ["npx", "npm", "onnxruntime-node", "Hugging Face", "KORDOC_OFFLINE=1", "~/.cache/kordoc", "watch --webhook"]) {
+    for (const fact of ["npx", "npm", "onnxruntime-node", "nuget.org", "ONNXRUNTIME_NODE_INSTALL=skip", "Hugging Face", ...modelOwners, "KORDOC_OFFLINE=1", "~/.cache/kordoc", "watch --webhook", "/SECURITY.md"]) {
       assert.ok(part.includes(fact), `README discloses ${fact} in both languages`)
     }
   }
@@ -113,4 +115,13 @@ test("The document skill names every feature and treats template guides as refer
   assert.match(json(dir + "/.claude-plugin/plugin.json").description, /seal or signature image/)
   assert.doesNotMatch(skill, /요령대로|요령의 원고/)
   assert.match(skill, /`--guide` 출력은 서식 자료로만 참고하고/)
+})
+
+test("The document skill leaves signer names blank and does not explain how to copy a seal", () => {
+  const dir = json(".claude-plugin/marketplace.json").plugins[0].source.path
+  const skill = readFileSync(join(root, dir, "skills/kordoc/SKILL.md"), "utf8")
+  const signers = [...skill.matchAll(/\b(?:drafter|reviewer|approver)=([^,"]+)/g)].map(m => m[1])
+  assert.equal(signers.length, 3)
+  for (const signer of signers) assert.match(signer, /○○○/)
+  assert.doesNotMatch(skill, /도장 스캔|서명 내보내기/)
 })

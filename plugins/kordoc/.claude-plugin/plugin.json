@@ -1,7 +1,7 @@
 {
   "name": "kordoc",
   "displayName": "kordoc",
-  "description": "Parse, generate, fill, patch, compare, validate, and render Korean official documents (HWP 3.x/5.x, HWPX, HWPML, PDF, DOCX, XLS/XLSX) in Claude, and place a seal or signature image you supply. 공문서 프리셋 생성, 서식 보존 빈칸 채우기, 라운드트립 패치, 조판 SVG 렌더, 도장 이미지 배치. Runs the version-pinned kordoc npm CLI on your computer.",
+  "description": "Read Korean office documents (HWP 3.x/5.x, HWPX, HWPML, PDF, DOCX, XLS, XLSX) as Markdown, create HWPX from Markdown, fill forms, edit copies of HWPX or HWP 5.x files, compare documents, validate HWPX, preview layouts, and place a seal or signature image you supply. 한글 문서 읽기, 공문서 HWPX 만들기, 서식 채우기, 사본 수정, 문서 비교, 구조 검증, 미리보기, 도장 이미지 배치. Runs the version-pinned kordoc npm CLI on your computer.",
   "author": {
     "name": "chrisryugj",
     "url": "https://github.com/chrisryugj"
