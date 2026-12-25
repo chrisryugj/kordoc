@@ -19,22 +19,33 @@ export type FillInput = FillValue | { value: FillValue; format?: string }
 
 // ─── 값 서식 변환 (claw-hwp secure-fill formatValue 이식) ─────────────
 
+/** 값의 숫자. 범위(02-450-7114~5)는 수 하나가 아니라서 빈 글: 모으면 다른 번호가 된다 */
+const digitsOf = (v: string): string => /\d\s*[~∼～]\s*\d/.test(v) ? "" : v.replace(/\D/g, "")
+
+/** 시각 하나: 14:30·14:30:05.0·14시 30분. "3시간" 은 아니다 */
+const CLOCK = /\d{1,2}(?:(?::\d{2}){1,2}(?:[.,]\d+)?|\s*시(?!간)(?:\s*\d{1,2}\s*분)?)/.source
+/** 날짜 뒤에 적은 시각(시각 범위·"14~16시"·시간대 포함)부터 끝까지 */
+const TIME_TAIL = new RegExp("(?<![\\d:])(?:\\d{1,2}\\s*[~∼～]\\s*(?=\\d{1,2}\\s*시))?" + CLOCK + "(?:\\s*[~∼～-]\\s*(?:오전|오후)?\\s*" + CLOCK + "|[+-]\\d{2}:?\\d{2})?\\D*$")
+/** 붙여 쓴 날짜와 시각: 20261225143000·20261225T1430 */
+const STAMP = /^(\D*\d{8})[T\s]?(?:[01]\d|2[0-3])[0-5]\d(?:[0-5]\d)?\D*$/
+
 function parseYMD(v: string): { y: string; yy: string; m: string; d: string } | null {
   let y: string, m: string, day: string
+  // 시각을 떼고 남은 수가 날짜 하나일 때만 읽는다. 종전엔 숫자를 모아 앞 8자리를 읽어 기간 2009.03 ~ 2012.02 가 2009-03-20 이 됐다
+  const parts = v.replace(TIME_TAIL, "").replace(STAMP, "$1").split(/[^0-9]+/).filter(Boolean)
   // 구분자(. - / 년월일 등)로 분리된 3토큰이면 미패딩 날짜(2026.7.5·2026년 7월 5일)로 우선 해석
-  const parts = v.split(/[^0-9]+/).filter(Boolean)
-  if (parts.length === 3) {
+  if (parts.length === 3 && /^(?:\d{4}|\d\d?)$/.test(parts[0])) {
     const [yp, mp, dp] = parts
     const yn = +yp
-    y = yp.length >= 3 ? yp : String(yn <= 29 ? 2000 + yn : 1900 + yn)
+    y = yp.length === 4 ? yp : String(yn <= 29 ? 2000 + yn : 1900 + yn)
     m = mp.padStart(2, "0")
     day = dp.padStart(2, "0")
-  } else if (parts.length === 2 && parts[0].length === 4 && parts[1].length === 2) {
+  } else if (parts.length > 2 || (parts.length === 2 && parts[0].length === 4 && parts[1].length === 2)) {
     // 연월(2009.03·2009년 03월)은 일이 없어 원형을 둔다. 종전엔 200903 을 20년 9월 3일로 읽어 2020.09 를 적었다
     return null
   } else {
-    const d = v.replace(/\D/g, "")
-    if (d.length >= 8) { y = d.slice(0, 4); m = d.slice(4, 6); day = d.slice(6, 8) }
+    const d = parts.join("")
+    if (d.length === 8) { y = d.slice(0, 4); m = d.slice(4, 6); day = d.slice(6, 8) }
     else if (d.length === 6) { const yy = +d.slice(0, 2); y = String(yy <= 29 ? 2000 + yy : 1900 + yy); m = d.slice(2, 4); day = d.slice(4, 6) }
     else return null
   }
@@ -57,7 +68,7 @@ function fmtDate(v: string, style: string): string {
 
 /** 숫자 마스크 — `#` 하나가 값의 다음 숫자 하나를 소비, 리터럴은 통과 */
 function maskDigits(v: string, pattern: string): string {
-  const ds = v.replace(/\D/g, "")
+  const ds = digitsOf(v)
   const need = (pattern.match(/#/g) ?? []).length
   // # 개수와 숫자 개수가 다르거나 패턴에 # 가 없으면, 그럴듯한 오값·끝자리 폐기·
   // 값 삭제 대신 원형을 반환한다 (무음 왜곡 금지 — fail-open).
@@ -66,20 +77,22 @@ function maskDigits(v: string, pattern: string): string {
   return pattern.replace(/#/g, () => ds[i++])
 }
 
+/** 국내 전화: 지역번호(02·0XX)나 네 자리 050X·0303, 국번 3~4자리, 끝 4자리 */
+const PHONE = /^(02|050\d|0303|0[13-8]\d)(\d{3,4})(\d{4})$/
+
 function fmtPhone(v: string, style: string): string {
+  const groups = v.match(/\d+/g) ?? []
   // 국제 표기(+82 10-…·82)2-…·+82 (0)10-…)는 국내 번호로 읽는다. 종전엔 82 를 지역번호로 끊어 821-01234-5678 이 됐다
-  const d = v.replace(/\D/g, "").replace(/^820?(?=(?:2\d{7,8}|[13-9]\d{8,9})$)/, "0")
-  // 국내 번호는 82 로 시작하지 않는다: 남은 것(+82 1588-1234)은 끊을 자리를 몰라 원형
-  if (d.length < 9 || d.startsWith("82")) return v
-  // 서울(02)은 2자리 지역번호, 그 외(휴대폰 010·지역 0XX)는 3자리
-  const areaLen = d.startsWith("02") ? 2 : 3
-  const a = d.slice(0, areaLen), b = d.slice(areaLen, -4), c = d.slice(-4)
+  const p = PHONE.exec(groups.join("").replace(/^820?(?=[1-9])/, "0"))
+  // 번호 하나로 끊을 수 없으면 원형. 종전엔 이어지는 번호(02-450-7114~5)·내선·둘째 번호의 숫자까지 모아 02-4507-1145 가 됐다
+  if (!p || groups[groups.length - 1].length < 4) return v
+  const [, a, b, c] = p
   switch (style) {
-    case "digits": return d
+    case "digits": return a + b + c
     case "dot": return `${a}.${b}.${c}`
     case "space": return `${a} ${b} ${c}`
-    case "intl": return `+82-${d.slice(1, areaLen)}-${b}-${c}`
-    case "intl-paren": return `82)${d.slice(1, areaLen)}-${b}-${c}`
+    case "intl": return `+82-${a.slice(1)}-${b}-${c}`
+    case "intl-paren": return `82)${a.slice(1)}-${b}-${c}`
     default: return `${a}-${b}-${c}` // hyphen
   }
 }
@@ -109,7 +122,7 @@ export function formatFillValue(value: string, format?: string): string {
   if (kind === "phone") return fmtPhone(value, style)
   if (kind === "rrn") return fmtRRN(value, style)
   if (kind === "mask") return maskDigits(value, style)
-  if (kind === "digits") { const only = value.replace(/\D/g, ""); return only || value }
+  if (kind === "digits") return digitsOf(value) || value
   if (kind === "upper") return value.toUpperCase()
   if (kind === "lower") return value.toLowerCase()
   if (kind === "nospace") return value.replace(/\s+/g, "")
