@@ -26,7 +26,7 @@ kordoc lets AI read and write Korean government documents. It converts HWP 3.x/5
 
 If this saves you time, a GitHub ⭐ helps others find it.
 
-Videos (Korean): [public benchmark run](https://youtu.be/9kRbwiTRQLs) (2026-09-27 cut, 1 min 31 sec) · [batch form filling demo](https://youtu.be/Q13GmgDcIw0)
+Videos (Korean): [public benchmark run](https://www.youtube.com/watch?v=9kRbwiTRQLs&list=PLRyhBXMKL7q0) (2026-09-27 cut, 1 min 31 sec) · [batch form filling demo](https://www.youtube.com/watch?v=Q13GmgDcIw0&list=PLRyhBXMKL7q0)
 
 **Contents**: [Install](#install) · [Quick start](#quick-start) · [Features](#features) · [Validation](#validation) · [Recent updates](#recent-updates) · [FAQ](#faq) · [Documentation and security](#documentation-and-security)
 

@@ -24,7 +24,7 @@ kordoc, yapay zekanın Kore kamu belgelerini okuyup yazmasını sağlar. HWP 3.x
 
 Bu araç size zaman kazandırıyorsa bir GitHub ⭐ başkalarının da bulmasına yardımcı olur.
 
-Videolar (Korece): [herkese açık kıyaslama koşumu](https://youtu.be/9kRbwiTRQLs) (2026-09-27 kesiti, 1 dk 31 sn) · [toplu form doldurma demosu](https://youtu.be/Q13GmgDcIw0)
+Videolar (Korece): [herkese açık kıyaslama koşumu](https://www.youtube.com/watch?v=9kRbwiTRQLs&list=PLRyhBXMKL7q0) (2026-09-27 kesiti, 1 dk 31 sn) · [toplu form doldurma demosu](https://www.youtube.com/watch?v=Q13GmgDcIw0&list=PLRyhBXMKL7q0)
 
 **İçindekiler**: [Kurulum](#kurulum) · [Hızlı başlangıç](#hızlı-başlangıç) · [Özellikler](#özellikler) · [Doğrulama](#doğrulama) · [Son güncellemeler](#son-güncellemeler) · [SSS](#sss) · [Dokümantasyon ve güvenlik](#dokümantasyon-ve-güvenlik)
 

@@ -24,7 +24,7 @@
 
 쓸모 있었다면 GitHub ⭐ 하나 눌러주세요. 다른 사람이 이 도구를 찾는 데 도움이 됩니다.
 
-영상: [설치부터 사용법까지](https://youtu.be/KS_MBmh-cF4)(2026-12-14 판) · [양식 일괄 채우기 시연](https://youtu.be/Q13GmgDcIw0) · [공개 벤치 측정 과정](https://youtu.be/9kRbwiTRQLs)(2026-09-27 판, 1분 31초) · [다른 분들이 만든 영상](#영상)
+영상: [설치부터 사용법까지](https://www.youtube.com/watch?v=KS_MBmh-cF4&list=PLRyhBXMKL7q0)(2026-12-14 판) · [양식 일괄 채우기 시연](https://www.youtube.com/watch?v=Q13GmgDcIw0&list=PLRyhBXMKL7q0) · [공개 벤치 측정 과정](https://www.youtube.com/watch?v=9kRbwiTRQLs&list=PLRyhBXMKL7q0)(2026-09-27 판, 1분 31초) · [다른 분들이 만든 영상](#영상)
 
 **목차**: [설치](#설치) · [빠른 시작](#빠른-시작) · [주요 기능](#주요-기능) · [검증 결과](#검증-결과) · [최근 업데이트](#최근-업데이트) · [자주 묻는 질문](#자주-묻는-질문) · [문서·보안](#문서보안)
 
@@ -205,7 +205,7 @@ ChatGPT에서는 플러그인 디렉터리에서 [kordoc을 설치](#chatgpt-공
 
 ## 영상
 
-만든 사람 채널 [딴짓하는 류주임](https://www.youtube.com/@chris_gomdori)
+만든 사람 채널 [딴짓하는 류주임](https://www.youtube.com/@chris_gomdori) · [한글 파일 · 보고서 영상 모아 보기](https://www.youtube.com/playlist?list=PLRyhBXMKL7q0)
 
 - [설치부터 사용법까지: 클로드로 한글 파일 읽고 만들기](https://youtu.be/KS_MBmh-cF4)
 - [한글 문서를 AI가 읽게: 양식 일괄 채우기 시연(7월판)](https://youtu.be/Q13GmgDcIw0)
