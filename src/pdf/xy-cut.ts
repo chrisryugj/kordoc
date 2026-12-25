@@ -11,7 +11,7 @@
  *  ③ 양방향(수평/수직) 컷을 모두 계산해 더 큰 갭 선택 + 최소 갭 5pt
  */
 
-import { ARROW_HEAD, groupByY, mergeLineSimple, dominantStyle, computeBBox, type NormItem } from "./text-line.js"
+import { ARROW_HEAD, groupByY, mergeLineSimple, dominantStyle, lineSizes, computeBBox, type NormItem } from "./text-line.js"
 import { bodyLineJoins, type WrapLexicon } from "./line-wrap.js"
 import { maxOf, minOf } from "./large-arrays.js"
 
@@ -432,7 +432,7 @@ function wrappedLineBands(items: NormItem[], inherited: WrapBand[], lex?: WrapLe
   const lines = rows.map(row => {
     const box = computeBBox(row, 0)
     return { text: mergeLineSimple(row).replace(/<\/?u>|~~/g, ""), left: box.x, right: box.x + box.width,
-      y: row.reduce((n, i) => n + i.y, 0) / row.length, fontSize: dominantStyle(row)?.fontSize ?? 0,
+      y: row.reduce((n, i) => n + i.y, 0) / row.length, fontSize: dominantStyle(row)?.fontSize ?? 0, ...lineSizes(row),
       sources: row.map(item => ({ item, state: { ...item } })) }
   })
   const joins = bodyLineJoins(lines, lex)

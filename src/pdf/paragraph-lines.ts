@@ -1,7 +1,7 @@
 import type { IRBlock } from "../types.js"
 import { attachDropCaps } from "./local-regions.js"
 import { WrapLexicon, bodyLineJoins, wrapJoiner, startsNewItem, PARA_LAST_LINE, PARA_FIRST_LEFT } from "./line-wrap.js"
-import { computeBBox, dominantStyle, mergeLineSimple, sortLineByX, type NormItem } from "./text-line.js"
+import { computeBBox, dominantStyle, lineSizes, mergeLineSimple, sortLineByX, type NormItem } from "./text-line.js"
 import { tagScripts } from "./script-items.js"
 import { XY_WRAP_BANDS, tocRecordBoundaries } from "./xy-cut.js"
 import { maxOf, pushAll } from "./large-arrays.js"
@@ -35,7 +35,7 @@ export function pushLineParagraphs(out: IRBlock[], yLines: NormItem[][], pageNum
     // 번호·글머리를 따로 찍은 목록 줄("1." | "Place …") — 뒤 글이 시작하는 x 를 내어쓰기 자리로
     const xs = sortLineByX([...l.items])
     const hang = xs.length >= 2 && LIST_LABEL.test(xs[0].text.trim()) && xs[1].x - (xs[0].x + xs[0].w) >= 0.3 * fontSize ? xs[1].x : undefined
-    return { text: l.text, left: b.x, right: b.x + b.width, y: l.items.reduce((s, i) => s + i.y, 0) / l.items.length, fontSize, hang }
+    return { text: l.text, left: b.x, right: b.x + b.width, y: l.items.reduce((s, i) => s + i.y, 0) / l.items.length, fontSize, hang, ...lineSizes(l.items) }
   })
   const joins = bodyLineJoins(geo, lex)
   // A two-line leaf can lose the other line-pitch samples from its parent region.

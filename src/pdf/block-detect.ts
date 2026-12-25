@@ -10,6 +10,7 @@ import type { IRBlock, IRTable, ParseWarning } from "../types.js"
 import { HEADING_RATIO_H1, HEADING_RATIO_H2, HEADING_RATIO_H3 } from "../types.js"
 import { collapseEvenSpacing } from "./text-line.js"
 import { FACE_CHARS } from "./paragraph-lines.js"
+import { startsNewItem } from "./line-wrap.js"
 import type { PageNotes } from "./footnotes.js"
 import { maxOf, minOf } from "./large-arrays.js"
 import { runningNumbers, numberRowsAtOneHeight } from "./running-numbers.js"
@@ -96,6 +97,8 @@ export function mergeStackedHeadingLines(blocks: IRBlock[], medianFontSize: numb
     // 장 번호("2")는 아래 제목과 다른 제목이다(isChapterNumber)
     if (a.type !== "heading" || b.type !== "heading" || !a.text || !b.text || /^\d+$/.test(a.text.trim()) ||
         !ab || !bb || ab.page !== bb.page ||
+        // 항목 기호·번호로 여는 줄은 꺾인 제목이 아니라 새 항목이다("ㅇ 관리계획안 의결" / "ㅇ 감정평가 실시")
+        startsNewItem(a.text, b.text) ||
         !(sameAnchor && af >= medianFontSize * 2 && bf >= medianFontSize * 2) && !wrapped &&
           !(centered && af >= medianFontSize * 1.25 && bf >= medianFontSize * 1.25) ||
         Math.abs(af - bf) > Math.max(af, bf) * 0.15 && !displayStack ||

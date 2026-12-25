@@ -260,6 +260,12 @@ export function computeBBox(items: NormItem[], pageNum: number): BoundingBox {
   return { page: pageNum, x: minX, y: minY, width: maxX - minX, height: maxY - minY }
 }
 
+/** 줄 첫 글의 크기와 줄에 든 글의 크기들(기호만 든 조각은 끝 조각일 때만) — 크기가 섞인 줄을 앞뒤 줄과 견주는 재료 */
+export function lineSizes(items: NormItem[]): { startSize?: number; sizes: number[] } {
+  const seen = sortLineByX(items.filter(i => i.text.trim()))
+  return { startSize: seen[0]?.fontSize, sizes: [...new Set(seen.filter((it, k) => k === seen.length - 1 || /[\p{L}\p{N}]/u.test(it.text)).map(it => it.fontSize))] }
+}
+
 /** 아이템 그룹의 대표 스타일 (최빈 폰트 크기) */
 export function dominantStyle(items: NormItem[]): { fontSize: number; fontName?: string } | undefined {
   if (items.length === 0) return undefined

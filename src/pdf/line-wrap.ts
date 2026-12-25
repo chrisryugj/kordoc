@@ -371,9 +371,12 @@ const CLAUSE_END = /[가-힣](?:하고|하며|하여|되고|되며|으로|에서
 /** 줄 머리가 새 항목(글머리표·번호·조항)인가 — 번호 뒤 숫자(9.8%)·"-" 뒤 글자(생산-가공)는 이어진 글.
  *  앞 줄이 한글로 끝나면 "다." 는 줄을 넘어온 문장 끝이다(…하였⏎다. 본문 꺾임 136곳 전부).
  *  한 음절 한글 번호는 항목 차례 글자(가~하 다음 거~허·고~호·구~후, 법령 별표 "커."·"터.")만 번호다. "(년)"·"(과)"·"(명)" 같은
- *  단위 괄호는 앞 낱말에 붙는 글이다(규제영향분석서 칸 "분석대상기간⏎(년)", 담당부서 칸 "담당부서⏎(과)") */
+ *  단위 괄호는 앞 낱말에 붙는 글이다(규제영향분석서 칸 "분석대상기간⏎(년)", 담당부서 칸 "담당부서⏎(과)"). 두 글자 괄호는 뒤를 띄운
+ *  이름표("(개선) 통합사업으로")만 번호고, 바로 이어 쓴 것("보조⏎(보좌)기관의")은 앞 낱말의 덧말이다.
+ *  겹쳐 쓴 "○○구"·"□□출판" 은 글머리표가 아니라 가려 쓴 이름이고, 넷 이상 이어진 별표도 가린 글이다.
+ *  hwpx↔pdf 765쌍에서 자모 "ㅇ"로 여는 줄은 485곳 모두, 별표로 여는 줄은 1,245곳 가운데 1,236곳이 새 문단이었다 */
 const KO_ITEM = "가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허고노도로모보소오조초코토포호구누두루무부수우주추쿠투푸후"
-const ITEM_HEAD = new RegExp(`^(?:[□■◆◇○●◎◦▪▫•※▶▷►❍❏❑✓✔➢➤☞]|[①-⑳]|[-–·∙ㆍ*#](?=\\s)|\\(?\\d{1,2}[.)](?!\\d)|\\(?[${KO_ITEM}][.)]|\\((?:[${KO_ITEM}\\d]|[가-하\\d]{2})\\)|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]|제\\d+[조항호장절])`)
+const ITEM_HEAD = new RegExp(`^(?!([○□◇])\\1)(?:[□■◆◇○●◎◦▪▫•‣￭◈※▶▷►▸❍❏❑❖✓✔➢➤☞⇒⇨㈎-㈛㉮-㉻]|\\uD83D[\\uDE50-\\uDE7F]|\\*{1,3}(?![*_.]|\\s*$|\\d\\S*\\s*=)|ㅇ(?!ㅇ)|〇(?=\\s)|o\\s+(?![a-z])|[①-⑳]|[-–·∙ㆍ#](?=\\s)|\\(?\\d{1,2}[.)](?!\\d)|\\(?[${KO_ITEM}][.)]|\\([${KO_ITEM}\\d]\\)|\\([가-하\\d]{2}\\)(?=\\s|$)|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]|제\\d+[조항호장절])`)
 /**
  * 앞 줄에서 연 괄호를 줄 머리가 닫는가 — "(이하 “부도 등”이라 한⏎다)의 상태", "(2.2.2.2 참⏎조)", "<개정 2008.⏎9. 8>" 의 줄 머리는 항목 번호
  * 꼴("다)"·"조)"·"9.")이지만 괄호 속 글의 끝이다. 줄 머리 가까이(12자 안)에서 닫고, 그 앞에 같은 괄호를 새로 열지 않으며("(가) …" 는 항목),
@@ -390,19 +393,26 @@ function closesOpenBracket(prev: string, t: string): boolean {
   return at >= 0 && at <= 12 && !t.slice(0, at).includes(prev[open]) && !/^\s+\S/.test(t.slice(at + 1))
 }
 
-/** 조문 인용 단위 하나 — "제8조"·"제5조의2"·"제1항"·"제3호" ("제5조의2" 의 "제5조" 만 떼어 읽지 않는다) */
-const CITE_UNIT = "제\\d+(?:조의\\d+|조(?!의\\d)|항|호)"
-/** 인용으로 여는 줄 머리 — 단위가 이어진 뒤 조사·쉼표가 바로 붙는다("제8조제1항에 따른", "제3호, 제4호"). 조 제목("제3조(목적)"·"제5조의2(과징금)")과
- *  안건·삭제 줄("제2호 의안 …", "제5조 삭제")은 인용이 아니다 */
-const CITE_HEAD = new RegExp(`^${CITE_UNIT}(?:\\s?${CITE_UNIT})*(?:[에의을를은는과와,]|으로|\\s(?:및|또는|내지)\\s)`)
+/** 조문 인용 단위 하나 — "제8조"·"제5조의2"·"제1항"·"제3호"·"제2장" ("제5조의2" 의 "제5조" 만 떼어 읽지 않는다) */
+const CITE_UNIT = "제\\d+(?:조의\\d+|조(?!의\\d)|[항호장절])"
+/** 인용으로 여는 줄 머리 — 단위가 이어진 뒤 조사·쉼표가 바로 붙거나("제8조제1항에 따른", "제3호, 제4호") 단서·각 호가 온다("제2항 단서").
+ *  조 제목은 괄호 뒤에 조사가 붙을 때만 인용이다("제4조(적용범위)에 따라"). "제3조(목적)"·"제5조의2(과징금)" 과 안건·삭제 줄("제2호 의안 …",
+ *  "제5조 삭제")은 인용이 아니다 */
+const CITE_HEAD = new RegExp(`^${CITE_UNIT}(?:\\s?${CITE_UNIT})*(?:[에의을를은는과와,*)]|으로|\\s?(?:전단|후단|단서|본문|각\\s?[호목])|\\([^)]{1,24}\\)[에의을를은는과와,]|\\s(?:및|또는|내지)\\s)`)
+/** 뒤 글을 바로 이어 쓴 한 글자 괄호("(사)한국…")와 두 글자 이름표 괄호 */
+const INLINE_PAREN = new RegExp(`^(?:\\([${KO_ITEM}]\\)(?=[가-힣㈜])|\\([가-하]{2}\\)\\s)`)
+/** 두 글자 이름표로 여는 줄("(현행) …", 앞에 글머리 하나까지). 묶음에 이미 이런 줄이 있으면 목록의 다음 항목이다(765쌍: 새 문단 18, 이어진 줄 1) */
+const PAREN_LABEL = /^(?:[-–·∙ㆍ*○◦ㅇ□▪•]\s?)?\([가-힣]{2}\)\s/
 
 /**
- * 문장 가운데서 꺾여 조문 인용으로 여는 줄인가 — "…받은 기업은 법⏎제8조제1항에 따른", "…제2호,⏎제3호에 따른". 줄 머리 "제8조" 는 조항 머리
- * 꼴이지만 앞 줄이 문장 끝이 아니고 인용 뒤에 조사가 바로 붙으면 이어진 문장이다
+ * 문장 가운데서 꺾여 항목 번호 꼴로 여는 줄인가 — 오른끝까지 찬 줄 뒤에서만 쓴다. 앞 줄이 문장 끝이 아니고 다음 줄이
+ * 조문 인용("…받은 기업은 법⏎제8조제1항에 따른"), 쉼표·화살표 뒤의 동그라미 번호나 조문("① 접수,⏎② 검토", "제4조,⏎제5조"),
+ * 괄호 덧말("협회,⏎(사)한국…")이면 이어진 문장이다 (hwpx↔pdf 765쌍: 맞게 이음 53, 잘못 이음 1)
  */
-function lawCiteWrap(prevText: string, nextText: string): boolean {
-  const prev = prevText.replace(MARKUP, "").trimEnd(), next = nextText.replace(MARKUP, "").trimStart()
-  return CITE_HEAD.test(next) && !SENTENCE_END.test(prev) && !/[:：>\]]$/.test(prev)
+function midSentenceHead(prev: string, next: string): boolean {
+  prev = prev.trimEnd(); next = next.trimStart()
+  if (SENTENCE_END.test(prev)) return false
+  return INLINE_PAREN.test(next) || (/[,，→]$/.test(prev) && /^(?:[①-⑳]|제\d+조)/.test(next)) || CITE_HEAD.test(next)
 }
 
 export function startsNewItem(prevText: string, nextText: string): boolean {
@@ -719,12 +729,33 @@ export interface WrapLine {
   text: string; left: number; right: number; y: number; fontSize: number
   /** 따로 찍힌 목록 번호·글머리("1." | "Place …") 뒤 글이 시작하는 x — 내어 쓴 다음 줄이 서는 자리 */
   hang?: number
+  /** 줄 첫 글의 크기와 줄에 든 글의 크기들 — 크기가 섞인 줄은 fontSize(글자가 가장 많은 크기)와 다르다 */
+  startSize?: number; sizes?: number[]
 }
 
 /** 여백 밖에 매달리는 줄 끝 전각 구두점 */
 const HANGING = /[，。、：；！？）」』】〕》〉．]\s*$/
 /** 다단계 번호 머리 — "5.1 채취용기", "7.1.1.2 장기 가동중단" (공백까지 있어야 "1.5L"·"3.5kg" 과 갈린다) */
 const MULTI_LEVEL_NUMBER = /^\d{1,2}(?:\.\d{1,3})+\.?\s/
+/** 본문 줄에서만 보는 번호 머리 — "1-2. 기술 자문", ".1 적용 범위" (765쌍의 927곳 모두 새 문단). 나열("표 2.1⏎.2 및 …")의 뒷수는 아니다 */
+const DASH_NUMBER = /^(?:\d{1,2}-\d{1,2}\.\s|\.\d{1,3}\s(?!(?:및|또는|내지|부터|까지)\s))/
+/** 괄호 한 쌍으로 여는 제목("< 발주자별 건설계약액 >", "<예시> 붙임 1. …"). 765쌍에서 괄호가 줄 전체인 182곳과 문장이 끝난 줄 뒤 36곳은 모두
+ *  새 문단이고, 그 밖의 175곳에는 이어진 줄이 15곳 있다. 연혁 "<개정 2008. 9. 8>"·배점 "[3점]" 은 앞 글에 딸린다 */
+const BOXED_TITLE = /^(?!<(?:개정|신설|삭제)[\s\d]|\[\d+점\])(?:<[^<>]+>|\[[^\[\]]+\]|【[^【】]+】|〈[^〈〉]+〉|《[^《》]+》)/
+/** 괄호 제목 뒤에 조사가 와 문장이 되는 줄 — "<표 3>은 …", "[사례2]를 살펴보면" */
+const TITLE_PARTICLE = /^\s?(?:은|는|이|가|을|를|에|의|와|과|로|으로)\s/
+/** "이름표 : 값" 줄("참여 기관 : …", "주: …"). "이루어진다 : …" 와 명령 이름 "명령 중 :set" 은 문장 가운데다 */
+const LABEL_LINE = /^[-–·∙ㆍ*]?\s?[가-힣](?:[가-힣 ·]{0,10}[가-힣])?(?<!다)(?:[:：]|\s+[:：]\s)\s*[^\s<]/
+/** 다음 줄로 이어질 수밖에 없는 끝 — "…확산을 위한⏎신기술 보급 확대 : 327억원", "글자 크기 10pt/⏎줄 간격 : 160%" */
+const LEADS_ON = /(?:을|를|위한|대한|통한|따른|관한|인한|[/／])$/
+/** 마지막 따옴표·낫표가 여는 것인가 */
+const OPEN_QUOTE = /[‘“'"「『｢][^‘“’”'"「『｢」』｣]*$/
+/** 받는 사람 줄("가온시장 귀하") */
+const ADDRESSEE_LINE = /^[^.,:：]{2,30}\s?(?:귀하|귀중)$/
+/** 차례 줄의 끝 — 탭 뒤 쪽 번호나 짧은 괄호("⇥(쪽 표기)") */
+const CONTENTS_TAIL = /\t *(?:\d{1,3}|\([^()]{1,8}\))$/
+/** 한글 번호 목록의 둘째 항목 — "나. …" */
+const SECOND_ITEM = /^\W{0,3}나\s?[.)]/
 /** 찬 줄: 묶음 오른끝에 글자 크기 0.25배 안 — 양쪽 정렬 본문은 꺾인 줄이 오른끝까지 찬다 */
 const BODY_FULL_TOL = 0.25
 /** 꺾인 줄 최소 폭(글자 크기 배) — 좁은 줄(가운데 정렬 제목·서명란)은 묶음에서 가장 넓어 오른끝에 닿아도 꺾임이 아니다
@@ -760,6 +791,69 @@ function sharedRight(lines: WrapLine[], right: number): number {
   for (const l of rest) if (l.right > edge) edge = l.right
   const at = rest.filter(l => edge - l.right < BODY_FULL_TOL * l.fontSize)
   return at.length >= 2 && right - edge <= LONE_RIGHT_EM * at[0].fontSize ? edge : right
+}
+
+/**
+ * 이웃 줄과 양 끝이 같은 줄인가 — 넓은 묶음에 든 좁은 문단은 묶음 오른끝에 못 미쳐도 꺾인 줄끼리 오른끝이 같다. 첫 줄 들여쓰기만큼은
+ * 왼끝이 달라도 된다. 글자 수와 어절 수까지 같은 두 줄(시구·명단)은 폭이 우연히 같을 수 있어 근거로 보지 않는다
+ */
+function sameEdges(a: WrapLine, o?: WrapLine): boolean {
+  const shape = (t: string) => `${t.replace(/\s/g, "").length}:${t.trim().split(/\s+/).length}`
+  return !!o && Math.abs(o.right - a.right) <= 0.1 * a.fontSize && Math.abs(o.left - a.left) <= 2.5 * a.fontSize && shape(o.text) !== shape(a.text)
+}
+
+/** 가까운 줄(앞뒤 30줄) 가운데 이 줄과 오른끝이 같은 줄이 자기를 넣어 넷 이상인가 */
+function sharesRight(lines: WrapLine[], i: number): boolean {
+  const near = lines.slice(Math.max(0, i - 30), i + 31)
+  return near.filter(l => Math.abs(l.right - lines[i].right) <= 0.1 * lines[i].fontSize).length >= 4
+}
+
+/** 한 문단의 두 줄이 서는 왼끝인가 — 같은 자리, 글머리로 연 줄의 글 자리(안쪽), 들여 쓴 첫 줄의 문단 왼끝(바깥쪽) */
+function sameIndent(a: WrapLine, b: WrapLine): boolean {
+  const off = b.left - a.left
+  return Math.abs(off) <= 0.3 * a.fontSize || (Math.abs(off) <= 2.5 * a.fontSize && (off > 0) === ITEM_HEAD.test(a.text.trimStart()))
+}
+
+/** 닫지 않은 괄호가 있는 글인가 */
+function opensBracket(text: string): boolean {
+  let depth = 0
+  for (const c of text) {
+    if ("(（[〔".includes(c)) depth++
+    else if (depth && ")）]〕".includes(c)) depth--
+  }
+  return depth > 0
+}
+
+/**
+ * 크기가 섞인 줄(줄 크기 = 글자가 가장 많은 크기)이 줄 크기가 다른 다음 줄로 이어지는가 — 괄호 글만 작은 "…, 아시아(00.0억 달러)" ⏎
+ * "순이며 …" 는 앞 줄 크기가 괄호 글 크기로 잡힌다. 다음 줄 첫 글이 앞 줄의 큰 글(본문)과 같은 크기이거나 괄호 글 가운데일 때만:
+ * 사업 이름 끝의 작은 꼬리표와 크기가 같은 다음 소제목은 다른 문단이다 (글자 크기를 기록한 236쌍: 맞게 이음 126, 잘못 이음 4)
+ */
+function sizesFlow(a: WrapLine, b: WrapLine): boolean {
+  if (!a.sizes?.some(size => Math.abs(b.startSize! - size) <= 0.15 * size)) return false
+  const end = a.text.trimEnd(), head = b.text.trimStart()
+  return (Math.max(...a.sizes) - b.startSize! <= 1 || opensBracket(end) || /^[(（]/.test(head))
+    && !/[:：]$/.test(end) && !(/\t/.test(a.text) && /\t/.test(b.text)) && !/^[▴→]\s/.test(head)
+}
+
+/** 용언 줄기로 끝난 글인가 — 받침 ㄴ·ㄶ·ㅄ·ㅆ·ㅌ·ㅍ·ㅎ("…하였⏎다.")이나 "이·니·하·되·크·르" */
+function endsInStem(t: string): boolean {
+  const c = t.charCodeAt(t.length - 1) - 0xac00
+  return c >= 0 && c < 11172 && ([4, 6, 18, 20, 25, 26, 27].includes(c % 28) || /[이니하되크르]$/.test(t))
+}
+
+/** 다음 줄이 글 꼴만으로 새 문단인가 — labels·second 는 앞 줄들에 두 글자 이름표 줄·"나." 항목이 있었는지 */
+function opensParagraph(end: string, head: string, labels: boolean, second: boolean): boolean {
+  const ended = SENTENCE_END.test(end), title = BOXED_TITLE.exec(head)
+  return DASH_NUMBER.test(head) || ADDRESSEE_LINE.test(head) || CONTENTS_TAIL.test(end)
+    // 문장이 끝난 줄 뒤에서는 뒤에 글이 더 있어도 이름표다("<예시> 붙임 1. …")
+    || (!!title && (title[0].length === head.length || (ended && !TITLE_PARTICLE.test(head.slice(title[0].length)))))
+    // 문장이 끝난 찬 줄 뒤 다단계 번호 줄도 새 조항 — "…참조할 수 있다." ⏎ "7.3.4 명명법" (KS 표준안)
+    || (ended && MULTI_LEVEL_NUMBER.test(head))
+    || (LABEL_LINE.test(head) && !LEADS_ON.test(end) && !opensBracket(end) && !OPEN_QUOTE.test(end))
+    || (labels && PAREN_LABEL.test(head))
+    // "…다⏎다." 로 갈린 문장 끝과 꼴이 같다 — 앞에 "나." 항목이 있고 앞 글이 용언 줄기가 아닐 때만 항목이다
+    || (second && /^다\./.test(head) && !endsInStem(end))
 }
 
 /**
@@ -812,30 +906,43 @@ export function bodyLineJoins(lines: WrapLine[], lex?: WrapLexicon): string[] {
   const out: string[] = []
   // 내어 쓴 목록 항목의 글 자리 — 번호를 따로 찍은 줄에서 열고, 그 자리에서 시작하지 않는 줄에서 닫는다
   let hangX: number | undefined
+  // 지금 줄까지 두 글자 이름표 줄·"나." 항목이 나왔는가
+  let labels = false, second = false
   for (let i = 0; i + 1 < lines.length; i++) {
     const a = lines[i], b = lines[i + 1]
     const fs = a.fontSize
+    labels ||= PAREN_LABEL.test(a.text.trimStart())
+    second ||= SECOND_ITEM.test(a.text)
     if (a.hang !== undefined) hangX = a.hang
     else if (hangX !== undefined && Math.abs(a.left - hangX) > HANG_TOL) hangX = undefined
+    const mixed = !sameSize(i) && sizesFlow(a, b)
+    const ps = mixed ? Math.max(fs, b.fontSize) : fs
     // 다른 쌍이 없으면 쪽 줄 흐름의 본문 줄 간격(lex.bodyPitch), 그것도 없으면 Infinity — 상대 기준 없이 2em
     // (줄 간격 255% 중문 계약서 "…延长⏎合同期限" 두 줄 묶음이 문단 경계로 끊겼다)
     const own = i === i1 ? p2 : p1
-    const others = Number.isFinite(own) ? own : lex?.bodyPitch(fs) ?? Infinity
-    const maxPitch = Number.isFinite(others) ? Math.min(BODY_MAX_PITCH_ABS_EM * fs, Math.max(BODY_MAX_PITCH_EM * fs, others * BODY_PITCH_REL)) : BODY_MAX_PITCH_EM * fs
+    const others = Number.isFinite(own) ? own : lex?.bodyPitch(ps) ?? Infinity
+    const maxPitch = Number.isFinite(others) ? Math.min(BODY_MAX_PITCH_ABS_EM * ps, Math.max(BODY_MAX_PITCH_EM * ps, others * BODY_PITCH_REL)) : BODY_MAX_PITCH_EM * ps
+    const end = a.text.trimEnd(), head = b.text.trim()
+    const hangul = /[가-힣]$/.test(end) && /^[가-힣]/.test(head)
     // 다단계 번호("5.1 ", "7.1.2 ")로 여는 줄은 새 조항이다 — ITEM_HEAD 는 한 단계 번호만 본다
     // 왼쪽 정렬 목록 항목이 양쪽 정렬 본문과 한 묶음이면 ragged 가 거짓이라 덜 찬 꺾인 줄을 못 잡는다 — 다음 줄이 항목 글 자리(번호 뒤)에
     // 서고 첫 어절이 이 줄 끝에 못 들어갔으면 꺾임이다(ODL 165 "1. Place … from 1.0 gram of" ⏎ "soil.")
-    const listWrap = !full(a) && hangX !== undefined && Math.abs(b.left - hangX) <= HANG_TOL && nextWordNoRoom(a, b) && !MULTI_LEVEL_NUMBER.test(b.text.trimStart())
-    const wordWrap = (ragged && !full(a) && nextWordNoRoom(a, b) && !MULTI_LEVEL_NUMBER.test(b.text.trimStart())) || listWrap
+    const listWrap = !full(a) && hangX !== undefined && Math.abs(b.left - hangX) <= HANG_TOL && nextWordNoRoom(a, b) && !MULTI_LEVEL_NUMBER.test(head)
+    const wordWrap = (ragged && !full(a) && nextWordNoRoom(a, b) && !MULTI_LEVEL_NUMBER.test(head)) || listWrap
+    // 오른끝에 반 글자 안으로 못 미친 줄은 한 어절이 갈렸을 때만("…단순 계⏎산하면", 맞게 이음 10·잘못 이음 1), 더 짧은 줄은 이웃 줄과
+    // 양 끝이 같고 오른끝에 가깝거나(6em) 같은 끝의 줄이 넷이거나 한 어절이 갈렸을 때만 꺾임이다(맞게 이음 54·잘못 이음 5)
+    const split = () => wrapJoiner(a.text, b.text, lex) === ""
+    const short = !full(a) && !wordWrap && hangul && ((right - a.right < 0.5 * fs && split()) || ((sameEdges(a, b) || sameEdges(a, lines[i - 1]))
+      && (right - a.right < 6 * fs || sharesRight(lines, i) || split())))
+    // 분수·첨자가 든 줄은 아래 간격이 조금 넓다 — 문장 가운데서 끝난 찬 줄이고 왼끝이 맞으면 2.4em 까지(맞게 이음 41·잘못 이음 2)
+    const loose = full(a) && a.y - b.y < 2.4 * fs && sameIndent(a, b) && /[가-힣,，]$/.test(end) && /^[가-힣A-Za-z0-9$(]/.test(head)
     const wraps = fs > 0
-      && (full(a) || wordWrap)
+      && (full(a) || wordWrap || short)
       && a.right - a.left >= BODY_MIN_WIDTH_EM * fs
-      && a.y - b.y > 0 && (a.y - b.y < maxPitch || indentedCjkFirstLine(a, b, fs))
-      && Math.abs(b.fontSize - fs) <= 0.15 * fs
-      // 찬 줄 뒤 조문 인용("…기업은 법⏎제8조제1항에 따른")은 조항 머리 꼴이어도 이어진 문장이다
-      && (!startsNewItem(a.text, b.text) || (full(a) && lawCiteWrap(a.text, b.text)))
-      // 문장이 끝난 찬 줄 뒤 다단계 번호 줄도 새 조항 — "…참조할 수 있다." ⏎ "7.3.4 명명법" (KS 표준안)
-      && !(SENTENCE_END.test(a.text.trimEnd()) && MULTI_LEVEL_NUMBER.test(b.text.trimStart()))
+      && a.y - b.y > 0 && (a.y - b.y < maxPitch || loose || indentedCjkFirstLine(a, b, fs))
+      && (sameSize(i) || mixed)
+      && (!startsNewItem(a.text, b.text) || (full(a) && midSentenceHead(a.text, b.text)))
+      && !opensParagraph(end, head, labels, second)
     // 어절 단위 줄넘김은 띄우되 중·일문의 글자 단위 꺾임에는 공백을 넣지 않는다
     out.push(!wraps ? "\n" : wordWrap ? (unspacedCjkBoundary(a.text, b.text) ? "" : " ") : wrapJoiner(a.text, b.text, lex))
   }

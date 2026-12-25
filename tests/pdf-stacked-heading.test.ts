@@ -23,6 +23,19 @@ describe("stacked PDF display titles", () => {
     assert.equal(blocks.length, 2)
   })
 
+  it("같은 자리·크기로 이어져도 항목 기호나 번호로 여는 줄은 새 제목이다", () => {
+    const lines = (a: string, b: string) => {
+      const blocks = [heading(a, 58, 204, 15), heading(b, 58, 187, 15)]
+      blocks[0].bbox!.width = 293
+      blocks[1].bbox!.width = 150
+      mergeStackedHeadingLines(blocks, 12)
+      return blocks.length
+    }
+    assert.equal(lines("ㅇ 정기분 공유재산 관리계획안 의결", "ㅇ 토지 감정평가"), 2)
+    assert.equal(lines("1. 마을 도서관 운영 시간 조정", "2. 안내 직원 배치"), 2)
+    assert.equal(lines("마을 도서관 운영 시간 조정과 안내", "직원 배치 계획"), 1)
+  })
+
   it("joins centered title lines whose type is larger than the body", () => {
     const first = heading("Scaling Large Language Models", 73, 761, 14)
     first.bbox!.width = 449
