@@ -73,7 +73,8 @@ test("The document skill limits execution to requested files and preserves npm p
   const invocations = [...skill.matchAll(/\bnpx\s+kordoc@([^\s`]+)/g)]
   assert.ok(invocations.length)
   for (const [, version] of invocations) assert.equal(version, json("package.json").version)
-  const examples = skill.split("\n").filter(s => /kordoc@\S+ fill /.test(s))
+  assert.match(skill, /항상 버전까지 적은 전체 명령으로 바꿔 쓰고/, "The short name must expand to the pinned command")
+  const examples = skill.split("\n").filter(s => /`kordoc fill /.test(s))
   assert.ok(examples.some(line => line.includes("--dry-run")))
   assert.ok(examples.some(line => line.includes("-j ")))
   for (const line of examples) {
@@ -82,11 +83,13 @@ test("The document skill limits execution to requested files and preserves npm p
   }
 })
 
-test("Claude directory guide offers three runnable examples and scoped installation", () => {
-  const entry = json(".claude-plugin/marketplace.json").plugins[0]
+test("Claude directory guide offers three examples and leaves install steps to the usage guide", () => {
+  const { name: marketplace, plugins: [entry] } = json(".claude-plugin/marketplace.json")
   const guide = readFileSync(join(root, entry.source.path, "README.md"), "utf8")
-  const repo = entry.source.url.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "")
-  assert.ok(guide.includes(`/plugin install ${entry.name} --marketplace ${repo}`))
+  assert.doesNotMatch(guide, /```|\/plugin\b/)
+  for (const file of ["docs/usage.md", "docs/usage-en.md"]) {
+    assert.ok(readFileSync(join(root, file), "utf8").includes(`/plugin install ${entry.name}@${marketplace}`), file)
+  }
   assert.ok((guide.match(/^- ".+"$/gm) ?? []).length >= 3)
 })
 
@@ -98,10 +101,12 @@ test("Claude directory guide discloses what the plugin runs, downloads and store
   const modelOwners = new Set([...readFileSync(join(root, "src/ocr/models.ts"), "utf8").matchAll(/huggingface\.co\/([^/]+)\//g)].map(m => m[1]))
   assert.ok(modelOwners.size)
   for (const part of [korean, english]) {
-    for (const fact of ["npx", "npm", "onnxruntime-node", "nuget.org", "ONNXRUNTIME_NODE_INSTALL=skip", "Hugging Face", ...modelOwners, "KORDOC_OFFLINE=1", "~/.cache/kordoc", "watch --webhook", "/SECURITY.md"]) {
+    for (const fact of ["Node.js 20", "`npx kordoc@`", "npm", "onnxruntime-node", "ONNX Runtime", "NuGet", "Hugging Face", ...modelOwners, "docs/offline-deployment", ".cache/kordoc", "/SECURITY.md"]) {
       assert.ok(part.includes(fact), `README discloses ${fact} in both languages`)
     }
   }
+  assert.match(korean, /폴더를 감시하다가 처리 결과를 사용자가 정한 주소로 보내는 기능/)
+  assert.match(english, /watches a folder and sends results to an address the user sets/)
   assert.equal(plugin.privacyPolicyUrl, plugin.documentationUrl + "#privacy")
   assert.match(english, /^### Privacy$/m)
   assert.match(korean, /전자서명이 아닙니다/)
