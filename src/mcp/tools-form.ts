@@ -4,7 +4,7 @@ import { z } from "zod"
 import { mkdir, stat, realpath } from "fs/promises"
 import { decodeText, readInputFile } from "../shared/input-file.js"
 import { extname, dirname, join, resolve, basename } from "path"
-import { parse, detectFormat, detectZipFormat, detectOle2Format, blocksToMarkdown, extractFormFields, fillFormFields, markdownToHwpx, fillHwpx, patchHwpx, patchHwp, BUILTIN_TEMPLATES, resolveBuiltinTemplate, readBuiltinTemplate } from "../index.js"
+import { parse, detectFormat, detectZipFormat, detectOle2Format, blocksToMarkdown, extractFormFields, extractFormSchema, extractClickHereFields, fillFormFields, markdownToHwpx, fillHwpx, patchHwpx, patchHwp, BUILTIN_TEMPLATES, resolveBuiltinTemplate, readBuiltinTemplate } from "../index.js"
 import { fillWithUniqueGuard, normalizeLabel, type FillInput, type FillValue } from "../form/match.js"
 import { readRoster, fillRoster } from "../form/batch.js"
 import { MAX_SEAL_MM, MAX_SHIFT_MM } from "../form/seal.js"
@@ -185,10 +185,26 @@ export function registerFormTools(mcp: McpServer): void {
           }
         }
 
-        const form = extractFormFields(result.blocks)
+        // extractFormSchema 는 extractFormFields 의 필드에 빈 인라인 라벨("성명:")을 보충한다.
+        // 기존 응답 스키마({ confidence, fields: { label, value, row, col }[] })를 유지하며 누름틀도 CLI --dry-run 과 같이 싣는다.
+        const schema = extractFormSchema(result.blocks)
+        const fields = schema.fields.map(({ label, value, row, col }) => ({ label, value, row, col }))
+        let clickHereFields: Awaited<ReturnType<typeof extractClickHereFields>> = []
+        try {
+          const pre = await toPreserveHwpx(buffer)
+          if (!("error" in pre)) clickHereFields = await extractClickHereFields(pre.buffer)
+        } catch {
+          // 비-HWPX 또는 잠금/손상 파일은 누름틀 추출 생략
+        }
+        const form = clickHereFields.length > 0
+          ? { fields, confidence: schema.confidence, clickHereFields }
+          : { fields, confidence: schema.confidence }
+        const rest = clickHereFields.length > 0
+          ? { confidence: schema.confidence, clickHereFields }
+          : { confidence: schema.confidence }
         return {
           content: [{ type: "text", text: jsonPage(
-            JSON.stringify(form, null, 2), "fields", form.fields, { confidence: form.confidence }, field_offset,
+            JSON.stringify(form, null, 2), "fields", form.fields, rest, field_offset,
             (f, keep) => ({ ...f, value: f.value.slice(0, cutIndex(f.value, Math.floor(f.value.length * keep))), value_truncated: true }), MAX_RESPONSE_CHARS) }],
         }
       } catch (err) {
@@ -326,41 +342,91 @@ export function registerFormTools(mcp: McpServer): void {
         }
 
         // ─── 일반 경로: parse → fill → output ─── (양식 입력란 보존, #47)
-        const result = await parse(buffer, { keepTrailingEmptyCols: true, layoutTables: "keep", reflowPages: false, signal })
-        if (!result.success) {
-          return {
-            content: [{ type: "text", text: `파싱 실패: ${result.error}` }],
-            isError: true,
-          }
-        }
-
-        const formInfo = extractFormFields(result.blocks)
+        // HWPX·HWP 5.x 에 누름틀(CLICK_HERE) 필드가 있으면 먼저 fillHwpx 로 채운 뒤 markdown/hwpx 로 낸다
         const irInputs = buildFillInputs(fields, formats)
-        const fillResult = require_unique
-          ? await fillWithUniqueGuard(irInputs, (vals, blocked) => fillFormFields(result.blocks, vals, blocked))
-          : { ...fillFormFields(result.blocks, irInputs), rejected: [] as string[] }
+        let clickHereFilled: { filled: Array<{ label: string; value: string }>; unmatched: string[]; rejected: string[]; warnings: string[]; markdown: string } | null = null
+        try {
+          const pre = await toPreserveHwpx(buffer)
+          if (!("error" in pre)) {
+            const ch = await extractClickHereFields(pre.buffer)
+            if (ch.length > 0) {
+              const hwpxResult = require_unique
+                ? await fillWithUniqueGuard(irInputs, (vals, blocked) => fillHwpx(pre.buffer, vals, blocked))
+                : { ...(await fillHwpx(pre.buffer, irInputs)), rejected: [] as string[] }
+              const reparsed = await parse(Buffer.from(hwpxResult.buffer), { keepTrailingEmptyCols: true, layoutTables: "keep", reflowPages: false, signal })
+              if (!reparsed.success) {
+                return { content: [{ type: "text", text: `파싱 실패: ${reparsed.error}` }], isError: true }
+              }
+              clickHereFilled = {
+                filled: hwpxResult.filled,
+                unmatched: hwpxResult.unmatched,
+                rejected: hwpxResult.rejected,
+                warnings: [...pre.convertWarnings, ...hwpxResult.warnings ?? []],
+                markdown: reparsed.markdown,
+              }
+            }
+          }
+        } catch {
+          // 비-HWPX 또는 누름틀 미포함 파일은 기존 IR 경로로 진행
+        }
 
-        if (fillResult.filled.length === 0 && formInfo.fields.length === 0) {
-          return {
-            content: [{ type: "text", text: `서식 필드를 찾을 수 없습니다. 일반 문서이거나 서식 패턴이 감지되지 않았습니다.` }],
-            isError: true,
+        let markdown: string
+        let filledCount: number
+        let rejectedList: string[]
+        let unmatchedList: string[]
+        let warningsList: string[]
+        let formFieldInfo: string | null = null
+
+        if (clickHereFilled) {
+          markdown = clickHereFilled.markdown
+          filledCount = clickHereFilled.filled.length
+          rejectedList = clickHereFilled.rejected
+          unmatchedList = clickHereFilled.unmatched
+          warningsList = clickHereFilled.warnings
+        } else {
+          const result = await parse(buffer, { keepTrailingEmptyCols: true, layoutTables: "keep", reflowPages: false, signal })
+          if (!result.success) {
+            return {
+              content: [{ type: "text", text: `파싱 실패: ${result.error}` }],
+              isError: true,
+            }
+          }
+
+          const formInfo = extractFormFields(result.blocks)
+          const fillResult = require_unique
+            ? await fillWithUniqueGuard(irInputs, (vals, blocked) => fillFormFields(result.blocks, vals, blocked))
+            : { ...fillFormFields(result.blocks, irInputs), rejected: [] as string[] }
+
+          if (fillResult.filled.length === 0 && formInfo.fields.length === 0) {
+            return {
+              content: [{ type: "text", text: `서식 필드를 찾을 수 없습니다. 일반 문서이거나 서식 패턴이 감지되지 않았습니다.` }],
+              isError: true,
+            }
+          }
+
+          markdown = blocksToMarkdown(fillResult.blocks)
+          filledCount = fillResult.filled.length
+          rejectedList = fillResult.rejected
+          unmatchedList = fillResult.unmatched
+          warningsList = fillResult.warnings ?? []
+          if (formInfo.fields.length > 0) {
+            formFieldInfo = `서식 필드: ${formInfo.fields.length}개 (확신도 ${(formInfo.confidence * 100).toFixed(0)}%)`
           }
         }
 
-        const markdown = blocksToMarkdown(fillResult.blocks)
         // mask_values 시 채운 값(주민번호·연락처 등)이 응답(대화 로그)에 노출되지 않게
         // 본문 미리보기를 안내 문구로 대체 (sfill-8). 값은 output_path 파일에만 기록된다.
         const previewMd = mask_values
           ? "⚠️ mask_values 활성 — 개인정보 노출 방지를 위해 본문을 응답에 포함하지 않습니다. output_path 로 파일 저장 후 확인하세요."
           : markdown
         const summary = [
-          `채워진 필드: ${fillResult.filled.length}개`,
-          fillResult.rejected.length > 0 ? `모호 라벨 거부(2곳+ 매칭): ${fillResult.rejected.join(", ")}` : null,
-          fillResult.unmatched.length > 0 ? `매칭 실패: ${fillResult.unmatched.join(", ")}` : null,
-          formInfo.fields.length > 0 ? `서식 필드: ${formInfo.fields.length}개 (확신도 ${(formInfo.confidence * 100).toFixed(0)}%)` : null,
-        ].filter(Boolean).join(" | ") + unmatchedHint(fillResult.unmatched, !!fillResult.warnings?.length)
+          `채워진 필드: ${filledCount}개`,
+          rejectedList.length > 0 ? `모호 라벨 거부(2곳+ 매칭): ${rejectedList.join(", ")}` : null,
+          unmatchedList.length > 0 ? `매칭 실패: ${unmatchedList.join(", ")}` : null,
+          formFieldInfo,
+        ].filter(Boolean).join(" | ") + unmatchedHint(unmatchedList, warningsList.length > 0)
 
-        const warnLines = fillWarnLines(fillResult.warnings ?? [], mask_values)
+        const warnLines = fillWarnLines(warningsList, mask_values)
 
         if (output_format === "hwpx") {
           const hwpxBuffer = await markdownToHwpx(markdown)
