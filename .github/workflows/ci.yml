@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
 
+# 같은 브랜치에 새 커밋이 오면 앞 실행을 멈춘다. 이미 고친 커밋이 뒤따랐는데 앞 커밋의 실패를 따로 알리던 것 방지
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest

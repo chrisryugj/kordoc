@@ -1,0 +1,22 @@
+# 줄 끝은 어디서 내려받아도 LF 다. Windows 의 git 은 기본으로 CRLF 로 바꿔 받아서, 저장소의 글을 읽어 견주는 시험이 Windows CI 에서만 실패했다
+* text=auto eol=lf
+
+# 바이트 그대로 두는 것: 원본 줄 끝이 CRLF 인 라이선스·표, 시험이 바이트로 읽는 견본
+THIRD_PARTY/** -text
+docs/*.csv -text
+tests/fixtures/** -text
+
+# 글이 아닌 형식
+*.hwp binary
+*.hwpx binary
+*.pdf binary
+*.xls binary
+*.xlsx binary
+*.docx binary
+*.pptx binary
+*.png binary
+*.jpg binary
+*.gif binary
+*.tif binary
+*.heic binary
+*.wasm binary
