@@ -27,7 +27,7 @@ export function extractHwp5Metadata(cfb: ReadCfbContainer, metadata: DocumentMet
   }
 }
 
-/** OLE2 SummaryInformation 속성 집합 바이트 → 제목·지은이·설명·키워드·날짜 (HWP5·PPT 공통). 실패 시 조용히 무시 */
+/** OLE2 SummaryInformation 속성 집합 바이트 → 제목·지은이·설명·키워드·날짜 (HWP5·PPT·XLS 공통). 실패 시 조용히 무시 */
 export function summaryInfoMetadata(data: Buffer, metadata: DocumentMetadata): void {
   try {
     if (data.length < 48) return

@@ -23,6 +23,7 @@ import { KordocError } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { blocksToMarkdown, MAX_TABLE_CELLS, type TableCellBudget } from "../table/builder.js"
 import { parseLenientCfb } from "../hwp5/cfb-lenient.js"
+import { summaryInfoMetadata } from "../hwp5/summary-info.js"
 import {
   readRecords,
   decodeBof,
@@ -50,6 +51,9 @@ import { sheetPictureBlocks, workbookPictures } from "./pictures.js"
 import { recordBudget } from "../ppt/record.js"
 import { linkSheetCells } from "../xlsx/sheet-links.js"
 import { locateMemoBlocks } from "../memo-notes.js"
+
+/** 문서 정보 스트림에서 읽는 바이트 상한: 제목·지은이·날짜는 앞쪽에 있고 뒤는 미리보기 그림이다 */
+const MAX_SUMMARY_BYTES = 1024 * 1024
 
 // ─── BoundSheet8 ─────────────────────────────────
 
@@ -448,6 +452,11 @@ export function parseXlsDocumentSync(
   const metadata: DocumentMetadata = {
     pageCount: totalSheets,
   }
+  // 문서 정보(제목·지은이·날짜): OLE2 SummaryInformation, HWP5·PPT 와 같은 속성 집합. 스트림이 깨졌으면 정보 없이 낸다
+  try {
+    const summary = cfb.findStream("/\x05SummaryInformation", MAX_SUMMARY_BYTES)
+    if (summary) summaryInfoMetadata(summary, metadata)
+  } catch { /* 시트 글은 이미 읽었다 */ }
   const located = memos.length ? locateMemoBlocks(allBlocks, memos, warnings) : []
   if (drawingBudget.exhausted) warnings.push({ message: "XLS 그리기 레코드가 상한을 넘어 뒤 그림은 읽지 않았습니다", code: "PARTIAL_PARSE" })
 
