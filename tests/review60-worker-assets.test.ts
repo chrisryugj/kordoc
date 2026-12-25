@@ -27,6 +27,7 @@ test("같은 버퍼를 가리키는 블록 2,000개: 해시 한 번 값의 수�
       assert.ok(dir)
       assert.deepEqual(readdirSync(dir), ["image_001.png"])
       for (const b of blocks) assert.deepEqual((b.imageData as { dataRef?: unknown }).dataRef, { path: "image_001.png", byteLength: img.byteLength })
+      rmSync(dir, { recursive: true, force: true }) // 여러 번 실행해도 4MB 그림이 쌓이지 않게
       return ms
     }
     // 종전엔 holder 2,001개를 모두 해시해 해시 한 번의 2,000배 남짓이었다

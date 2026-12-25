@@ -14,6 +14,9 @@ export function budget(ms: number): number {
 /** 이 프로세스가 지금까지 쓴 CPU 시간(ms). 코어를 기다린 시간은 들어가지 않는다 */
 export const cpuMs = (): number => { const { user, system } = process.cpuUsage(); return (user + system) / 1000 }
 
+/** CPU 시계가 한 번에 늘어나는 폭(ms). 맥·리눅스는 0.01 보다 작지만 Windows 는 15.6, gVisor 는 10 이라 그보다 짧은 일이 0 으로 나온다 */
+const cpuStep = (): number => { const t = cpuMs(); let now = t; while (now === t) now = cpuMs(); return now - t }
+
 /** f 를 실행하는 데 쓴 CPU 시간(ms)을 내는 함수 */
 export const elapsed = (f: () => unknown) => async (): Promise<number> => { const t = cpuMs(); await f(); return cpuMs() - t }
 
@@ -21,15 +24,16 @@ export const elapsed = (f: () => unknown) => async (): Promise<number> => { cons
  * 작은 입력의 시간 a 와 큰 입력의 시간 b 를 번갈아 얻어, 저마다 가장 빠른 값으로 b < limit(a) 인지 본다. 전체 시험은 파일 여럿이 코어를 나눠 써서
  * 벽시계로 한두 번 재면 선형인 코드도 상한을 넘었다(표 분류 9.0ms → 328ms, 상한 32배). 부하가 이어지면 여러 번 실행해도 긴 쪽만 코어를 기다린다
  * (22.8ms → 39번 가운데 가장 빠른 값이 448ms, 혼자면 150ms). 그래서 CPU 시간(elapsed, cpuMs)으로 견주고, 넘으면 30초까지 더 실행한다:
- * 코드가 느려진 탓이면 몇 번을 실행해도 내려오지 않는다
+ * 코드가 느려진 탓이면 몇 번을 실행해도 내려오지 않는다. 작은 쪽에는 시계의 폭(cpuStep)을 더한다: 4MB 해시가 Windows CI 에서 0.0ms 로 나와
+ * 상한도 0 이 되고, 30초 동안 반복하며 쓴 파일이 gVisor 의 디스크를 채웠다
  */
 export async function assertGrowth(small: () => number | Promise<number>, big: () => number | Promise<number>, limit: (a: number) => number): Promise<void> {
   let a = Infinity, b = Infinity, rounds = 0
-  const t0 = performance.now()
+  const step = cpuStep(), t0 = performance.now()
   do {
     a = Math.min(a, await small(), await small())
     b = Math.min(b, await big())
     rounds++
-  } while (b >= limit(a) && performance.now() - t0 < 30_000)
-  assert.ok(b < limit(a), `작은 쪽 ${a.toFixed(1)}ms, 큰 쪽 ${b.toFixed(1)}ms, 상한 ${limit(a).toFixed(1)}ms (${rounds}번 가운데 가장 빠른 값)`)
+  } while (b >= limit(a + step) && performance.now() - t0 < 30_000)
+  assert.ok(b < limit(a + step), `작은 쪽 ${a.toFixed(1)}ms(시계 폭 ${step.toFixed(1)}ms), 큰 쪽 ${b.toFixed(1)}ms, 상한 ${limit(a + step).toFixed(1)}ms (${rounds}번 가운데 가장 빠른 값)`)
 }
