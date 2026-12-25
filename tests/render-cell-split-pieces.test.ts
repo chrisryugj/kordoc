@@ -38,6 +38,15 @@ describe("render: 쪽 바닥에서 갈린 행의 조각 높이", () => {
       { row: 2, col: 0, h: 486, sub: para([[0, 200]]) }, { row: 3, col: 0, h: 1282 }, { row: 3, col: 1, h: 1282 }])
     assert.deepEqual(pieces(both(xml, 7000)), [[[0, 7000, 1282]], [[0, 8282, 1617], [1, 0, 1779]], [[1, 1779, 803]], [[1, 2582, 1282]]])
   })
+  it("앞 줄과 같은 자리에 저장된 문단 첫 줄은 들여 썼어도 다음 쪽 줄이다", () => {
+    // 같은 문서 37·38쪽: 첫 문단 줄 0 뒤 왼쪽 여백 있는 둘째 문단도 0. 같은 쪽 줄로 읽어 한자리에 겹쳐 그렸다
+    const parts = (sub: string) => cellLineBoxes(collectCells(tblOf(host(table(1, [{ row: 0, col: 0, h: 3000, sub }]))))[0], BODY).map(b => [b.part, b.top])
+    const at = (x: number, lines: number[]) => para(lines).replaceAll('horzpos="0"', `horzpos="${x}"`)
+    assert.deepEqual(parts(para([0]) + at(400, [0, 1600])), [[0, 0], [1, 1600], [1, 3200]])
+    // 앞 줄 끝(8000)부터 시작하는 문단은 옆에 나란히, 한 문단 안의 오른쪽 줄은 어울림 개체 옆 조각이다
+    assert.deepEqual(parts(para([0]) + at(8000, [0])), [[0, 0], [0, 0]])
+    assert.deepEqual(parts(para([0, 0]).replace(/horzpos="0"(?!.*horzpos="0")/, 'horzpos="400"')), [[0, 0], [0, 0]])
+  })
   it("아래 여백으로 넘칠 자리는 저장 줄을 그대로 쓰는 표에만 준다", () => {
     const rows = (inline = false) => host(table(3, [0, 1, 2].map(row => ({ row, h: 2000 })), { inline }))
     const last = (p: Element) => pieces(draw(p, 5000, 1500))[2]

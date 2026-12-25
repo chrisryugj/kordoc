@@ -1,5 +1,5 @@
 /** 표 행 나눔과 하위 목록 조판. 본문 조판 함수는 인자로 받아 중첩 흐름을 이어간다. */
-import { buildPara, collectCells, columnGeom, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellHasText, tableColumns, columnsWidth, OBJ_TAGS, elements, ln, num, cellsByRow, rowGroupEnds, floatSpanX, sideGap, SIDE_GAP_MIN, cellColumns, startsColumnZone, cutPartStarts, type CellModel } from "./para-model.js"
+import { buildPara, cellLineBack, noCellLine, collectCells, columnGeom, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellHasText, tableColumns, columnsWidth, OBJ_TAGS, elements, ln, num, cellsByRow, rowGroupEnds, floatSpanX, sideGap, SIDE_GAP_MIN, cellColumns, startsColumnZone, cutPartStarts, type CellModel } from "./para-model.js"
 import { type RenderStyles, type RenderParaGeom } from "./head-styles.js"
 import { type NumberCounters } from "./para-number.js"
 import { type WrapMode } from "../hwpx/text-metrics.js"
@@ -316,13 +316,15 @@ function savedPartAhead(cells: CellModel[], from: Map<Element, number>, reads: C
 /** 칸 줄 vertpos 가 되돌아간 곳(한컴이 쪽에서 갈라 저장한 자리)부터 앞 줄 끝(+간격)에 이어 적고 그 줄을 부분 첫 줄로 적어 둔다. 칸 안 다단·단 정의 문단이 든 칸은 그대로 둔다 */
 function unfoldSavedSplit(sub: Element): void {
   if (cellColumns(sub) || elements(sub).some(p => ln(p) === "p" && startsColumnZone(p))) return
-  let prevV = Number.NEGATIVE_INFINITY, prevH = 0, savedEnd = 0, prevEnd = 0, shift = 0
+  let prev = noCellLine, prevEnd = 0, shift = 0
   for (const p of elements(sub)) if (ln(p) === "p") {
     const lsa = findChildByLocalName(p, "linesegarray")
+    let first = true
     for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") {
       const v = num(sg, "vertpos"), hz = num(sg, "horzpos"), gap = num(sg, "vertsize") + num(sg, "spacing")
-      if (v < prevV || (v === prevV && hz <= prevH && savedEnd > v)) { shift = prevEnd - v; savedPartStarts.set(sg, shift); savedPartCells.add(sub) }
-      prevV = v; prevH = hz; savedEnd = v + gap; prevEnd = v + shift + gap
+      if (cellLineBack(v, hz, first, prev)) { shift = prevEnd - v; savedPartStarts.set(sg, shift); savedPartCells.add(sub) }
+      first = false
+      prev = { v, h: hz, right: hz + num(sg, "horzsize"), end: v + gap }; prevEnd = v + shift + gap
       if (shift) sg.setAttribute("vertpos", String(v + shift))
     }
   }
