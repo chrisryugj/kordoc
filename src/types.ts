@@ -239,7 +239,7 @@ export interface IRCell {
    * blocks가 있으면 text는 blocks의 평탄화 텍스트(하위 호환용)다.
    */
   blocks?: IRBlock[]
-  /** 제목 셀 여부 (HWP5 width_ref bit2 / HWPX header 속성) — v3.0. DOCX 는 머리 행 반복(w:tblHeader) 행의 칸 */
+  /** 제목 셀 여부 (HWP5 width_ref bit2 / HWPX header 속성) — v3.0. DOCX 는 머리 행 반복(w:tblHeader) 행의 칸, PDF 는 쪽마다 되풀이된 머리 행의 칸 */
   isHeader?: boolean
   /**
    * 칸 좌표 — PDF·OCR 표에서 괘선이나 칸 클립으로 찾은 칸에만 있다 (블록 `bbox` 와 같은 PDF pt, 아래 원점).
