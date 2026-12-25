@@ -35,10 +35,13 @@ never touch the network. Only two code paths make outbound requests, both opt-in
 | Path | Destination | Trigger |
 |------|-------------|---------|
 | OCR / formula model download (first run only) | `huggingface.co` | OCR features enabled, models not yet cached |
+| Name and address model download for redaction (first run only, same downloader) | `huggingface.co` | `kordoc redact --model` or the MCP argument `use_model` passed, model not yet cached. Documents are not sent; the model runs locally |
 | `kordoc watch --webhook <url>` | user-supplied URL | explicitly passed by the operator. The payload carries the file name, format and, for Markdown output, the first 1,000 characters of the converted text |
 
 Set **`KORDOC_OFFLINE=1`** to block both *before the request is made*. This is a
-single choke point (`src/shared/offline.ts`) — no other module calls `fetch`.
+single choke point (`src/shared/offline.ts`). The only other `fetch` call, in
+`src/pdf/hayro.ts`, loads the package's own `hayro-pdf.wasm` when the PDF parser runs
+in a browser.
 Printing and PDF rendering disable page JavaScript and block every request except
 `data:` and `about:` through the shared `launchLockedPage` helper, regardless of
 `KORDOC_OFFLINE`. External images, stylesheets and fonts are therefore not fetched.
