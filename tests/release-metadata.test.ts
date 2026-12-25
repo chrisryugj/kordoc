@@ -48,6 +48,8 @@ test("Claude uses its own document guide for the directory and help link", () =>
   assert.equal(plugin.repository, repo + "/tree/main/" + dir, "Link the plugin folder, not the repository front page")
   assert.match(guide, /HWPX/)
   assert.doesNotMatch(guide, /\bMCP\b|\bkordoc(?:@\S+)?\s+setup\b|claude\s+mcp\s+add/i)
+  // 심사는 연결된 문서도 읽는다. 저장소의 다른 문서에는 MCP 서버를 등록하는 설명이 있어 신고 페이지만 연결한다
+  assert.deepEqual([...new Set([...guide.matchAll(/\]\(([^)]+)\)/g)].map(m => m[1]))], [repo + "/issues"])
 })
 
 test("Claude links stay scoped and setup instructions identify the client", () => {
@@ -103,7 +105,7 @@ test("Claude directory guide discloses what the plugin runs, downloads and store
   const modelOwners = new Set([...readFileSync(join(root, "src/ocr/models.ts"), "utf8").matchAll(/huggingface\.co\/([^/]+)\//g)].map(m => m[1]))
   assert.ok(modelOwners.size)
   for (const part of [korean, english]) {
-    for (const fact of ["Node.js 20", "`npx kordoc@`", "npm", "onnxruntime-node", "ONNX Runtime", "NuGet", "Hugging Face", ...modelOwners, "`KORDOC_OFFLINE`", ".cache/kordoc", "/SECURITY.md"]) {
+    for (const fact of ["Node.js 20", "`npx kordoc@`", "npm", "onnxruntime-node", "ONNX Runtime", "NuGet", "Hugging Face", ...modelOwners, "`KORDOC_OFFLINE`", "`KORDOC_ORT_PROVIDERS`", "`KORDOC_NO_HANCOM`", "PowerShell", "KPACK", ".cache/kordoc", "Security"]) {
       assert.ok(part.includes(fact), `README discloses ${fact} in both languages`)
     }
   }

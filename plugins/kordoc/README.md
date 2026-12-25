@@ -3,11 +3,13 @@
 Claude에서 HWP·HWPX를 읽고 Markdown 초안을 HWPX로 만듭니다. 서식의 빈칸을 채우고 기존 문서를 수정하며, 변경 내용과 파일 구조를 확인합니다. 사용자가 요청한 파일만 처리합니다.
 
 - 읽는 형식: HWP 3.x·5.x, HWPX, HWPML, PDF, DOCX, XLS, XLSX
-- 저장하는 형식: 새 문서와 채운 서식은 HWPX, 수정한 사본은 HWPX 또는 HWP 5.x(HWP의 문단 수가 바뀌면 HWPX), 읽은 내용은 Markdown 또는 JSON, 미리보기는 SVG 또는 PNG
+- 저장하는 형식: 새 문서와 채운 서식은 HWPX, 수정한 사본은 HWPX 또는 HWP 5.x(HWP의 문단 수가 바뀌면 HWPX), 읽은 내용은 Markdown 또는 JSON, 미리보기는 SVG 또는 PNG, 기관 문서로 만든 서식 묶음은 KPACK
 
 ## 실행하고 내려받고 저장하는 것
 
 - **실행**: 이 저장소에서 개발해 npm에 공개하는 kordoc 프로그램을 사용자 컴퓨터에서 실행합니다. 스킬에 적힌 버전 하나만 쓰므로 권한 요청에는 `npx kordoc@`와 그 버전으로 시작하는 명령이 표시됩니다. 명령과 파일 경로를 확인하고 승인하세요. Node.js 20 이상이 필요합니다.
+- **GPU 사용(Mac)**: Apple Silicon Mac에서 글이 많은 스캔 문서나 이미지를 인식할 때는 같은 Node.js로 보조 프로세스를 실행해 GPU를 씁니다. 더 내려받는 파일은 없고 작업이 끝나면 종료합니다. 환경 변수 `KORDOC_ORT_PROVIDERS`를 `cpu`로 설정하면 실행하지 않습니다.
+- **한컴오피스 사용(Windows)**: Windows에서 암호화된 HWPX나 kordoc이 직접 읽지 못하는 배포용 HWP를 읽을 때는 컴퓨터에 설치된 한컴오피스 한글을 PowerShell로 실행해 글을 가져옵니다. 이때 만든 임시 사본은 작업이 끝나면 지웁니다. 환경 변수 `KORDOC_NO_HANCOM`을 `1`로 설정하면 실행하지 않습니다.
 - **내려받기**: 처음 실행할 때 kordoc과 의존 패키지를 npm에서 받습니다. Linux x64에서는 문자 인식용 패키지 onnxruntime-node가 설치되면서 Microsoft의 CUDA 실행 파일을 NuGet에서 더 받습니다.
 - **인식 모델**: 이미지나 스캔 문서의 문자 인식을 처음 요청하면 공개 모델을 Hugging Face에서 받습니다. 기본 모델은 PaddlePaddle 계정의 PP-OCRv5(약 18MB)이고, 손글씨가 있으면 Rebeccaaaaaaaa 계정의 korean-handwriting-rec(약 15MB)를 더 받습니다. 받은 파일은 SHA-256 값이 맞을 때만 씁니다. 환경 변수 `KORDOC_OFFLINE`을 `1`로 설정하면 모델을 내려받지 않습니다.
 - **저장**: 결과는 새 파일로 저장하고 원본을 덮어쓰지 않습니다. 인식 모델은 홈 폴더의 `.cache/kordoc`에 보관하며 이 폴더를 지우면 삭제됩니다.
@@ -33,18 +35,20 @@ Claude에서 HWP·HWPX를 읽고 Markdown 초안을 HWPX로 만듭니다. 서식
 
 ## 문제가 생기면
 
-실행되지 않으면 Node.js 버전과 npm 접근 권한을 확인하세요. 읽기에 실패하면 암호나 문서 보호 설정을 확인하세요. 구조 검사 후에도 공유 전에 글꼴·표·쪽 나눔과 개인정보를 확인하세요. [오류를 신고할 때](https://github.com/chrisryugj/kordoc/issues)는 원본과 개인정보를 제외하고 버전과 재현 절차를 적어 주세요. 보안 취약점은 공개 이슈 대신 [보안 안내](https://github.com/chrisryugj/kordoc/blob/main/SECURITY.md)에 있는 이메일로 알려 주세요.
+실행되지 않으면 Node.js 버전과 npm 접근 권한을 확인하세요. 읽기에 실패하면 암호나 문서 보호 설정을 확인하세요. 구조 검사 후에도 공유 전에 글꼴·표·쪽 나눔과 개인정보를 확인하세요. [오류를 신고할 때](https://github.com/chrisryugj/kordoc/issues)는 원본과 개인정보를 제외하고 버전과 재현 절차를 적어 주세요. 보안 취약점은 공개 이슈에 적지 말고 GitHub 저장소의 Security 탭에 있는 이메일로 알려 주세요.
 
 ## English
 
 KorDoc reads Korean HWP and HWPX documents, creates HWPX from Markdown, fills form fields, edits a copy of a document and compares versions. It processes only the files you ask for.
 
 - Reads: HWP 3.x and 5.x, HWPX, HWPML, PDF, DOCX, XLS and XLSX
-- Writes: HWPX for new documents and filled forms, HWPX or HWP 5.x for edited copies (HWPX when the number of paragraphs in an HWP file changes), Markdown or JSON for text it reads, and SVG or PNG for previews
+- Writes: HWPX for new documents and filled forms, HWPX or HWP 5.x for edited copies (HWPX when the number of paragraphs in an HWP file changes), Markdown or JSON for text it reads, SVG or PNG for previews, and KPACK for a style pack made from your organization's documents
 
 ### What it runs, downloads and stores
 
 - **Runs**: the kordoc program on your computer. It is developed in this repository and published on npm. The skill names the one exact version it uses, so permission prompts show a command that starts with `npx kordoc@` and that version. Check the command and file paths before approving. Node.js 20 or later is required.
+- **GPU on Mac**: on Apple silicon Macs, recognizing a scan or image with many lines of text starts a helper process with the same Node.js to use the GPU. It downloads nothing more and ends when the work is done. Set the environment variable `KORDOC_ORT_PROVIDERS` to `cpu` to keep it from starting.
+- **Hancom Office on Windows**: to read an encrypted HWPX file, or a distribution-only HWP file it cannot read by itself, kordoc uses PowerShell to start the Hancom Office Hangul installed on your computer. It deletes the temporary copy it makes when the work is done. Set the environment variable `KORDOC_NO_HANCOM` to `1` to keep it from starting.
 - **Downloads**: kordoc and its dependencies from npm on the first run. On Linux x64, installing the text recognition package onnxruntime-node also downloads Microsoft's CUDA binaries from NuGet.
 - **Recognition models**: a public model from Hugging Face the first time you ask for text in an image or scanned document. The default is PP-OCRv5 from the PaddlePaddle account (about 18 MB). Handwriting adds korean-handwriting-rec from the Rebeccaaaaaaaa account (about 15 MB). A downloaded file is used only if its SHA-256 matches. Set the environment variable `KORDOC_OFFLINE` to `1` to block these downloads.
 - **Stores**: results in a new file, without overwriting the original. Recognition models stay in `.cache/kordoc` in your home folder until you delete it.
@@ -70,4 +74,4 @@ KorDoc reads Korean HWP and HWPX documents, creates HWPX from Markdown, fills fo
 
 ### Troubleshooting
 
-If it does not run, check the Node.js version and npm access. If a file cannot be read, check for a password or document protection. Review layout and sensitive fields before sharing. Report problems on [GitHub](https://github.com/chrisryugj/kordoc/issues) with the version and steps, without the original document or personal data. For a security vulnerability, use the email address in the [security policy](https://github.com/chrisryugj/kordoc/blob/main/SECURITY.md) instead of a public issue.
+If it does not run, check the Node.js version and npm access. If a file cannot be read, check for a password or document protection. Review layout and sensitive fields before sharing. Report problems on [GitHub](https://github.com/chrisryugj/kordoc/issues) with the version and steps, without the original document or personal data. For a security vulnerability, use the email address in the repository's Security tab instead of a public issue.
