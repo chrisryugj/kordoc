@@ -453,7 +453,21 @@ interface SlideContext {
   tableBudget?: TableCellBudget
 }
 
-async function pictureBlock(pic: Element, ctx: SlideContext): Promise<IRBlock | null> {
+/**
+ * 개체(OLE) 틀의 미리보기 그림(ECMA-376 1부 §19.3.2.4 p:oleObj > p:pic). 없으면 null. PowerPoint 는 mc:Choice(VML 을 읽는 앱용)에는 그림 없는
+ * p:oleObj 를, mc:Fallback 에 그림 든 p:oleObj 를 둔다: 갈래가 같은 개체라 그림이 있는 첫 갈래를 쓴다
+ */
+function objectPicture(data: Element): Element | null {
+  const branches = childrenByLocalName(data, "AlternateContent").flatMap(elementChildren)
+  for (const parent of [data, ...branches]) {
+    const pic = findPath(parent, "oleObj", "pic")
+    if (pic) return pic
+  }
+  return null
+}
+
+/** frame 은 그림을 품은 개체 틀: 설명(imageAlt)이 그림이 아니라 틀에 적힌다 */
+async function pictureBlock(pic: Element, ctx: SlideContext, frame?: Element): Promise<IRBlock | null> {
   const blip = findPath(pic, "blipFill", "blip")
   const embed = blip ? blipEmbedId(blip) : null
   const rel = embed ? ctx.rels.get(embed) : undefined
@@ -486,7 +500,8 @@ async function pictureBlock(pic: Element, ctx: SlideContext): Promise<IRBlock | 
     ctx.imageNames.set(rel.target, filename)
   }
   // 그림 설명(imageAlt) — p:nvPicPr > p:cNvPr@descr. 자동 생성·경로·파일 이름·숫자만인 설명은 cleanImageAlt 가 뺀다
-  const descr = ctx.options?.imageAlt ? cleanImageAlt(getAttr(findPath(pic, "nvPicPr", "cNvPr") ?? pic, "descr")) : null
+  const described = (frame && findPath(frame, "nvGraphicFramePr", "cNvPr")) ?? findPath(pic, "nvPicPr", "cNvPr") ?? pic
+  const descr = ctx.options?.imageAlt ? cleanImageAlt(getAttr(described, "descr")) : null
   return { type: "image", text: filename, pageNumber: ctx.page, ...(descr ? { alt: escapeLiteralTags(escapeLiteralDollar(descr)) } : {}) }
 }
 
@@ -695,7 +710,7 @@ function contentOf(el: Element, ctx: SlideContext, depth: number): boolean {
     case "graphicFrame": {
       const data = findPath(el, "graphic", "graphicData")
       if (!data) return false
-      if (findChildByLocalName(data, "tbl")) return true
+      if (findChildByLocalName(data, "tbl") || objectPicture(data)) return true
       const uri = getAttr(data, "uri") ?? ""
       return !!ctx.options?.charts && ctx.options.layoutTables !== "keep" && /chart|diagram/i.test(uri)
     }
@@ -814,6 +829,10 @@ async function walkShapes(tree: Element, ctx: SlideContext, out: IRBlock[], dept
           else {
             const kind = /chart/i.test(uri) ? "차트" : /diagram/i.test(uri) ? "SmartArt" : "개체"
             ctx.warnings.push({ page: ctx.page, code: "UNSUPPORTED_ELEMENT", message: `PPTX ${kind}의 글은 읽지 않습니다 (${ctx.page}쪽${ctx.options?.charts ? "" : ", charts 옵션으로 표·목록"})` })
+            // 개체의 글은 읽지 못해도 화면에 보이는 미리보기 그림은 낸다(DOCX·PPT·ODT 개체와 같다). 종전엔 그림도 빠졌다
+            const preview = objectPicture(data)
+            const picture = preview && await pictureBlock(preview, ctx, el)
+            if (picture) out.push(picture)
           }
         }
         break
