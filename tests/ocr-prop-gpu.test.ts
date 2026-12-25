@@ -336,7 +336,10 @@ process.stdin.on("end", () => process.exit(0)).on("data", part => {
 })
 `
 
-prop("MLX 가 없거나 죽거나 멎거나 틀린 값이나 딴 글을 내면 까닭을 알리고 다음 실행기로 읽는다. 줄은 모두 끝나고, 처음부터 틀린 값은 하나도 쓰지 않는다", 16, async (g, i) => {
+/** MLX 는 맥에서만 쓴다. 가짜 파이썬은 `#!` 로 시작하는 파일이라 Windows 가 띄우지 못한다 */
+const mlxProp: typeof prop = process.platform === "win32" ? rule => void it.skip(rule) : prop
+
+mlxProp("MLX 가 없거나 죽거나 멎거나 틀린 값이나 딴 글을 내면 까닭을 알리고 다음 실행기로 읽는다. 줄은 모두 끝나고, 처음부터 틀린 값은 하나도 쓰지 않는다", 16, async (g, i) => {
   const fault = ["", "missing", "die", "throw", "wrong", "hang", "noise", "late"][i % 8], dir = mkdtempSync(join(work, "kordoc-mlx-")), file = join(dir, "ort.mjs"), python = join(dir, "python")
   // 다음 실행기(WebGPU)는 늘 멀쩡하다 — 고장은 MLX 에만 낸다
   writeFileSync(file, FAKE_ORT.replace("process.env.KORDOC_TEST_FAULT", '""').replace("last = out", fault === "late" ? "if (!gpu) await new Promise(ok => setTimeout(ok, 100))\n    last = out" : "last = out"))
