@@ -86,6 +86,8 @@ export interface HwpxStyleMap {
   grounds?: HwpxGrounds
   /** paraPr id → 문단 위 간격(HWPUNIT, 렌더러 문단 기하와 같은 단위 해석). 쪽 프리패스가 문단 기준 표 자리를 잴 때 처음 부르면 header 를 읽는다 */
   spaceBefore?: (paraPrId: string) => number | undefined
+  /** header 의 구역 수(secCnt). 구역 파일이 더 있어도 한컴은 이 수만큼만 연다 */
+  sectionCount?: number
 }
 
 /** head.xml 또는 header.xml에서 스타일 정보 추출 */
@@ -120,6 +122,7 @@ export async function extractHwpxStyles(zip: JSZip, decompressed?: { total: numb
       let geom: ReturnType<typeof parseRenderStyles>["paraGeom"] | undefined
       result.spaceBefore = id => (geom ??= parseRenderStyles(stripDtd(xml), { xmlVersion }).paraGeom).get(id)?.spaceBefore
       const domDoc = doc as unknown as Document
+      result.sectionCount = Number(doc.documentElement.getAttribute("secCnt")) || undefined
 
       // charProperties 파싱
       parseCharProperties(domDoc, result.charProperties)
