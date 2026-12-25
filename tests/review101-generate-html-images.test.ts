@@ -8,6 +8,7 @@ import { spawnSync } from "node:child_process"
 import JSZip from "jszip"
 import { imageRefUrls } from "../src/shared/image-ref.js"
 import { call, withRoot } from "./review46-mcp.js"
+import { budget } from "./time-budget.js"
 
 const png = (n: number) => Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489" + `0000000d4944415478da63f8ffff3f0005fe02fea7d6a4c90000000049454e44ae4260${(0x82 + n).toString(16)}`, "hex")
 const MD = '# 제목\n\n![image](images/내%20문서/image_001.png)\n\n<table>\n<tr><td colspan="2">사진 <img src="images/내%20문서/image_002.png" alt="image"></td></tr>\n<tr><td>가</td><td>나</td></tr>\n</table>\n'
@@ -17,7 +18,7 @@ test("imageRefUrls: 마크다운 참조와 HTML 표의 <img src>, 닫히지 않�
   assert.deepEqual(imageRefUrls(`<IMG alt='x' src='a&amp;b.png'/> <img alt="없음">`), ["a&b.png"])
   const t = performance.now()
   imageRefUrls("<img ".repeat(200_000))
-  assert.ok(performance.now() - t < 1_000)
+  assert.ok(performance.now() - t < budget(1_000))
 })
 
 test("generate: 병합 표 칸의 그림도 넣고, 폴더를 주지 않으면 빠진 그림을 알린다 (CLI·MCP)", async () => {

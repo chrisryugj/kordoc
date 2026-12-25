@@ -10,25 +10,27 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { externalizeImages } from "../src/cli/parse-worker-v2.js"
 import type { IRBlock, ParseResult } from "../src/types.js"
+import { assertGrowth, cpuMs, elapsed } from "./time-budget.js"
 
 test("같은 버퍼를 가리키는 블록 2,000개: 해시 한 번 값의 수십 배 안에 한 파일로", async () => {
   const root = mkdtempSync(join(tmpdir(), "kordoc-r60-assets-"))
   try {
     const img = new Uint8Array(4 * 1024 * 1024)
     img.set([0x89, 0x50, 0x4e, 0x47])
-    const blocks: IRBlock[] = Array.from({ length: 2000 }, () => ({ type: "image", text: "image_001.png", imageData: { data: img, mimeType: "image/png", filename: "BIN0001.png" } }))
-    const result = { success: true, fileType: "hwp", markdown: "", blocks, images: [{ filename: "image_001.png", data: img, mimeType: "image/png" }] } as ParseResult
-    let t = performance.now()
-    for (let i = 0; i < 5; i++) createHash("sha256").update(img).digest("hex")
-    const oneHash = (performance.now() - t) / 5
-    t = performance.now()
-    const dir = await externalizeImages(result, root, 1)
-    const ms = performance.now() - t
-    assert.ok(dir)
-    assert.deepEqual(readdirSync(dir), ["image_001.png"])
-    for (const b of blocks) assert.deepEqual((b.imageData as { dataRef?: unknown }).dataRef, { path: "image_001.png", byteLength: img.byteLength })
+    let id = 0
+    const externalize = async (): Promise<number> => {
+      const blocks: IRBlock[] = Array.from({ length: 2000 }, () => ({ type: "image", text: "image_001.png", imageData: { data: img, mimeType: "image/png", filename: "BIN0001.png" } }))
+      const result = { success: true, fileType: "hwp", markdown: "", blocks, images: [{ filename: "image_001.png", data: img, mimeType: "image/png" }] } as ParseResult
+      const t = cpuMs()
+      const dir = await externalizeImages(result, root, ++id)
+      const ms = cpuMs() - t
+      assert.ok(dir)
+      assert.deepEqual(readdirSync(dir), ["image_001.png"])
+      for (const b of blocks) assert.deepEqual((b.imageData as { dataRef?: unknown }).dataRef, { path: "image_001.png", byteLength: img.byteLength })
+      return ms
+    }
     // 종전엔 holder 2,001개를 모두 해시해 해시 한 번의 2,000배 남짓이었다
-    assert.ok(ms < oneHash * 50, `${ms.toFixed(0)}ms, 해시 한 번 ${oneHash.toFixed(1)}ms`)
+    await assertGrowth(elapsed(() => createHash("sha256").update(img).digest("hex")), externalize, hash => hash * 50)
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

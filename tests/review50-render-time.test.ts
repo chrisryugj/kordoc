@@ -9,17 +9,18 @@ import assert from "node:assert/strict"
 import { hwpx, section, tbl, tc, para, renderInChild } from "./review50-render.js"
 import { solveBoundaries, longestPathBoundaries, solveRowHeights } from "../src/render/layout.js"
 import { cellsByRow, rowGroupEnds } from "../src/render/para-model.js"
-import { budget } from "./time-budget.js"
+import { assertGrowth, budget } from "./time-budget.js"
 
 const timed = <T>(f: () => T): [T, number] => { const t0 = performance.now(); const r = f(); return [r, performance.now() - t0] }
 
 describe("R2 큰 표 렌더", () => {
   // 칸 수를 4배로 늘려 걸린 시간 배수를 본다(칸 수에 비례하면 4배 남짓, 제곱이면 16배 가까이). 기계 부하에 덜 흔들린다
   const scaling = async (name: string, make: (n: number) => Promise<Uint8Array>, n: number): Promise<void> => {
-    const a = renderInChild(`${name}-1.hwpx`, await make(n), "scene")
-    const b = renderInChild(`${name}-4.hwpx`, await make(4 * n), "scene")
-    assert.ok(a.ok && b.ok, JSON.stringify({ a, b }))
-    assert.ok(b.ms / Math.max(a.ms, 1) < 7, `칸 4배에 시간 ${(b.ms / Math.max(a.ms, 1)).toFixed(1)}배 (${a.ms}ms → ${b.ms}ms)`)
+    const time = async (file: string, k: number) => {
+      const buf = await make(k)
+      return () => { const r = renderInChild(file, buf, "scene"); assert.ok(r.ok, JSON.stringify(r)); return r.cpuMs }
+    }
+    await assertGrowth(await time(`${name}-1.hwpx`, n), await time(`${name}-4.hwpx`, 4 * n), a => Math.max(a, 1) * 7)
   }
 
   it("1행 표 24,000칸 → 96,000칸", async () => {

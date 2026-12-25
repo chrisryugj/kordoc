@@ -4,6 +4,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { classifyTable } from "../src/table/classifier.js"
 import type { IRCell, IRTable, TableClassificationKind, TableClassificationSummary } from "../src/types.js"
+import { assertGrowth, elapsed } from "./time-budget.js"
 
 const cell = (text: string, colSpan = 1, rowSpan = 1, extra: Partial<IRCell> = {}): IRCell => ({ text, colSpan, rowSpan, ...extra })
 /** 문자열 격자 → IRTable. "" 은 빈 셀, "@" 로 시작하면 병합 커버 칸(무시) */
@@ -110,17 +111,10 @@ describe("table classifier — 큰 표", () => {
     ...Array.from({ length: n }, (_, i) => (i % 97 === 5 ? ["", "", "", "", "", "", "", ""]
       : [String(i + 1), `이름${i}`, i % 3 ? "총무과" : "", `2026-01-${String(i % 28 + 1).padStart(2, "0")}`, `${i * 1000}`, i % 5 ? "" : "해당 없음에 대한 긴 설명 글입니다", `가온시 한빛로 ${i}`, "02-000-0000"])),
   ])
-  it("반복 행 서명은 행마다 앵커 전체를 다시 거르지 않는다 (8배 크기에 시간 32배 미만)", () => {
+  it("반복 행 서명은 행마다 앵커 전체를 다시 거르지 않는다 (8배 크기에 시간 32배 미만)", async () => {
     // 종전엔 행 수 × 칸 수로 5만 행 × 8열 시트의 extractTables 가 36초였다(parse 는 2.3초)
-    const time = (t: IRTable): number => {
-      let best = Infinity
-      for (let k = 0; k < 3; k++) { const t0 = performance.now(); classifyTable(t); best = Math.min(best, performance.now() - t0) }
-      return best
-    }
     const small = sheet(3000), big = sheet(24000)
-    time(small)
-    const a = time(small), b = time(big)
-    assert.ok(b < a * 32, `3,000행 ${a.toFixed(1)}ms, 24,000행 ${b.toFixed(1)}ms`)
+    await assertGrowth(elapsed(() => classifyTable(small)), elapsed(() => classifyTable(big)), a => a * 32)
   })
   it("큰 표의 분류 결과는 종전과 같다", () => {
     assert.deepEqual(classifyTable(sheet(500)), EXPECT_500)

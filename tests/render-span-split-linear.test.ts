@@ -7,6 +7,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { renderHwpxPages } from "../src/render/index.js"
+import { assertGrowth, elapsed } from "./time-budget.js"
 
 const ns = 'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"'
 const head = `<hh:head ${ns}><hh:fontfaces><hh:fontface lang="HANGUL"><hh:font id="0" face="함초롬바탕" type="TTF"/></hh:fontface></hh:fontfaces><hh:charProperties><hh:charPr id="0" height="1000"><hh:fontRef hangul="0"/></hh:charPr></hh:charProperties><hh:paraProperties><hh:paraPr id="0"><hh:align horizontal="LEFT"/></hh:paraPr></hh:paraProperties></hh:head>`
@@ -26,15 +27,11 @@ async function spanDoc(n: number): Promise<Uint8Array> {
 
 describe("render: 저장 부분이 많은 여러 행 칸 표", () => {
   it("쪽 나눔 시간은 줄 수에 비례한다", async () => {
-    const time = async (n: number): Promise<number> => {
+    const time = async (n: number) => {
       const buf = await spanDoc(n)
-      const t0 = performance.now()
-      await renderHwpxPages(buf, { reflow: true })
-      return performance.now() - t0
+      return elapsed(() => renderHwpxPages(buf, { reflow: true }))
     }
     // 절대 시간 상한은 느린 CI 에서 넘쳐, 줄 4배에 시간이 늘어나는 비율로 본다: 선형이면 약 4배, 제곱이면 약 16배
-    const a = Math.max(await time(8000), 50)
-    const b = await time(32000)
-    assert.ok(b / a < 10, `8천 줄 ${Math.round(a)}ms → 3만 2천 줄 ${Math.round(b)}ms (${(b / a).toFixed(1)}배)`)
+    await assertGrowth(await time(8000), await time(32000), a => Math.max(a, 50) * 10)
   })
 })

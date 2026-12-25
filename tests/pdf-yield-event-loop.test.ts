@@ -34,15 +34,20 @@ function multiPagePdf(pages: number, lines: number): ArrayBuffer {
 
 test("여러 쪽 PDF 를 파싱하는 동안에도 타이머가 돈다", async () => {
   const pdf = multiPagePdf(150, 40)
-  let last = Date.now(), maxGap = 0
-  const iv = setInterval(() => { const n = Date.now(); maxGap = Math.max(maxGap, n - last); last = n }, 10)
-  const t0 = Date.now()
-  const r = await parse(pdf, { ocr: false })
-  const took = Date.now() - t0
-  clearInterval(iv)
-  maxGap = Math.max(maxGap, Date.now() - last)
-  assert.ok(r.success)
-  assert.equal(r.metadata?.pageCount, 150)
+  let took = 0, maxGap = Infinity
+  // 다른 시험과 함께 돌면 프로세스가 멈춰 있던 시간도 멈춤으로 들어온다: 다섯 번까지 실행한다(넘기지 않는 코드면 늘 멈춤 = 파싱 시간이다)
+  for (let k = 0; k < 5 && maxGap >= (took >= 400 ? took / 2 : 300); k++) {
+    let last = Date.now()
+    maxGap = 0
+    const iv = setInterval(() => { const n = Date.now(); maxGap = Math.max(maxGap, n - last); last = n }, 10)
+    const t0 = Date.now()
+    const r = await parse(pdf, { ocr: false })
+    took = Date.now() - t0
+    clearInterval(iv)
+    maxGap = Math.max(maxGap, Date.now() - last)
+    assert.ok(r.success)
+    assert.equal(r.metadata?.pageCount, 150)
+  }
   // 파싱이 충분히 길 때만 의미가 있다: 쪽 사이에 넘기면 가장 긴 멈춤은 쪽 하나 몇 개 분량이다
   if (took >= 400) assert.ok(maxGap < took / 2, `가장 긴 멈춤 ${maxGap}ms / 파싱 ${took}ms`)
   else assert.ok(maxGap < 300, `가장 긴 멈춤 ${maxGap}ms / 파싱 ${took}ms`)

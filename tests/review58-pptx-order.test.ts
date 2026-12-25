@@ -6,6 +6,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
 import { XFRM, pptx, shape, slide } from "./review58-pptx.js"
+import { assertGrowth, elapsed } from "./time-budget.js"
 
 const empty = `<p:sp><p:nvSpPr><p:cNvPr id="9" name="e"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${XFRM}</p:spPr></p:sp>`
 const group = (inner: string) => `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="5" name="g"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr>${XFRM}</p:grpSpPr>${inner}</p:grpSp>`
@@ -21,13 +22,8 @@ test("position 순서가 그룹 겹마다 아래 도형 글을 다시 훑지 않
   const buf = await deepGroups(100, 50_000)
   await parse(buf) // 데우기
   await parse(buf, { pptxOrder: "position" })
-  let t = performance.now()
-  assert.ok((await parse(buf)).success)
-  const xml = performance.now() - t
-  t = performance.now()
-  assert.ok((await parse(buf, { pptxOrder: "position" })).success)
-  const position = performance.now() - t
-  assert.ok(position < xml * 3, `저장 순서 ${xml.toFixed(0)}ms, 위치 순서 ${position.toFixed(0)}ms (${(position / xml).toFixed(1)}배)`)
+  await assertGrowth(elapsed(async () => assert.ok((await parse(buf)).success)),
+    elapsed(async () => assert.ok((await parse(buf, { pptxOrder: "position" })).success)), xml => xml * 3)
 })
 
 test("위치 순서 결과는 그대로: 글 없는 도형은 뒤, 겹 안은 위치 순서, 제목은 맨 앞", async () => {

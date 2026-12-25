@@ -14,7 +14,7 @@ import { completeTable } from "../src/hwpx/table-build.js"
 import { createSectionShared } from "../src/hwpx/parser-shared.js"
 import { wrapScript, tidyScriptTags } from "../src/script-tags.js"
 import type { IRBlock } from "../src/types.js"
-import { budget } from "./time-budget.js"
+import { assertGrowth, budget, elapsed } from "./time-budget.js"
 
 const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"`
 const sec = (body: string) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<hs:sec ${SEC_NS}>${body}</hs:sec>`
@@ -118,13 +118,8 @@ describe("큰 실선 표 시간", () => {
     for (let r = 0; r < 16_000; r++) { let s = ""; for (let c = 0; c < 5; c++) s += tc(`${r}-${c}`, c, r); trs.push(`<hp:tr>${s}</hp:tr>`) }
     const tbl = `<hp:tbl id="1" rowCnt="16000" colCnt="5"><hp:pos treatAsChar="0"/>${trs.join("")}</hp:tbl>`
     const buf = await makeHwpx(sec(p(tbl)), { "Contents/header.xml": HEADER_WITH_BORDER })
-    let t0 = performance.now()
-    await parseHwpxDocument(buf, { layoutTables: "keep" })
-    const keep = performance.now() - t0
-    t0 = performance.now()
-    const r = await parseHwpxDocument(buf)
-    const visual = performance.now() - t0
-    assert.ok(visual < keep * 2.5, `keep ${keep.toFixed(0)}ms, 기본(visual) ${visual.toFixed(0)}ms`)
+    let r!: Awaited<ReturnType<typeof parseHwpxDocument>>
+    await assertGrowth(elapsed(() => parseHwpxDocument(buf, { layoutTables: "keep" })), elapsed(async () => { r = await parseHwpxDocument(buf) }), keep => keep * 2.5)
     const table = r.blocks.find(b => b.type === "table")?.table
     assert.equal(table?.rows, 16_000)
     assert.equal(table?.cells[15_999][4].text, "15999-4")

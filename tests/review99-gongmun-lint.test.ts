@@ -5,6 +5,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { lintGongmunText } from "../src/index.js"
+import { budget } from "./time-budget.js"
 
 const of = (text: string, rule: string) => lintGongmunText(text).filter((f) => f.rule === rule)
 const money = (text: string) => lintGongmunText(text).filter((f) => f.rule.startsWith("MONEY_")).map((f) => [f.rule, f.match, f.suggest])
@@ -42,7 +43,7 @@ describe("덧말이 낀 병기의 한글 금액 대조", () => {
     lintGongmunText(`금300,000원 이내(금삼십만${" ".repeat(60000)}`)
     lintGongmunText(`금300,000원${" ".repeat(60000)}가`)
     lintGongmunText(`금300,000원 이내(금${"삼십만 ".repeat(5000)}`)
-    assert.ok(performance.now() - t0 < 1500, `${performance.now() - t0}ms`)
+    assert.ok(performance.now() - t0 < budget(1500), `${performance.now() - t0}ms`)
   })
 })
 

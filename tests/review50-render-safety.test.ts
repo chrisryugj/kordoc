@@ -12,7 +12,7 @@ import { staleTopCache } from "../src/render/section-prep.js"
 import { maxOf, minOf } from "../src/render/layout.js"
 import { createXmlParser } from "../src/hwpx/parser-shared.js"
 import { hwpx, section, SECPR, para, tbl, tc } from "./review50-render.js"
-import { budget } from "./time-budget.js"
+import { assertGrowth, budget, elapsed } from "./time-budget.js"
 
 const U = "url(http://127.0.0.1:9/track.svg#p)"
 const eq = (script: string, color: string) => `<hp:equation id="9" textColor="${color}" baseUnit="1000" baseLine="85"><hp:sz width="6000" height="1200"/><hp:pos treatAsChar="1" vertRelTo="PARA" horzRelTo="PARA" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:script>${script}</hp:script></hp:equation>`
@@ -108,16 +108,11 @@ describe("R9 렌더 호출 스택 넘침", () => {
     const run = async (n: number) => {
       const segs = Array.from({ length: n }, (_, i) => `<hp:lineseg textpos="${i}" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/>`).join("")
       const buf = await hwpx(section("", `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${"가".repeat(n)}</hp:t></hp:run><hp:linesegarray>${segs}</hp:linesegarray></hp:p>`))
-      const t0 = performance.now()
-      await ok(buf)
-      return performance.now() - t0
+      return elapsed(() => ok(buf))
     }
     // 쪽마다 문단 영역 조각을 더할 때 영역 목록·조각 목록을 다 훑어 쪽 수의 제곱이었다(20만 쪽 24초).
     // 절대 시간 상한은 느린 CI(특히 gVisor)에서 넘쳐 쪽 4배에 시간이 늘어나는 비율로 본다: 선형이면 약 4배, 제곱이면 약 16배
-    const a = Math.max(await run(50_000), 50)
-    const b = await run(200_000)
-    assert.ok(b / a < 10, `5만 쪽 ${Math.round(a)}ms → 20만 쪽 ${Math.round(b)}ms (${(b / a).toFixed(1)}배)`)
-    assert.ok(b < budget(60_000), `${Math.round(b)}ms`)
+    await assertGrowth(await run(50_000), await run(200_000), a => Math.min(Math.max(a, 50) * 10, budget(60_000)))
   })
 
   it("글 없는 문단의 저장 줄이 많아도 줄 수에 비례한 시간", async () => {
@@ -125,12 +120,8 @@ describe("R9 렌더 호출 스택 넘침", () => {
     const run = async (n: number) => {
       const segs = Array.from({ length: n }, (_, i) => `<hp:lineseg textpos="${i}" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/>`).join("")
       const buf = await hwpx(section("", `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0"><hp:t>${" ".repeat(n)}</hp:t></hp:run><hp:linesegarray>${segs}</hp:linesegarray></hp:p>`))
-      const t0 = performance.now()
-      await ok(buf)
-      return performance.now() - t0
+      return elapsed(() => ok(buf))
     }
-    const a = Math.max(await run(2_000), 50)
-    const b = await run(8_000)
-    assert.ok(b / a < 10, `2천 줄 ${Math.round(a)}ms → 8천 줄 ${Math.round(b)}ms (${(b / a).toFixed(1)}배)`)
+    await assertGrowth(await run(2_000), await run(8_000), a => Math.max(a, 50) * 10)
   })
 })
