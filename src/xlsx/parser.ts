@@ -14,7 +14,7 @@ import type {
 import { KordocError, precheckZipSize, unzipLimitBytes, stripDtd } from "../utils.js"
 import { blocksToMarkdown, escapeLiteralDollar, MAX_TABLE_CELLS, newTableCellBudget, SPARSE_GRID_RATIO } from "../table/builder.js"
 import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
-import { MAX_SHEET_COLS, MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetMerge, type SheetTextBudget } from "./sheet-blocks.js"
+import { a1ToZeroBasedCell, MAX_SHEET_COLS, MAX_SHEET_ROWS, MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetMerge, type SheetTextBudget } from "./sheet-blocks.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { readRels, resolvePart, sheetChartBlocks, sheetDrawingItems, sheetPartReads } from "./sheet-charts.js"
 import { XlsxImages } from "./sheet-pictures.js"
@@ -37,8 +37,6 @@ export { percentDecimals, percentText, type PercentDigits }
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 */
 const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
-/** 셀 주소 행 상한 — 엑셀 시트 최대 행(1,048,576). 표로 펼치는 행 수는 sheet-blocks 칸 예산이 따로 막는다 */
-const MAX_SHEET_ROWS = 1_048_576
 
 // ─── 숫자값 정리 ──────────────────────────────────────
 
@@ -58,11 +56,9 @@ function cleanNumericValue(raw: string): string {
 
 /** "A1" → { col: 0, row: 0 }, "AB123" → { col: 27, row: 122 } */
 function parseCellRef(ref: string): { col: number; row: number } | null {
-  const m = ref.match(/^([A-Z]+)(\d+)$/)
-  if (!m) return null
-  let col = 0
-  for (const ch of m[1]) col = col * 26 + (ch.charCodeAt(0) - 64)
-  return { col: col - 1, row: parseInt(m[2], 10) - 1 }
+  if (!/^[A-Z]+\d+$/.test(ref)) return null
+  const [row, col] = a1ToZeroBasedCell(ref)
+  return { col, row }
 }
 
 /** "A1:C3" → { startCol, startRow, endCol, endRow } */

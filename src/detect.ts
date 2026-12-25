@@ -136,15 +136,45 @@ export function detectFormat(buffer: ArrayBuffer): FileType {
   return "unknown"
 }
 
+const HCELL_CRYPTO_HEADER = Buffer.from("015000000b0000000100010040000000", "hex")
+const HWP5_HEADER = Buffer.from("HWP Document File")
+
+function hasCell8Workbook(cfb: ReturnType<typeof parseLenientCfb>): boolean {
+  const workbook = cfb.findRootStreamFirstSectorPrefix("Workbook", 10)
+  const stream = workbook ?? cfb.findRootStreamFirstSectorPrefix("Book", 10)
+  if (!stream) return false
+
+  const { bytes, size } = stream
+  let version: number | undefined
+  let native = false
+  if (bytes.length >= 4 && bytes.readUInt16LE(0) === 0x0809) {
+    // Cell8 adds a second length word when the high bit of the first word is set.
+    const low = bytes.readUInt16LE(2)
+    const offset = low & 0x8000 ? 6 : 4
+    if (bytes.length >= offset + 2) version = bytes.readUInt16LE(offset)
+    if (version === 0x1001 && bytes.length >= offset + 4) {
+      const length = (low & 0x7fff) + (offset === 6 ? bytes.readUInt16LE(4) * 0x8000 : 0)
+      native = length >= 4 && offset + length <= size && bytes.readUInt16LE(offset + 2) === 0x0005
+    }
+  }
+
+  if (!native && workbook && version !== 0x0600 && version !== 0x1001) {
+    const crypto = cfb.findRootStreamFirstSectorPrefix("HCellCrypto", HCELL_CRYPTO_HEADER.length)
+    native = crypto?.size === 80 && crypto.bytes.equals(HCELL_CRYPTO_HEADER)
+  }
+  return native && !cfb.findRootStreamFirstSectorPrefix("FileHeader", HWP5_HEADER.length)?.bytes.equals(HWP5_HEADER)
+}
+
 /**
  * OLE2 컨테이너 내부 스트림 기반 포맷 세분화.
- * HWP 5.x, XLS 모두 OLE2이므로 스트림 이름으로 구분.
+ * HWP 5.x, 한셀 Cell8, XLS 모두 OLE2이므로 스트림 이름으로 구분.
+ *  - Cell8 문서 또는 암호화 헤더가 확인되면 → 'cell'
  *  - "Workbook" 또는 "Book" → 'xls'
  *  - 그 외 (FileHeader 등) → 'hwp'
  */
-export function detectOle2Format(buffer: ArrayBuffer): "hwp" | "xls" | "unknown" {
+export function detectOle2Format(buffer: ArrayBuffer): "hwp" | "cell" | "xls" | "unknown" {
   const format = inspectOle2Format(buffer)
-  return format === "hwp" || format === "xls" ? format : "unknown"
+  return format === "hwp" || format === "xls" || format === "cell" ? format : "unknown"
 }
 
 /**
@@ -152,10 +182,11 @@ export function detectOle2Format(buffer: ArrayBuffer): "hwp" | "xls" | "unknown"
  * ("PowerPoint Document")·암호를 건 DOCX·XLSX·PPTX([MS-OFFCRYPTO] 2.3.4.4 EncryptedPackage 스트림)·그 밖 OLE2("other-ole2").
  * 컨테이너를 못 읽거나 항목이 없으면 "unknown"(손상 HWP 는 HWP 파서가 복구한다)
  */
-export function inspectOle2Format(buffer: ArrayBuffer): "hwp" | "xls" | "doc" | "ppt" | "encrypted-ooxml" | "other-ole2" | "unknown" {
+export function inspectOle2Format(buffer: ArrayBuffer): "hwp" | "cell" | "xls" | "doc" | "ppt" | "encrypted-ooxml" | "other-ole2" | "unknown" {
   try {
     const cfb = parseLenientCfb(Buffer.from(buffer))
     const names = cfb.entries().map(e => e.name)
+    if (names.some(name => /^(?:workbook|book)$/i.test(name)) && hasCell8Workbook(cfb)) return "cell"
     if (names.includes("Workbook") || names.includes("Book")) return "xls"
     if (names.includes("FileHeader")) return "hwp"
     // FileHeader 없어도 BodyText/DocInfo 있으면 hwp

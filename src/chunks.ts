@@ -23,7 +23,7 @@
  */
 
 import type { IRBlock, RowPageRange } from "./types.js"
-import { assignTableIds, blocksToMarkdown } from "./table/builder.js"
+import { assignTableIds, blocksToMarkdown, type MarkdownOptions } from "./table/builder.js"
 import { plainScripts } from "./script-tags.js"
 
 export interface DocChunk {
@@ -50,7 +50,7 @@ export interface DocChunk {
   }
 }
 
-export interface ChunkOptions {
+export interface ChunkOptions extends MarkdownOptions {
   /** 표 청크에 셀 텍스트 행렬(과 합친 칸) 포함 여부 (기본 false) */
   includeTableCells?: boolean
   /**
@@ -60,8 +60,6 @@ export interface ChunkOptions {
   granularity?: "block" | "section"
   /** 같은 위계라도 쪽 번호가 바뀌면 청크를 나눈다. */
   splitByPage?: boolean
-  /** 표 출력 형식 — `ParseOptions.tableFormat` 과 같다. "gfm" 이면 표 id 를 문서 전체 순번으로 붙인 뒤 청크마다 렌더한다 */
-  tableFormat?: "gfm"
 }
 
 /**
@@ -189,7 +187,6 @@ function sameBreadcrumb(a: string[], b: string[]): boolean {
 export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocChunk[] {
   const granularity = options?.granularity ?? "section"
   const includeCells = options?.includeTableCells ?? false
-  const mdOptions = { tableFormat: options?.tableFormat }
   // 청크 단위 렌더가 t1 부터 다시 매기지 않게 문서 전체에서 먼저 (parse 가 이미 붙였으면 그대로)
   if (options?.tableFormat === "gfm") assignTableIds(blocks)
 
@@ -220,7 +217,7 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
   let run: { breadcrumb: string[]; blocks: IRBlock[]; start: number; end: number; page?: number } | null = null
   const flushRun = () => {
     if (!run) return
-    push("text", run.breadcrumb, blocksToMarkdown(run.blocks, mdOptions), [run.start, run.end], run.page)
+    push("text", run.breadcrumb, blocksToMarkdown(run.blocks, options), [run.start, run.end], run.page)
     run = null
   }
 
@@ -237,7 +234,8 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
   const items = flatten(blocks)
   for (let k = 0; k < items.length; k++) {
     const { block, idx: i, parent } = items[k]
-    const trimmed = (block.text ?? "").trim()
+    const literal = block.literalText || block.sourceCell
+    const trimmed = literal ? block.text ?? "" : (block.text ?? "").trim()
     if (parent !== undefined) {
       const at = under.get(parent)
       listStack.length = Math.min(listStack.length, at?.epoch === epoch ? at.length : 0)
@@ -245,24 +243,24 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
 
     if (block.type === "heading") {
       const level = headingLevel(block.level)
-      const md = blocksToMarkdown([{ ...block, level }], mdOptions)
+      const md = blocksToMarkdown([{ ...block, level }], options)
       if (!md) continue // 빈 블록 스킵, 스택에도 불참
       pushHeading(level, crumbText(trimmed), md, [i, i], block.pageNumber)
       continue
     }
 
     // "[별표 N]" 문단: 마크다운이 "## [별표 N] (제N조 관련)" 2단계 제목으로 낸다: 뒤 본문의 breadcrumb 이 된다
-    if (block.type === "paragraph" && /^\[별표\s*\d+/.test(trimmed)) {
+    if (!literal && block.type === "paragraph" && /^\[별표\s*\d+/.test(trimmed)) {
       const next = items[k + 1]
       const withNext = next && next.idx !== i && next.block.type === "paragraph" && next.block.text && /관련\)?$/.test(next.block.text)
-      const md = blocksToMarkdown(withNext ? [block, next.block] : [block], mdOptions)
+      const md = blocksToMarkdown(withNext ? [block, next.block] : [block], options)
       if (!md) continue
       pushHeading(2, crumbText(withNext ? `${trimmed} ${next.block.text!.trim()}` : trimmed), md, [i, withNext ? next.idx : i], block.pageNumber)
       if (withNext) k++
       continue
     }
 
-    const md = blocksToMarkdown([block], mdOptions)
+    const md = blocksToMarkdown([block], options)
     if (!md) continue // 빈 블록 스킵, 스택에도 불참
 
     if (block.type === "table" && block.table) {
@@ -287,8 +285,8 @@ export function blocksToChunks(blocks: IRBlock[], options?: ChunkOptions): DocCh
     }
 
     // 텍스트 계열 (paragraph·list·image·separator)
-    const end = END_MARK_RE.test(trimmed)
-    const item = !end && (block.listDepth !== undefined || block.type === "list" || (block.type === "paragraph" && LIST_MARKER_RE.test(trimmed) && !DATE_LEAD_RE.test(trimmed)))
+    const end = !literal && END_MARK_RE.test(trimmed)
+    const item = !literal && !end && (block.listDepth !== undefined || block.type === "list" || (block.type === "paragraph" && LIST_MARKER_RE.test(trimmed) && !DATE_LEAD_RE.test(trimmed)))
     let level = 0
     let marker: Marker | undefined
     if (item) {

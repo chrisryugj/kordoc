@@ -8,6 +8,7 @@
  * Core algorithm concepts from veraPDF-wcag-algs (GPLv3+/MPLv2+)
  */
 
+import { lowerBound } from "../shared/lower-bound.js"
 import type { LineSegment, TableGrid } from "./line-types.js"
 import { VERTEX_MERGE_FACTOR } from "./line-types.js"
 import { hasShadedRowBands } from "./shaded-row-bands.js"
@@ -83,17 +84,6 @@ const NEST_DOUBLE_RULE_GAP = 6
  */
 /** 수직선 y-대역 버킷 크기 (pt) */
 const VERTEX_BUCKET_CELL = 100
-
-/** 오름차순 배열에서 key 이상인 첫 위치 */
-function lowerBound(sorted: number[], key: number): number {
-  let lo = 0, hi = sorted.length
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1
-    if (sorted[mid] < key) lo = mid + 1
-    else hi = mid
-  }
-  return lo
-}
 
 function buildVertices(horizontals: LineSegment[], verticals: LineSegment[]): Vertex[] {
   const vertices: Vertex[] = []
@@ -249,15 +239,6 @@ export function buildTableGrids(
   // 순서 무관 — 전수 filter와 같은 다중집합이면 결과 동일.
   const byY = [...vertices].sort((a, b) => a.y - b.y)
   const vertexYs = byY.map(v => v.y)
-  const lowerBoundY = (key: number): number => {
-    let lo = 0, hi = vertexYs.length
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1
-      if (vertexYs[mid] < key) lo = mid + 1
-      else hi = mid
-    }
-    return lo
-  }
 
   for (const { lines: group, fromSplit, nested } of groups) {
     const hLines = group.filter(l => l.type === "h")
@@ -281,7 +262,7 @@ export function buildTableGrids(
       groupVertices = mergeVertices(buildVertices(hLines, vLines))
     } else {
       groupVertices = []
-      for (let k = lowerBoundY(groupBbox.y1); k < byY.length && vertexYs[k] <= groupBbox.y2; k++) {
+      for (let k = lowerBound(vertexYs, groupBbox.y1); k < byY.length && vertexYs[k] <= groupBbox.y2; k++) {
         const v = byY[k]
         if (v.x >= groupBbox.x1 && v.x <= groupBbox.x2) groupVertices.push(v)
       }

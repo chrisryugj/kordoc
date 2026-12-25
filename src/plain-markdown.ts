@@ -6,7 +6,10 @@
  */
 
 import { plainScripts } from "./script-tags.js"
-import { charStop, stopFinder } from "./utils.js"
+import { BARE_URL, charStop, gfmUrlEnd, stopFinder } from "./utils.js"
+
+// 평문 직렬화 중에만 쓰는 경계. 코드 안의 <strong> 같은 원문 글자와 구분한다.
+export const PLAIN_BOLD_BOUNDARY = "\0bold\0"
 
 /**
  * 정규식 replace(전역)와 같은 결과를 한 번 훑기로: open 이 찾은 여는 자리마다 end(i) 가 일치 끝(없으면 -1)을 주면 to 로 바꾸고
@@ -56,11 +59,37 @@ function unlinkUrls(s: string): string {
   }, i => s.slice(i + 1, text(i + 1)).replace(/(?<!\\)&(?:amp;)?#9([13]);/g, (_, d: string) => (d === "1" ? "[" : "]")))
 }
 
-/** /(?<!\\)\*\*(?=\S)([^\n]*?\S)(?<!\\)\*\*\/g → "$1": 여는 ** 뒤 같은 줄에서 가장 가까운, 빈칸·역슬래시 아닌 글자 뒤 ** 까지 */
+const URL_IN_TEXT = new RegExp(BARE_URL, "gi")
+
+const literal = 1, closeOnly = 2, ambiguous = 3
+
+function classifyUrlStars(s: string): Uint8Array | undefined {
+  let protectedStars: Uint8Array | undefined
+  for (const m of s.matchAll(URL_IN_TEXT)) {
+    const last = m[0].lastIndexOf("**")
+    if (last < 0) continue
+    protectedStars ??= new Uint8Array(s.length)
+    protectedStars.fill(literal, m.index, m.index + m[0].length)
+    protectedStars[m.index + last] = last >= gfmUrlEnd(m[0]) ? closeOnly : ambiguous
+  }
+  return protectedStars
+}
+
 function unbold(s: string): string {
+  if (!s.includes("**")) return s
+  const protectedStars = classifyUrlStars(s)
   const newline = charStop(s, /\n/)
-  const closer = stopFinder(s.length, e => s[e] === "*" && s[e + 1] === "*" && e > 0 && s[e - 1] !== "\\" && /\S/.test(s[e - 1]))
+  const pair = (i: number) => s[i] === "*" && s[i + 1] === "*" && s[i - 1] !== "\\"
+  const next = stopFinder(s.length, i => s[i] === "\n" || (pair(i) && (!protectedStars?.[i] || protectedStars[i] === closeOnly)))
+  const closer = stopFinder(s.length, e => {
+    if (!pair(e) || e === 0 || /\s/.test(s[e - 1]) || protectedStars?.[e] === literal) return false
+    if (protectedStars?.[e] !== ambiguous) return true
+    // 주소 뒤에 글이 붙으면 GFM이 닫는 **까지 삼킨다. 같은 줄의 다음 표지가 닫을 수 있으면 주소 속 가림 별표를 보존한다.
+    const j = next(e + 2)
+    return j === s.length || s[j] === "\n" || /\s/.test(s[j - 1])
+  })
   return replaceEach(s, /(?<!\\)\*\*(?=\S)/g, i => {
+    if (protectedStars?.[i]) return -1
     const e = closer(i + 3)
     return e < newline(i + 2) ? e + 2 : -1
   }, (i, e) => s.slice(i + 2, e - 2))
@@ -87,12 +116,13 @@ function outsideHtmlTables(s: string, f: (part: string) => string): string {
   return out.join("\n")
 }
 
-export function toPlainMarkdown(md: string): string {
+export function toPlainMarkdown(md: string, preserveCellBreaks = false): string {
   const unlinked = unlinkUrls(dropImgTags(dropImageRefs(plainScripts(md))))
-  return outsideHtmlTables(unlinked.replace(/(?<!\\)<\/?u>/g, ""), unbold)
+  const text = outsideHtmlTables(unlinked.replace(/(?<!\\)<\/?u>/g, "").replaceAll(PLAIN_BOLD_BOUNDARY, ""), unbold)
+  // 한셀의 줄바꿈과 공백은 저장된 값이다. $/m은 셀 안 U+2028·U+2029 앞의 공백까지 지운다.
+  const cleaned = preserveCellBreaks ? text : text
     // 묶음 머리에서만 시도한다(묶음 안 자리마다 끝까지 다시 세어 빈칸 10만 개에 19초였다)
     .replace(/(?<!<br>)(<br>)+(?=<\/t[dh]>)/g, "")
     .replace(/(?<![ \t])[ \t]+$/gm, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim()
+  return cleaned.replace(/\n{3,}/g, "\n\n").trim()
 }

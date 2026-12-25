@@ -1,6 +1,7 @@
 /** kordoc 공용 유틸리티 */
 
 import { format } from "util"
+import type { ErrorCode } from "./types.js"
 
 /** 빌드 타임에 esbuild define으로 주입되는 버전 */
 declare const __KORDOC_VERSION__: string
@@ -23,7 +24,7 @@ export function toArrayBuffer(buf: Buffer): ArrayBuffer {
  * MCP 에러 정제에서 instanceof로 판별하여 allowlist 패턴 매칭 없이 안전하게 통과.
  */
 export class KordocError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly code?: ErrorCode) {
     super(message)
     this.name = "KordocError"
   }
@@ -236,7 +237,8 @@ export function stripDtd(xml: string): string {
 }
 
 /** 하이퍼링크 URL 살균 — javascript: 등 XSS 위험 스킴 차단 */
-const SAFE_HREF_RE = /^(?:https?:|mailto:|tel:|#)/i
+export const HREF_SCHEME = "(?:https?:|mailto:|tel:|#)"
+const SAFE_HREF_RE = new RegExp("^" + HREF_SCHEME, "i")
 const HREF_ESCAPE: Record<string, string> = { "(": "%28", ")": "%29", "<": "%3C", ">": "%3E", "\"": "%22", "'": "%27", "`": "%60" }
 export function sanitizeHref(href: string): string | null {
   const trimmed = href.trim()
@@ -253,6 +255,16 @@ export function isScriptedSvg(data: Uint8Array): boolean {
   return /<script|\son[a-z]+\s*=|javascript:|<foreignObject/i.test(Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("utf8"))
 }
 
+export const ENTITY_AMPERSAND = /&(?=#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[A-Za-z][A-Za-z0-9]{1,31};)/g
+
+export function escapeLinkDestination(href: string): string {
+  return href.replace(ENTITY_AMPERSAND, "&amp;")
+}
+
+export function unescapeLinkDestination(href: string): string {
+  return href.replaceAll("&amp;", "&")
+}
+
 /** 마크다운 링크 라벨의 [·] → 문자 참조 &#91;·&#93;: 라벨 안 "]" 가 링크를 일찍 닫고("[a]b](주소)"), "[" 가 안쪽 링크처럼 읽혔다.
  *  파서가 "[라벨](주소)" 를 만드는 모든 자리가 이 함수를 쓴다 (memo-notes unmark·html-cell-links 가 되푼다) */
 export function escapeLinkLabel(label: string): string {
@@ -264,12 +276,15 @@ export function unescapeLinkLabel(label: string): string {
   return label.replace(/&#91;/g, "[").replace(/&#93;/g, "]")
 }
 
+// 파일명과 쿼리의 대괄호는 주소의 일부다. 뒤에 ( 가 붙은 링크·그림 문법은 포함하지 않는다.
+const URL_BRACKET = String.raw`\[(?:(?!\s)[\w.%~+\-\u0080-\uffff])*\](?!\()`
+
 /**
  * 본문 URL 후보 — GFM 확장 자동 링크(cmark-gfm)와 같은 시작 조건: http(s):// 는 앞이 영문자가 아닐 때("xhttps:" 는 링크가 아니다),
  * www. 는 줄 맨 앞이나 공백·"(" 뒤일 때. escapeGfm 은 링크가 될 URL 을 이스케이프하지 않고(자동 링크 안의 \ 는 글자로 읽혀 주소에 섞인다),
  * md-runs 는 강조로 읽지 않는다
  */
-export const BARE_URL = String.raw`(?:(?<![A-Za-z])https?:\/\/|(?<![^\s(])www\.)[^\s<>\\[\]\x00]+`
+export const BARE_URL = String.raw`(?:(?<![A-Za-z])https?:\/\/|(?<![^\s(])www\.)(?:${URL_BRACKET}|\\+\$|[^\s<>\\[\]\x00])+`
 
 /**
  * isGfmUrl 의 줄 문맥: 같은 글에서 앞→뒤로 부르는 호출(정규식 replace·matchAll)이 앞서 읽은 자리를 이어 쓴다. 호출마다 줄 머리까지
@@ -418,8 +433,6 @@ export function safeMax(arr: number[]): number {
 
 // ─── 에러 분류 ──────────────────────────────────────
 
-import type { ErrorCode } from "./types.js"
-
 /** 에러를 구조화된 ErrorCode로 분류 — KordocError 메시지 패턴 매칭 */
 /** 선택 의존 설치 실패 안내 꼬리 — 네트워크가 막힌 linux/x64 에서 onnxruntime-node 설치 스크립트가 CUDA 바이너리를 받다 실패하면
  *  npm 이 sharp·@huggingface/tokenizers 까지 선택 의존 설치에서 뺀다(#99). npx 캐시 실행은 npm install 로 못 고친다 */
@@ -429,6 +442,7 @@ export const OPTIONAL_DEP_INSTALL_HINT =
 
 export function classifyError(err: unknown): ErrorCode {
   if (!(err instanceof Error)) return "PARSE_ERROR"
+  if (err instanceof KordocError && err.code) return err.code
   const msg = err.message
   // 입력 파일 없음 — 문서 내용 문제가 아니라 호출자의 경로 문제라 PARSE_ERROR 로 덮지 않는다.
   if (isFileNotFound(err)) return "FILE_NOT_FOUND"

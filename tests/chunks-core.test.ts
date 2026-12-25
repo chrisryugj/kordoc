@@ -156,6 +156,18 @@ describe("blocksToChunks — granularity·표·옵션", () => {
     assert.ok(!("page" in chunks[0]))
   })
 
+  it("희소 시트의 셀 값은 목록 부호로 시작해도 다음 셀의 상위 항목이 되지 않는다", () => {
+    const blocks: IRBlock[] = [{ type: "heading", text: "매출", level: 2 }]
+    for (const [row, text] of ["- 환불", "정상영수증", "1. 결제 취소", "세금"].entries()) {
+      blocks.push({ type: "paragraph", text, preserveWhitespace: true, sourceCell: { row, col: 99 } })
+    }
+    const section = blocksToChunks(blocks)
+    assert.deepEqual(section.map(c => c.blockRange), [[0, 0], [1, 4]])
+    const cells = blocksToChunks(blocks, { granularity: "block" }).slice(1)
+    assert.equal(cells.length, 4)
+    for (const cell of cells) assert.deepEqual(cell.breadcrumb, ["매출"])
+  })
+
   it("listDepth 없는 개조식 부호 문단 — depth 0 항목으로 승격 (파서 실태 반영)", () => {
     // 파서는 '- '·'1) '에만 listDepth(1~)를 채운다 — depth0 '□' 항목은 부호로 식별
     const chunks = blocksToChunks([

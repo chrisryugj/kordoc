@@ -58,6 +58,19 @@ export interface MemoBudget {
 
 export const memoBudget = (): MemoBudget => ({ chars: 0, count: 0, dropped: 0, scan: MEMO_SCAN_BUDGET, unplaced: 0 })
 
+/** 좌표로 블록을 이미 아는 시트도 문단 검색 없이 같은 메모 상한을 적용한다. */
+export function claimMemo(m: MemoNote, budget: MemoBudget) {
+  const clipped = clip(m)
+  const size = m.text.length + clipped.anchor.length + clipped.paragraph.length + (m.author?.length ?? 0)
+  if (budget.dropped || budget.count >= MAX_MEMOS || budget.chars + size > MAX_MEMO_CHARS) {
+    budget.dropped++
+    return undefined
+  }
+  budget.count++
+  budget.chars += size
+  return clipped
+}
+
 /**
  * 메모마다 붙은 문단이 든 블록 순번: 문서 순서라 앞 메모의 블록부터 찾고, 없으면 앞쪽에서. 칸 차례는 MemoNote 순서로 맞춘다.
  * 문단 글과 같은 글의 블록은 색인으로 찾는다: 메모가 뒤 문단부터 붙으면(PPTX 새 메모는 단 순서) 메모마다 블록을 처음부터 다시 훑어
@@ -135,14 +148,8 @@ export function locateMemoBlocks(blocks: IRBlock[], memos: MemoNote[], warnings?
   // 바로 앞 메모와 같은 문단이면 찾은 블록이 같다: 한 문단 메모 N 개가 문단 글을 N 번 견주지 않게
   let prev: { paragraph: string; from: number; i: number } | undefined
   for (const m of memos) {
-    const clipped = clip(m)
-    const size = m.text.length + clipped.anchor.length + clipped.paragraph.length + (m.author?.length ?? 0)
-    if (budget.dropped || budget.count >= MAX_MEMOS || budget.chars + size > MAX_MEMO_CHARS) {
-      budget.dropped++
-      continue
-    }
-    budget.count++
-    budget.chars += size
+    const clipped = claimMemo(m, budget)
+    if (!clipped) continue
     let i: number
     if (prev && prev.paragraph === m.paragraph && prev.from === from) i = prev.i
     else {
@@ -174,20 +181,23 @@ function pushWarning(warnings: ParseWarning[]): ParseWarning {
 }
 
 /** 뺀 메모 경고: 문서에 하나. 슬라이드마다 부르면 같은 경고의 수를 고친다 */
-function noteDropped(budget: MemoBudget, warnings?: ParseWarning[]): void {
+export function noteDropped(budget: MemoBudget, warnings?: ParseWarning[]): void {
   if (!budget.dropped || !warnings) return
   budget.dropWarning ??= pushWarning(warnings)
   budget.dropWarning.message = `메모가 문서 상한(메모 ${MAX_MEMOS.toLocaleString("en-US")}개, 메모 글 ${MAX_MEMO_CHARS.toLocaleString("en-US")}자)을 넘어 앞 메모 ${budget.count}개만 실었습니다. 뒤 메모 ${budget.dropped}개는 빠졌습니다`
 }
 
 /** 마크다운 끝 "메모" 절 — 메모마다 작성자·시각, 붙은 글, 메모 글 */
-export function memosMarkdown(memos: MemoNote[]): string {
-  const one = (s: string): string => escapeGfm(sanitizeText(s.replace(/\s*\n\s*/g, " / ")))
+export function memosMarkdown(memos: MemoNote[], render = (text: string) => escapeGfm(sanitizeText(text))): string {
+  const one = (s: string): string => render(s.replace(/\s*\n\s*/g, " / "))
   const lines = memos.map((m, i) => {
     // 분까지만: 초(소수 초 포함)와 시간대 표기를 뗀다
     const when = m.createdAt?.replace(/^(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d).*$/, "$1 $2")
-    const who = [m.author, when].filter(Boolean).join(", ")
-    return `${i + 1}. ${who ? `(${one(who)}) ` : ""}「${one(m.anchor)}」 — ${one(m.text)}`
+    const cell = m.sourceCell
+    const location = cell && `시트 ${cell.sheetNumber} ${cell.address}`
+    const details = [m.author, when, location].filter(Boolean).join(", ")
+    const anchor = cell && !m.paragraph ? "" : `「${one(m.anchor)}」 `
+    return `${i + 1}. ${details ? `(${one(details)}) ` : ""}${anchor}— ${one(m.text)}`
   })
   return `\n\n---\n\n**메모**\n\n${lines.join("\n")}\n`
 }

@@ -13,7 +13,7 @@ import { decryptViewText } from "./crypto.js"
 import { trackHiddenTags, withViewTextLineSegs } from "./track-viewtext.js"
 import { CfbReadLimitError, parseLenientCfb, type LenientCfbContainer } from "./cfb-lenient.js"
 import { readCfb, findCfb, type ReadCfbContainer } from "./cfb-read.js"
-import { blocksToMarkdown, showEmptyColumnTables, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
+import { forPlainMarkdown, blocksToMarkdown, showEmptyColumnTables, flattenLayoutTables, dedupeRunningHeaders, tableBudgetWarning } from "../table/builder.js"
 import { liftCellPages, stampCellParaPages, unframeLayoutTables } from "../table/layout-frames.js"
 import { tableCacheWarning, tablePageWarning, tableUnsizedWarning } from "../hwp-table-page.js"
 import { reflowPageWarning } from "../reflow-notices.js"
@@ -513,7 +513,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
     .filter(b => b.type === "heading" && b.level && b.text)
     .map(b => ({ level: b.level!, text: b.text!, pageNumber: b.pageNumber }))
 
-  let markdown = blocksToMarkdown(flatBlocks, { tableFormat: options?.tableFormat })
+  let markdown = blocksToMarkdown(flatBlocks, forPlainMarkdown({ tableFormat: options?.tableFormat, plain: options?.plain }))
   // 이미지 인라인 옵션 — BMP→PNG 압축 후 base64 data URI 로 치환 (AI 에이전트 자체 완결형 마크다운)
   if (options?.inlineImages && options.images !== false && images.length > 0) {
     try {

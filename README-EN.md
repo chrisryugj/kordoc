@@ -10,7 +10,7 @@
 
 > *Korea's document hell is second to none. Built by a civil servant who survived seven years in it.*
 
-kordoc lets AI read and write Korean government documents. It converts HWP 3.x/5.x, HWPX, HWPML, PDF, XLS/XLSX, DOCX, PPT/PPTX and images (PNG/JPG/WebP/TIFF/GIF/BMP/AVIF/HEIC/PCX) to Markdown and structured data, and writes HWPX or HWP government documents from Markdown. Use it as a library, CLI, HTTP API, or MCP server.
+kordoc lets AI read and write Korean government documents. It converts HWP 3.x/5.x, HWPX, HWPML, PDF, XLS/XLSX, HanCell (CELL), Nexcel (NXL), DOCX, PPT/PPTX and images (PNG/JPG/WebP/TIFF/GIF/BMP/AVIF/HEIC/PCX) to Markdown and structured data, and writes HWPX or HWP government documents from Markdown. Use it as a library, CLI, HTTP API, or MCP server.
 
 [한국어](README.md) · [Türkçe](README-TR.md) · [Usage guide](docs/usage-en.md) · [Benchmarks](docs/benchmarks-en.md) · [Changelog](CHANGELOG.md)
 
@@ -94,6 +94,8 @@ claude plugin install kordoc@kordoc
 npx kordoc document.hwpx -o document.md
 npx kordoc *.pdf --jobs 4 -d ./output
 npx kordoc document.pdf --format json --pages 1-3
+npx kordoc ledger.cell --pages 2 --memos   # Read the second sheet and its cell comments
+npx kordoc ledger.nxl --pages 2   # Read the second sheet of a Nexcel (BIFF8) workbook
 npx kordoc scan.pdf --ocr-mode on -o scan.md
 npx kordoc generate report.md --preset report -o report.hwpx
 npx kordoc to-hwpx document.hwp -o document.hwpx
@@ -129,7 +131,7 @@ await writeFile("report.hwpx", Buffer.from(hwpx))
 
 ## Features
 
-- **Read**: Markdown, IR, page text, RAG chunks, local OCR (handwriting included), QR code values in images (`--qr-codes`), one image format for all images (`--image-format png|webp`), chart data as tables and SmartArt as lists (`--charts`, HWP, HWPX, DOCX, PPTX, XLSX, ODT), chart drawings as PNG or WebP (`--chart-images`, HWP, HWPX, needs `@rhwp/core` and `sharp`)
+- **Read**: Markdown, IR, page text, RAG chunks, local OCR (handwriting included), QR code values in images (`--qr-codes`), one image format for all images (`--image-format png|webp`), chart data as tables and SmartArt as lists (`--charts`, HWP, HWPX, DOCX, PPTX, XLSX, CELL, ODT), chart drawings as PNG or WebP (`--chart-images`, HWP, HWPX, needs `@rhwp/core` and `sharp`)
 - **Compare and edit**: Block/cell diffs, format-preserving HWPX/HWP patches, new content in a sample's format
 - **Create**: Markdown → HWPX or HWP (HWP needs `npm install @rhwp/core`, then `-o doc.hwp`), government-document presets, department templates (`--template`) and the look of a report PDF (`--layout`), TOC page numbers, tables, equations and charts
 - **Convert**: HWP 5.x → HWPX keeping its formatting (fonts, paragraph shapes, tables, pictures, shapes, equations, headers, footnotes, charts; distribution-protected and track-changes documents included). PDF, DOCX and others become HWPX from what was read with `-o document.hwpx`

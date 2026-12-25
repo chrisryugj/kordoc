@@ -7,6 +7,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { markdownToHwpx, parse } from "../src/index.js"
+import { blocksToMarkdown } from "../src/table/builder.js"
 import { summaryLines } from "../src/hwpx/gen-frame-seoul.js"
 import { resolveTheme } from "../src/hwpx/gen-ids.js"
 import { generateTable } from "../src/hwpx/gen-table.js"
@@ -172,6 +173,83 @@ describe("원문 글자 <br>", () => {
       const r = await parse(await markdownToHwpx(md))
       assert.ok(r.success)
       assert.equal(r.markdown.trim(), md)
+    }
+  })
+})
+
+describe("시트 마크다운의 문자 참조를 HWPX에 한 번만 푼다", () => {
+  const paths = (xml: string) => [...xml.matchAll(/name="Path">([^<]*)</g)].map(m => m[1])
+
+  it("칸과 문단에 저장한 글은 링크·그림·줄바꿈으로 다시 읽지 않는다", async () => {
+    const md = "| &#91;2025&#93; 12월 | 비고 |\n|---|---|\n| A&#124;B | R&D &#38;amp; Co |\n\n" +
+      "&#91;거래&#93;(&#104;ttps://example.org) &#60;img> &#60;br> &#38;#91; \\&#91; `&#91;`"
+    const xml = await sectionOf(md)
+    assert.deepEqual(shown(xml), ["[2025] 12월", "비고", "A|B", "R&D &amp; Co",
+      "[거래](https://example.org) <img> <br> &#91; &#91; &#91;"])
+    assert.doesNotMatch(xml, /type="HYPERLINK"|<hp:pic\b/)
+  })
+
+  it("링크의 표시 글과 쿼리 구분자는 복원하고 중첩 참조는 보존한다", async () => {
+    const xml = await sectionOf("[거래&#124;내역 &#38;#91;](https://example.org/list?group=A&amp;year=2025&amp;v=&amp;amp;)")
+    assert.match(xml, /name="Path">https:\/\/example\.org\/list\?group=A&amp;year=2025&amp;v=&amp;amp;<\//)
+    assert.deepEqual(shown(xml), ["거래|내역 &#91;"])
+  })
+
+  for (const text of ["[2026] Sales", "[담당부서](https://gov.kr)", "&#91;원문&#93; [안내]"]) {
+    it(`병합 표의 저장된 링크와 표시 글을 함께 보존한다 — ${text}`, async () => {
+      const href = "https://example.invalid/untack"
+      for (const htmlCellLinks of [false, true]) {
+        const md = blocksToMarkdown([{ type: "table", table: {
+          rows: 1, cols: 2, hasHeader: false, literalText: true,
+          cells: [[{ text, href, colSpan: 2, rowSpan: 1 }, { text: "", colSpan: 0, rowSpan: 0 }]],
+        } }], { htmlCellLinks })
+        assert.match(md, /colspan="2"/)
+        const xml = await sectionOf(md)
+        assert.deepEqual(paths(xml), [href], md)
+        assert.deepEqual(shown(xml), [text], md)
+      }
+    })
+  }
+
+  it("병합 표에서 링크처럼 생긴 일반 글은 링크로 바꾸지 않는다", async () => {
+    const href = "https://example.invalid/untack"
+    const literal = "[거래처](#안내시트1) [주문](https://shop.example/1) &#93;( 010-****-****"
+    for (const options of [{}, { htmlCellLinks: true }, { plain: true }]) {
+      const md = blocksToMarkdown([{ type: "table", table: {
+        rows: 1, cols: 4, hasHeader: false, literalText: true,
+        cells: [[{ text: literal, colSpan: 2, rowSpan: 1 }, { text: "", colSpan: 0, rowSpan: 0 },
+          { text: "010-****-1234 &#42;", colSpan: 1, rowSpan: 1 }, { text: "실제 링크", href, colSpan: 1, rowSpan: 1 }]],
+      } }], options)
+      const xml = await sectionOf(md)
+      assert.deepEqual(paths(xml), options.plain ? [] : [href], md)
+      assert.deepEqual(shown(xml), [literal, "010-****-1234 &#42;", "실제 링크"], md)
+    }
+  })
+
+  it("HWPX 왕복 시 링크 주소의 &amp; 원문과 쿼리 구분자를 구별한다", async () => {
+    const url = "https://gov.kr/?a=1&v=&amp;#X"
+    const parsed = await parse(await markdownToHwpx(`<${url}>`))
+    const xml = await sectionOf(parsed.markdown)
+    assert.deepEqual(paths(xml), ["https://gov.kr/?a=1&amp;v=&amp;amp;#X"])
+    assert.deepEqual(shown(xml), [url])
+  })
+
+  it("HWPX 표의 링크 주소를 GFM과 HTML에서 한 번만 변환한다", async () => {
+    const input = await markdownToHwpx("| 항목 | 금액 |\n|---|---|\n| [방문](https://gov.kr/?a=1&amp;v=&amp;amp;#X) | 5 |")
+    for (const options of [{}, { htmlTables: true }, { htmlTables: true, htmlCellLinks: true }]) {
+      const { markdown } = await parse(input, options)
+      assert.deepEqual(paths(await sectionOf(markdown)), ["https://gov.kr/?a=1&amp;v=&amp;amp;#X"], markdown)
+    }
+  })
+
+  it("이미 읽은 HTML 칸 주소와 꺾쇠 자동 링크의 &amp; 는 주소 일부다", async () => {
+    for (const md of [
+      "<https://example.org/?v=&amp;#X>",
+      '<table><tr><td><a href="https://example.org/?v=&amp;amp;#X">가 &amp;#91;</a></td></tr></table>',
+    ]) {
+      const xml = await sectionOf(md)
+      assert.ok(xml.includes('name="Path">https://example.org/?v=&amp;amp;#X</'), md)
+      if (md.startsWith("<table>")) assert.deepEqual(shown(xml), ["가 &#91;"])
     }
   })
 })

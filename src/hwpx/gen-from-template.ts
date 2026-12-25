@@ -108,7 +108,7 @@ function gridFromHtml(html: string): Grid | null {
     let c = 0
     for (const cell of row.cells) {
       while (c < MAX_COLS && taken[r]?.[c]) c++
-      const lines = htmlCellInnerToLines(cell.inner).lines.map(plainInline)
+      const lines = htmlCellInnerToLines(cell.inner).lines.map(cell.literalText ? dropNonChars : plainInline)
       if (c >= MAX_COLS) { foldInto(cells[cells.length - 1], lines); continue }
       const rs = Math.min(Math.max(1, cell.rowSpan), rows.length - r)
       let cs = Math.min(Math.max(1, cell.colSpan), MAX_COLS - c)

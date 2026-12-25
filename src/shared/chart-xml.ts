@@ -184,7 +184,7 @@ export function parseChartXml(xml: string, warnings?: ParseWarning[]): ChartData
 }
 
 /** 차트 → 캡션 달린 표 블록. 항목이 없으면 1, 2, 3 … */
-export function chartBlock(c: ChartData, pageNumber?: number): IRBlock {
+export function chartBlock(c: ChartData, pageNumber?: number, preserveWhitespace?: boolean): IRBlock {
   const n = Math.max(c.categories.length, ...c.series.map(s => s.values.length))
   const head = [{ text: "항목", colSpan: 1, rowSpan: 1 }, ...c.series.map(s => ({ text: s.name, colSpan: 1, rowSpan: 1 }))]
   // 항목도 값도 없는 자리(캐시의 빈 pt)는 뺀다
@@ -194,8 +194,9 @@ export function chartBlock(c: ChartData, pageNumber?: number): IRBlock {
       { text: c.categories[i] || String(i + 1), colSpan: 1, rowSpan: 1 },
       ...c.series.map(s => ({ text: s.values[i] ?? "", colSpan: 1, rowSpan: 1 })),
     ])
-  const table = buildTable([head, ...rows])
+  const table = buildTable([head, ...rows], { preserveWhitespace })
   table.caption = `차트${c.title ? `: ${c.title}` : ""}${c.kinds.length ? ` (${c.kinds.join("·")})` : ""}`
+  if (preserveWhitespace) table.captionBlocks = [{ type: "paragraph", text: table.caption, preserveWhitespace }]
   return { type: "table", table, ...(pageNumber ? { pageNumber } : {}) }
 }
 

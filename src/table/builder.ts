@@ -6,7 +6,7 @@
 import type { CellContext, IRBlock, IRCell, IRTable, ParseWarning } from "../types.js"
 import { CELL_PAGES, applyCellParaPages, paraPager } from "./layout-frames.js"
 export { gfmCellMarkdown, escapeGfm, escapeBlockStart, escapeLiteralDollar, sanitizePua, sanitizeText, JOINED_CELL_TEXTS } from "./md-escape.js"
-export { flattenStructuredListItems, assignTableIds, blocksToMarkdown, isEmptyColumnTable, showEmptyColumnTables, hasStructuredCellContent, noteSuffix, noteTableHtml, visibleText, escapeHtmlCellText, hasInlineCellBlocks, cellToMarkdown } from "./markdown.js"
+export { flattenStructuredListItems, assignTableIds, blocksToMarkdown, forPlainMarkdown, isEmptyColumnTable, showEmptyColumnTables, hasStructuredCellContent, noteSuffix, noteTableHtml, visibleText, escapeHtmlCellText, hasInlineCellBlocks, cellToMarkdown, literalLabel } from "./markdown.js"
 export type { MarkdownOptions } from "./markdown.js"
 
 /** 테이블 열 수 상한 — 한국 공공문서 기준 충분한 값 */
@@ -79,6 +79,7 @@ export interface BuildTableOptions {
    *  ParseOptions.keepEmptyParagraphs 연동 — 파서가 문단별로 이미 정돈한 텍스트를
    *  `\n` 결합해 넘기는 경로 전용. 기본 false: 종전대로 trim. */
   keepEmptyParagraphs?: boolean
+  preserveWhitespace?: boolean
   /** 열 수 상한 (기본 MAX_COLS) — 시트는 칸 예산 안에서 늘린다 (xlsx/sheet-blocks) */
   maxCols?: number
   /** 문서 표 칸 예산. 주면 격자를 깔기 전에 claimTableCells 로 묻고, 안 되면 빈 표(rows 0)를 돌려준다(호출측이 칸 글을 문단으로) */
@@ -144,9 +145,11 @@ export function buildTable(rows: CellContext[][], options?: BuildTableOptions): 
       anchorCols.add(colIdx)
       if (holdsTable(cell)) tableCols.add(colIdx)
       grid[rowIdx][colIdx] = {
-        text: options?.keepEmptyParagraphs ? cell.text : cell.text.trim(),
+        text: options?.keepEmptyParagraphs || options?.preserveWhitespace ? cell.text : cell.text.trim(),
         colSpan: cell.colSpan,
         rowSpan: cell.rowSpan,
+        ...(cell.href ? { href: cell.href } : {}),
+        ...(options?.preserveWhitespace ? { preserveWhitespace: true } : {}),
       }
 
       for (let r = rowIdx; r < Math.min(rowIdx + cell.rowSpan, numRows); r++) {
@@ -203,7 +206,7 @@ function buildTableDirect(rows: CellContext[][], numRows: number, options?: Buil
   const tableCols = new Set<number>()
   for (let ri = 0; ri < rows.length; ri++) {
     for (const cell of rows[ri]) {
-      const text = options?.keepEmptyParagraphs ? cell.text : cell.text.trim()
+      const text = options?.keepEmptyParagraphs || options?.preserveWhitespace ? cell.text : cell.text.trim()
       // 음수 주소(손상 파일)는 주소 없는 칸처럼 자기 tr 행·첫 빈 칸에. 종전엔 칸 글을 버렸다
       const colAddr = cell.colAddr !== undefined && cell.colAddr >= 0 ? cell.colAddr : undefined
       const r = Math.min(cell.rowAddr !== undefined && cell.rowAddr >= 0 ? cell.rowAddr : ri, numRows - 1)
@@ -222,7 +225,10 @@ function buildTableDirect(rows: CellContext[][], numRows: number, options?: Buil
       for (let dr = 1; dr < rowSpan; dr++) {
         if (owner[r + dr].slice(c, c + colSpan).some(Boolean)) { rowSpan = dr; break }
       }
-      const ir: IRCell = { text, colSpan, rowSpan }
+      const ir: IRCell = { text, colSpan, rowSpan,
+        ...(cell.href ? { href: cell.href } : {}),
+        ...(options?.preserveWhitespace ? { preserveWhitespace: true } : {}),
+      }
       anchorCols.add(c)
       if (holdsTable(cell)) tableCols.add(c)
       for (let dr = 0; dr < rowSpan; dr++) {
@@ -256,7 +262,10 @@ function trimAndReturn(grid: IRCell[][], numRows: number, maxCols: number, ancho
   }
   let effectiveCols = maxCols
   while (effectiveCols > minCols) {
-    const colEmpty = grid.every(row => !row[effectiveCols - 1]?.text?.trim())
+    const colEmpty = grid.every(row => {
+      const text = row[effectiveCols - 1]?.text
+      return !(options?.preserveWhitespace ? text : text?.trim())
+    })
     if (!colEmpty || tableCols.has(effectiveCols - 1)) break
     // 실제 셀 앵커가 있는 빈 열은 서식 문서의 입력란 — 옵션 시 트림하지 않는다 (#47)
     if (options?.keepAnchoredEmptyCols && anchorCols.has(effectiveCols - 1)) break

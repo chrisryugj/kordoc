@@ -1,6 +1,7 @@
 /** 마크다운 출력 글 이스케이프·정리(GFM 표지·블록 첫머리·PUA·도형 대체 글). builder.ts 에서 나눔 */
 
 import type { IRBlock } from "../types.js"
+import { ENTITY_AMPERSAND } from "../utils.js"
 import { maskProtected } from "./gfm-protect.js"
 import { mapPuaText } from "../shared/pua.js"
 
@@ -82,7 +83,7 @@ export function escapeGfm(text: string, inCell = false, label = false): string {
   // 원문 NUL 은 가림 표지와 섞여 "가␀0␀나" 가 "가undefined나" 가 됐다(각주처럼 sanitizeText 를 거치지 않는 글). 원문 NUL 하나하나를
   // NUL 한 글자를 담은 스팬 표지로 먼저 바꿔, 남은 NUL 이 모두 표지가 되게 한다. 표지 양 끝이 NUL 이라 아래 규칙이 보는 이웃 글자는 원문 NUL 과 같다
   const src = text.includes(NUL) ? text.replace(/\u0000/g, () => NUL + (spans.push(NUL) - 1) + NUL) : text
-  const masked = maskProtected(src, spans, NUL) // 보호 스팬 찾기는 table/gfm-protect.ts (한 번 훑기)
+  const masked = maskProtected(src, spans, NUL, label)
   let ruleLineEnd = -1, ruleLine = false // 아래 _ 묶음이 든 줄의 끝과 그 줄이 밑줄뿐인가
   // 가린 링크 주소 "](…)" 앞의 라벨 구간("[" 다음부터 표지 앞까지). 문자 참조를 볼 때 처음 한 번만 찾고, 왼쪽부터 차례로 견준다
   let labels: Array<[number, number]> | null = null, labelAt = 0
@@ -116,7 +117,7 @@ export function escapeGfm(text: string, inCell = false, label = false): string {
     // 원문의 HTML 문자 참조 모양("&lt;"·"&copy;"·"&#65;")은 CommonMark 가 글자로 풀어 "<"·"©"·"A" 가 됐다 → \&
     // 링크 라벨 안의 &#91;·&#93;(utils escapeLinkLabel 이 칸·슬라이드 글에 넣는다)는 kordoc 표기라 그대로. 라벨 밖의 같은 꼴은
     // 원문 글자다: 종전엔 라벨 밖에서도 그대로 두어 원문 "&#91;" 가 렌더러에서 "[" 로 보이고 표기와 가를 수 없었다
-    .replace(/&(?=#[0-9]{1,7};|#[xX][0-9a-fA-F]{1,6};|[A-Za-z][A-Za-z0-9]{1,31};)/g, (m: string, at: number, s: string) =>
+    .replace(ENTITY_AMPERSAND, (m: string, at: number, s: string) =>
       s[at + 2] === "9" && (s[at + 3] === "1" || s[at + 3] === "3") && s[at + 4] === ";" && inLabel(s, at) ? m : "\\&")
     .replace(/([~*`])/g, "\\$1")
     // _ 묶음은 양옆이 글자·숫자(단어 안)거나 양옆이 공백·줄 끝(빈칸 선 "성명: ______")이면 CommonMark 에서 강조를 열지도 닫지도

@@ -42,6 +42,7 @@ export interface LenientCfbContainer {
   /** 이름 기반 스트림 탐색. 디렉터리에 적힌 크기가 100MB 와 maxSize 를 다 넘으면 던진다 */
   findStream(path: string, maxSize?: number): Buffer | null
   hasStorage(path: string): boolean
+  findRootStreamFirstSectorPrefix(name: string, maxBytes: number): { bytes: Buffer; size: number } | null
   /** 디렉토리 엔트리 목록 */
   entries(): DirEntry[]
 }
@@ -172,6 +173,18 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
     return Buffer.concat(chunks)
   }
 
+  function chainSector(startSector: number, skip: number): number | null {
+    if (skip >= maxRealSectors || skip > MAX_CHAIN_LENGTH) return null
+    let sector = startSector
+    const visited = new Set<number>()
+    for (let i = 0; i < skip && sector < fatTable.length; i++) {
+      if (visited.has(sector)) return null
+      visited.add(sector)
+      sector = fatTable[sector]
+    }
+    return sector < fatTable.length && fatTable[sector] !== FREE_SECT && !visited.has(sector) ? sector : null
+  }
+
   // ── Mini-FAT 테이블 ──
 
   let miniFatTable: Uint32Array | null = null
@@ -280,7 +293,7 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
   // ── 경로 기반 탐색 ──
 
   /** 스토리지의 자식 가운데 이름이 같은 엔트리 — 형제 트리를 따라간다 (순환·범위 밖 번호는 건너뛴다) */
-  function findChild(parent: DirEntry, name: string): DirEntry | null {
+  function findChild(parent: DirEntry, name: string, ignoreCase = false): DirEntry | null {
     const pending = [parent.child]
     const visited = new Set<number>()
     while (pending.length) {
@@ -288,7 +301,7 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
       if (id === END_OF_CHAIN || id === FREE_SECT || id >= dirEntries.length || visited.has(id)) continue
       visited.add(id)
       const e = dirEntries[id]
-      if (e.name === name) return e
+      if ((ignoreCase ? e.name.toUpperCase() : e.name) === name) return e
       pending.push(e.left, e.right)
     }
     return null
@@ -328,6 +341,34 @@ export function parseLenientCfb(data: Buffer): LenientCfbContainer {
     },
 
     hasStorage: path => findEntryByPath(path)?.type === 1,
+    findRootStreamFirstSectorPrefix(name, maxBytes) {
+      const root = dirEntries[0]
+      if (root?.type !== 5) return null
+      const entry = findChild(root, name.toUpperCase(), true)
+      if (entry?.type !== 2 || entry.size === 0) return null
+
+      const length = Math.min(entry.size, maxBytes)
+      let sector: number | null
+      let offset = 0
+      if (entry.size < miniStreamCutoff) {
+        const miniOffset = entry.startSector * miniSectorSize
+        if (length > miniSectorSize || miniSectorSize > sectorSize || miniOffset + length > root.size) return null
+        const miniFatOffset = entry.startSector * 4
+        const fatSkip = Math.floor(miniFatOffset / sectorSize)
+        const miniFatSector = fatSkip < miniFatSectorCount ? chainSector(firstMiniFatSector, fatSkip) : null
+        if (miniFatSector === null) return null
+        const fatPosition = sectorOffset(miniFatSector) + miniFatOffset % sectorSize
+        if (fatPosition + 4 > data.length || data.readUInt32LE(fatPosition) === FREE_SECT) return null
+        sector = chainSector(root.startSector, Math.floor(miniOffset / sectorSize))
+        offset = miniOffset % sectorSize
+      } else {
+        sector = chainSector(entry.startSector, 0)
+      }
+      if (sector === null || offset + length > sectorSize) return null
+      const start = sectorOffset(sector) + offset
+      if (start + length > data.length) return null
+      return { bytes: data.subarray(start, start + length), size: entry.size }
+    },
 
     entries(): DirEntry[] {
       return dirEntries.filter(e => e.type === 2)  // stream만

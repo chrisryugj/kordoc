@@ -14,11 +14,15 @@ import { fileURLToPath } from "node:url"
 
 const script = fileURLToPath(new URL("../scripts/check-dist-version.mjs", import.meta.url))
 
-function runInFakeRoot(pkgVersion: string, distVersion: string) {
+function runInFakeRoot(pkgVersion: string, distVersion: string, omittedAsset?: string) {
   const root = mkdtempSync(join(tmpdir(), "kordoc-check-dist-"))
   try {
     mkdirSync(join(root, "scripts"))
-    mkdirSync(join(root, "dist"))
+    mkdirSync(join(root, "dist", "untack"), { recursive: true })
+    for (const asset of ["untack-worker.mjs", "untack/untack.mjs", "untack/spreadsheet.mjs", "untack/untack_binary.wasm.br"]) {
+      if (asset !== omittedAsset) writeFileSync(join(root, "dist", asset), "")
+    }
+    copyFileSync(new URL("../scripts/cell-assets.mjs", import.meta.url), join(root, "scripts", "cell-assets.mjs"))
     copyFileSync(script, join(root, "scripts", "check-dist-version.mjs"))
     writeFileSync(join(root, "package.json"), JSON.stringify({ name: "fake", version: pkgVersion, type: "module" }))
     writeFileSync(join(root, "dist", "cli.js"), `console.log(${JSON.stringify(distVersion)})\n`)
@@ -35,6 +39,13 @@ describe("check-dist-version: npm pack --json 을 깨지 않는다", () => {
     assert.equal(res.status, 0, res.stderr)
     assert.equal(res.stdout, "")
     assert.match(res.stderr, /dist version 1\.2\.3/)
+  })
+
+  it("Cell8 런타임이 빠지면 실패하고 표준출력은 비운다", () => {
+    const res = runInFakeRoot("1.2.3", "1.2.3", "untack/untack_binary.wasm.br")
+    assert.equal(res.status, 1)
+    assert.equal(res.stdout, "")
+    assert.match(res.stderr, /untack_binary\.wasm\.br/)
   })
 
   it("버전이 다르면 실패하고 표준출력은 비운다", () => {

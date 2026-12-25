@@ -2,7 +2,7 @@
   "name": "kordoc",
   "mcpName": "io.github.chrisryugj/kordoc",
   "version": "4.26.14",
-  "description": "Parse Korean documents (HWP3-5, HWPX, HWPML, PDF, XLS(X), DOCX) to Markdown — CLI + MCP server with lossless patch/roundtrip, form-filler, document diff, print & layout-preserving SVG renderer",
+  "description": "Parse Korean documents (HWP3-5, HWPX, HWPML, PDF, XLS(X), HanCell CELL, Nexcel NXL, DOCX) to Markdown — CLI + MCP server with lossless patch/roundtrip, form-filler, document diff, print & layout-preserving SVG renderer",
   "type": "module",
   "exports": {
     ".": {
@@ -56,6 +56,11 @@
     "xls",
     "xlsx",
     "biff8",
+    "hancell",
+    "nxl",
+    "nexcel",
+    "cell8",
+    "cell",
     "docx",
     "markdown",
     "converter",

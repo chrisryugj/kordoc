@@ -1,5 +1,5 @@
 /**
- * 시트 → heading(시트명) + IRTable 블록 — XLSX·XLS 공용.
+ * 시트 → heading(시트명) + IRTable 블록 — XLSX·XLS·Cell8 공용.
  *
  * 칸 글은 희소하게 받는다(행 번호 → 그 행의 열별 글). 셀 레코드 하나가 먼 좌표를 주장해도 그 사이 빈 칸을 미리
  * 깔지 않는다 — 종전 XLS 는 (maxRow+1)×(maxCol+1) 밀집 격자를 선할당해 셀 하나(65535행·999열)로 6,553만 칸·
@@ -7,25 +7,38 @@
  *
  * 표로 펼치는 것은 글 있는 행 × 글 있는 열뿐이다(빈 행·열은 뺀다, #91 — keepAnchoredEmptyCols 면 열은 0 ~ maxCol). 행 상한은 열 수에 맞춘 칸 예산(`sheetRowCap`) —
  * 종전엔 열 수와 무관하게 1만 행에서 경고 없이 잘렸다(4열 사업체 명단 15,212행·59열 개표 결과 22,692행이 1만 행으로,
- * 칸 수로는 예산의 3%·29%). 예산을 넘는 시트는 뒤 행을 자르고 TRUNCATED_TABLE 경고를 낸다.
+ * 칸 수로는 예산의 3%·29%).
  */
 
-import type { CellContext, IRBlock, ParseWarning } from "../types.js"
+import type { CellContext, IRBlock, ParseWarning, SheetMerge } from "../types.js"
 import { buildTable, claimTableCells, MAX_TABLE_CELLS, newTableCellBudget, SPARSE_GRID_RATIO, type TableCellBudget } from "../table/builder.js"
 
-/** 병합 범위 (0부터, 양끝 포함) */
-export interface SheetMerge {
-  r1: number
-  c1: number
-  r2: number
-  c2: number
+export type { SheetMerge } from "../types.js"
+
+interface SheetFormatting {
+  preserveWhitespace: true
+  links: ReadonlyMap<number, ReadonlyMap<number, string>>
+  origins: ReadonlyMap<string, { row: number; col: number }>
 }
 
 /** XLSX 열 끝(XFD) — 시트 칸은 표 열 상한(MAX_COLS 200)이 아니라 칸 예산(sheetRowCap)으로 막는다. 종전엔 200열 밖 칸을 경고 없이
  *  버려 KOSIS 통계표(426열·365열)에서 칸 12,488개와 그 칸만 있던 행이 빠졌다 */
 export const MAX_SHEET_COLS = 16_384
+export const MAX_SHEET_ROWS = 1_048_576
 
-/** 통합 문서에서 읽는 시트 수 상한 (XLSX·XLS 공용) */
+const FIRST_COLUMN = "A".charCodeAt(0)
+const COLUMN_RADIX = "Z".charCodeAt(0) - FIRST_COLUMN + 1
+
+export function a1ToZeroBasedCell(ref: string): [row: number, column: number] {
+  let column = 0
+  let index = 0
+  while (ref.charCodeAt(index) >= FIRST_COLUMN) {
+    column = column * COLUMN_RADIX + (ref.charCodeAt(index++) - FIRST_COLUMN + 1)
+  }
+  return [Number(ref.slice(index)) - 1, column - 1]
+}
+
+/** 통합 문서에서 읽는 시트 수 상한 (XLSX·XLS·Cell8 공용) */
 export const MAX_SHEETS = 100
 
 /** 시트 수가 상한을 넘으면 뒤 시트가 빠졌다는 경고 (XLSX·XLS 같은 문구). 종전 XLS 는 101번째 시트부터 경고 없이 뺐다 */
@@ -43,8 +56,11 @@ export interface SheetTextBudget {
   left: number
   /** 예산을 넘어 뺀 도형 글 수(sheetShapeTexts) */
   shapeCut?: number
+  /** 문서의 BIFF8 시트 표에 보존한 원본 병합 범위의 누계. */
+  sourceMergeCount?: number
   /** 통합 문서 표 격자 칸 예산(HWP·HWPX 와 같은 claimTableCells). 처음 쓰는 시트가 만든다 */
   cells?: TableCellBudget
+  rowOverflow?: "truncate" | "paragraphs"
 }
 
 /** 시트 글자 예산에 걸린 시트 경고에 드는 글. OLE 엑셀 개체가 이 경고를 바깥 문서로 옮길 때 찾는다 */
@@ -67,10 +83,14 @@ export function sheetToBlocks(
   warnings: ParseWarning[],
   keepAnchoredEmptyCols?: boolean,
   textBudget?: SheetTextBudget,
+  formatting?: SheetFormatting,
 ): IRBlock[] {
   const blocks: IRBlock[] = []
   if (sheetName) {
-    blocks.push({ type: "heading", text: sheetName, level: 2, pageNumber: sheetIndex + 1 })
+    blocks.push({
+      type: "heading", text: sheetName, level: 2, pageNumber: sheetIndex + 1,
+      ...(formatting ? { preserveWhitespace: true, literalText: true } : {}),
+    })
   }
   if (rows.size === 0 || maxCol < 0) return blocks
 
@@ -94,13 +114,13 @@ export function sheetToBlocks(
   const keepCols = keepAnchoredEmptyCols ? Array.from({ length: maxCol + 1 }, (_, c) => c) : [...used].sort((a, b) => a - b)
 
   const rowCap = sheetRowCap(keepCols.length)
-  // 표 칸 예산(통합 문서 하나): 펼 격자(행 상한 안의 글 있는 행 × 열)가 글 있는 칸의 SPARSE_GRID_RATIO 배를 넘거나 누계가 MAX_TABLE_CELLS 를
+  // 표 칸 예산(통합 문서 하나): 펼 격자가 글 있는 칸의 SPARSE_GRID_RATIO 배를 넘거나 누계가 MAX_TABLE_CELLS 를
   // 넘으면 표를 세우지 않고 칸 글을 문단으로 낸다(HWP·HWPX 표와 같은 규칙). 종전엔 행마다 칸 하나를 열 r % 256 에 둔 시트(칸 7,812개)가
   // 7,812행 × 256열 빈 칸 격자가 됐고 시트마다 곱해졌다(XLSX 163KB 시트 4개 20.5초·RSS 1.7GB). 칸 행을 만들기 전에 묻고, 문단으로 낼 때는
   // 격자 행 상한으로 자르지 않는다(글자 예산 안에서 모든 행)
   let refused: { area: string; filled: number } | undefined
   if (textBudget) {
-    const tableRows = Math.min(keepRows.length, rowCap)
+    const tableRows = textBudget.rowOverflow === "paragraphs" ? keepRows.length : Math.min(keepRows.length, rowCap)
     let filled = 0
     for (let i = 0; i < tableRows; i++) {
       const row = rows.get(keepRows[i])!
@@ -146,7 +166,16 @@ export function sheetToBlocks(
     })
     for (const r of keepRows) {
       const row = rows.get(r)!
-      for (const key of Object.keys(row)) if (row[+key] !== "") blocks.push({ type: "paragraph", text: row[+key], pageNumber: sheetIndex + 1 })
+      const links = formatting?.links.get(r)
+      for (const key of Object.keys(row)) {
+        if (row[+key] === "") continue
+        const href = links?.get(+key)
+        blocks.push({
+          type: "paragraph", text: row[+key], pageNumber: sheetIndex + 1,
+          ...(formatting ? { preserveWhitespace: true, sourceCell: formatting.origins.get(r + "," + key) ?? { row: r, col: +key } } : {}),
+          ...(href ? { href } : {}),
+        })
+      }
     }
     return blocks
   }
@@ -157,7 +186,7 @@ export function sheetToBlocks(
   // 칸 20만 개 키를 만들어 22초였다)
   const width = keepCols.length
   const covered = new Uint8Array(keepRows.length * width) // 칸 번호 = 표 행 × width + 표 열
-  const mergeMap = new Map<number, { colSpan: number; rowSpan: number; text: string }>()
+  const mergeMap = new Map<number, CellContext>()
   // 남은 행·열 목록은 오름차순이다: 병합마다 목록 전체를 거르면 행마다 병합이 있는 시트가 제곱 시간이었다(16만 행 30초) → 이분 탐색으로 범위만
   const lower = (a: number[], v: number) => { let lo = 0, hi = a.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (a[mid] < v) lo = mid + 1; else hi = mid } return lo }
   for (const m of merges) {
@@ -170,10 +199,18 @@ export function sheetToBlocks(
     while (j2 < j1 && !covered[i0 * width + j2]) j2++
     let i2 = i0 + 1
     grow: for (; i2 < i1; i2++) for (let j = j0; j < j2; j++) if (covered[i2 * width + j]) break grow
-    // 병합 글은 원래 머리 칸의 글 — 머리 행·열이 빠졌으면 병합 안 첫 글
-    let text = rows.get(m.r1)?.[m.c1] ?? ""
-    for (let i = i0; !text && i < i2; i++) for (let j = j0; j < j2; j++) { text = rows.get(keepRows[i])?.[keepCols[j]] ?? ""; if (text) break }
-    mergeMap.set(i0 * width + j0, { colSpan: j2 - j0, rowSpan: i2 - i0, text })
+    let text = ""
+    let href: string | undefined
+    findText: for (let i = i0; i < i2; i++) {
+      const cells = rows.get(keepRows[i])!
+      for (let j = j0; j < j2; j++) {
+        if (!cells[keepCols[j]]) continue
+        text = cells[keepCols[j]]
+        href = formatting?.links.get(keepRows[i])?.get(keepCols[j])
+        break findText
+      }
+    }
+    mergeMap.set(i0 * width + j0, { colSpan: j2 - j0, rowSpan: i2 - i0, text, ...(href ? { href } : {}) })
     for (let i = i0; i < i2; i++) covered.fill(1, i * width + j0, i * width + j2)
   }
 
@@ -181,17 +218,23 @@ export function sheetToBlocks(
   const cellRows: CellContext[][] = []
   for (let ri = 0; ri < keepRows.length; ri++) {
     const cells = rows.get(keepRows[ri])
+    const links = formatting?.links.get(keepRows[ri])
     const row: CellContext[] = []
     for (let ci = 0; ci < keepCols.length; ci++) {
       const key = ri * width + ci
       const merge = covered[key] ? mergeMap.get(key) : undefined
       if (covered[key] && !merge) continue // 병합 머리가 아닌 덮인 칸
-      row.push({ text: merge ? merge.text : cells?.[keepCols[ci]] ?? "", colSpan: merge?.colSpan ?? 1, rowSpan: merge?.rowSpan ?? 1 })
+      const column = keepCols[ci]
+      const href = cells?.[column] ? links?.get(column) : undefined
+      row.push(merge ?? { text: cells?.[column] ?? "", colSpan: 1, rowSpan: 1, ...(href ? { href } : {}) })
     }
     cellRows.push(row)
   }
 
-  const table = buildTable(cellRows, { keepAnchoredEmptyCols, maxRows: rowCap, maxCols: keepCols.length })
+  const table = buildTable(cellRows, {
+    keepAnchoredEmptyCols, maxRows: rowCap, maxCols: keepCols.length, preserveWhitespace: formatting?.preserveWhitespace,
+    keepSpannedCols: !!formatting && keepAnchoredEmptyCols,
+  })
   if (table.rows > 0) {
     // 표 행·열 → 원본 시트 행·열. buildTable 은 행을 빼지 않고 열은 뒤쪽 빈 열만 자르므로 앞에서부터 표 크기만큼이다
     table.sourceRows = keepRows.slice(0, table.rows)

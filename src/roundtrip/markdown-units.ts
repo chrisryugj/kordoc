@@ -504,6 +504,7 @@ export function unescapeGfmCell(text: string): string {
 export interface HtmlCellInfo {
   /** 태그 안 콘텐츠 원문 */
   inner: string
+  literalText?: boolean
   colSpan: number
   rowSpan: number
   /** 재현 시에만: 격자 좌표 */
@@ -596,7 +597,7 @@ export function parseHtmlTable(raw: string): HtmlRowInfo[] | null {
   let depth = 0
   let currentRow: HtmlCellInfo[] | null = null
   let cellStart = -1
-  let cellInfo: { colSpan: number; rowSpan: number } | null = null
+  let cellInfo: HtmlCellInfo | null = null
   const rows: HtmlRowInfo[] = []
   let m: RegExpExecArray | null
 
@@ -624,9 +625,12 @@ export function parseHtmlTable(raw: string): HtmlRowInfo[] | null {
         const cs = parseInt(attrs.match(/colspan\s*=\s*["']?(\d+)/i)?.[1] || "1", 10)
         const rs = parseInt(attrs.match(/rowspan\s*=\s*["']?(\d+)/i)?.[1] || "1", 10)
         cellStart = m.index + m[0].length
-        cellInfo = { colSpan: clampSpan(isNaN(cs) ? 1 : cs, MAX_COLS), rowSpan: clampSpan(isNaN(rs) ? 1 : rs, MAX_ROWS) }
+        cellInfo = { inner: "", colSpan: clampSpan(isNaN(cs) ? 1 : cs, MAX_COLS), rowSpan: clampSpan(isNaN(rs) ? 1 : rs, MAX_ROWS) }
+        if (/\sdata-kordoc-literal(?:\s|$)/.test(attrs)) cellInfo.literalText = true
       } else if (cellStart >= 0 && cellInfo && currentRow) {
-        currentRow.push({ inner: raw.slice(cellStart, m.index), colSpan: cellInfo.colSpan, rowSpan: cellInfo.rowSpan })
+        cellInfo.inner = raw.slice(cellStart, m.index)
+        if (cellInfo.literalText) cellInfo.inner = cellInfo.inner.replaceAll("&#93;", "]")
+        currentRow.push(cellInfo)
         cellStart = -1
         cellInfo = null
       }

@@ -1,7 +1,7 @@
 import { stripScriptTags } from "./script-tags.js"
 import { toPlainMarkdown } from "./plain-markdown.js"
 import { joinSpacedLabels } from "./spaced-labels.js"
-import { parsePageRange, pageRangeError } from "./page-range.js"
+import { hasRequestedPagesAfter, parsePageRange, pageRangeError } from "./page-range.js"
 import { toHtmlTables } from "./html-tables.js"
 import { htmlCellLinks } from "./html-cell-links.js"
 import { memosMarkdown } from "./memo-notes.js"
@@ -13,6 +13,7 @@ import { parseHwp3Document } from "./hwp3/parser.js"
 import { isComFallbackAvailable, extractTextViaCom, comResultToParseResult } from "./hwpx/com-fallback.js"
 import { isDistributionSentinel } from "./hwp5/sentinel.js"
 import { parseXlsxDocument } from "./xlsx/parser.js"
+import { MAX_SHEETS } from "./xlsx/sheet-blocks.js"
 import { parseXlsDocument } from "./xls/parser.js"
 import { parsePptDocument } from "./ppt/parser.js"
 import { parseDocxDocument } from "./docx/parser.js"
@@ -21,7 +22,7 @@ import { parsePptxDocument } from "./pptx/parser.js"
 import { parseHwpmlDocument } from "./hwpml/parser.js"
 import type { ParseResult, ParseSuccess, ParseOptions, IRBlock, OcrPageLines, ParseWarning, ExtractedImage, InternalParseResult, DocumentMetadata } from "./types.js"
 import { classifyError, KordocError, sanitizeError, toArrayBuffer } from "./utils.js"
-import { blocksToMarkdown } from "./table/builder.js"
+import { forPlainMarkdown, blocksToMarkdown } from "./table/builder.js"
 import { readImageQrCodes } from "./qr.js"
 import { ocrEmbeddedImages } from "./ocr/embedded-image-ocr.js"
 import { validateOcrOptions } from "./ocr/options.js"
@@ -107,14 +108,20 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
     else if ((result.fileType === "hwp" || result.fileType === "hwpx") && (result.metadata?.pageMode === "layout" || result.metadata?.pageMode === "reflow")) attachRowPages(result.blocks, "layout", result.warnings)
   }
   let out = result
+  const sheetSelection = result.fileType === "cell" || result.fileType === "xls"
   // 문서 쪽과 겹치지 않는 쪽 범위("abc"·"99") — 빈 결과를 조용히 성공으로 내던 것을 경고로 알린다
-  if (result.success && opts?.pages && result.pageCount && parsePageRange(opts.pages, result.pageCount).size === 0) {
+  if (result.success && opts?.pages !== undefined && (opts.pages || sheetSelection)
+    && result.pageCount && !hasRequestedPagesAfter(opts.pages, 0, result.pageCount)) {
     out = { ...result, warnings: [...(result.warnings ?? []), { code: "PARTIAL_PARSE", message: `요청한 쪽 범위(${opts.pages})가 문서 쪽(1~${result.pageCount})과 겹치지 않습니다` }] }
   }
   if (withPages && out.success && !out.pages) {
     const hwpPageMode = format === "hwp" || format === "hwpx" ? out.metadata?.pageMode : undefined
     const pages = projectPages(out.blocks, opts, hwpPageMode)
-    if (pages) out = { ...out, pages }
+    if (pages && sheetSelection && opts?.pages !== undefined) {
+      // 여러 쪽에 걸친 표 때문에 blocksToPages가 채운 중간 빈 쪽은 시트 선택에 포함되지 않는다.
+      const selected = parsePageRange(opts.pages, MAX_SHEETS)
+      out = { ...out, pages: pages.filter(page => selected.has(page.pageNumber)) }
+    } else if (pages) out = { ...out, pages }
   }
   if (out.success && out.fileType === "hwp" && opts?.inlineImages && out.images?.length && out.pages) {
     try {
@@ -124,9 +131,10 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
       out = { ...out, warnings: [...(out.warnings ?? []), { code: "SKIPPED_IMAGE", message: "쪽별 마크다운에 그림을 넣지 못해 원본 파일 참조를 유지했습니다" }] }
     }
   }
+  const literal = out.fileType === "cell"
   // plain: 그림 자리 표시·링크 URL·밑줄/굵게 표기를 걷은 글 위주 Markdown (블록 IR 은 그대로)
   if (out.success && opts?.plain) {
-    out = { ...out, markdown: toPlainMarkdown(out.markdown), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: toPlainMarkdown(p.markdown) })) } : {}) }
+    out = { ...out, markdown: toPlainMarkdown(out.markdown, literal), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: toPlainMarkdown(p.markdown, literal) })) } : {}) }
   }
   // joinSpacedLabels: 폭을 맞추려고 띄어 친 이름표("성 명"·"○ 사 업 비 :")를 붙인다 (블록 IR 은 그대로, 모든 형식이 같은 함수)
   if (out.success && opts?.joinSpacedLabels) {
@@ -134,11 +142,11 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
   }
   // htmlTables: 모든 표를 태그마다 한 줄씩 들여쓴 HTML 로 (파이프 표 포함)
   if (out.success && opts?.htmlTables) {
-    out = { ...out, markdown: toHtmlTables(out.markdown), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: toHtmlTables(p.markdown) })) } : {}) }
+    out = { ...out, markdown: toHtmlTables(out.markdown, literal), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: toHtmlTables(p.markdown, literal) })) } : {}) }
   }
   // htmlCellLinks: HTML 표 셀의 링크를 <a href> 로 (htmlTables 로 HTML 이 된 표 포함)
-  if (out.success && opts?.htmlCellLinks) {
-    out = { ...out, markdown: htmlCellLinks(out.markdown), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: htmlCellLinks(p.markdown) })) } : {}) }
+  if (out.success && opts?.htmlCellLinks && !(literal && opts.plain)) {
+    out = { ...out, markdown: htmlCellLinks(out.markdown, literal), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: htmlCellLinks(p.markdown, literal) })) } : {}) }
   }
   return out
 }
@@ -208,17 +216,18 @@ async function dispatch(
         return { success: false, fileType: "unknown", error: "지원하지 않는 Office 문서 형식입니다(XLSB 등). DOCX·XLSX·PPTX 로 저장한 뒤 다시 시도하세요.", code: "UNSUPPORTED_FORMAT" }
       }
       // unknown은 손상 ZIP·비표준 섹션 경로의 HWPX 복구를 위해 기존 파서로 전달
-      return parseHwpx(buffer, opts)
+      return parseHwpxResult(buffer, opts)
     }
     case "hwp": {
-      // OLE2 기반 포맷 세분화: HWP 5.x vs XLS (Excel 97-2003) vs PPT (PowerPoint 97-2003). 그 밖 OLE2(Word 97-2003 등)는
+      // OLE2 기반 포맷 세분화: HWP 5.x, 한셀 Cell8, XLS (Excel 97-2003), PPT (PowerPoint 97-2003). 그 밖 OLE2(Word 97-2003 등)는
       // HWP 파서로 보내면 "FileHeader 스트림 없음" 이 되므로 무엇인지와 할 일을 알린다
       const ole2Format = inspectOle2Format(buffer)
       if (ole2Format === "xls") return parseXls(buffer, opts)
       if (ole2Format === "ppt") return parsePpt(buffer, opts)
+      if (ole2Format === "cell") return parseCellResult(buffer, opts)
       const other = OTHER_OLE2[ole2Format]
       if (other) return { success: false, fileType: "unknown", error: other, code: ole2Format === "encrypted-ooxml" ? "ENCRYPTED" : "UNSUPPORTED_FORMAT" }
-      return parseHwp(buffer, opts)
+      return parseHwpResult(buffer, opts)
     }
     case "hwp3":
       return parseHwp3(buffer, opts)
@@ -286,7 +295,7 @@ async function withImageFormat(
 
 /** 블록에서 마크다운을 다시 만든다 — 그림 인라인은 `images` 를 넘길 때만 다시 건다 */
 function blocksMarkdown(blocks: IRBlock[], options: ParseOptions | undefined, images: ParseSuccess["images"], budget: PixelBudget): string {
-  const md = blocksToMarkdown(blocks, { tableFormat: options?.tableFormat })
+  const md = blocksToMarkdown(blocks, forPlainMarkdown({ tableFormat: options?.tableFormat, plain: options?.plain }))
   if (!(options?.inlineImages && options.images !== false && images?.length)) return md
   try { return inlineImagesIntoMarkdown(md, images, { compress: true, budget }) } catch { return md /* 파서 경로와 같이 원본 참조로 둔다 */ }
 }
@@ -294,7 +303,8 @@ function blocksMarkdown(blocks: IRBlock[], options: ParseOptions | undefined, im
 /** 쪽별 마크다운(#68): HWP·HWPX 조판 쪽에서는 표를 행이 놓인 쪽마다 갈라 싣는다(#369). */
 function projectPages(blocks: IRBlock[], options: ParseOptions | undefined, hwpPageMode: DocumentMetadata["pageMode"]) {
   const paged = hwpPageMode === "layout" || hwpPageMode === "reflow" ? splitRowPagedTables(blocks) : blocks
-  return blocksToPages(paged, bs => blocksToMarkdown(bs, { tableFormat: options?.tableFormat }))
+  const render = forPlainMarkdown(options ?? {})
+  return blocksToPages(paged, bs => blocksToMarkdown(bs, render))
 }
 
 async function withHwpImages(
@@ -448,6 +458,10 @@ export async function parseHwp3(buffer: ArrayBuffer, options?: ParseOptions): Pr
 /** HWPX 파일을 Markdown으로 변환.
  *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parseHwpx(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  return parseHwpxResult(buffer, options?.plain ? { ...options, plain: false } : options)
+}
+
+async function parseHwpxResult(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
   const optionError = rejectedOptions(options)
   if (optionError) return { success: false, fileType: "hwpx", error: optionError }
   try {
@@ -481,6 +495,10 @@ function withoutReflowNotice<T extends { warnings?: ParseWarning[] }>(doc: T, op
 /** HWP 5.x 바이너리 파일을 Markdown으로 변환.
  *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
 export async function parseHwp(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  return parseHwpResult(buffer, options?.plain ? { ...options, plain: false } : options)
+}
+
+async function parseHwpResult(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
   const optionError = rejectedOptions(options)
   if (optionError) return { success: false, fileType: "hwp", error: optionError }
   try {
@@ -632,6 +650,29 @@ export async function parseXls(buffer: ArrayBuffer, options?: ParseOptions): Pro
     return scriptsOff({ success: true, fileType: "xls", markdown: md, blocks, metadata, warnings: webp.warnings, images: images?.length ? images : undefined, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }, options?.scriptTags === false)
   } catch (err) {
     return { success: false, fileType: "xls", error: sanitizeError(err), code: classifyError(err) }
+  }
+}
+
+/** 한셀 Cell8 파일을 Markdown으로 변환.
+ *  파서 옵션만 적용(parse() 의 후처리 옵션은 보지 않음, docs/usage.md 형식별 함수) */
+export async function parseCell(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  const optionError = rejectedOptions(options)
+  if (optionError) return { success: false, fileType: "cell", error: optionError }
+  if (inspectOle2Format(buffer) !== "cell") {
+    return { success: false, fileType: "cell", error: "지원하지 않는 한셀 파일 형식입니다", code: "UNSUPPORTED_FORMAT" }
+  }
+  const { plain: _plain, htmlTables: _htmlTables, htmlCellLinks: _htmlCellLinks, ...parserOptions } = options ?? {}
+  return parseCellResult(buffer, parserOptions)
+}
+
+async function parseCellResult(buffer: ArrayBuffer, options?: ParseOptions): Promise<ParseResult> {
+  try {
+    const { parseCellDocument, renderCellMemo } = await import("./cell/parser.js")
+    const { markdown, blocks, metadata, warnings, memos } = await parseCellDocument(buffer, options)
+    const md = options?.memos && memos?.length ? markdown + memosMarkdown(memos, renderCellMemo) : markdown
+    return { success: true, fileType: "cell", markdown: md, blocks, metadata, warnings, pageCount: metadata?.pageCount, ...(memos?.length ? { memos } : {}) }
+  } catch (err) {
+    return { success: false, fileType: "cell", error: sanitizeError(err), code: classifyError(err) }
   }
 }
 

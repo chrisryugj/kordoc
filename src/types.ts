@@ -4,6 +4,7 @@
 
 export interface CellContext {
   text: string
+  href?: string
   colSpan: number
   rowSpan: number
   /** HWP5 셀 열 주소 (0-based) — 병합 테이블 배치용 */
@@ -37,6 +38,10 @@ export interface IRBlock {
   text?: string
   /** 원본 공백 규칙을 적용한 글. 렌더링에서 공백과 글을 다시 정리하지 않는다. */
   preserveWhitespace?: boolean
+  /** 시트명·도형처럼 Markdown 문법이 아닌 원문 그대로 표시할 글 */
+  literalText?: boolean
+  /** Cell8 시트가 표 예산을 넘어 칸을 문단으로 낸 경우 원본 행·열 (A1은 0, 0) */
+  sourceCell?: { row: number; col: number }
   table?: IRTable
   /** 헤딩 레벨 (1-6), type="heading"일 때 사용 */
   level?: number
@@ -167,10 +172,20 @@ export interface TableClassificationSummary {
   reasons: TableClassificationReason[]
 }
 
+/** 시트의 병합 범위 (0부터, 양끝 포함) */
+export interface SheetMerge {
+  r1: number
+  c1: number
+  r2: number
+  c2: number
+}
+
 export interface IRTable {
   rows: number
   cols: number
   cells: IRCell[][]
+  /** 칸과 캡션에 저장된 글을 Markdown 문법으로 해석하지 않는다. */
+  literalText?: boolean
   /** PDF의 1열 데이터 표나 테두리가 있는 빈 입력란을 HTML 표로 유지한다. 목록성 틀의 평탄화와 구분한다. */
   renderAsTable?: boolean
   /** 첫 행을 헤더로 렌더링할지 여부 (현재: rows > 1이면 true — 의미적 감지가 아닌 레이아웃 힌트) */
@@ -180,12 +195,14 @@ export interface IRTable {
   /** 원본 표 식별자(HWPX `hp:tbl id`) — 렌더 region(`RenderRegion.sourceId`)과의 조인 키 */
   sourceId?: string
   /**
-   * XLSX·XLS 시트 표에서만: 표 행 i 가 원본 시트의 몇 번째 행인가(0부터, 길이 = rows). 글 없는 행·열은 표에서 빠지므로
+   * XLSX·XLS·Cell8 시트 표에서만: 표 행 i 가 원본 시트의 몇 번째 행인가(0부터, 길이 = rows). 글 없는 행·열은 표에서 빠지므로
    * 표 서수와 시트 주소가 다르다 — 표 칸 (i, j) 의 원본 칸은 (sourceRows[i], sourceCols[j]) 다(시트 A1 = (0, 0))
    */
   sourceRows?: number[]
-  /** XLSX·XLS 시트 표에서만: 표 열 j 가 원본 시트의 몇 번째 열인가(0부터, 길이 = cols). `sourceRows` 참고 */
+  /** XLSX·XLS·Cell8 시트 표에서만: 표 열 j 가 원본 시트의 몇 번째 열인가(0부터, 길이 = cols). `sourceRows` 참고 */
   sourceCols?: number[]
+  /** BIFF8(XLS·NXL) 시트 표의 원본 병합 범위. 빈 행·열이 표에서 빠져도 원본 시트 좌표를 쓴다. */
+  sourceMerges?: SheetMerge[]
   /**
    * `ParseOptions.rowPages` 를 켰을 때만: 표 행 i(`cells[i]`)가 놓인 원본 쪽 범위 (#373, 길이 = rows). 문서 `blocks` 의 표 블록에 달고,
    * 칸 안 중첩 표에는 달지 않는다. 블록 `pageNumber` 는 그대로 표가 시작하는 쪽이다. PDF 와 조판 쪽(`metadata.pageMode: "layout"`)으로 읽은 HWP·HWPX
@@ -226,6 +243,8 @@ export interface RowPageRange {
 
 export interface IRCell {
   text: string
+  /** 저장된 셀 하이퍼링크 주소. 표시 글은 text 에 따로 보존한다. */
+  href?: string
   /** 원본 공백 규칙을 적용한 칸 글. */
   preserveWhitespace?: boolean
   colSpan: number
@@ -263,7 +282,7 @@ export interface DocumentMetadata {
   createdAt?: string
   /** 수정일시 (ISO 8601) */
   modifiedAt?: string
-  /** 페이지/섹션 수: pageMode="layout"이면 조판 정보로 센 페이지 수, "reflow"면 다시 짠 줄을 더해 센 페이지 수, "section"이면 섹션 수 */
+  /** 페이지/섹션 수: pageMode="layout"이면 조판 정보로 센 페이지 수, "reflow"면 다시 짠 줄을 더해 센 페이지 수, "section"이면 섹션 수. CELL은 전체 시트 수 */
   pageCount?: number
   /**
    * 페이지 경계 신뢰도 (#66) — "layout": 조판 정보 기반 실제 페이지
@@ -295,6 +314,7 @@ export interface ParseOptions {
    * - 문자열: "1-3", "1,3,5-7"
    *
    * PDF: 정확한 페이지 단위. HWP/HWPX: 섹션 단위 근사치.
+   * XLS·XLSX·CELL은 시트 번호를 쓴다. Cell8은 앞 100개 시트까지 읽는다.
    * DOCX: Word 가 저장한 조판 쪽 — 쪽을 매기지 않은 문서(표지 없음·app.xml Pages 와 쪽 수 다름)는 거르지 않는다.
    */
   pages?: number | number[] | string
@@ -345,8 +365,8 @@ export interface ParseOptions {
   ocrRecDict?: OcrModelFile
   /** 진행률 콜백 — current: 현재 페이지/섹션, total: 전체 수 */
   onProgress?: (current: number, total: number) => void
-  /** 취소 신호: `parse()` 가 쪽(PDF·OCR)·구역(HWP·HWPX)·시트(XLS·XLSX) 사이와 파싱 앞뒤에 보고, 취소되면 `signal.reason` 으로
-   *  거부한다(결과 객체를 돌려주지 않는다). 형식별 함수(`parseHwpx` 등)는 보지 않는다. 수식 OCR 한 쪽 안처럼 쪽 사이가 아닌 일은 그 일이 끝난 뒤 멈춘다 */
+  /** 취소 신호: `parse()` 가 쪽(PDF·OCR)·구역(HWP·HWPX)·시트(XLS·XLSX·CELL) 사이와 파싱 앞뒤에 보고, 취소되면 `signal.reason` 으로
+   *  거부한다(결과 객체를 돌려주지 않는다). 형식별 함수(`parseHwpx` 등)는 보지 않는다. 수식 OCR 한 쪽이나 Cell8 워커의 추출 작업은 끝난 뒤 취소를 확인한다 */
   signal?: AbortSignal
   /** PDF 머리글/바닥글 자동 제거 */
   removeHeaderFooter?: boolean
@@ -405,7 +425,7 @@ export interface ParseOptions {
    *  빈 서식 문서에서 "이 칸에 무엇을 적나"(예: "학교명 기재 금지")가 안내문뿐일 때 켠다. HWPX·HWP5,
    *  DOCX(채우지 않은 콘텐츠 컨트롤 sdtPr > showingPlcHdr 의 안내문)·ODT(text:placeholder) */
   includeFieldPlaceholders?: boolean
-  /** 메모(한글 "메모 넣기")를 마크다운 끝에 "메모" 절로 모아 낸다 (#180). 기본 false: 본문만, 메모는 결과 `memos` 로만. HWPX·HWP5·DOCX·XLSX·ODT·PPTX·PPT(슬라이드 메모) */
+  /** 메모(한글 "메모 넣기")를 마크다운 끝에 "메모" 절로 모아 낸다 (#180). 기본 false: 본문만, 메모는 결과 `memos` 로만. HWPX·HWP5·DOCX·XLSX·CELL·ODT·PPTX·PPT(슬라이드 메모) */
   memos?: boolean
   /** 비밀번호로 보호된 문서의 열기 암호.
    *  HWPX(ODF AES-256-CBC)·HWP3(DES) 지원. 한컴 DRM(문서 보안)은 별개라 해당 없음. */
@@ -481,7 +501,7 @@ export interface ParseOptions {
    *  `"position"`: 화면 위 자리로 위→아래·왼→오른쪽, 제목 개체 틀 먼저. 그룹·mc:AlternateContent 는 한 덩어리로 놓고, 위치 없는 개체 틀은
    *  레이아웃·마스터 자리를 물려받는다. 겹쳐서 자를 수 없거나 위치를 모르는 도형이 있는 슬라이드·그룹 안은 저장 순서. `layoutTables: "keep"` 에서는 저장 순서 */
   pptxOrder?: "xml" | "position"
-  /** 차트 값을 표로("차트: 제목 (종류)" 캡션, 항목 열 + 계열 열), SmartArt 를 중첩 목록으로 낸다. HWP·HWPX·DOCX·PPTX·XLSX·ODT(차트 개체의 자체 표).
+  /** 차트 값을 표로("차트: 제목 (종류)" 캡션, 항목 열 + 계열 열), SmartArt 를 중첩 목록으로 낸다. HWP·HWPX·DOCX·PPTX·XLSX·CELL·ODT(차트 개체의 자체 표).
    *  HWP·HWPX·PPT·PPTX·DOCX 안 엑셀 개체(OLE, BIFF8 통합 문서)도 시트 표로("엑셀 개체: 시트 이름" 캡션).
    *  기본 false — 끄면 출력 불변(차트는 본문 글이 아니라 별도 파트의 그림 자료다). `layoutTables: "keep"` 에서는 내지 않는다 */
   charts?: boolean
@@ -594,7 +614,7 @@ export type ErrorCode =
   | "NO_SECTIONS"
   | "PARSE_ERROR"
   | "MISSING_DEPENDENCY"
-  /** 결과 직렬화가 런타임 문자열 한계를 넘음 — 이미지 다량 문서의 JSON 출력 (#65) */
+  /** 파싱 결과 또는 직렬화한 출력의 크기 상한 초과 */
   | "OUTPUT_TOO_LARGE"
   /** 입력 경로가 존재하지 않음(ENOENT) — 문서 파싱 이전 단계의 실패 */
   | "FILE_NOT_FOUND"
@@ -602,11 +622,11 @@ export type ErrorCode =
 // ─── 파싱 결과 (discriminated union) ────────────────
 
 /** 감지된 파일 형식 */
-export type FileType = "hwpx" | "hwp" | "hwp3" | "hwpml" | "pdf" | "xlsx" | "xls" | "docx" | "pptx" | "ppt" | "odt" | "image" | "unknown"
+export type FileType = "hwpx" | "hwp" | "hwp3" | "hwpml" | "pdf" | "xlsx" | "xls" | "cell" | "docx" | "pptx" | "ppt" | "odt" | "image" | "unknown"
 
 interface ParseResultBase {
   fileType: FileType
-  /** 페이지/섹션 수 — PDF: 실제 페이지 수, HWP/HWPX: 섹션 수, XLSX: 시트 수 */
+  /** 페이지/섹션 수 — PDF: 실제 페이지 수, HWP/HWPX: 섹션 수, XLS/XLSX/CELL: 시트 수 */
   pageCount?: number
   /** 이미지 기반 PDF 여부 (텍스트 추출 불가) */
   isImageBased?: boolean
@@ -635,7 +655,7 @@ export interface ParseSuccess extends ParseResultBase {
    * 마크다운을 만든 것. 페이지 경계는 `metadata.pageMode` 와 PAGE_BOUNDARY_APPROXIMATE 경고를 함께 확인한다
    * ("layout" = 조판 정보 기준, "section" = 섹션 근사). `pages` 옵션으로 범위를
    * 줄이면 그 범위만 담긴다. 페이지 번호를 매기지 않는 문서(Word 조판 표지가 없는 DOCX 등)에서는 없고,
-   * XLSX 는 `pageCount` 와 같은 의미로 시트 한 장이 한 쪽이다.
+   * XLS·XLSX·CELL은 시트 한 장이 한 쪽이고 `pageCount`는 시트 수다.
    *
    * 여러 페이지에 걸친 표는 `blocks` 에서 시작 페이지 한 블록이다. PDF 와 HWP/HWPX("layout")는 여기서
    * 행이 놓인 쪽마다 표를 갈라 싣고(#136, #369), 그 밖의 형식은 표가 이어지는 중간 페이지의 `markdown` 이
@@ -650,7 +670,7 @@ export interface ParseSuccess extends ParseResultBase {
   ocrLines?: OcrPageLines[]
   /** PDF·이미지에서 내보낸 쪽 그림. `pageImages`를 켜면 OCR 사용 여부와 관계없이 쪽 번호 순으로 담는다 */
   pageImages?: PageImage[]
-  /** 문서의 메모(한글 "메모 넣기"). 메모가 있는 HWPX·HWP5·DOCX(메모)·XLSX(칸 메모)·ODT(office:annotation)·PPTX·PPT(슬라이드 메모) 문서에서만, 문서 순서 (#180). 본문 마크다운에는 섞지 않는다
+  /** 문서의 메모(한글 "메모 넣기"). 메모가 있는 HWPX·HWP5·DOCX(메모)·XLSX·CELL(칸 메모)·ODT(office:annotation)·PPTX·PPT(슬라이드 메모) 문서에서만, 문서 순서 (#180). 본문 마크다운에는 섞지 않는다
    *  (`memos` 옵션을 켜면 끝에 모아 낸다) */
   memos?: MemoNote[]
 }
@@ -668,6 +688,8 @@ export interface MemoNote {
   offset: number
   /** 메모가 붙은 문단이 든 블록의 `blocks` 순번 (표 칸 안이면 그 표 블록) — 못 찾으면 없음 */
   blockIndex?: number
+  /** Cell8 메모가 붙은 원본 시트 번호(1부터)와 A1 형식의 셀 주소 */
+  sourceCell?: { sheetNumber: number; address: string }
   /** 작성자 */
   author?: string
   /** 만든 시각 (ISO 8601) */
@@ -1063,7 +1085,7 @@ export interface InternalParseResult {
   outline?: OutlineItem[]
   warnings?: ParseWarning[]
   images?: ExtractedImage[]
-  /** HWPX·HWP5·DOCX·XLSX·ODT·PPTX·PPT: 메모 (#180) */
+  /** HWPX·HWP5·DOCX·XLSX·CELL·ODT·PPTX·PPT: 메모 (#180) */
   memos?: MemoNote[]
   /** 차트 조판 전용 HWP/HWPX 사본. undefined는 원본 사용, null은 문서 조판 생략. */
   chartRenderBuffer?: ArrayBuffer | null

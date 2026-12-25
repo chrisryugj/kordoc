@@ -283,16 +283,35 @@ function rawSheetToBlocks(
     row[c.col] = cellValueToText(c.value)
     if (c.col > maxCol) maxCol = c.col
   }
-  const merges = sheet.merges
-    .filter(m => m.c1 < BIFF8_COLS)
-    .map(m => ({ r1: m.r1, c1: m.c1, r2: m.r2, c2: Math.min(m.c2, BIFF8_COLS - 1) }))
+  const merges = sheet.merges.map(m => {
+    const c2 = Math.min(m.c2, BIFF8_COLS - 1)
+    maxCol = Math.max(maxCol, c2)
+    return c2 === m.c2 ? m : { ...m, c2 }
+  })
   const unseen = invisibleCells(rows, merges, hides)
   // 칸 하이퍼링크 → "[글](주소)" (XLSX 칸 링크와 같은 도우미)
   if (sheet.links) linkSheetCells(rows, sheet.links)
-  // 종전과 같이 병합 끝 열까지 표 폭에 넣는다 (셀 없는 병합 머리 행도 열이 산다)
-  for (const m of merges) if (m.c2 > maxCol) maxCol = m.c2
   const blocks = sheetToBlocks(sheetName, rows, maxCol, merges, sheetIndex, warnings, keepAnchoredEmptyCols, textBudget)
-  noteSheetInvisible(invisible, unseen, sheetIndex + 1, blocks.find(b => b.type === "table"))
+  const tableBlock = blocks.find(b => b.type === "table")
+  const table = tableBlock?.table
+  if (table) {
+    let count = textBudget.sourceMergeCount ?? 0
+    for (const m of sheet.merges) {
+      if (m.r1 > m.r2 || m.c1 > m.c2 || m.c2 >= BIFF8_COLS) continue
+      if (count >= MAX_TABLE_CELLS) {
+        warnings.push({
+          page: sheetIndex + 1,
+          message: `시트 "${sheetName}": 통합 문서 원본 병합 상한(${MAX_TABLE_CELLS.toLocaleString("en-US")}개)을 넘어 뒤 병합 좌표는 보존하지 않았습니다`,
+          code: "TRUNCATED_TABLE",
+        })
+        break
+      }
+      (table.sourceMerges ??= []).push(m)
+      count++
+    }
+    textBudget.sourceMergeCount = count
+  }
+  noteSheetInvisible(invisible, unseen, sheetIndex + 1, tableBlock)
   return blocks
 }
 
@@ -389,10 +408,7 @@ export function parseXlsDocumentSync(
   const totalSheets = Math.min(globals.sheets.length, MAX_SHEETS)
   const capWarning = sheetCapWarning(globals.sheets.length)
   if (capWarning) warnings.push(capWarning)
-  let pageFilter: Set<number> | null = null
-  if (options?.pages) {
-    pageFilter = parsePageRange(options.pages, totalSheets)
-  }
+  const pageFilter = options?.pages !== undefined ? parsePageRange(options.pages, totalSheets) : null
 
   // 6. 각 시트 처리
   const allBlocks: IRBlock[] = []

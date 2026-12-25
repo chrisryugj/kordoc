@@ -15,7 +15,7 @@
  */
 
 import JSZip from "jszip"
-import { blocksToMarkdown, showEmptyColumnTables, tableBudgetWarning } from "../table/builder.js"
+import { forPlainMarkdown, blocksToMarkdown, showEmptyColumnTables, tableBudgetWarning } from "../table/builder.js"
 import { liftCellPages, stampCellParaPages, unframeLayoutTables } from "../table/layout-frames.js"
 import { tableCacheWarning, tablePageWarning, tableUnsizedWarning, clearRowPages } from "../hwp-table-page.js"
 import { MAX_AUTO_REFLOW, reflowPageWarning, reflowStopWarning, reflowFailWarning, reflowBudgetWarning } from "../reflow-notices.js"
@@ -294,7 +294,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
     .filter(b => b.type === "heading" && b.level && b.text)
     .map(b => ({ level: b.level!, text: b.text!, pageNumber: b.pageNumber }))
 
-  const markdown = textOnly ? "" : blocksToMarkdown(shown, { tableFormat: options?.tableFormat })
+  const markdown = textOnly ? "" : blocksToMarkdown(shown, forPlainMarkdown({ tableFormat: options?.tableFormat, plain: options?.plain }))
   const memos = shared.memos.list.length ? locateMemoBlocks(shown, shared.memos.list, warnings) : undefined
   reportInvisible(shared.invisible.log, shown, warnings, { pages: pageFilter })
   const charts = await chartSource?.prepare({ pageMode: metadata.pageMode, pageCount: metadata.pageCount }, options?.pages, warnings)

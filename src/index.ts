@@ -14,7 +14,7 @@ import { parse } from "./parse.js"
 import { blocksToMarkdown } from "./table/builder.js"
 import { toArrayBuffer } from "./utils.js"
 
-export { parse, parseImage, parseHwp3, parseHwpx, parseHwp, parsePdf, parseXlsx, parseXls, parseDocx, parsePptx, parsePpt, parseOdt, parseHwpml } from "./parse.js"
+export { parse, parseImage, parseHwp3, parseHwpx, parseHwp, parsePdf, parseXlsx, parseXls, parseCell, parseDocx, parsePptx, parsePpt, parseOdt, parseHwpml } from "./parse.js"
 
 // ─── 서식 채우기 API ────────────────────────────────
 
@@ -232,7 +232,7 @@ export { detectFormat, detectOle2Format, detectZipFormat, isHwpxFile, isOldHwpFi
 export type {
   ParseResult, ParseSuccess, ParseFailure, FileType,
   PageMarkdown, PageQuality, DocumentQualitySummary,
-  IRBlock, IRBlockType, IRTable, IRCell, CellContext, RowPageRange,
+  IRBlock, IRBlockType, IRTable, IRCell, CellContext, RowPageRange, SheetMerge,
   BoundingBox, InlineStyle, ImageData, ExtractedImage,
   DocumentMetadata, ParseOptions, ErrorCode, MemoNote, InvisibleText,
   ParseWarning, WarningCode, OutlineItem,

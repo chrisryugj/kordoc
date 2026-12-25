@@ -30,6 +30,9 @@ for (const required of ["NOTICE", "THIRD_PARTY"]) {
 // 라이선스 전문이 실제로 들어 있는지 (빈 디렉터리 방지)
 const tpDir = join(root, "THIRD_PARTY")
 if (existsSync(tpDir)) {
+  for (const needed of ["LICENSE", "UNICODE-LICENSE.txt", "UNICODE-NOTICE.txt", "licenses"]) {
+    if (!existsSync(join(tpDir, "untack", needed))) errors.push(`THIRD_PARTY/untack/${needed} 누락`)
+  }
   const entries = readdirSync(tpDir)
   for (const needed of ["apache-2.0.LICENSE", "claw-hwp.LICENSE", "rhwp-forms.txt", "hayro-pdf.txt"]) {
     if (!entries.includes(needed)) {

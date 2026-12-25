@@ -10,7 +10,7 @@
 
 > *Kore'nin belge cehennemi eşsizdir. Orada yedi yıl hayatta kalan bir kamu görevlisi tarafından geliştirildi.*
 
-kordoc, yapay zekanın Kore kamu belgelerini okuyup yazmasını sağlar. HWP 3.x/5.x, HWPX, HWPML, PDF, XLS/XLSX, DOCX, PPT/PPTX ve görselleri (PNG/JPG/WebP/TIFF/GIF/BMP/AVIF/HEIC/PCX) Markdown ve yapılandırılmış veriye dönüştürür; Markdown'dan HWPX veya HWP resmi belgeleri üretir. Kütüphane, CLI, HTTP API veya MCP sunucusu olarak kullanılabilir.
+kordoc, yapay zekanın Kore kamu belgelerini okuyup yazmasını sağlar. HWP 3.x/5.x, HWPX, HWPML, PDF, XLS/XLSX, HanCell (CELL), Nexcel (NXL), DOCX, PPT/PPTX ve görselleri (PNG/JPG/WebP/TIFF/GIF/BMP/AVIF/HEIC/PCX) Markdown ve yapılandırılmış veriye dönüştürür; Markdown'dan HWPX veya HWP resmi belgeleri üretir. Kütüphane, CLI, HTTP API veya MCP sunucusu olarak kullanılabilir.
 
 [한국어](README.md) · [English](README-EN.md) · [Kullanım kılavuzu](docs/usage-en.md) · [Kıyaslamalar](docs/benchmarks-en.md) · [Değişiklik günlüğü](CHANGELOG.md)
 
@@ -61,6 +61,8 @@ Ayrıştırma, karşılaştırma, üretim, inceleme, görselleştirme ve daha fa
 npx kordoc document.hwpx -o document.md
 npx kordoc *.pdf --jobs 4 -d ./output
 npx kordoc document.pdf --format json --pages 1-3
+npx kordoc ledger.cell --pages 2 --memos   # İkinci sayfayı hücre açıklamalarıyla oku
+npx kordoc ledger.nxl --pages 2   # Nexcel (BIFF8) dosyasının ikinci sayfasını oku
 npx kordoc scan.pdf --ocr-mode on -o scan.md
 npx kordoc generate report.md --preset report -o report.hwpx
 npx kordoc to-hwpx document.hwp -o document.hwpx
@@ -96,7 +98,7 @@ await writeFile("report.hwpx", Buffer.from(hwpx))
 
 ## Özellikler
 
-- **Okuma**: Markdown, IR, sayfa metni, RAG parçaları, yerel OCR (el yazısı dahil), görsellerdeki QR kod değerleri (`--qr-codes`), tüm görseller için tek görsel biçimi (`--image-format png|webp`), tablo olarak grafik verileri ve liste olarak SmartArt (`--charts`, HWP, HWPX, DOCX, PPTX, XLSX, ODT), PNG veya WebP olarak grafik çizimleri (`--chart-images`, HWP, HWPX, `@rhwp/core` ve `sharp` gerekir)
+- **Okuma**: Markdown, IR, sayfa metni, RAG parçaları, yerel OCR (el yazısı dahil), görsellerdeki QR kod değerleri (`--qr-codes`), tüm görseller için tek görsel biçimi (`--image-format png|webp`), tablo olarak grafik verileri ve liste olarak SmartArt (`--charts`, HWP, HWPX, DOCX, PPTX, XLSX, CELL, ODT), PNG veya WebP olarak grafik çizimleri (`--chart-images`, HWP, HWPX, `@rhwp/core` ve `sharp` gerekir)
 - **Karşılaştırma ve düzenleme**: Blok/hücre farkları, biçimi koruyan HWPX/HWP yamaları, örnek bir belgenin biçiminde yeni içerik
 - **Oluşturma**: Markdown → HWPX veya HWP (HWP için `npm install @rhwp/core`, ardından `-o doc.hwp`), resmi belge ön ayarları, birim şablonları (`--template`) ve rapor PDF görünümü (`--layout`), içindekiler sayfa numaraları, tablolar, denklemler ve grafikler
 - **Dönüştürme**: Biçimlendirmeyi koruyarak HWP 5.x → HWPX (yazı tipleri, paragraf biçimleri, tablolar, resimler, şekiller, denklemler, üst bilgiler, dipnotlar, grafikler; dağıtım korumalı ve değişiklik izlemeli belgeler dahil). PDF, DOCX ve diğerleri `-o document.hwpx` ile okunan içerikten HWPX'e dönüştürülür

@@ -9,6 +9,7 @@
 
 import { escapeLiteralTags, tidyScriptTags, wrapScript } from "../script-tags.js"
 import type { SstRun } from "./sst.js"
+import type { SheetMerge } from "../types.js"
 import { escapeLiteralDollar, MAX_TABLE_CELLS } from "../table/builder.js"
 import { ALL_CELLS, markCell, type HidingStyles, type SheetHides, type ValueKind } from "../xlsx/invisible.js"
 import {
@@ -53,18 +54,11 @@ export interface RawCell {
   value: CellValue
 }
 
-export interface MergeRange {
-  r1: number
-  c1: number
-  r2: number
-  c2: number
-}
-
 export interface RawSheet {
   /** 시트 시작 BOF의 절대 오프셋 */
   bofOffset: number
   cells: RawCell[]
-  merges: MergeRange[]
+  merges: SheetMerge[]
   /** 칸이 표 칸 상한(MAX_TABLE_CELLS)에 닿아 뒤 칸을 담지 않았다 */
   capped?: boolean
   /** 병합이 표 칸 상한에 닿아 뒤 병합을 담지 않았다 */
@@ -207,7 +201,7 @@ export function extractSheetCells(
   look?: { styles: HidingStyles; hides: SheetHides },
 ): { sheet: RawSheet; endIndex: number } {
   const cells: RawCell[] = []
-  const merges: MergeRange[] = []
+  const merges: SheetMerge[] = []
   const links: SheetLink[] = []
   const formulaLinks: SheetLink[] = [] // HYPERLINK 수식 칸의 주소: 한 칸에 둘 다 있으면 HLink 를 쓰게 뒤에 붙인다(XLSX 와 같다)
   const bofOffset = records[bofIndex].offset
