@@ -47,7 +47,11 @@ export async function ocrEmbeddedImages(blocks: IRBlock[], options: ParseOptions
           ocred++
           try {
             const buf = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
-            found = (await parseImageDocument(buf, options, 1, fetchGate)).blocks
+            const r = await parseImageDocument(buf, options, 1, fetchGate)
+            found = r.blocks
+            // 글이 없는 그림은 흔하다(OCR_FAILED) — 읽다가 잃은 것만 그림 이름과 함께 알린다
+            const { pageNumber: page, imageData: { filename } } = b
+            warnings.push(...r.warnings.filter(w => w.code !== "OCR_FAILED").map(w => ({ ...w, page, message: `삽입 그림${filename ? ` ${filename}` : ""}: ${w.message}` })))
           } catch (err) {
             // 모델·sharp 가 없으면 그림마다 같은 실패라 한 번만 알리고 멈춘다
             failed = err instanceof Error ? err.message : String(err)

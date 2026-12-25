@@ -48,6 +48,11 @@ export function ortThreads(
   return positiveInt(raw)
 }
 
+/** MLX 가 깔린 파이썬의 경로(`KORDOC_MLX_PYTHON`). 주면 맥(arm64) GPU 를 MLX 로 쓴다 (mlx-worker.ts) */
+export function mlxPython(raw: string | undefined = typeof process !== "undefined" ? process.env?.KORDOC_MLX_PYTHON : undefined): string | undefined {
+  return raw?.trim() || undefined
+}
+
 /**
  * OCR 이 쪽 하나에 쓰는 제한 시간(ms). `KORDOC_OCR_PAGE_TIMEOUT_SEC`(초)를 주면 기본값 대신 쓴다. 우선순위를 낮춰 뒤에서
  * 돌리면 같은 쪽도 몇 배가 걸려, 기본값으로는 멀쩡한 쪽을 건너뛴다.
@@ -67,7 +72,7 @@ const positiveInt = (raw: string | undefined): number | undefined => /^\s*[1-9]\
  * 시간의 다섯 배 넘는 CPU 를 썼다. 끄면 결과와 걸린 시간은 거의 같고 CPU 는 절반이다. onnxruntime 설정 설명
  * (onnxruntime_session_options_config_keys.h)도 사용자 기기에서 도는 작업은 꺼 두는 쪽을 기본으로 삼는다
  */
-const NO_SPINNING = { session: { intra_op: { allow_spinning: "0" } } }
+export const NO_SPINNING = { session: { intra_op: { allow_spinning: "0" } } }
 
 /**
  * EP 후보를 차례로 시도해 세션을 만든다 — 앞 후보가 실패하면 다음으로, 마지막 후보의 에러는 그대로 던진다.

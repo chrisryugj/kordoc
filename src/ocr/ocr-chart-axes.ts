@@ -6,164 +6,115 @@
  * 그 아래 가로 눈금(한 줄의 수 4개+, 한 간격). 축이 감싼 판 안 상자와 축 이름표 줄까지 뺀다
  */
 import type { OcrItem } from "./engine.js"
+import { maxOf, minOf } from "../pdf/large-arrays.js"
 
-const NUMBER = /^-?\d+(?:\.\d+)?%?$/
-/** 시간 눈금("1:30") — 분으로 */
-const CLOCK = /^(\d{1,2}):(\d{2})$/
+/** 눈금 하나: 축 방향 자리, 값, 그 수가 든 상자 */
+interface Tick { pos: number; value: number; it: OcrItem }
 
-const value = (t: string) => { const m = CLOCK.exec(t); return m ? Number(m[1]) * 60 + Number(m[2]) : Number(t.replace(/%$/, "")) }
+const cx = (it: OcrItem) => it.x + it.w / 2
+const cy = (it: OcrItem) => it.y + it.h / 2
+const words = (it: OcrItem) => it.text.trim().split(/\s+/)
+const sameLine = (a: OcrItem, b: OcrItem) => Math.abs(cy(a) - b.y - b.h / 2) <= Math.min(a.h, b.h) * 0.6
+const bounds = (boxes: OcrItem[]) => ({
+  x1: minOf(boxes.map(it => it.x)), x2: maxOf(boxes.map(it => it.x + it.w)), y1: minOf(boxes.map(it => it.y)), y2: maxOf(boxes.map(it => it.y + it.h)),
+})
 
-interface Axis { x1: number; x2: number; y1: number; y2: number; h: number; zero?: boolean; gap?: number }
+/** 수 하나짜리 상자의 값(아니면 NaN). 끝의 "-" 는 눈금 금이고, 시간 눈금("1:30")은 분으로 센다 */
+function number(it: OcrItem): number {
+  const [, hours, minutes, value] = /^\s*(?:(\d{1,2}):(\d{2})|(-?\d+(?:\.\d+)?)%?)\s*-?$/.exec(it.text) ?? []
+  return hours ? Number(hours) * 60 + Number(minutes) : Number(value)
+}
+
+/** 이웃한 눈금 사이 값 차이와 자리 차이 */
+const steps = (ticks: Tick[]) => ticks.slice(1).map((t, i) => ({ value: t.value - ticks[i].value, pos: t.pos - ticks[i].pos }))
 
 /** 위→아래(왼→오) 차례 눈금에서 값이 한 간격으로 바뀌고 자리 간격도 고른 가장 긴 구간 — 축 끝에 붙은 원점 "0"·범례 수를 떼어 낸다 */
-function evenRun(ticks: Array<{ pos: number; value: number }>): Array<{ pos: number; value: number }> {
-  let best: typeof ticks = []
-  for (let s = 0; s + 1 < ticks.length; s++) {
-    const step = ticks[s + 1].value - ticks[s].value, gap = ticks[s + 1].pos - ticks[s].pos
-    if (step === 0 || gap <= 0) continue
-    let e = s + 1
+function evenRun(ticks: Tick[]): Tick[] {
+  let best: Tick[] = []
+  steps(ticks).forEach((first, s, all) => {
+    if (first.value === 0 || first.pos <= 0) return
     // 값은 한 간격(OCR 이 눈금 하나쯤 잘못 읽은 "35" 는 자리로 넘긴다), 자리 간격은 첫 간격의 ±35%
-    while (e + 1 < ticks.length) {
-      const d = ticks[e + 1].pos - ticks[e].pos, v = ticks[e + 1].value - ticks[e].value
-      if (Math.abs(d - gap) > gap * 0.35 || Math.abs(v - step) > Math.abs(step) * 0.25) break
-      e++
-    }
-    if (e - s + 1 > best.length) best = ticks.slice(s, e + 1)
-  }
+    let end = s
+    while (end < all.length && !(Math.abs(all[end].pos - first.pos) > first.pos * 0.35 || Math.abs(all[end].value - first.value) > Math.abs(first.value) * 0.25)) end++
+    const run = ticks.slice(s, end + 1)
+    if (run.length > best.length) best = run
+  })
   return best
 }
 
-const number = (t: string) => { const s = t.replace(/-$/, "").trim(); return NUMBER.test(s) || CLOCK.test(s) ? value(s) : null }
-
-/** 세로 눈금 — 오른쪽 끝이 맞는 수 하나 상자들 가운데 위→아래 값이 한 간격으로 줄고 자리도 고른 4개+(0 에서 끝나면 3개+) */
-function valueAxes(items: OcrItem[]): Axis[] {
-  const nums = items.filter(it => number(it.text) !== null)
-  const out: Axis[] = []
-  const used = new Set<OcrItem>()
-  for (const seed of nums) {
-    if (used.has(seed)) continue
-    const col = nums.filter(it => Math.abs(it.x + it.w - seed.x - seed.w) <= seed.h * 0.8).sort((a, b) => a.y - b.y)
-    const run = evenRun(col.map(it => ({ pos: it.y + it.h / 2, value: number(it.text)!, it })))
-    if (run.length < (run[run.length - 1]?.value === 0 ? 3 : 4) || run[1].value > run[0].value) continue
-    const ticks = run.map(r => (r as unknown as { it: OcrItem }).it)
-    for (const it of ticks) used.add(it)
-    const h = ticks.reduce((a, it) => a + it.h, 0) / ticks.length
-    out.push({ x1: Math.min(...ticks.map(it => it.x)), x2: Math.max(...ticks.map(it => it.x + it.w)), y1: ticks[0].y, y2: ticks[ticks.length - 1].y + ticks[ticks.length - 1].h, h,
-      zero: run[run.length - 1].value === 0, gap: (run[run.length - 1].pos - run[0].pos) / (run.length - 1) })
-  }
-  return out
-}
-
-/** 가로 눈금 — 한 줄에 놓인 수만 든 상자들(OCR 이 "18 24 30"·"54" 로 나눠 읽는다)을 낱 수로 펼쳐, 왼→오 값이 한 간격으로 느는 4개+ */
-function timeAxes(items: OcrItem[]): Axis[] {
-  const numeric = items.filter(it => { const t = it.text.trim().split(/\s+/); return t.length > 0 && t.every(x => NUMBER.test(x)) })
-  const out: Axis[] = []
-  const used = new Set<OcrItem>()
-  for (const seed of numeric) {
-    if (used.has(seed)) continue
-    const row = numeric.filter(it => Math.abs(it.y + it.h / 2 - seed.y - seed.h / 2) <= Math.min(it.h, seed.h) * 0.6).sort((a, b) => a.x - b.x)
-    // 상자 안 수는 글자 수 비례로 자리를 나눈다
-    const ticks = row.flatMap(it => {
-      const text = it.text.trim(), per = it.w / Math.max(1, text.length)
-      return [...text.matchAll(/\S+/g)].map(m => ({ pos: it.x + (m.index! + m[0].length / 2) * per, value: value(m[0]), it }))
-    })
-    const run = evenRun(ticks)
-    if (run.length < 4 || run[1].value < run[0].value) continue
-    const boxes = [...new Set(run.map(r => (r as unknown as { it: OcrItem }).it))]
+/** 씨앗 상자와 나란한 상자들을 along 차례로 읽어 눈금이 나오면 축 하나다. 축에 든 상자는 다시 씨앗이 되지 않는다 */
+function findAxes(pool: OcrItem[], along: "x" | "y", beside: typeof sameLine, read: (line: OcrItem[]) => Tick[]) {
+  const used = new Set<OcrItem>(), sorted = [...pool].sort((a, b) => a[along] - b[along])
+  return pool.flatMap(seed => {
+    const ticks = used.has(seed) ? [] : read(sorted.filter(it => beside(it, seed))), boxes = ticks.map(t => t.it)
     for (const it of boxes) used.add(it)
-    out.push({ x1: Math.min(...boxes.map(it => it.x)), x2: Math.max(...boxes.map(it => it.x + it.w)), y1: Math.min(...boxes.map(it => it.y)), y2: Math.max(...boxes.map(it => it.y + it.h)), h: seed.h })
-  }
-  return out
-}
-
-/** 세로 눈금(맨 아래 0) 바로 밑의 범주 이름 줄 — 숫자 없는 짧은 글(낱말 4개 안) 둘 이상(한 상자에 여러 낱말이면 그 수) */
-function categoryRow(items: OcrItem[], v: Axis & { zero?: boolean }): OcrItem[] {
-  if (!v.zero) return []
-  const row = items.filter(it => {
-    const cy = it.y + it.h / 2, t = it.text.trim()
-    return cy > v.y2 && cy < v.y2 + 3 * v.h && it.x > v.x2 && !/\d/.test(t) && /[가-힣A-Za-z]{2}/.test(t) && t.split(/\s+/).length <= 4
+    return ticks.length ? [{ ...bounds(boxes), ticks, h: seed.h }] : []
   })
-  if (!row.length) return []
-  const base = row[0].y + row[0].h / 2
-  const line = row.filter(it => Math.abs(it.y + it.h / 2 - base) <= v.h * 0.6)
-  const words = line.reduce((n, it) => n + it.text.trim().split(/\s+/).length, 0)
-  return words >= 2 && Math.max(...line.map(it => it.x + it.w)) > v.x2 + 6 * v.h ? line : []
-}
-
-/**
- * 숲 그림(forest plot) — 세로 눈금 없이 가로 눈금 아래에 "Favours …"·"… better" 비교 이름표가 붙는다(약품 설명서 하위군 분석 그림). 원본에선
- * 그림이라 글이 아니다. 눈금 줄에서 위로는 줄 사이가 촘촘한(줄 높이 2.5배 안) 데까지, 아래로는 "그림·Figure·표" 설명 줄 앞까지 뺀다
- */
-function forestPlotItems(items: OcrItem[], horizontals: Axis[], drop: Set<number>): void {
-  const cy = (it: OcrItem) => it.y + it.h / 2
-  for (const hz of [...horizontals, ...linearAxes(items)]) {
-    const h = hz.h
-    // 이름표는 눈금 아래(「Favours …」)나 위(「← Placebo better」)
-    const label = items.some(it => cy(it) > hz.y1 - 3 * h && cy(it) < hz.y2 + 3 * h && /favou?rs?|better|우세/i.test(it.text))
-    if (!label) continue
-    const rows = [...new Set(items.map(cy))].sort((a, b) => a - b)
-    const at = rows.findIndex(y => y >= hz.y1)
-    let top = hz.y1, bottom = hz.y2
-    for (let i = at - 1; i >= 0 && rows[i + 1] - rows[i] <= 2.5 * h; i--) top = rows[i]
-    const caption = (y: number) => items.some(it => Math.abs(cy(it) - y) < h * 0.5 && /^(그림|Figure|Fig\.|표)\s*\d/.test(it.text.trim()))
-    for (let i = at; i + 1 < rows.length && rows[i + 1] - rows[i] <= 2.5 * h && !caption(rows[i + 1]); i++) bottom = rows[i + 1]
-    items.forEach((it, i) => { if (cy(it) >= top - h * 0.5 && cy(it) <= bottom + h * 0.5) drop.add(i) })
-  }
-}
-
-/** 숲 그림 가로 눈금 — 수 하나짜리 상자 3개+ 가 한 줄에 놓이고 자리가 값에 비례한다(OCR 이 눈금 "0" 을 놓쳐 간격이 고르지 않아도) */
-function linearAxes(items: OcrItem[]): Axis[] {
-  const nums = items.filter(it => number(it.text) !== null)
-  const out: Axis[] = []
-  const used = new Set<OcrItem>()
-  for (const seed of nums) {
-    if (used.has(seed)) continue
-    const row = nums.filter(it => Math.abs(it.y + it.h / 2 - seed.y - seed.h / 2) <= Math.min(it.h, seed.h) * 0.6).sort((a, b) => a.x - b.x)
-    if (row.length < 3) continue
-    const pts = row.map(it => ({ pos: it.x + it.w / 2, value: number(it.text)! }))
-    const slopes = pts.slice(1).map((p, i) => (p.pos - pts[i].pos) / (p.value - pts[i].value))
-    if (slopes.some(k => !(k > 0)) || Math.max(...slopes) > Math.min(...slopes) * 1.25) continue
-    for (const it of row) used.add(it)
-    out.push({ x1: row[0].x, x2: row[row.length - 1].x + row[row.length - 1].w, y1: Math.min(...row.map(it => it.y)), y2: Math.max(...row.map(it => it.y + it.h)), h: seed.h })
-  }
-  return out
 }
 
 /** 차트 판 안 상자 번호 — 세로 눈금 아래 붙은 가로 눈금이 있는 판만(숲 그림은 가로 눈금 + 비교 이름표) */
 export function chartPlotItems(items: OcrItem[]): Set<number> {
   const drop = new Set<number>()
-  const verticals = valueAxes(items)
-  const horizontals = timeAxes(items)
-  forestPlotItems(items, horizontals, drop)
-  if (!verticals.length) return drop
-  for (const v of verticals) {
+  const dropWhere = (inside: (it: OcrItem) => boolean) => items.forEach((it, i) => { if (inside(it)) drop.add(i) })
+  const dropRows = (top: number, bottom: number, h: number) => dropWhere(it => cy(it) >= top - h * 0.5 && cy(it) <= bottom + h * 0.5)
+  const rows = [...new Set(items.map(cy))].sort((a, b) => a - b)
+  /** at 줄에서 줄 사이가 줄 높이 2.5배 안으로 이어지는 끝 줄 번호. 아래로 갈 때는 "그림·Figure·표" 설명 줄 앞에서 멈춘다 */
+  const reach = (at: number, step: 1 | -1, h: number) => {
+    while (Math.abs(rows[at + step] - rows[at]) <= 2.5 * h &&
+      !(step > 0 && items.some(it => Math.abs(cy(it) - rows[at + 1]) < h * 0.5 && /^(그림|Figure|Fig\.|표)\s*\d/.test(it.text.trim())))) at += step
+    return at
+  }
+
+  const numbers = items.filter(it => !isNaN(number(it)))
+  const ticksOf = (line: OcrItem[], pos: (it: OcrItem) => number) => line.map(it => ({ pos: pos(it), value: number(it), it }))
+  // 세로 눈금 — 오른쪽 끝이 맞는 수 하나 상자들 가운데 위→아래 값이 한 간격으로 줄고 자리도 고른 4개+(0 에서 끝나면 3개+)
+  const verticals = findAxes(numbers, "y", (it, seed) => Math.abs(it.x + it.w - seed.x - seed.w) <= seed.h * 0.8, column => {
+    const run = evenRun(ticksOf(column, cy))
+    return run.length >= (run[run.length - 1]?.value === 0 ? 3 : 4) && run[1].value < run[0].value ? run : []
+  })
+  // 가로 눈금 — 한 줄에 놓인 수만 든 상자들(OCR 이 "18 24 30"·"54" 로 나눠 읽는다)을 낱 수로 펼쳐, 왼→오 값이 한 간격으로 느는 4개+.
+  // 상자 안 수는 글자 수 비례로 자리를 나눈다
+  const horizontals = findAxes(items.filter(it => /^\s*(?:-?\d+(?:\.\d+)?%?(?:\s+|$))+$/.test(it.text)), "x", sameLine, row => {
+    const run = evenRun(row.flatMap(it => {
+      const text = it.text.trim(), per = it.w / text.length
+      return [...text.matchAll(/\S+/g)].map(m => ({ pos: it.x + (m.index + m[0].length / 2) * per, value: parseFloat(m[0]), it }))
+    }))
+    return run.length > 3 && run[1].value > run[0].value ? run : []
+  })
+  // 숲 그림 가로 눈금 — 수 하나짜리 상자 3개+ 가 한 줄에 놓이고 자리가 값에 비례한다(OCR 이 눈금 "0" 을 놓쳐 간격이 고르지 않아도).
+  // 값이 모두 같은 표 행("1 1 1")은 기울기가 모두 무한대라 눈금이 아니다
+  const proportional = findAxes(numbers, "x", sameLine, row => {
+    const ticks = ticksOf(row, cx), slopes = steps(ticks).map(d => d.pos / d.value)
+    return row.length > 2 && minOf(slopes) > 0 && maxOf(slopes) < Infinity && maxOf(slopes) <= minOf(slopes) * 1.25 ? ticks : []
+  })
+
+  // 숲 그림(forest plot) — 세로 눈금 없이 가로 눈금 아래(「Favours …」)나 위(「← Placebo better」)에 비교 이름표가 붙는다(약품 설명서 하위군 분석
+  // 그림). 원본에선 그림이라 글이 아니다. 눈금 줄에서 위아래로 줄 사이가 촘촘한 데까지 뺀다
+  for (const { y1, y2, h } of [...horizontals, ...proportional]) {
+    if (!items.some(it => cy(it) > y1 - 3 * h && cy(it) < y2 + 3 * h && /favou?r|better|우세/i.test(it.text))) continue
+    const at = rows.findIndex(y => y >= y1), top = reach(at, -1, h), bottom = reach(at, 1, h)
+    dropRows(top < at ? rows[top] : y1, bottom > at ? rows[bottom] : y2, h)
+  }
+
+  for (const { x1, x2, y1, ticks } of verticals) {
+    const last = ticks[ticks.length - 1], bottom = last.it.y + last.it.h, h = ticks.reduce((sum, t) => sum + t.it.h, 0) / ticks.length
     // 가로 눈금은 세로 눈금 맨 아래 밑(줄 다섯 안 — 사이에 범례 줄이 끼기도 한다)에서 세로 눈금 오른쪽으로 뻗는다
-    const hz = horizontals.find(a => a.y1 >= v.y2 - v.h && a.y1 <= v.y2 + 5 * v.h && a.x1 >= v.x1 - v.h && a.x1 <= v.x2 + 4 * v.h && a.x2 > v.x2 + 8 * v.h)
-    // 막대 차트는 가로축이 범주 이름 줄이다("평일 토요일 일요일") — 맨 아래 눈금 바로 밑(줄 셋 안), 세로 눈금 오른쪽에 숫자 없는 짧은 글이
-    // 둘 이상 같은 높이로 늘어선다. 이 꼴은 맨 아래 눈금이 0 인 축만(값 축 끝이 원점)
-    const cats = hz ? [] : categoryRow(items, v)
-    if (!hz && cats.length === 0) continue
-    // 판: 세로 눈금 왼쪽 축 이름(세로로 쓴 "SURVIVAL")부터 가로 눈금(범주 줄) 오른쪽 끝까지, 맨 위 눈금 위 한 줄부터 가로 눈금 아래 축 이름 한 줄까지
-    const bottom = hz ? hz.y2 + 2.5 * v.h : Math.max(...cats.map(c => c.y + c.h)) + 0.5 * v.h
-    const right = hz ? hz.x2 + 2 * v.h : Math.max(...cats.map(c => c.x + c.w)) + v.h
-    // 막대 차트는 맨 위 눈금 위로 한 눈금 간격(OCR 이 놓친 윗눈금·막대 위 값 표지)까지
-    // 맨 위 눈금 위로 한 눈금 간격까지 — 큰 상자로 읽은 윗눈금("100", 오른끝 맞춤에서 빠짐)도 판이다(생존 곡선)
-    const x1 = v.x1 - 5 * v.h, x2 = right, y1 = v.y1 - Math.max(1.5 * v.h, v.gap ?? 0), y2 = bottom
-    items.forEach((it, i) => {
-      const cx = it.x + it.w / 2, cy = it.y + it.h / 2
-      if (cx >= x1 && cx <= x2 && cy >= y1 && cy <= y2 && it.x >= x1 - v.h && it.x + it.w <= x2 + v.h) drop.add(i)
-    })
-    // 판 바로 밑 위험 인원 표("Number at Risk" 와 군마다 인원 줄)도 그림이다 — 이름표부터 줄 사이가 줄 높이 2.5배 안으로 이어지는 데까지
-    // (그림 설명 줄 앞에서 멈춘다). 군 이름이 판 왼쪽 밖에서 시작해 판 폭으로는 못 잡는다
-    const cyOf = (it: OcrItem) => it.y + it.h / 2
-    const risk = items.find(it => cyOf(it) > y2 - v.h && cyOf(it) < y2 + 4 * v.h && /at\s*risk|위험\s*(대상|인원)/i.test(it.text))
-    if (risk) {
-      const rows = [...new Set(items.map(cyOf))].sort((a, b) => a - b)
-      let end = cyOf(risk)
-      for (let k = rows.indexOf(end); k + 1 < rows.length && rows[k + 1] - rows[k] <= 2.5 * v.h
-        && !items.some(it => Math.abs(cyOf(it) - rows[k + 1]) < v.h * 0.5 && /^(그림|Figure|Fig\.|표)\s*\d/.test(it.text.trim())); k++) end = rows[k + 1]
-      items.forEach((it, i) => { if (cyOf(it) >= cyOf(risk) - v.h * 0.5 && cyOf(it) <= end + v.h * 0.5) drop.add(i) })
-    }
+    const axis = horizontals.find(a => a.y1 >= bottom - h && a.y1 <= bottom + 5 * h && a.x1 >= x1 - h && a.x1 <= x2 + 4 * h && a.x2 > x2 + 8 * h)
+    // 막대 차트는 가로축이 범주 이름 줄이다("평일 토요일 일요일") — 맨 아래 눈금 바로 밑(줄 셋 안), 세로 눈금 오른쪽에 숫자 없는 짧은 글(낱말 넷 안)이
+    // 둘 이상(한 상자에 여러 낱말이면 그 수) 같은 높이로 늘어선다. 이 꼴은 맨 아래 눈금이 0 인 축만(값 축 끝이 원점)
+    const names = items.filter(it => cy(it) > bottom && cy(it) < bottom + 3 * h && it.x > x2 && /^\D*[가-힣A-Za-z]{2}\D*$/.test(it.text) && words(it).length <= 4)
+      .filter((it, _, [first]) => Math.abs(cy(it) - cy(first)) <= h * 0.6)
+    const base = axis ?? bounds(names)
+    if (!axis && !(last.value === 0 && names.flatMap(words).length > 1 && base.x2 > x2 + 6 * h)) continue
+    // 판: 세로 눈금 왼쪽 축 이름(세로로 쓴 "SURVIVAL")부터 가로 눈금(범주 줄) 오른쪽 끝까지, 맨 위 눈금 위로 한 눈금 간격(OCR 이 놓치거나 큰 상자로
+    // 읽은 윗눈금 "100"·막대 위 값 표지)부터 가로 눈금 아래 축 이름 한 줄까지
+    const left = x1 - 5 * h, right = base.x2 + (axis ? 2 : 1) * h, end = base.y2 + (axis ? 2.5 : 0.5) * h
+    const top = y1 - Math.max(1.5 * h, (last.pos - ticks[0].pos) / (ticks.length - 1))
+    dropWhere(it => cx(it) >= left && cx(it) <= right && cy(it) >= top && cy(it) <= end && it.x >= left - h && it.x + it.w <= right + h)
+    // 판 바로 밑 위험 인원 표("Number at Risk" 와 군마다 인원 줄)도 그림이다 — 이름표부터 줄 사이가 촘촘한 데까지. 군 이름이 판 왼쪽 밖에서 시작해
+    // 판 폭으로는 못 잡는다
+    const risk = items.find(it => cy(it) > end - h && cy(it) < end + 4 * h && /at\s*risk|위험\s*(대상|인원)/i.test(it.text))
+    if (risk) dropRows(cy(risk), rows[reach(rows.indexOf(cy(risk)), 1, h)], h)
   }
   return drop
 }

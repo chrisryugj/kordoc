@@ -17,6 +17,7 @@
  */
 
 import type { LineSegment } from "../pdf/line-types.js"
+import { maxOf, minOf } from "../pdf/large-arrays.js"
 
 /**
  * 잉크 판정 휘도 상한 — 셀 배경 음영(회색 ~220)은 통과, 실선(진회~검정·남색)만 잉크. 0.12mm 가는 괘선이 픽셀 경계에
@@ -34,6 +35,8 @@ const INK_BG_DELTA = 35
 const BG_BLOCK_PT = 12
 /** 칸 바탕 밝기 — 칸 픽셀 휘도의 이 분위(글자·괘선이 칸의 절반 넘게 덮지 않는 한 종이 밝기) */
 const BG_PERCENTILE = 0.8
+/** 옅은 괘선까지 보는 휘도 상한 — 진한 표 틀 안에서만 쓴다 */
+const FAINT_LUMA_MAX = 240
 /** 이보다 밝은 잉크(옅은 회색)는 넓게 칠한 면이면 잉크에서 뺀다 — 20% 회색 머리 띠(휘도 204)가 잉크 덩어리가 됐다 */
 const LIGHT_INK_MIN = 161
 /** 옅은 회색 면 판정 창 반지름 (pt) — 창의 절반 넘게 옅은 회색이면 면(안쪽·가장자리), 가는 괘선(1~3px)은 절반에 못 미친다 */
@@ -103,6 +106,8 @@ const FILL_CHAIN_END_PT = 8
 const FILL_DIV_SIDE = 2
 /** 칠한 칸 사이 흰 틈 — 본문 괘선 y 에서 칠한 칸 윗변·아랫변까지 거리 (pt) */
 const FILL_GAP_PT = 1.5
+/** 옅은 괘선을 찾아볼 표 틀 수 상한 */
+const MAX_FRAMES = 32
 
 /** 픽셀 공간(top-left origin) 선분 — 두께는 밴드 픽셀 수 */
 export interface PxSegment {
@@ -121,751 +126,492 @@ export interface RulingLines {
 }
 
 /**
- * RGBA 래스터에서 수평/수직 괘선 감지.
- * @param scale 렌더 스케일 (px/pt) — 길이·두께 임계를 pt 기준으로 환산
+ * 쪽을 한 번 훑어 휘도·잉크(0 없음 · 1 진함 · 2 옅은 회색)·옅은 마스크를 함께 구한다. spots 는 흰 화소가 아닌 자리(쪽의 1~2할)라 뒤의 고리는
+ * 이 자리만 돌고, light 는 그 가운데 옅은 회색 잉크다
  */
-/** 어두운 바탕 쪽의 픽셀별 잉크 휘도 상한(칸 바탕 − INK_BG_DELTA). 바탕이 밝은 쪽은 null — 고정 문턱 그대로 */
-function dimPaperInkMax(luma: Uint8Array, width: number, height: number, scale: number): Uint8Array | null {
-  const hist = new Uint32Array(256)
-  for (let p = 0; p < luma.length; p++) hist[luma[p]]++
-  let paper = 255
-  for (let v = 0; v < 256; v++) if (hist[v] > hist[paper]) paper = v
-  if (paper >= DIM_PAPER_LUMA) return null
-  const block = Math.max(8, Math.round(BG_BLOCK_PT * scale))
-  const bw = Math.ceil(width / block), bh = Math.ceil(height / block)
-  const bg = new Uint8Array(bw * bh)
-  const h = new Uint32Array(256)
-  for (let by = 0; by < bh; by++) {
-    for (let bx = 0; bx < bw; bx++) {
-      h.fill(0)
-      const x0 = bx * block, y0 = by * block, x1 = Math.min(width, x0 + block), y1 = Math.min(height, y0 + block)
-      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) h[luma[y * width + x]]++
-      const want = (x1 - x0) * (y1 - y0) * BG_PERCENTILE
-      let acc = 0, v = 0
-      for (; v < 255; v++) { acc += h[v]; if (acc >= want) break }
-      bg[by * bw + bx] = v
+function readInk(rgba: Uint8Array, width: number, height: number, scale: number) {
+  const n = width * height, luma = new Uint8Array(n).fill(255), ink = new Uint8Array(n), faint = new Uint8Array(n), hist = new Uint32Array(256)
+  // 흰 화소(대부분)는 네 바이트를 한 번에 보고 넘긴다. 투명한 화소도 흰 종이다(투명 바탕 PNG 는 RGB 가 0). 4 의 배수에서 시작하지 않는 부분 배열만 베낀다
+  if (rgba.byteOffset % 4) rgba = new Uint8Array(rgba)
+  const px = new Uint32Array(rgba.buffer, rgba.byteOffset, rgba.length >> 2), spots: number[] = []
+  let light: number[] = []
+  for (let p = 0; p < n; p++) {
+    if (px[p] === 0xffffffff || !(rgba[p * 4 + 3] >= 128)) continue
+    // ITU-R BT.601 휘도 근사 (정수 시프트)
+    const i = p * 4, l = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8
+    hist[luma[p] = l]++
+    spots.push(p)
+    if (l > FAINT_LUMA_MAX) continue
+    faint[p] = 1
+    if (l < LIGHT_INK_MIN) ink[p] = 1
+    else if (l <= INK_LUMA_MAX) { ink[p] = 2; light.push(p) }
+  }
+  hist[255] += n - spots.length
+  if (mode(hist) < DIM_PAPER_LUMA) {
+    const block = Math.max(8, Math.round(BG_BLOCK_PT * scale))
+    for (let y0 = 0; y0 < height; y0 += block) for (let x0 = 0; x0 < width; x0 += block) {
+      const cell: number[] = [], h = new Uint32Array(256)
+      for (let y = y0; y < Math.min(height, y0 + block); y++) for (let x = x0; x < Math.min(width, x0 + block); x++) cell.push(y * width + x)
+      for (const p of cell) h[luma[p]]++
+      let bg = 0
+      for (let seen = h[0]; bg < 255 && seen < cell.length * BG_PERCENTILE;) seen += h[++bg]
+      for (const p of cell) if (luma[p] > Math.max(0, bg - INK_BG_DELTA)) ink[p] = 0
     }
+    light = light.filter(p => ink[p])
   }
-  const out = new Uint8Array(width * height)
-  for (let y = 0; y < height; y++) {
-    const row = ((y / block) | 0) * bw
-    for (let x = 0; x < width; x++) out[y * width + x] = Math.max(0, bg[row + ((x / block) | 0)] - INK_BG_DELTA)
-  }
-  return out
+  return { luma, ink, faint, spots, light }
 }
-
-/** 이번 호출이 조금 기운 가는 선을 봐주는가(SLOPE_TOL 또는 0): detectRulingLines 가 정하고 detectBands 가 읽는다 */
-let slopeTol = 0
 
 /**
- * @param opts.slopeTolerant 원근을 펴서 세로 괘선까지 선 쪽. 쪽 폭에 몇 화소 기운 채 남은 가로·세로 괘선도 선으로 낸다.
- *   행만 밀어 편 쪽(세로 괘선이 아직 기욺)에서 켜면 새로 잡힌 가로선과 기운 세로선이 어긋난 격자를 만들어 표가 흐트러졌다
+ * 옅은 회색으로 칠한 표 칸을 잉크에서 뺀다 — 20% 회색 머리 띠(휘도 204)를 잉크로 보면 띠 전체가 한 덩어리라 그 안의 진한 1px 세로선과
+ * 띠에 붙은 표 테두리까지 "굵은 띠"로 버려져 표 머리 칸이 뭉개졌다(관보 배출 정보 서식 두 단 머리)
  */
-export function detectRulingLines(
-  rgba: Uint8Array,
-  width: number,
-  height: number,
-  scale: number,
-  opts: { slopeTolerant?: boolean } = {},
-): RulingLines {
-  const prev = slopeTol
-  slopeTol = opts.slopeTolerant ? SLOPE_TOL : 0
-  try {
-    return detectRulingLinesAt(rgba, width, height, scale)
-  } finally {
-    slopeTol = prev
-  }
-}
-
-function detectRulingLinesAt(
-  rgba: Uint8Array,
-  width: number,
-  height: number,
-  scale: number,
-): RulingLines {
-  const minLenPx = Math.round(MIN_LINE_LENGTH_PT * scale)
-  const maxThickPx = Math.max(1, Math.floor(MAX_LINE_WIDTH_PT * scale))
-
-  // 잉크 마스크 1회 구축 — 수평/수직 두 패스가 공유
-  const ink = new Uint8Array(width * height)
-  // 휘도는 채움 경계(fillEdges)도 쓴다 — 한 번만 계산
-  const luma = new Uint8Array(width * height)
-  for (let p = 0, i = 0; p < ink.length; p++, i += 4) {
-    // ITU-R BT.601 휘도 근사 (정수 시프트)
-    const l = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8
-    luma[p] = l
-    if (l <= INK_LUMA_MAX && rgba[i + 3] >= 128) ink[p] = 1
-  }
-  const inkMax = dimPaperInkMax(luma, width, height, scale)
-  if (inkMax) for (let p = 0; p < ink.length; p++) if (ink[p] && luma[p] > inkMax[p]) ink[p] = 0
-  // 옅은 회색으로 칠한 표 칸은 선이 아니다 — 20% 회색 머리 띠(휘도 204)를 잉크로 보면 띠 전체가 한 덩어리라 그 안의 진한 1px 세로선과
-  // 띠에 붙은 표 테두리까지 "굵은 띠"로 버려져 표 머리 칸이 뭉개졌다(관보 배출 정보 서식 두 단 머리). 후보는 창의 절반 넘게 옅은 회색인
-  // 픽셀(면의 안쪽·가장자리) — 두 픽셀로 번진 옅은 괘선(192~207)은 창의 절반을 못 채운다
-  const r = Math.max(2, Math.round(FLAT_RADIUS_PT * scale))
-  const sum = new Int32Array((width + 1) * (height + 1))
-  for (let y = 0; y < height; y++) {
-    let row = 0
-    for (let x = 0; x < width; x++) {
-      const p = y * width + x
-      if (ink[p] && luma[p] >= LIGHT_INK_MIN) row++
-      sum[(y + 1) * (width + 1) + x + 1] = sum[y * (width + 1) + x + 1] + row
-    }
-  }
-  const flat: number[] = []
-  for (let y = 0; y < height; y++) {
-    const y0 = Math.max(0, y - r), y1 = Math.min(height, y + r + 1)
-    for (let x = 0; x < width; x++) {
-      const p = y * width + x
-      if (!ink[p] || luma[p] < LIGHT_INK_MIN) continue
-      const x0 = Math.max(0, x - r), x1 = Math.min(width, x + r + 1)
-      const n = sum[y1 * (width + 1) + x1] - sum[y0 * (width + 1) + x1] - sum[y1 * (width + 1) + x0] + sum[y0 * (width + 1) + x0]
-      if (n * 2 > (y1 - y0) * (x1 - x0)) flat.push(p)
-    }
-  }
+function dropCellShading(ink: Uint8Array, light: number[], width: number, height: number, scale: number): void {
+  // 후보는 창의 절반 넘게 옅은 회색인 픽셀(면의 안쪽·가장자리) — 두 픽셀로 번진 옅은 괘선(192~207)은 창의 절반을 못 채운다.
+  // col[x] = 위아래 r 줄 안에서 그 열의 옅은 픽셀 수
+  const r = Math.max(2, Math.round(FLAT_RADIUS_PT * scale)), col = new Int32Array(width)
+  let next = 0, last = 0
+  const flat = light.filter(p => {
+    const x = p % width, y = (p - x) / width, x0 = Math.max(0, x - r), x1 = Math.min(width, x + r + 1)
+    while (light[next] < (y + r + 1) * width) col[light[next++] % width]++
+    while (light[last] < (y - r) * width) col[light[last++] % width]--
+    let sum = 0
+    for (let q = x0; q < x1; q++) sum += col[q]
+    return sum * 2 > (Math.min(height, y + r + 1) - Math.max(0, y - r)) * (x1 - x0)
+  })
   // 후보를 면(4-이웃)으로 묶어 표 칸 음영만 뺀다: 양옆이 진한 괘선이고 네모를 채우며, 괘선이 면 밖으로 이어지거나(표 격자) 괘선 하나
   // 너머 다른 칸 음영과 맞닿아야 한다. 아무 면이나 빼면 그림 입체 틀의 윤곽(수능 한국사), 사진 밝은 면 속 무늬(사진 칸 표), 옅은 음영
   // 칸 옆 진한 음영 칸 가장자리(통계 이출입 표)가 가짜 괘선이 됐다
-  const label = new Int32Array(width * height)
-  for (const p of flat) label[p] = -1
-  const stack: number[] = []
-  let id = 0
-  const cells: { pix: number[]; x0: number; x1: number; y0: number; y1: number; runs: boolean }[] = []
+  const dark = (x: number, y: number) => x >= 0 && x < width && ink[y * width + x] === 1
+  /** (x, y) 에서 dir 쪽 r 안의 첫 진한 화소 x (없으면 -1) */
+  const wall = (x: number, y: number, dir: number) => {
+    for (let d = 1; d <= r; d++) if (dark(x + dir * d, y)) return x + dir * d
+    return -1
+  }
+  for (const p of flat) ink[p] = 3 // 아직 묶지 않은 후보
+  const shades = []
   for (const seed of flat) {
-    if (label[seed] !== -1) continue
-    id++
-    const pix: number[] = []
-    let y0 = height, y1 = 0
-    label[seed] = id; stack.push(seed)
-    while (stack.length) {
-      const p = stack.pop()!
-      pix.push(p)
-      const y = (p / width) | 0, x = p - y * width
-      if (y < y0) y0 = y
-      if (y > y1) y1 = y
-      if (x > 0 && label[p - 1] === -1) { label[p - 1] = id; stack.push(p - 1) }
-      if (x < width - 1 && label[p + 1] === -1) { label[p + 1] = id; stack.push(p + 1) }
-      if (y > 0 && label[p - width] === -1) { label[p - width] = id; stack.push(p - width) }
-      if (y < height - 1 && label[p + width] === -1) { label[p + width] = id; stack.push(p + width) }
+    if (ink[seed] < 3) continue
+    const pix: number[] = [], lo: number[] = [], hi: number[] = [], y0 = (seed / width) | 0
+    const visit = (p: number) => { if (ink[p] === 3) { ink[p] = 2; pix.push(p) } }
+    visit(seed)
+    for (const p of pix) {
+      const x = p % width, i = (p - x) / width - y0
+      lo[i] = Math.min(lo[i] ?? x, x)
+      hi[i] = Math.max(hi[i] ?? x, x)
+      if (x > 0) visit(p - 1)
+      if (x < width - 1) visit(p + 1)
+      visit(p - width)
+      visit(p + width)
     }
     // 행마다 면의 왼끝·오른끝 바로 바깥(r 안)이 진한 잉크인지 — 칸 음영은 양옆이 칸 괘선이다
-    const rows = y1 - y0 + 1
-    const lo = new Int32Array(rows).fill(width), hi = new Int32Array(rows).fill(-1)
-    let x0 = width, x1 = 0
-    for (const p of pix) {
-      const y = (p / width) | 0, x = p - y * width
-      if (x < lo[y - y0]) lo[y - y0] = x
-      if (x > hi[y - y0]) hi[y - y0] = x
-      if (x < x0) x0 = x
-      if (x > x1) x1 = x
-    }
-    const dark = (q: number) => ink[q] !== 0 && luma[q] < LIGHT_INK_MIN
-    let walled = 0
-    for (let i = 0; i < rows; i++) {
-      const base = (y0 + i) * width
-      let l = false, rr = false
-      for (let d = 1; d <= r && lo[i] - d >= 0 && !l; d++) l = dark(base + lo[i] - d)
-      for (let d = 1; d <= r && hi[i] + d < width && !rr; d++) rr = dark(base + hi[i] + d)
-      if (l && rr) walled++
-    }
-    if (walled < rows * 0.8 || pix.length < rows * (x1 - x0 + 1) * 0.7) continue
+    const rows = lo.length, x = { lo: minOf(lo), hi: maxOf(hi) }, walls = lo.map((left, i) => [wall(left, y0 + i, -1), wall(hi[i], y0 + i, 1)])
+    if (walls.filter(w => Math.min(...w) >= 0).length < rows * 0.8 || pix.length < rows * (len(x) + 1) * 0.7) continue
     // 칸 괘선이 면 위나 아래로 4r 넘게 이어지는지(표 격자) — 외톨이 상자의 윤곽선은 모서리에서 끝난다
-    const mid = rows >> 1, base = (y0 + mid) * width
-    let runs = false
-    for (const dir of [-1, 1]) {
-      let x = dir < 0 ? lo[mid] : hi[mid]
-      let d = 1
-      while (d <= r && x + dir * d >= 0 && x + dir * d < width && !dark(base + x + dir * d)) d++
-      if (d > r || x + dir * d < 0 || x + dir * d >= width) continue
-      x += dir * d
-      for (const [from, step] of [[y0 - 1, -1], [y1 + 1, 1]]) {
-        let n = 0
-        for (let y = from; y >= 0 && y < height && n <= 4 * r; y += step) {
-          const q = y * width + x
-          if (!(dark(q) || (x > 0 && dark(q - 1)) || (x < width - 1 && dark(q + 1)))) break
-          n++
-        }
-        if (n > 4 * r) runs = true
-      }
-    }
-    cells.push({ pix, x0, x1, y0, y1, runs })
+    const through = walls[rows >> 1].some(q => q >= 0 && [[y0 - 1, -1], [y0 + rows, 1]].some(([from, dir]) =>
+      Array.from({ length: 4 * r + 1 }, (_, i) => from + dir * i).every(y => dark(q, y) || dark(q - 1, y) || dark(q + 1, y))))
+    shades.push({ pix, box: [x, { lo: y0, hi: y0 + rows - 1 }], through })
   }
   // 괘선이 면에서 끝나면 괘선 하나 너머로 맞닿은 다른 칸 음영이 있어야 한다 — 회색으로 채운 외톨이 상자(홀수형 표지)·입체 틀 옆면은 남긴다
-  const gap = 3 * r
-  const touch = (a: typeof cells[0], b: typeof cells[0]) => {
-    const ov = (p0: number, p1: number, q0: number, q1: number) => Math.min(p1, q1) - Math.max(p0, q0)
-    const side = (p0: number, p1: number, q0: number, q1: number) => (q0 > p1 ? q0 - p1 : p0 - q1)
-    const yo = ov(a.y0, a.y1, b.y0, b.y1), xo = ov(a.x0, a.x1, b.x0, b.x1)
-    const hg = side(a.x0, a.x1, b.x0, b.x1), vg = side(a.y0, a.y1, b.y0, b.y1)
-    return (hg > 0 && hg <= gap && yo >= Math.min(a.y1 - a.y0, b.y1 - b.y0) * 0.5) || (vg > 0 && vg <= gap && xo >= Math.min(a.x1 - a.x0, b.x1 - b.x0) * 0.5)
-  }
-  for (const c of cells) {
-    if (c.runs || cells.some(o => o !== c && touch(c, o))) for (const p of c.pix) ink[p] = 0
-  }
+  const beside = (a: Span[], b: Span[]) => [0, 1].some(m => {
+    const gap = -overlap(a[m], b[m]), p = a[1 - m], q = b[1 - m]
+    return gap > 0 && gap <= 3 * r && overlap(p, q) >= Math.min(len(p), len(q)) * 0.5
+  })
+  for (const s of shades) if (s.through || shades.some(o => beside(s.box, o.box))) for (const p of s.pix) ink[p] = 0
+}
+
+/**
+ * RGBA 래스터에서 수평/수직 괘선 감지.
+ * @param scale 렌더 스케일 (px/pt) — 길이·두께 임계를 pt 기준으로 환산
+ * @param opts.slopeTolerant 원근을 펴서 세로 괘선까지 선 쪽. 쪽 폭에 몇 화소 기운 채 남은 가로·세로 괘선도 선으로 낸다.
+ *   행만 밀어 편 쪽(세로 괘선이 아직 기욺)에서 켜면 새로 잡힌 가로선과 기운 세로선이 어긋난 격자를 만들어 표가 흐트러졌다
+ */
+export function detectRulingLines(rgba: Uint8Array, width: number, height: number, scale: number, opts: { slopeTolerant?: boolean } = {}): RulingLines {
+  const px = (pt: number, min = 0) => Math.max(min, Math.round(pt * scale))
+  const minLen = px(MIN_LINE_LENGTH_PT), maxThick = Math.max(1, Math.floor(MAX_LINE_WIDTH_PT * scale)), slope = opts.slopeTolerant ? SLOPE_TOL : 0
+  const { luma, ink, faint, spots, light } = readInk(rgba, width, height, scale)
+  dropCellShading(ink, light, width, height, scale)
+  const [rows, cols] = pieces(ink, spots, width, height)
+  const find = (lines: number[][], link: Link, alone?: boolean) => bands(lines, link, maxThick, slope, alone)
+
+  // 판정 조각 — 가로·세로가 같은 식을 쓰고, t 는 봐주는 거리다
+  const tol = px(DOT_TOUCH_PT, 2), wide = tol * 2
+  const near = (a: number, b: number, t = tol) => Math.abs(a - b) <= t
+  /** a 가 b 를 다 덮는다 */
+  const covers = (a: Span, b: Span) => a.lo <= b.lo + tol && a.hi >= b.hi - tol
+  /** 두 구간의 양 끝이 같다 */
+  const same = (a: Span, b: Span) => near(a.lo, b.lo) && near(a.hi, b.hi)
+  /** 구간이 자리 x 에 닿는다 */
+  const reach = (s: Span, x: number, t = tol) => s.lo <= x + t && s.hi >= x - t
+  /** 자리 x 가 구간 양 끝에서 t 넘게 안쪽이다 */
+  const within = (s: Span, x: number, t = tol) => s.lo < x - t && s.hi > x + t
+  /** 자리가 같은 선 */
+  const along = (list: Rule[], at: number, t = tol) => list.filter(p => near(p.at, at, t))
+  /** 목록에 같은 자리에서 a 를 다 긋는 선이 있다 */
+  const has = (list: Rule[], a: Span & { at: number }) => list.some(p => near(p.at, a.at) && covers(p, a))
+  const add = (list: Rule[], from: Rule[], ok = (_: Rule) => true) => { for (const a of from) if (!has(list, a) && ok(a)) list.push(a) }
+  /** 목록에서 a 와 만나거나 끝이 닿는 직교 선 */
+  const crossing = (a: Rule, list: Rule[], t = tol) => list.filter(p => reach(a, p.at, t) && reach(p, a.at, t))
+  /** 서로 다른 자리(q 화소 단위) 둘 이상에 서는가. 거리로 재면 토막 난 한 선을 둘로 세지 않지만, 잡음 낀 표에서 행 경계가 1px 밀려 칸 글("Y")을 놓쳤다 */
+  const several = (list: Rule[], q: number) => new Set(list.map(p => Math.round(p.at / q))).size >= 2
+  const ENDS = ["lo", "hi"] as const
 
   // 끊김 허용은 216dpi 기준 2px. 150dpi 쪽에선 2px 가 1pt 라 위아래 줄 글자 세로 획이 가는 행 괘선을 건너 이어져 세로선이 됐다(미래전략포럼 개요 dpi150 판)
-  const gapTol = Math.max(1, Math.round(GAP_TOL_PX * scale / 3))
-  const solid: RunReader = (m, base, step, span) => solidRuns(m, base, step, span, minLenPx, gapTol)
-  const dot = {
-    maxGap: Math.max(2, Math.round(DOT_MAX_GAP_PT * scale)),
-    maxDash: Math.max(2, Math.round(DOT_MAX_DASH_PT * scale)),
-    maxPeriod: DOT_MAX_PERIOD_PT * scale,
-  }
-  const dotted: RunReader = (m, base, step, span) => dottedRuns(m, base, step, span, minLenPx, dot.maxGap, dot.maxDash, dot.maxPeriod)
-  const horizontals = detectBands(ink, width, height, maxThickPx, false, solid)
-  // 칠한 열에 맞붙은 행 괘선 — 띠 합집합으로 이으면 칠한 칸 블록과 한 띠가 되어 버려진다(detectBands prevRun). 위아래가 빈 외톨이 선만 더한다
+  const solid = { gap: Math.max(1, Math.round(GAP_TOL_PX * scale / 3)), min: minLen }
+  const horizontals = find(rows, solid), verticals = find(cols, solid)
+  // 칠한 열에 맞붙은 행 괘선 — 띠 합집합으로 이으면 칠한 칸 블록과 한 띠가 되어 버려진다(bands alone). 위아래가 빈 외톨이 선만 더한다
   // 양 끝의 칠한 칸 속(위아래 2줄 밖이 모두 잉크) 구간은 잘라낸다 — 여러 행에 걸친 채움 칸 옆 행 괘선은 그 줄에서 칸 화소와 한 런이 된다
-  const filledAt = (x: number, h: PxSegment) => {
-    const yt = Math.round(h.y1 - h.thicknessPx / 2) - 2, yb = Math.round(h.y1 + h.thicknessPx / 2) + 2
-    return yt >= 0 && yb < height && ink[yt * width + x] === 1 && ink[yb * width + x] === 1
-  }
-  const trimFilled = (h: PxSegment): PxSegment | null => {
-    let x1 = Math.round(h.x1), x2 = Math.round(h.x2)
-    while (x1 < x2 && filledAt(x1, h)) x1++
-    while (x2 > x1 && filledAt(x2, h)) x2--
-    return x2 - x1 + 1 >= minLenPx ? { ...h, x1, x2, isolated: true } : null
-  }
-  const hAdd = detectBands(ink, width, height, maxThickPx, false, solid, true).map(trimFilled).filter((h): h is PxSegment => h !== null)
-    .filter(h => !horizontals.some(p => Math.abs(p.y1 - h.y1) <= maxThickPx && Math.min(p.x2, h.x2) - Math.max(p.x1, h.x1) > (h.x2 - h.x1) * 0.5))
-  const baseH = horizontals.length
-  horizontals.push(...hAdd)
-  const verticals = detectBands(ink, width, height, maxThickPx, true, solid)
+  const lone = find(rows, solid, true).filter(h => {
+    const above = Math.ceil(h.at - h.thick / 2) - 2, below = Math.floor(h.at + h.thick / 2) + 2
+    const filled = (x: number) => [above, below].every(y => ink[y * width + x])
+    while (h.lo < h.hi && filled(h.lo)) h.lo++
+    while (h.hi > h.lo && filled(h.hi)) h.hi--
+    h.isolated = true
+    return len(h) + 1 >= minLen && !along(horizontals, h.at, maxThick).some(p => overlap(p, h) > len(h) * 0.5)
+  })
   // 잡힌 세로 괘선이 같은 x 에서 옅은 선(휘도 230 이하·양옆 3px 보다 20 이상 어둡게)으로 이어지면 그만큼 늘인다 — 머리 띠 안에서는 진하고
   // 데이터 행에서는 옅은(208~217) 열 괘선이 머리 행에서 끊겨 데이터 칸이 옆 칸과 합쳐졌다(합격자 표 "4 8"). 잡힌 선의 이음만이라 흐린 판의 얼룩은 안 걸린다
-  const faint = (x: number, y: number) => {
-    const l = luma[y * width + x]
-    // 잉크 문턱보다 밝은 것만 — 진한 획은 이미 잉크 선으로 잡혔을 것이고, 사이 구간의 글자 획을 옅은 선으로 세면 다른 토막을 이었다(기운 서식)
-    return l > INK_LUMA_MAX && l <= 230 && x >= 3 && x + 3 < width && l + 20 <= Math.min(luma[y * width + x - 3], luma[y * width + x + 3])
-  }
-  for (const v of verticals) {
-    const xs = [Math.round(v.x1) - 1, Math.round(v.x1), Math.round(v.x1) + 1]
-    // 가로 괘선 교차점(x 와 양옆 3px 이 모두 진함)은 지나간다 — 옅은 열 괘선은 행 괘선을 건너 이어진다
-    const cross = (y: number) => xs.some(x => x >= 3 && x + 3 < width && luma[y * width + x] <= INK_LUMA_MAX && luma[y * width + x - 3] <= INK_LUMA_MAX && luma[y * width + x + 3] <= INK_LUMA_MAX)
-    const at = (y: number) => xs.some(x => faint(x, y))
-    for (const dir of [1, -1] as const) {
-      let y = dir > 0 ? Math.round(v.y2) + 1 : Math.round(v.y1) - 1, end = y - dir, gap = 0
-      while (y >= 0 && y < height && gap <= GAP_TOL_PX) { if (at(y)) { end = y; gap = 0 } else if (!cross(y)) gap++; y += dir }
-      if (Math.abs(end - (dir > 0 ? v.y2 : v.y1)) < minLenPx) continue
-      // 늘인 끝이 가로 괘선에 닿아야 한다 — 칸 경계로 끝나지 않는 어중간한 늘임은 흐린 판의 번짐이었다(검정고시 계획 blur 판)
-      if (!horizontals.some(h => Math.abs(h.y1 - end) <= maxThickPx * 2 && h.x1 <= v.x1 + maxThickPx && h.x2 >= v.x1 - maxThickPx)) continue
-      // 그 가로 괘선은 표 위·아랫변이어야 한다 — 다른 세로 괘선도 거기서 끝난다. 표 가운데 행 괘선에서 멈추면 표 아래가 글로 풀렸다
-      if (!verticals.some(o => o !== v && Math.abs((dir > 0 ? o.y2 : o.y1) - end) <= maxThickPx * 2)) continue
-      if (dir > 0) v.y2 = end; else v.y1 = end
+  for (const v of verticals) for (const end of ["hi", "lo"] as const) {
+    const dir = end === "hi" ? 1 : -1, x = Math.round(v.at)
+    let to = v[end]
+    for (let y = to + dir, gap = 0; y >= 0 && y < height && gap <= GAP_TOL_PX; y += dir) {
+      // 옅은 선은 잉크 문턱보다 밝은 것만 — 진한 획은 이미 잉크 선으로 잡혔을 것이고, 사이 구간의 글자 획을 옅은 선으로 세면 다른 토막을 이었다(기운 서식).
+      // 가로 괘선 교차점(x 와 양옆 3px 이 모두 진함)은 지나간다 — 옅은 열 괘선은 행 괘선을 건너 이어진다
+      let faint = false, cross = false
+      for (let q = Math.max(3, x - 1); q <= Math.min(width - 4, x + 1); q++) {
+        const p = y * width + q, l = luma[p], a = luma[p - 3], b = luma[p + 3]
+        if (l <= INK_LUMA_MAX) cross ||= Math.max(a, b) <= INK_LUMA_MAX
+        else faint ||= l <= 230 && l + 20 <= Math.min(a, b)
+      }
+      if (faint) { to = y; gap = 0 } else if (!cross) gap++
     }
+    // 늘인 끝이 가로 괘선에 닿아야 한다 — 칸 경계로 끝나지 않는 어중간한 늘임은 흐린 판의 번짐이었다(검정고시 계획 blur 판).
+    // 그 가로 괘선은 표 위·아랫변이어야 한다 — 다른 세로 괘선도 거기서 끝난다. 표 가운데 행 괘선에서 멈추면 표 아래가 글로 풀렸다
+    if (Math.abs(to - v[end]) >= minLen && along([...horizontals, ...lone], to, maxThick * 2).some(h => reach(h, v.at, maxThick))
+      && verticals.some(o => o !== v && near(o[end], to, maxThick * 2))) v[end] = to
   }
-  // 가로 외톨이 선은 세로 괘선 둘 이상과 만날 때만(표 안 행 경계) — 쪽 폭 회색 구역 나눔 띠는 표가 아니다(건축허가 서식 기운 판: 구역 사이 글이 표로 묶였다)
-  const meets = (h: PxSegment) => new Set(verticals.filter(v => v.x1 >= h.x1 - maxThickPx && v.x1 <= h.x2 + maxThickPx && h.y1 >= v.y1 - maxThickPx && h.y1 <= v.y2 + maxThickPx).map(v => Math.round(v.x1 / 4))).size >= 2
+  // 가로 외톨이 선은 세로 괘선 둘 이상과 만날 때만(표 안 행 경계) — 쪽 폭 회색 구역 나눔 띠는 표가 아니다(건축허가 서식 기운 판: 구역 사이 글이 표로 묶였다).
   // 두께 3px 까지 — 쪽 폭 굵은 회색 띠(표 위 구역 나눔)는 세로선과 만나도 행 경계가 아니다
-  horizontals.splice(baseH, hAdd.length, ...hAdd.filter(h => h.thicknessPx <= 3 && meets(h)))
-  const dotH = detectBands(ink, width, height, maxThickPx, false, dotted)
-  const dotV = detectBands(ink, width, height, maxThickPx, true, dotted)
-  const tol = Math.max(2, Math.round(DOT_TOUCH_PT * scale))
-  // 같은 폭 두 가로 괘선을 잇는 짧은 세로선 — 최소 길이(20pt)에 못 미쳐 빠지던 조직도 연결선(과 상자 밑변 ↔ 팀 상자 윗변, 16pt)을 살린다.
-  // 텍스트층 경로는 벡터 연결선으로 두 상자를 한 열 격자로 묶어 과 → 팀 순으로 읽는다(여수 업무계획 조직도) — 위아래 끝이 모두
-  // 가로 괘선에 닿는 것만이라 칸 안 글자 획은 걸리지 않는다
-  const bridgeMin = Math.max(2, Math.round(BRIDGE_MIN_LENGTH_PT * scale))
-  const endsOn = (x: number, y: number) => horizontals.filter(h => Math.abs(h.y1 - y) <= tol + h.thicknessPx && h.x1 - tol <= x && h.x2 + tol >= x)
-  // 같은 폭 상자끼리(위 가로선과 아래 가로선의 양끝이 같다) — 조직도 가로 막대에서 상자로 내린 선까지 살리면 조직도 전체가 한 표로 뭉친다.
-  // 두 상자 사이 빈 틈이어야 한다 — 표 행은 양옆 세로 테두리가 그 사이를 지나가고, 행 높이에 꽉 찬 글자 획도 위아래 행 선에 닿는다
-  // (미래전략포럼 개요 표 3열이 16열로 갈렸다)
-  const sides = (x: number, y1: number, y2: number) => verticals.some(p => Math.abs(p.x1 - x) <= tol && p.y1 <= y1 + tol && p.y2 >= y2 - tol)
-  // 연결선은 상자 가로 가운데에 내린다(폭의 25% 안) — 겹친 네모 장식 그림 안 선은 가장자리에 붙는다(학교 업무 매뉴얼 표지 그림).
-  // 상자는 글 한 줄을 담을 폭(30pt) 이상
-  const boxMin = BRIDGE_BOX_MIN_PT * scale
-  // 위 가로선은 닫힌 상자의 밑변(양끝 세로 테두리가 위에서 내려와 거기서 끝남), 아래 가로선은 닫힌 상자의 윗변(양끝 테두리가 거기서
-  // 시작해 내려감)이어야 한다 — 테두리 없는 글 영역의 글자 획(가로로 긴 획)이 짧은 가로선으로 잡혀 그 사이를 이었다(web068 소속기관 줄)
-  const endsAt = (x: number, y: number) => verticals.some(p => Math.abs(p.x1 - x) <= tol && Math.abs(p.y2 - y) <= tol * 2 && p.y1 < y - tol)
-  const startsAt = (x: number, y: number) => verticals.some(p => Math.abs(p.x1 - x) <= tol && Math.abs(p.y1 - y) <= tol * 2 && p.y2 > y + tol)
-  const sameSpan = (a: PxSegment[], b: PxSegment[], x: number) => a.some(p => b.some(q => Math.abs(p.x1 - q.x1) <= tol && Math.abs(p.x2 - q.x2) <= tol
-    && p.x2 - p.x1 >= boxMin && Math.abs(x - (p.x1 + p.x2) / 2) <= (p.x2 - p.x1) * 0.25
-    && !sides(p.x1, p.y1, q.y1) && !sides(p.x2, p.y1, q.y1)
-    && endsAt(p.x1, p.y1) && endsAt(p.x2, p.y1) && startsAt(q.x1, q.y1) && startsAt(q.x2, q.y1)))
-  const shortV = detectBands(ink, width, height, maxThickPx, true, (m, base, step, span) => solidRuns(m, base, step, span, bridgeMin)).filter(v => v.y2 - v.y1 + 1 < minLenPx)
-  // 칸 없는 구간 이름 행("총포괄손익"·"기타포괄손익")에 끊긴 열 괘선 — 그 사이 한 행 높이 값 행의 세로 조각은 최소 길이에 못 미쳐 빠졌고,
-  // 행이 통째로 한 칸이 돼 값 9개가 한 줄 글로 뭉쳤다(감사보고서 연결자본변동표 "당기순손실"). 위아래 끝이 모두 가로 괘선 안쪽(양옆으로
-  // 더 뻗은 행 괘선)에 닿고 같은 x 에 긴 세로 괘선(같은 열 선)이 위와 아래 모두 있는 조각만 — 조직도 작은 상자의 옆변은 위아래 가로변의
-  // 끝이라 받지 않는다(여수·창원 계획 조직도가 칸으로 갈렸다). 칸 안 글자 획은 행 괘선 둘에 닿지 않는다
-  const long = verticals.filter(p => p.y2 - p.y1 + 1 >= minLenPx)
-  const inside = (x: number, y: number) => endsOn(x, y).some(h => h.x1 < x - 3 * tol && h.x2 > x + 3 * tol)
-  for (const v of shortV) {
-    const column = inside(v.x1, v.y1) && inside(v.x1, v.y2) &&
-      long.some(p => Math.abs(p.x1 - v.x1) <= tol && p.y2 <= v.y1 + tol) && long.some(p => Math.abs(p.x1 - v.x1) <= tol && p.y1 >= v.y2 - tol)
-    if (!column && !sameSpan(endsOn(v.x1, v.y1), endsOn(v.x1, v.y2), v.x1)) continue
-    if (!verticals.some(p => Math.abs(p.x1 - v.x1) <= tol && p.y1 <= v.y1 + tol && p.y2 >= v.y2 - tol)) verticals.push(v)
-  }
-  const allH = [...horizontals, ...dotH], allV = [...verticals, ...dotV]
-  // 가로 a 가 세로 선(p.x1 = p.x2)과 만나거나 끝이 닿는지 (세로 a 는 축을 바꿔 같은 판정)
-  const touchesV = (a: PxSegment) => allV.some(p => p.x1 >= a.x1 - tol && p.x1 <= a.x2 + tol && a.y1 >= p.y1 - tol && a.y1 <= p.y2 + tol)
-  const touchesH = (a: PxSegment) => allH.some(p => p.y1 >= a.y1 - tol && p.y1 <= a.y2 + tol && a.x1 >= p.x1 - tol && a.x1 <= p.x2 + tol)
+  horizontals.push(...lone.filter(h => h.thick <= 3 && several(crossing(h, verticals, maxThick), 4)))
+
+  const shortV = find(cols, { gap: Math.min(GAP_TOL_PX, solid.gap), min: px(BRIDGE_MIN_LENGTH_PT, 2) }).filter(v => len(v) + 1 < minLen)
+  /** 세로선의 [위끝, 아래끝]에 닿는 가로선 */
+  const tips = (v: Rule) => ENDS.map(e => horizontals.filter(h => near(h.at, v[e], tol + h.thick) && reach(h, v.at)))
+  const long = [...verticals]
+  add(verticals, shortV, v => {
+    const [top, foot] = tips(v), column = along(long, v.at)
+    // 칸 없는 구간 이름 행("총포괄손익"·"기타포괄손익")에 끊긴 열 괘선 — 그 사이 한 행 높이 값 행의 세로 조각은 최소 길이에 못 미쳐 빠졌고,
+    // 행이 통째로 한 칸이 돼 값 9개가 한 줄 글로 뭉쳤다(감사보고서 연결자본변동표 "당기순손실"). 위아래 끝이 모두 가로 괘선 안쪽(양옆으로
+    // 더 뻗은 행 괘선)에 닿고 같은 x 에 긴 세로 괘선(같은 열 선)이 위와 아래 모두 있는 조각만 — 조직도 작은 상자의 옆변은 위아래 가로변의
+    // 끝이라 받지 않는다(여수·창원 계획 조직도가 칸으로 갈렸다). 칸 안 글자 획은 행 괘선 둘에 닿지 않는다
+    if ([top, foot].every(hs => hs.some(h => within(h, v.at, tol * 3))) && column.some(p => p.hi <= v.lo + tol) && column.some(p => p.lo >= v.hi - tol)) return true
+    // 같은 폭 두 가로 괘선을 잇는 짧은 세로선 — 최소 길이(20pt)에 못 미쳐 빠지던 조직도 연결선(과 상자 밑변 ↔ 팀 상자 윗변, 16pt)을 살린다.
+    // 텍스트층 경로는 벡터 연결선으로 두 상자를 한 열 격자로 묶어 과 → 팀 순으로 읽는다(여수 업무계획 조직도) — 위아래 끝이 모두
+    // 가로 괘선에 닿는 것만이라 칸 안 글자 획은 걸리지 않는다.
+    // 같은 폭 상자끼리(위 가로선과 아래 가로선의 양끝이 같다) — 조직도 가로 막대에서 상자로 내린 선까지 살리면 조직도 전체가 한 표로 뭉친다.
+    // 상자는 글 한 줄을 담을 폭(30pt) 이상이고 연결선은 상자 가로 가운데에 내린다(폭의 25% 안) — 겹친 네모 장식 그림 안 선은 가장자리에 붙는다
+    // (학교 업무 매뉴얼 표지 그림)
+    return top.some(p => foot.some(q => same(p, q) && len(p) >= BRIDGE_BOX_MIN_PT * scale && near(v.at, (p.lo + p.hi) / 2, len(p) * 0.25) && ENDS.every(e =>
+      // 두 상자 사이 빈 틈이어야 한다 — 표 행은 양옆 세로 테두리가 그 사이를 지나가고, 행 높이에 꽉 찬 글자 획도 위아래 행 선에 닿는다
+      // (미래전략포럼 개요 표 3열이 16열로 갈렸다)
+      !has(verticals, { at: p[e], lo: p.at, hi: q.at })
+      // 위 가로선은 닫힌 상자의 밑변(양끝 세로 테두리가 위에서 내려와 거기서 끝남), 아래 가로선은 닫힌 상자의 윗변(양끝 테두리가 거기서
+      // 시작해 내려감)이어야 한다 — 테두리 없는 글 영역의 글자 획(가로로 긴 획)이 짧은 가로선으로 잡혀 그 사이를 이었다(web068 소속기관 줄)
+      && along(verticals, p[e]).some(s => near(s.hi, p.at, wide) && s.lo < p.at - tol)
+      && along(verticals, q[e]).some(s => near(s.lo, q.at, wide) && s.hi > q.at + tol))))
+  })
+
+  const dots = { gap: px(DOT_MAX_GAP_PT, 2), min: minLen, dash: px(DOT_MAX_DASH_PT, 2), period: DOT_MAX_PERIOD_PT * scale }
+  const dotH = find(rows, dots), dotV = find(cols, dots), allH = [...horizontals, ...dotH], allV = [...verticals, ...dotV]
   // 가로 점선은 세로선 둘 이상과 만나야 한다 — 칸 오른쪽에 붙여 쓴 숫자 줄("333,500,000")의 둥근 획 위·아래가 점선 꼴로 잡혀 오른쪽
   // 세로선 하나에만 닿았다(관보 계속비 값 열마다 짧은 가로선 쌍 → 몇 열에만 행 경계가 생겨 값이 여러 행 걸친 칸에 쌓였다)
   // 기울어진 스캔에선 긴 점선이 조각나 세로선 하나에만 닿는다 — 숫자 줄 획(한 칸 폭)보다 긴 것(DOT_ONE_SIDE_MIN_PT)은 하나로도 받는다
-  const crossesV = (a: PxSegment) => new Set(allV.filter(p => p.x1 >= a.x1 - tol && p.x1 <= a.x2 + tol && a.y1 >= p.y1 - tol && a.y1 <= p.y2 + tol).map(p => Math.round(p.x1 / tol))).size >= 2
-  const oneSideMin = DOT_ONE_SIDE_MIN_PT * scale
-  horizontals.push(...dotH.filter(a => crossesV(a) || a.x2 - a.x1 >= oneSideMin && touchesV(a)))
-  verticals.push(...dotV.filter(touchesH))
+  horizontals.push(...dotH.filter(a => { const met = crossing(a, allV); return several(met, tol) || met.length > 0 && len(a) >= DOT_ONE_SIDE_MIN_PT * scale }))
+  verticals.push(...dotV.filter(a => crossing(a, allH).length))
+
   // 채움 경계는 표 괘선에 맞물린 것만 쓴다 — 머리 행 음영의 윗변·아랫변은 표 가로 괘선(세로 괘선과 만나는 것)과 폭(양 끝)이
   // 같고, 좌우 변은 그 가로선 끝점에, 칸 사이 흰 틈은 바로 위아래 본문 세로 괘선과 같은 x 에 선다. 칸 안에 놓인 단색
   // 로고·그림의 변은 어느 쪽도 아니다(kmcc-press 참여 기업 표: 로고 칸이 행·열을 쪼갰다 — 로고 밑줄은 잉크 선으로 잡히지만
   // 세로 괘선과 만나지 않는다)
-  const inkV = [...verticals]
-  const ruleH = horizontals.filter(p => inkV.some(v => v.x1 >= p.x1 - tol && v.x1 <= p.x2 + tol && p.y1 >= v.y1 - tol && p.y1 <= v.y2 + tol))
-  const fill = fillEdges(luma, width, height, scale)
-  const fillH = fill.horizontals.filter(a => ruleH.some(p => Math.abs(p.x1 - a.x1) <= tol && Math.abs(p.x2 - a.x2) <= tol))
+  const inkV = [...verticals], ruleH = horizontals.filter(h => crossing(h, inkV).length)
+  const [fillX, fillY] = fillEdges(luma, width, height, scale, slope), depth = px(FILL_MIN_DEPTH_PT)
+  const fillH = fillX.filter(a => ruleH.some(p => same(p, a))), rest = fillX.filter(a => !fillH.includes(a))
   // 흰 틈으로 칸마다 가른 색 머리 띠는 윗변이 칸 조각으로 끊긴다(띠 위에 걸친 그림·흰 글자도 끊는다) — 같은 y 조각을 이은 범위가
   // 표 가로 괘선 폭 안에서 양 끝 FILL_CHAIN_END 안에 닿고 그 폭의 절반 이상을 덮으면 그 괘선 폭의 변 하나로 받는다
   // (pen-cyberbridge p3 주황 머리 "구분 | 일정 | 내용 | 비고" 윗변 4조각 — 받지 않아 머리 행이 표 밖 문단이 됐다)
-  const rows = new Map<number, PxSegment[]>()
-  for (const a of fill.horizontals) if (!fillH.includes(a)) (rows.get(Math.round(a.y1)) ?? rows.set(Math.round(a.y1), []).get(Math.round(a.y1))!).push(a)
-  const chainEnd = Math.round(FILL_CHAIN_END_PT * scale)
-  for (const [y, segs] of rows) {
+  const chainEnd = px(FILL_CHAIN_END_PT)
+  for (const at of new Set(rest.map(a => Math.round(a.at)))) {
+    const row = rest.filter(a => Math.round(a.at) === at)
     for (const p of ruleH) {
-      const inside = segs.filter(a => a.x1 >= p.x1 - tol && a.x2 <= p.x2 + tol)
-      if (inside.length < 2 || fillH.some(f => Math.abs(f.y1 - y) <= tol && f.x1 <= p.x1 + tol && f.x2 >= p.x2 - tol)) continue
-      const lo = Math.min(...inside.map(a => a.x1)), hi = Math.max(...inside.map(a => a.x2))
-      const cover = inside.reduce((n, a) => n + a.x2 - a.x1, 0)
-      if (lo - p.x1 <= chainEnd && p.x2 - hi <= chainEnd && cover >= (p.x2 - p.x1) * 0.5) fillH.push({ ...inside[0], x1: p.x1, x2: p.x2 })
+      const on = row.filter(a => covers(p, a))
+      if (on.length > 1 && on.some(a => a.lo <= p.lo + chainEnd) && on.some(a => a.hi >= p.hi - chainEnd)
+        && on.reduce((n, a) => n + len(a), 0) >= len(p) * 0.5 && !has(fillH, { ...p, at })) fillH.push({ ...on[0], lo: p.lo, hi: p.hi })
     }
   }
   // 머리 띠 아랫변이 왼쪽 회색 열(색이 다른 칠)에서 끊겨 한쪽 끝만 표 괘선 끝에 닿는 것도 그 괘선 폭의 변이다 — 한 끝이 맞고
   // 폭의 70% 이상을 덮고, 안 맞는 끝이 칠한 열의 세로변(그 끝에서 아래로 내려가는 채움 세로변)에 닿을 때(비법인 지목별 토지 표: 진한 머리 띠
   // 아래 262–1498, 회색 첫 열 변 x=259 — 안 받아 머리 행과 첫 행이 한 칸이 됐다). 서식 칸 음영 변을 이어 칸을 쪼개지 않게 끝을 따진다
-  for (const a of fill.horizontals) {
-    if (fillH.some(f => f === a || Math.abs(f.y1 - a.y1) <= tol && f.x1 <= a.x1 + tol && f.x2 >= a.x2 - tol)) continue
-    const p = ruleH.find(p => (Math.abs(p.x1 - a.x1) <= tol || Math.abs(p.x2 - a.x2) <= tol) && a.x1 >= p.x1 - tol && a.x2 <= p.x2 + tol && a.x2 - a.x1 >= (p.x2 - p.x1) * 0.7)
-    if (!p || ruleH.some(q => Math.abs(q.y1 - a.y1) <= tol)) continue
-    const loose = Math.abs(p.x1 - a.x1) <= tol ? a.x2 : a.x1
-    const depthPx = Math.round(FILL_MIN_DEPTH_PT * scale)
-    if (fill.verticals.some(v => Math.abs(v.x1 - loose) <= tol * 2 && Math.abs(v.y1 - a.y1) <= tol * 2 && v.y2 - v.y1 >= depthPx * 4)) fillH.push({ ...a, x1: p.x1, x2: p.x2 })
+  for (const a of fillX) {
+    const p = ruleH.find(p => ENDS.some(e => near(p[e], a[e])) && covers(p, a) && len(a) >= len(p) * 0.7)
+    if (!p || has(fillH, a) || along(ruleH, a.at).length) continue
+    const loose = near(p.lo, a.lo) ? a.hi : a.lo
+    if (along(fillY, loose, wide).some(v => near(v.lo, a.at, wide) && len(v) >= depth * 4)) fillH.push({ ...a, lo: p.lo, hi: p.hi })
   }
   // 짙게 칠한 머리 열(감색 바탕 흰 글)의 행 경계는 흰 틈이라 잉크 괘선이 없다 — 칠한 칸 둘이 얇은 틈(FILL_GAP 2배 안)을 두고 위아래로 붙고, 두 변이
   // 같은 폭이며 양 끝이 세로선(잉크 괘선이나 칠한 열의 바깥 변)에 닿으면 틈 가운데를 행 경계로 본다(지역인재 합격자 표: 머리 열
   // "직군·직렬·직류·계·남자·여자" 가 한 칸에 몰렸다)
-  const fillGap = Math.max(2, Math.round(FILL_GAP_PT * scale))
-  const sideV = [...inkV, ...fill.verticals]
-  const onV = (x: number, y: number) => sideV.some(v => Math.abs(v.x1 - x) <= tol * 2 && v.y1 <= y + tol * 2 && v.y2 >= y - tol * 2)
-  for (const a of fill.horizontals) {
-    const b = fill.horizontals.find(b => b !== a && b.y1 > a.y1 && b.y1 - a.y1 <= fillGap * 2 && Math.abs(b.x1 - a.x1) <= tol && Math.abs(b.x2 - a.x2) <= tol)
-    if (!b || a.x2 - a.x1 < tol * 4) continue
-    const y = (a.y1 + b.y1) / 2
-    if (!onV(a.x1, y) || !onV(a.x2, y) || horizontals.some(h => Math.abs(h.y1 - y) <= tol && h.x1 <= a.x1 + tol && h.x2 >= a.x2 - tol)) continue
+  const gap = px(FILL_GAP_PT, 2), sideV = [...inkV, ...fillY]
+  const onV = (x: number, y: number) => along(sideV, x, wide).some(v => reach(v, y, wide))
+  for (const a of fillX) {
+    const b = fillX.find(b => b.at > a.at && b.at - a.at <= gap * 2 && same(a, b))
+    if (!b || len(a) < tol * 4) continue
+    const mid = { ...a, at: (a.at + b.at) / 2 }
+    if (!onV(a.lo, mid.at) || !onV(a.hi, mid.at) || has(horizontals, mid)) continue
     // 본문 행 괘선 끝에 맞닿으면 괘선째 한 선으로 — 맞닿은 두 조각은 표 격자가 한 선으로 잇지 못한다
-    const p = ruleH.find(p => Math.abs(p.y1 - y) <= fillGap && (Math.abs(p.x1 - a.x2) <= tol * 3 || Math.abs(a.x1 - p.x2) <= tol * 3))
-    horizontals.push(p ? { ...p, x1: Math.min(a.x1, p.x1), x2: Math.max(a.x2, p.x2) } : { x1: a.x1, y1: y, x2: a.x2, y2: y, thicknessPx: 1 })
+    const p = along(ruleH, mid.at, gap).find(p => near(p.lo, a.hi, tol * 3) || near(a.lo, p.hi, tol * 3)) ?? mid
+    horizontals.push({ ...p, lo: Math.min(a.lo, p.lo), hi: Math.max(a.hi, p.hi) })
   }
   // 칠한 칸 변이 본문 행 괘선 끝에 맞닿고(흰 틈 위아래, 괘선 y ± FILL_GAP) 다른 끝이 세로선에 닿아도 그 괘선을 잇는다 — 칠한 칸 옆이 연한 칠이라
-  // 위 짝 변의 끝이 세로선에 안 닿는 행(합격자 표 "남자" 위)
-  for (const p of ruleH) {
-    for (const side of [-1, 1] as const) {
-      const end = side < 0 ? p.x1 : p.x2
-      const a = fill.horizontals.find(a => Math.abs(a.y1 - p.y1) <= fillGap && Math.abs((side < 0 ? a.x2 : a.x1) - end) <= tol * 3 && a.x2 - a.x1 >= tol * 4)
-      if (!a) continue
-      const far = side < 0 ? a.x1 : a.x2
-      if (!onV(far, p.y1) || horizontals.some(h => Math.abs(h.y1 - p.y1) <= tol && h.x1 <= Math.min(far, end) + tol && h.x2 >= Math.max(far, end) - tol)) continue
-      // 틈 조각만 따로 넣으면 격자가 맞닿은 두 조각을 한 선으로 잇지 못해 칠한 열 칸이 행마다 갈리지 않았다 — 괘선째 늘인 한 선으로
-      horizontals.push({ ...p, x1: Math.min(far, p.x1), x2: Math.max(far, p.x2) })
-    }
+  // 위 짝 변의 끝이 세로선에 안 닿는 행(합격자 표 "남자" 위).
+  // 틈 조각만 따로 넣으면 격자가 맞닿은 두 조각을 한 선으로 잇지 못해 칠한 열 칸이 행마다 갈리지 않았다 — 괘선째 늘인 한 선으로
+  for (const p of ruleH) for (const [e, o] of [["lo", "hi"], ["hi", "lo"]] as const) {
+    const a = along(fillX, p.at, gap).find(a => near(a[o], p[e], tol * 3) && len(a) >= tol * 4)
+    if (a && onV(a[e], p.at) && !has(horizontals, { ...p, [e]: a[e], [o]: p[e] })) horizontals.push({ ...p, [e]: a[e] })
   }
   horizontals.push(...fillH)
+
   const edgeH = [...ruleH, ...fillH]
-  const depth = Math.round(FILL_MIN_DEPTH_PT * scale)
-  // 머리 띠 바로 아래가 열 괘선 없는 통칸 행(절 제목 행)이면 본문 세로 괘선은 한 행 아래에서 시작한다 — 띠 아랫변과 폭이 같은 바로 다음
-  // 가로 괘선에서 같은 x 의 세로 괘선이 시작하면 같은 열 경계다. 그 사이에 다른 가로선이 없고 띠 높이의 세 배 안일 때만(다른 표의 괘선과
-  // 우연히 x 가 맞는 것을 막는다). cbe 2쪽 "구분 | 페이지 | 주요 내용" 아래 "제2절 …" 행: 띠 안 구분선이 버려져 머리 행과 통칸 행이 표 밖으로 나왔다
-  const belowSpanRow = (a: PxSegment): PxSegment | undefined => {
-    const foot = edgeH.find(h => Math.abs(h.y1 - a.y2) <= tol * 2 && h.x1 < a.x1 - tol && h.x2 > a.x1 + tol)
-    if (!foot) return undefined
-    const below = horizontals.filter(h => h.y1 > foot.y1 + tol * 2 && h.x1 < a.x1 - tol && h.x2 > a.x1 + tol).sort((p, q) => p.y1 - q.y1)[0]
-    if (!below || !ruleH.includes(below) || below.y1 - foot.y1 > (a.y2 - a.y1) * 3 || Math.abs(below.x1 - foot.x1) > tol || Math.abs(below.x2 - foot.x2) > tol) return undefined
-    return inkV.find(p => Math.abs(p.x1 - a.x1) <= tol && Math.abs(p.y1 - below.y1) <= tol * 2)
-  }
-  for (const a of fill.verticals) {
+  for (const a of fillY) {
+    // 머리 띠 바로 아래가 열 괘선 없는 통칸 행(절 제목 행)이면 본문 세로 괘선은 한 행 아래에서 시작한다 — 띠 아랫변과 폭이 같은 바로 다음
+    // 가로 괘선에서 같은 x 의 세로 괘선이 시작하면 같은 열 경계다. 그 사이에 다른 가로선이 없고 띠 높이의 세 배 안일 때만(다른 표의 괘선과
+    // 우연히 x 가 맞는 것을 막는다). cbe 2쪽 "구분 | 페이지 | 주요 내용" 아래 "제2절 …" 행: 띠 안 구분선이 버려져 머리 행과 통칸 행이 표 밖으로 나왔다
+    const start = () => {
+      const foot = along(edgeH, a.hi, wide).find(h => within(h, a.at))
+      const below = foot && horizontals.filter(h => h.at > foot.at + wide && within(h, a.at)).sort((p, q) => p.at - q.at)[0]
+      return below && ruleH.includes(below) && below.at - foot.at <= len(a) * 3 && same(below, foot) ? below.at : NaN
+    }
     // 머리 띠와 본문 사이 굵은 괘선(1pt)만큼은 떨어져도 같은 열 경계다 (pen-cyberbridge p3 띠 아래끝 → 세로 괘선 위끝 7px).
     // 그런 띠 안 구분선은 띠 높이를 다 긋는다 — 띠 가장자리 블록에서 짧아진 위끝을 띠 윗변에 잇는다(안 이으면 머리 행이 한 칸).
     // 아래끝을 세로 괘선 위끝까지 늘이지는 않는다 — 3° 기울인 cbe 2쪽에서 위아래 두 표가 한 격자로 용접됐다
-    const col = inkV.find(p => Math.abs(p.x1 - a.x1) <= tol && p.y1 <= a.y2 + tol * 2 && p.y2 >= a.y1 - tol * 2) ?? belowSpanRow(a)
-    if (col) {
-      const top = edgeH.filter(h => h.x1 <= a.x1 + tol && h.x2 >= a.x1 - tol && h.y1 < a.y1 && h.y1 >= a.y1 - depth)
-      verticals.push({ ...a, y1: top.length ? Math.min(...top.map(h => h.y1)) : a.y1 })
-    } else if (edgeH.some(p => (Math.abs(p.x1 - a.x1) <= tol || Math.abs(p.x2 - a.x1) <= tol) && p.y1 >= a.y1 - tol && p.y1 <= a.y2 + tol)) verticals.push(a)
+    if (along(inkV, a.at).some(p => overlap(p, a) >= -wide || near(p.lo, start(), wide))) {
+      verticals.push({ ...a, lo: Math.min(a.lo, ...edgeH.filter(h => reach(h, a.at) && h.at >= a.lo - depth).map(h => h.at)) })
     // 칠한 열(회색 첫 열)의 오른쪽 변 — 위끝·아래끝이 둘 다 받은 표 가로선 안에 닿고, 그 사이 표 괘선을 하나 넘게 가로질러
     // 여러 행에 걸치면 열 경계다. 머리 띠 한 행 안의 밝은 줄(본문 세로 괘선과 x 가 안 맞는)은 아니다
-    else if ([a.y1, a.y2].every(y => edgeH.some(p => Math.abs(p.y1 - y) <= tol * 2 && p.x1 < a.x1 - tol && p.x2 > a.x1 + tol)) &&
-      ruleH.some(p => p.y1 > a.y1 + tol * 2 && p.y1 < a.y2 - tol * 2 && p.x1 < a.x1 - tol && p.x2 > a.x1 + tol)) verticals.push(a)
+    } else if (edgeH.some(p => ENDS.some(e => near(p[e], a.at)) && reach(a, p.at))
+      || ENDS.every(e => along(edgeH, a[e], wide).some(p => within(p, a.at))) && ruleH.some(p => within(a, p.at, wide) && within(p, a.at))) verticals.push(a)
   }
   // 머리 띠 안의 짧은 칸 구분선 — 띠 아래 겹줄 틈에서 아래 세로 괘선과 끊겨 최소 길이에 못 미쳤다. 위끝·아래끝이 가로 괘선에 닿고 바로 아래에서
   // 같은 x 의 세로 괘선이 시작하면 그 열 경계다(검정고시 계획 과목 표: 노란 머리 행의 회색 구분선 15pt — 안 받으면 머리 글이 한 칸에 몰렸다)
-  for (const v of shortV) {
-    if (!endsOn(v.x1, v.y1).length || !endsOn(v.x1, v.y2).length) continue
-    if (!verticals.some(p => Math.abs(p.x1 - v.x1) <= tol && p.y1 >= v.y2 - tol && p.y1 <= v.y2 + tol * 3 && p.y2 - p.y1 + 1 >= minLenPx)) continue
-    if (!verticals.some(p => Math.abs(p.x1 - v.x1) <= tol && p.y1 <= v.y1 + tol && p.y2 >= v.y2 - tol)) verticals.push(v)
-  }
+  add(verticals, shortV, v => tips(v).every(hs => hs.length)
+    && along(verticals, v.at).some(p => p.lo >= v.hi - tol && p.lo <= v.hi + tol * 3 && len(p) + 1 >= minLen))
   // 한 행 높이(20pt 미만)만 긋는 칸 구분선 — 서식 "성명 │ (빈칸) │ 주민등록번호 │ (빈칸)" 의 값 칸 세로선이 행 높이 18pt 라 빠져 한 칸에 몰렸다
   // (대리인선임허가신청서). 위끝·아래끝이 실선 가로 괘선 잉크에 이어 붙고 그 두 가로선이 양옆으로 이어지며, 같은 행을 양옆에서 다 긋는 세로 괘선
   // 사이에 있을 때만. 행 높이에 꽉 찬 글자 획(미래전략포럼 개요 표 — 점선 행)과 가르려고 선 양옆 칸 여백(ROW_DIVIDER_MARGIN_PT)에 잉크가 없어야 한다 —
   // 글자 획은 같은 글자의 가로 획이 붙는다
-  const rowMin = Math.round(ROW_DIVIDER_MIN_PT * scale)
-  const margin = Math.max(2, Math.round(ROW_DIVIDER_MARGIN_PT * scale))
-  const spans = (x: number, y1: number, y2: number) => (p: PxSegment) => p.y1 <= y1 + tol && p.y2 >= y2 - tol && p.x1 !== x
-  const clearSide = (v: PxSegment, dir: -1 | 1) => {
-    const half = Math.ceil(v.thicknessPx / 2) + 1
-    let inked = 0, total = 0
-    for (let y = v.y1 + tol; y <= v.y2 - tol; y++) for (let d = half; d < half + margin; d++) {
-      const x = Math.round(v.x1) + dir * d
-      if (x < 0 || x >= width) continue
-      total++
-      inked += ink[y * width + x]
-    }
-    return total > 0 && inked <= total * 0.05
-  }
-  const inkMin = Math.max(4, Math.round(scale * scale * 2))
-  const inkBetween = (x1: number, x2: number, y1: number, y2: number) => {
+  const margin = px(ROW_DIVIDER_MARGIN_PT, 2)
+  /** 자리의 열 — 두 열 가운데면 dir 쪽 열이라 좌우가 같은 거리를 본다 */
+  const column = (at: number, dir: number) => dir * Math.round(dir * at)
+  /** 선 v 의 높이에서 dir 쪽으로 from~to 화소 떨어진 열들의 잉크 수 */
+  const inkBeside = (v: Rule, dir: number, from: number, to: number) => {
     let n = 0
-    for (let y = Math.max(0, y1); y <= Math.min(height - 1, y2); y++) for (let x = Math.max(0, Math.round(x1)); x <= Math.min(width - 1, Math.round(x2)); x++) n += ink[y * width + x]
-    return n >= inkMin
+    for (let y = v.lo + tol; y <= v.hi - tol; y++) for (let d = from; d <= to; d++) if (ink[y * width + column(v.at, dir) + dir * d]) n++
+    return n
   }
-  for (const v of shortV) {
-    if (v.y2 - v.y1 + 1 < rowMin || verticals.includes(v)) continue
-    const solidAcross = (h: PxSegment) => !dotH.includes(h) && h.x1 < v.x1 - tol * 2 && h.x2 > v.x1 + tol * 2
-    const top = endsOn(v.x1, v.y1).filter(h => solidAcross(h) && v.y1 <= h.y1 + 1)
-    const bot = endsOn(v.x1, v.y2).filter(h => solidAcross(h) && v.y2 >= h.y1 - 1)
-    if (!top.length || !bot.length || !clearSide(v, -1) || !clearSide(v, 1)) continue
-    const enclose = verticals.filter(spans(v.x1, v.y1, v.y2))
-    const left = enclose.filter(p => p.x1 < v.x1 - tol).reduce<PxSegment | null>((a, p) => !a || p.x1 > a.x1 ? p : a, null)
-    const right = enclose.filter(p => p.x1 > v.x1 + tol).reduce<PxSegment | null>((a, p) => !a || p.x1 < a.x1 ? p : a, null)
-    if (!left || !right) continue
-    // 양쪽 칸에 글이 있어야 한다 — 빈 칸을 가르는 선은 글 배치를 바꾸지 않고 열만 늘려, 서식 표가 성긴 산문 격자로 풀렸다(대리인선임허가신청서)
-    if (!inkBetween(left.x1 + margin * 2, v.x1 - margin * 2, v.y1 + tol, v.y2 - tol) || !inkBetween(v.x1 + margin * 2, right.x1 - margin * 2, v.y1 + tol, v.y2 - tol)) continue
-    if (!verticals.some(p => Math.abs(p.x1 - v.x1) <= tol && p.y1 <= v.y1 + tol && p.y2 >= v.y2 - tol)) verticals.push(v)
-  }
+  add(verticals, shortV, v => len(v) + 1 >= px(ROW_DIVIDER_MIN_PT)
+    && tips(v).every(hs => hs.some(h => !dotH.includes(h) && within(h, v.at, wide) && reach(v, h.at, 1)))
+    && [-1, 1].every(dir => {
+      const side = verticals.filter(p => covers(p, v) && (p.at - v.at) * dir > tol).sort((p, q) => (p.at - q.at) * dir)[0]
+      const half = Math.ceil(v.thick / 2) + 1
+      // 양쪽 칸에 글이 있어야 한다 — 빈 칸을 가르는 선은 글 배치를 바꾸지 않고 열만 늘려, 서식 표가 성긴 산문 격자로 풀렸다(대리인선임허가신청서)
+      // (그 칸은 여백의 네 배보다 넓어 여백 열이 쪽 밖으로 나가지 않는다)
+      return side && inkBeside(v, dir, half, half + margin - 1) <= margin * (len(v) + 1 - wide) * 0.05
+        && inkBeside(v, dir, margin * 2, (column(side.at, dir) - column(v.at, dir)) * dir - margin * 2) >= Math.max(4, Math.round(scale * scale * 2))
+    }))
+
   // Faint internal rules are evidence only when enclosed by an existing dark
   // frame and repeated across both axes. Do not brighten the whole page's grid.
-  const cellDividers: PxSegment[] = []
-  const frames: Array<{ x1: number; x2: number; y1: number; y2: number; open?: true }> = []
-  for (let i = 0; i < horizontals.length && frames.length < 32; i++) {
-    const a = horizontals[i]
-    for (let j = i + 1; j < horizontals.length && frames.length < 32; j++) {
-      const b = horizontals[j]
-      if (Math.abs(a.x1 - b.x1) > tol || Math.abs(a.x2 - b.x2) > tol) continue
-      const y1 = Math.min(a.y1, b.y1), y2 = Math.max(a.y1, b.y1)
-      if (a.x2 - a.x1 < minLenPx * 3 || y2 - y1 < minLenPx * 2) continue
-      if (![a.x1, a.x2].every(x => verticals.some(v => Math.abs(v.x1 - x) <= tol && v.y1 <= y1 + tol && v.y2 >= y2 - tol))) continue
-      frames.push({ x1: a.x1, x2: a.x2, y1, y2 })
-    }
+  const frames: Array<{ x: Span; y: Span; open: boolean }> = []
+  const broad = horizontals.filter(a => len(a) >= minLen * 3)
+  for (const a of broad) for (const b of horizontals.slice(horizontals.indexOf(a) + 1)) {
+    if (frames.length >= MAX_FRAMES || !same(a, b)) continue
+    const y = { lo: Math.min(a.at, b.at), hi: Math.max(a.at, b.at) }
+    if (len(y) >= minLen * 2 && ENDS.every(e => has(verticals, { at: a[e], ...y }))) frames.push({ x: a, y, open: false })
   }
   // 옆 테두리 없는 표: 진한 안쪽 세로선의 위·아래 끝에 같은 폭 가로 괘선이 있고 그 사이 같은 폭 가로 괘선이 넷 이상이면 틀로 본다.
   // 스캔 판에서 0.12mm 괘선이 흐려져(휘도 ~223) 시험일정표 "구분│일자" 열이 합쳐졌다(검정고시 계획 2쪽)
-  for (const a of horizontals) {
-    if (frames.length >= 32 || a.x2 - a.x1 < minLenPx * 3) continue
-    const same = horizontals.filter(b => Math.abs(a.x1 - b.x1) <= tol && Math.abs(a.x2 - b.x2) <= tol)
-    for (const v of inkV) {
-      if (v.x1 <= a.x1 + tol || v.x1 >= a.x2 - tol || Math.abs(v.y1 - a.y1) > tol) continue
-      const b = same.find(h => Math.abs(h.y1 - v.y2) <= tol)
-      if (!b || b.y1 - a.y1 < minLenPx * 2 || same.filter(h => h.y1 >= a.y1 - tol && h.y1 <= b.y1 + tol).length < 4) continue
-      if (!frames.some(f => Math.abs(f.y1 - a.y1) <= tol && Math.abs(f.y2 - b.y1) <= tol)) frames.push({ x1: a.x1, x2: a.x2, y1: a.y1, y2: b.y1, open: true })
-      break
-    }
+  for (const a of broad) {
+    if (frames.length >= MAX_FRAMES) break
+    const twins = horizontals.filter(b => same(a, b))
+    const y = inkV.filter(v => within(a, v.at) && near(v.lo, a.at)).map(v => ({ lo: a.at, hi: along(twins, v.hi)[0]?.at ?? NaN }))
+      .find(y => len(y) >= minLen * 2 && twins.filter(h => reach(y, h.at)).length >= 4)
+    if (y && !frames.some(f => same(f.y, y))) frames.push({ x: a, y, open: true })
   }
+  const dark = verticals.length
   if (frames.length) {
-    const faint = new Uint8Array(ink.length)
-    for (let p = 0; p < faint.length; p++) if (luma[p] <= 240 && rgba[p * 4 + 3] >= 128) faint[p] = 1
-    const hs = detectBands(faint, width, height, maxThickPx, false, solid)
-    const vs = detectBands(faint, width, height, maxThickPx, true, solid)
-    // 열린 틀은 좌우 3px 보다 12 이상 어두운 옅은 픽셀만 세로선 후보로. 연한 색 머리 띠가 통째로 옅은 잉크라 열 괘선이 띠에 묻혀 굵은 덩어리로 버려졌다
-    const faintCol = new Uint8Array(ink.length)
-    for (let p = 0; p < faint.length; p++) {
-      const x = p % width
-      if (faint[p] && x >= 3 && x + 3 < width && luma[p] + 12 <= Math.min(luma[p - 3], luma[p + 3])) faintCol[p] = 1
+    const [faintRows, faintCols] = pieces(faint, spots, width, height), hs = find(faintRows, solid), vs = find(faintCols, solid)
+    let vsOpen: Rule[] = []
+    if (frames.some(f => f.open)) {
+      // 열린 틀은 좌우 3px 보다 12 이상 어두운 옅은 픽셀만 세로선 후보로. 연한 색 머리 띠가 통째로 옅은 잉크라 열 괘선이 띠에 묻혀 굵은 덩어리로 버려졌다
+      for (const p of spots) if (p % width < 3 || p % width + 3 >= width || luma[p] + 12 > Math.min(luma[p - 3], luma[p + 3])) faint[p] = 0
+      vsOpen = find(pieces(faint, spots, width, height)[1], solid)
     }
-    const vsOpen = frames.some(f => f.open) ? detectBands(faintCol, width, height, maxThickPx, true, solid) : []
     for (const f of frames) {
       // 열린 틀의 행 괘선은 틀 끝이나 틀을 가로지르는 진한 열 괘선에서 시작·끝나도 된다. 병합된 첫 열 옆 칸만 가르는 옅은 행 괘선(미래전략포럼 개요 스캔 판)
-      const colAt = (x: number) => inkV.some(v => Math.abs(v.x1 - x) <= tol && v.y1 <= f.y1 + tol && v.y2 >= f.y2 - tol)
-      const endsAtEdge = (h: PxSegment) => f.open
-        ? (Math.abs(h.x1 - f.x1) <= tol || colAt(h.x1)) && (Math.abs(h.x2 - f.x2) <= tol || colAt(h.x2))
-        : Math.abs(h.x1 - f.x1) <= tol && Math.abs(h.x2 - f.x2) <= tol
-      const innerH = hs.filter(h => h.y1 > f.y1 + tol && h.y1 < f.y2 - tol && endsAtEdge(h))
-      const innerV = (f.open ? vsOpen : vs).filter(v => v.x1 > f.x1 + tol && v.x1 < f.x2 - tol && Math.abs(v.y1 - f.y1) <= tol && Math.abs(v.y2 - f.y2) <= tol)
+      const innerH = hs.filter(h => within(f.y, h.at) && ENDS.every(e => near(h[e], f.x[e]) || f.open && has(inkV, { at: h[e], ...f.y })))
+      const innerV = (f.open ? vsOpen : vs).filter(v => within(f.x, v.at) && same(v, f.y))
       // 진한 안쪽 세로선이 틀을 다 가로지르는 것도 열 근거다 — 쪽을 넘는 표는 바닥 괘선이 옅어 틀 아래끝이 안쪽 가로선이고 세로선은
       // 그 아래로 이어진다(약품 이상사례 표: 왼쪽 이름 칸 행 구분선이 밝기 211 로 옅어 이름 다섯이 한 칸에 몰렸다). 옅은 세로선은 틀에 맞는 것만 더한다 —
       // 음영 머리 띠의 옅은 자국이 걸친 머리 칸("제6(당)기")을 갈랐다(회계표)
-      const darkV = inkV.some(v => v.x1 > f.x1 + tol && v.x1 < f.x2 - tol && v.y1 <= f.y1 + tol && v.y2 >= f.y2 - tol)
-      if (innerH.length < 3 || (innerV.length < 1 && !darkV)) continue
-      for (const h of innerH) if (!horizontals.some(p => Math.abs(p.y1 - h.y1) <= tol && p.x1 <= h.x1 + tol && p.x2 >= h.x2 - tol)) horizontals.push(h)
-      for (const v of innerV) if (!verticals.some(p => Math.abs(p.x1 - v.x1) <= tol && p.y1 <= v.y1 + tol && p.y2 >= v.y2 - tol)) { verticals.push(v); cellDividers.push(v) }
+      if (innerH.length < 3 || !innerV.length && !inkV.some(v => within(f.x, v.at) && covers(v, f.y))) continue
+      add(horizontals, innerH)
+      add(verticals, innerV)
     }
   }
-  return { horizontals, verticals, ...(cellDividers.length ? { cellDividers } : {}) }
+  const toPx = (list: Rule[], vertical = false): PxSegment[] => list.map(({ at, lo, hi, thick, ...rest }) =>
+    ({ ...(vertical ? { x1: at, y1: lo, x2: at, y2: hi } : { x1: lo, y1: at, x2: hi, y2: at }), thicknessPx: thick, ...rest }))
+  const out = toPx(verticals, true)
+  return { horizontals: toPx(horizontals), verticals: out, ...(out.length > dark && { cellDividers: out.slice(dark) }) }
 }
 
+const median = (xs: number[]) => xs.sort((a, b) => a - b)[xs.length >> 1]
+
+/** 히스토그램의 최빈 휘도 = 바탕 밝기 (같으면 흰색 255 가 먼저, 그다음은 어두운 쪽) */
+const mode = (hist: Uint32Array) => hist.reduce((m, n, v) => n > hist[m] ? v : m, 255)
+
 /**
- * 채움 영역의 바깥 경계 선 (FILL_* 주석). 채움 경계는 칸 크기 단위라 해상도가 필요 없어 k×k(≈1pt) 블록으로 줄여 본다 —
- * 블록 휘도는 가장 밝은 픽셀(칸 사이 1~3px 흰 틈이 채움에 묻히지 않게). 방향마다 안쪽 연속 채움 길이를 한 번 누적해
- * 경계 마스크를 만들고, 찾은 선은 원래 픽셀 좌표로 되돌린다
+ * 채움 영역의 바깥 경계 선 (FILL_* 주석) — [가로 변, 세로 변]. 채움 경계는 칸 크기 단위라 해상도가 필요 없어 k×k(≈1pt) 블록으로 줄여 본다 —
+ * 블록 휘도는 가장 밝은 픽셀(칸 사이 1~3px 흰 틈이 채움에 묻히지 않게). 찾은 선은 원래 픽셀 좌표로 되돌린다
  */
-function fillEdges(pageLuma: Uint8Array, width: number, height: number, scale: number): RulingLines {
-  const k = Math.max(1, Math.round(scale))
-  const w = Math.floor(width / k), h = Math.floor(height / k), n = w * h
-  const luma = new Uint8Array(n)
-  const hist = new Uint32Array(256)
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      let mx = 0
-      for (let by = 0; by < k; by++) {
-        let i = (y * k + by) * width + x * k
-        for (let bx = 0; bx < k; bx++, i++) if (pageLuma[i] > mx) mx = pageLuma[i]
-      }
-      luma[y * w + x] = mx
-      hist[mx]++
-    }
+function fillEdges(page: Uint8Array, width: number, height: number, scale: number, slope: number): Rule[][] {
+  const k = Math.max(1, Math.round(scale)), w = Math.floor(width / k), h = Math.floor(height / k), n = w * h
+  const luma = new Uint8Array(n), hist = new Uint32Array(256), tint = new Uint8Array(n), div = new Uint8Array(n), spots: number[] = []
+  for (let y = 0, p = 0; y < h; y++) for (let x = 0; x < w; x++, p++) {
+    const from = (y * width + x) * k
+    let max = page[from]
+    for (let by = 0; by < k && max < 255; by++) for (let i = from + by * width; i < from + by * width + k; i++) if (page[i] > max) max = page[i]
+    hist[luma[p] = max]++
+    if (max < 255 || luma[p - FILL_DIV_SIDE] < 255) spots.push(p) // 채움이거나 채움 오른쪽의 밝은 줄일 수 있는 블록
   }
-  let bg = 255
-  for (let v = 0; v < 256; v++) if (hist[v] > hist[bg]) bg = v
-  const tint = new Uint8Array(n)
-  for (let p = 0; p < n; p++) if (luma[p] < bg - FILL_DELTA) tint[p] = 1
-  const depth = Math.max(2, Math.round(FILL_MIN_DEPTH_PT * scale / k))
-  const minLen = Math.round(FILL_MIN_LENGTH_PT * scale / k)
-  const solid: RunReader = (m, base, step, span) => solidRuns(m, base, step, span, minLen)
-  const run = new Uint16Array(n)
-  const mask = new Uint8Array(n)
-  const out: RulingLines = { horizontals: [], verticals: [] }
-  // dx,dy = 채움 안쪽 방향. 위 변(0,1)·아래 변(0,-1)·왼 변(1,0)·오른 변(-1,0)
-  for (const [dx, dy] of [[0, 1], [0, -1], [1, 0], [-1, 0]] as const) {
-    // run[p] = p 에서 안쪽 방향으로 이어지는 채움 길이 (안쪽 끝부터 거꾸로 누적)
-    const step = dy * w + dx
-    const ys = dy > 0 ? [h - 1, -1, -1] : [0, h, 1]
-    const xs = dx > 0 ? [w - 1, -1, -1] : [0, w, 1]
-    for (let y = ys[0]; y !== ys[1]; y += ys[2]) {
-      for (let x = xs[0]; x !== xs[1]; x += xs[2]) {
-        const p = y * w + x
-        const nx = x + dx, ny = y + dy
-        run[p] = tint[p] ? (nx >= 0 && nx < w && ny >= 0 && ny < h ? Math.min(65535, run[p + step] + 1) : 1) : 0
-      }
-    }
-    mask.fill(0)
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const p = y * w + x
-        if (run[p] < depth) continue
-        const ox = x - dx, oy = y - dy // 바깥 이웃
-        if (ox < 0 || oy < 0 || ox >= w || oy >= h || !tint[p - step]) mask[p] = 1
-      }
-    }
-    const vertical = dx !== 0
-    const flat = (s: PxSegment) => {
+  const bg = mode(hist) - FILL_DELTA
+  for (const p of spots) {
+    const x = p % w, side = Math.max(luma[p - FILL_DIV_SIDE], luma[p + FILL_DIV_SIDE])
+    if (luma[p] < bg) tint[p] = 1
+    if (side < bg && side + FILL_DIV_DELTA <= luma[p] && x >= FILL_DIV_SIDE && x < w - FILL_DIV_SIDE) div[p] = 1
+  }
+  const depth = Math.max(2, Math.round(FILL_MIN_DEPTH_PT * scale / k)), link = { gap: GAP_TOL_PX, min: Math.round(FILL_MIN_LENGTH_PT * scale / k) }
+  const c = (v: number) => v * k + (k - 1) / 2, toPage = (s: Rule): Rule => ({ at: c(s.at), lo: c(s.lo), hi: c(s.hi), thick: 1 })
+  // 안쪽으로 depth 넘게 이어지는 채움 조각의 바깥 끝이 경계다 — 차례로 위 변·아래 변(세로 조각의 양 끝), 왼 변·오른 변(가로 조각의 양 끝)
+  const inside = pieces(tint, spots, w, h), out: Rule[][] = [[], []]
+  for (const axis of [0, 1]) for (const end of [0, 1]) {
+    const edge = new Uint8Array(n), cell = (line: number, pos: number) => axis ? pos * w + line : line * w + pos
+    inside[1 - axis].forEach((seg, pos) => {
+      for (let i = 0; i < seg.length; i += 2) if (seg[i + 1] - seg[i] + 1 >= depth) edge[cell(seg[i + end], pos)] = 1
+    })
+    for (const s of bands(pieces(edge, spots, w, h)[axis], link, 1, slope)) {
       // 경계 안쪽 depth/2 지점의 휘도가 고른지 — 사진·도안 탈락
-      const d = depth >> 1
-      const vals: number[] = []
-      if (vertical) {
-        const x = Math.round(s.x1) + dx * d
-        for (let y = Math.round(s.y1); y <= s.y2; y++) if (x >= 0 && x < w) vals.push(luma[y * w + x])
-      } else {
-        const y = Math.round(s.y1) + dy * d
-        for (let x = Math.round(s.x1); x <= s.x2; x++) if (y >= 0 && y < h) vals.push(luma[y * w + x])
-      }
-      if (!vals.length) return false
-      const med = [...vals].sort((a, b) => a - b)[vals.length >> 1]
-      return vals.filter(v => Math.abs(v - med) <= FILL_FLAT_TOL).length >= vals.length * FILL_FLAT_RATIO
-    }
-    for (const s of detectBands(mask, w, h, 1, vertical, solid)) {
-      if (!flat(s)) continue
-      const c = (v: number) => v * k + (k - 1) / 2
-      ;(vertical ? out.verticals : out.horizontals).push({ x1: c(s.x1), y1: c(s.y1), x2: c(s.x2), y2: c(s.y2), thicknessPx: 1 })
+      const line = Math.round(s.at) + (end ? -1 : 1) * (depth >> 1)
+      const vals = Array.from({ length: len(s) + 1 }, (_, i) => luma[cell(line, s.lo + i)]), med = median(vals)
+      if (vals.filter(v => Math.abs(v - med) <= FILL_FLAT_TOL).length >= vals.length * FILL_FLAT_RATIO) out[axis].push(toPage(s))
     }
   }
-  const div = new Uint8Array(n)
-  for (let y = 0; y < h; y++) {
-    for (let x = FILL_DIV_SIDE; x < w - FILL_DIV_SIDE; x++) {
-      const p = y * w + x, l = p - FILL_DIV_SIDE, r = p + FILL_DIV_SIDE
-      if (tint[l] && tint[r] && luma[p] >= Math.max(luma[l], luma[r]) + FILL_DIV_DELTA) div[p] = 1
-    }
-  }
-  const c = (v: number) => v * k + (k - 1) / 2
   // 밝은 줄이 블록 경계에 걸치면 두 블록에 나뉘어 담긴다(cbe 2쪽 "페이지 | 주요 내용": 픽셀 653·654 가 208·222, 블록 217·218) — 두 블록 폭까지 받는다
-  for (const s of detectBands(div, w, h, 2, true, solid)) out.verticals.push({ x1: c(s.x1), y1: c(s.y1), x2: c(s.x2), y2: c(s.y2), thicknessPx: 1 })
+  out[1].push(...bands(pieces(div, spots, w, h)[1], link, 2, slope).map(toPage))
   return out
 }
 
-/**
- * 스캔라인 하나의 런 판독 — 마스크의 base + pos·step 픽셀(pos = 0..span-1). 가로 스캔은 step 1, 세로 스캔은 step = 쪽 폭.
- * 픽셀마다 접근 함수를 부르던 종전 모양은 괘선 감지 시간의 40% 가 그 호출이었다(쪽당 4패스 × 450만 픽셀)
- */
-type RunReader = (mask: Uint8Array, base: number, step: number, span: number) => Array<{ lo: number; hi: number }>
+/** 축 하나의 구간 (양 끝 포함) */
+interface Span { lo: number; hi: number }
+/** 선 하나 — 가로선이면 at 이 y 이고 lo~hi 가 x 범위, 세로선이면 그 반대 */
+interface Rule extends Span { at: number; thick: number; isolated?: true }
 
-/** 스캔라인 하나의 실선 런 (GAP_TOL_PX 이하 끊김 허용, 최소 길이 이상) */
-function solidRuns(mask: Uint8Array, base: number, step: number, span: number, minLenPx: number, gapTol = GAP_TOL_PX): Array<{ lo: number; hi: number }> {
-  const runs: Array<{ lo: number; hi: number }> = []
-  let runStart = -1
-  let gap = 0
-  for (let pos = 0; pos <= span; pos++) {
-    const on = pos < span && mask[base + pos * step] === 1
-    if (on) {
-      if (runStart < 0) runStart = pos
-      gap = 0
-    } else if (runStart >= 0) {
-      if (++gap > gapTol || pos >= span) {
-        const hi = pos - gap
-        if (hi - runStart + 1 >= minLenPx) runs.push({ lo: runStart, hi })
-        runStart = -1
-        gap = 0
-      }
-    }
+const len = (s: Span) => s.hi - s.lo
+/** 두 구간이 겹친 길이 (떨어져 있으면 음수) */
+const overlap = (a: Span, b: Span) => Math.min(a.hi, b.hi) - Math.max(a.lo, b.lo)
+
+/** 마스크의 잉크 조각 — 줄마다 [시작, 끝, 시작, 끝, …]. 앞이 가로(행마다 x), 뒤가 세로(열마다 y). 잉크는 spots 에만 있다 */
+function pieces(mask: Uint8Array, spots: number[], width: number, height: number) {
+  const lines = (n: number) => Array.from({ length: n }, (): number[] => []), rows = lines(height), cols = lines(width), top = new Int32Array(width)
+  for (const p of spots) {
+    if (!mask[p]) continue
+    const x = p % width, y = (p - x) / width
+    if (!x || !mask[p - 1]) rows[y].push(x)
+    if (x === width - 1 || !mask[p + 1]) rows[y].push(x)
+    if (!mask[p - width]) top[x] = y
+    if (!mask[p + width]) cols[x].push(top[x], y)
   }
-  return runs
+  return [rows, cols]
 }
 
-/** 스캔라인 하나의 점선 런 — 짧은 잉크 조각(≤ maxDash)이 간격 ≤ maxGap 으로 DOT_MIN_COUNT 개+ 이어진 사슬 (DOT_* 주석) */
-function dottedRuns(
-  mask: Uint8Array,
-  base: number,
-  step: number,
-  span: number,
-  minLenPx: number,
-  maxGap: number,
-  maxDash: number,
-  maxPeriod: number,
-): Array<{ lo: number; hi: number }> {
-  const runs: Array<{ lo: number; hi: number }> = []
-  // 사슬 조각의 [lo, hi] — 사슬이 끊길 때만 통계를 본다 (대부분 스캔라인은 사슬이 없다)
-  const chain: number[] = []
-  const median = (xs: number[]) => xs.sort((a, b) => a - b)[xs.length >> 1]
-  const flush = () => {
-    const cnt = chain.length >> 1
-    if (cnt >= DOT_MIN_COUNT && chain[chain.length - 1] - chain[0] + 1 >= minLenPx) {
-      const periods: number[] = [], dashes: number[] = [], gaps: number[] = []
-      for (let k = 0; k < cnt; k++) {
-        dashes.push(chain[2 * k + 1] - chain[2 * k] + 1)
-        if (k) { periods.push(chain[2 * k] - chain[2 * k - 2]); gaps.push(chain[2 * k] - chain[2 * k - 1] - 1) }
-      }
-      if (median(periods) <= maxPeriod || median(dashes) >= 1.5 * median(gaps)) runs.push({ lo: chain[0], hi: chain[chain.length - 1] })
-    }
-    chain.length = 0
+/** 조각을 런으로 잇는 규칙 — 틈 gap 까지 잇고 min 이상만. dash·period 가 있으면 점선(DOT_* 주석) */
+interface Link { gap: number; min: number; dash?: number; period?: number }
+
+function linkRuns(seg: number[], { gap, min, dash = Infinity, period }: Link): Span[] {
+  const out: Span[] = []
+  for (let i = 0, s = 0; i <= seg.length; i += 2) {
+    const long = seg[i + 1] - seg[i] >= dash
+    if (!long && (i === s || seg[i] - seg[i - 1] - 1 <= gap)) continue
+    if (seg[i - 1] - seg[s] + 1 >= min && (!period || isDotted(seg.slice(s, i), period))) out.push({ lo: seg[s], hi: seg[i - 1] })
+    s = long ? i + 2 : i
   }
-  let s = -1
-  for (let pos = 0; pos <= span; pos++) {
-    const on = pos < span && mask[base + pos * step] === 1
-    if (on) { if (s < 0) s = pos; continue }
-    if (s < 0) continue
-    const lo = s, hi = pos - 1
-    s = -1
-    if (hi - lo + 1 > maxDash) { flush(); continue }
-    if (chain.length && lo - chain[chain.length - 1] - 1 > maxGap) flush()
-    chain.push(lo, hi)
-  }
-  flush()
-  return runs
+  return out
 }
 
-/** 열린 밴드 — 인접 스캔라인의 런을 누적 */
-interface Band {
-  lo: number // 런 진행축 시작 (h: x1, v: y1)
-  hi: number // 런 진행축 끝
-  first: number // 직교축 시작 스캔라인 (h: yTop, v: xLeft)
-  last: number // 직교축 마지막 스캔라인
-  plo: number // 직전 스캔라인 런 (이을지 판정용 — 띠 합집합이 아니라)
-  phi: number
-  area: number // 띠에 든 런 길이 합. 조금 기운 가는 선의 실제 두께(넓이 ÷ 길이)를 재는 데 쓴다
-  maxRun: number // 가장 긴 스캔라인 런
+function isDotted(c: number[], maxPeriod: number): boolean {
+  /** 조각 끝점 사이 거리의 가운데값 — i 번째 끝점부터 하나씩 건너 back 앞의 끝점까지 */
+  const typical = (i: number, back: number) => {
+    const gaps: number[] = []
+    for (; i < c.length; i += 2) gaps.push(c[i] - c[i - back])
+    return median(gaps)
+  }
+  return c.length >= DOT_MIN_COUNT * 2 && (typical(2, 2) <= maxPeriod || typical(1, 1) + 1 >= 1.5 * (typical(2, 1) - 1))
 }
 
-/**
- * 스캔라인 런렝스 → 인접 라인 밴드 병합 → 두께 필터 → 선분 방출.
- * transpose=false 면 수평선(행 스캔), true 면 수직선(열 스캔).
- */
-function detectBands(
-  ink: Uint8Array,
-  width: number,
-  height: number,
-  maxThickPx: number,
-  transpose: boolean,
-  readRuns: RunReader,
-  prevRun = false,
-): PxSegment[] {
-  const lines = transpose ? width : height // 스캔라인 개수 (직교축)
-  const span = transpose ? height : width // 런 진행축 길이
-  const step = transpose ? width : 1
-  const baseOf = (line: number) => (transpose ? line : line * width)
+/** 열린 띠 — first 줄부터 줄마다 런 하나 */
+interface Band extends Span { first: number; runs: Span[] }
 
-  const out: PxSegment[] = []
+/** 이웃한 줄의 런을 띠로 묶고 두께로 거른다. alone 은 직전 줄의 런과 견주고 위아래가 다 빈 띠만 낸다 */
+function bands(lines: number[][], link: Link, maxThick: number, slope: number, alone?: boolean): Rule[] {
+  const out: Rule[] = []
   let open: Band[] = []
-
-  /** 밴드 양측(±2px 스캔라인)의 잉크 비율 — 채운 색상바 안 흰 글자 틈새 슬리버 판별 */
-  const surroundInkRatio = (b: Band, side: number): number => {
-    if (side < 0 || side >= lines) return 0
+  /** 그 줄에서 띠 자리(세 화소마다)가 잉크로 찼는가 */
+  const inky = (b: Band, seg: number[] = []) => {
     let dark = 0, total = 0
-    const base = baseOf(side)
-    for (let pos = b.lo; pos <= b.hi; pos += 3) {
-      total++
-      if (ink[base + pos * step] === 1) dark++
+    for (let pos = b.lo, i = 0; pos <= b.hi; pos += 3, total++) {
+      while (seg[i + 1] < pos) i += 2
+      if (seg[i] <= pos) dark++
     }
-    return total > 0 ? dark / total : 0
+    return dark / total >= SURROUND_INK_RATIO
   }
-
-  const emit = (b: Band) => {
-    // 두께는 넓이 ÷ 길이로 잰다. 원근을 편 사진은 가는 괘선이 쪽 폭에 걸쳐 몇 화소 기울어 남아(괴산 예산서 원근 판 1,200px 에 4~6px)
-    // 첫 행~끝 행 높이로 재면 두께 상한을 넘어 행 괘선을 모두 버렸다. 꽉 칠한 띠는 행마다 길이를 다 채워 넓이 ÷ 길이가 곧 높이라 종전과 같고,
-    // 기울기는 SLOPE_TOL 안(높이 ≤ 두께 상한 + 길이 × SLOPE_TOL)일 때만 봐준다
-    const span = b.hi - b.lo + 1
-    const height = b.last - b.first + 1
-    const areaThick = Math.ceil(b.area / span)
-    // 기운 선만. 어느 스캔라인 런도 띠 길이의 SLOPE_MAX_ROW 에 못 미쳐야 한다. 굵은 띠(수능 지문 상자 변 5~6px)는 가운데 행들이 길이를 다 채운다
-    const sloped = slopeTol > 0 && height > maxThickPx && height <= maxThickPx + span * slopeTol && b.maxRun < span * SLOPE_MAX_ROW
-    const thick = sloped ? areaThick : height
-    if (thick > maxThickPx) return // 색상바·텍스트 밴드
-    // prevRun 띠는 위아래가 다 비어야 한다 — 한쪽이 사진·그림·칠한 띠인 변은 종전처럼 그 띠의 일부다
-    if (prevRun && (surroundInkRatio(b, b.first - 2) >= SURROUND_INK_RATIO || surroundInkRatio(b, b.last + 2) >= SURROUND_INK_RATIO)) return
-    if (
-      surroundInkRatio(b, b.first - 2) >= SURROUND_INK_RATIO &&
-      surroundInkRatio(b, b.last + 2) >= SURROUND_INK_RATIO
-    ) return // 채운 영역 내부 슬리버
-    const center = (b.first + b.last) / 2
-    out.push(
-      transpose
-        ? { x1: center, y1: b.lo, x2: center, y2: b.hi, thicknessPx: thick }
-        : { x1: b.lo, y1: center, x2: b.hi, y2: center, thicknessPx: thick },
-    )
-  }
-
-  for (let line = 0; line < lines; line++) {
-    // 1) 이 스캔라인의 런 (실선 또는 점선 사슬)
-    const runs = readRuns(ink, baseOf(line), step, span)
-
-    // 2) 열린 밴드와 병합 — 직전 스캔라인까지 이어졌고 범위가 겹치면 확장
-    const next: Band[] = []
-    const used = new Set<number>()
-    for (const band of open) {
-      if (band.last !== line - 1) { emit(band); continue } // 연속 끊김 → 확정
-      let merged = false
-      for (let r = 0; r < runs.length; r++) {
-        if (used.has(r)) continue
-        const run = runs[r]
-        // prevRun: 직전 스캔라인 런과 견준다 — 띠 합집합과 견주면 괘선에 맞붙은 칠한 열(감색 머리 칸)이 괘선 띠에 붙고, 그 띠가 아래 행
-        // 괘선까지 차례로 삼켜 두꺼운 띠로 버려졌다(지역인재 합격자 표 행 괘선). 길이가 절반도 안 되는 런(칠한 칸·글자)은 다른 띠다
-        const lo = prevRun ? band.plo : band.lo, hi = prevRun ? band.phi : band.hi
-        const overlap = Math.min(hi, run.hi) - Math.max(lo, run.lo) + 1
-        const prevLen = hi - lo + 1, runLen = run.hi - run.lo + 1
-        const shorter = Math.min(prevLen, runLen)
-        if (overlap >= shorter * BAND_OVERLAP_RATIO && (!prevRun || shorter * 2 >= Math.max(prevLen, runLen))) {
-          band.lo = Math.min(band.lo, run.lo)
-          band.hi = Math.max(band.hi, run.hi)
-          band.plo = run.lo
-          band.phi = run.hi
-          band.area += run.hi - run.lo + 1
-          band.maxRun = Math.max(band.maxRun, run.hi - run.lo + 1)
-          band.last = line
-          next.push(band)
-          used.add(r)
-          merged = true
-          break
-        }
-      }
-      if (!merged) emit(band)
+  const close = (b: Band) => {
+    // 두께는 띠 높이다. 기운 선만 넓이 ÷ 길이로 잰다 — 원근을 편 사진은 가는 괘선이 쪽 폭에 걸쳐 몇 화소 기울어 남아(괴산 예산서 원근 판 1,200px 에
+    // 4~6px) 높이로 재면 행 괘선을 모두 버렸다. 굵은 띠(수능 지문 상자 변 5~6px)는 가운데 행들이 길이를 다 채워 SLOPE_MAX_ROW 에 걸린다
+    const height = b.runs.length, span = len(b) + 1, last = b.first + height - 1
+    const sloped = height > maxThick && height <= maxThick + span * slope && b.runs.every(r => len(r) + 1 < span * SLOPE_MAX_ROW)
+    const thick = sloped ? Math.ceil(b.runs.reduce((n, r) => n + len(r) + 1, 0) / span) : height
+    // 위아래가 다 찬 띠는 채운 영역 안 슬리버다. alone 은 한쪽만 차도(사진·그림·칠한 띠의 변) 버린다
+    if (thick <= maxThick && [b.first - 2, last + 2].filter(line => inky(b, lines[line])).length < (alone ? 1 : 2)) {
+      out.push({ at: (b.first + last) / 2, lo: b.lo, hi: b.hi, thick })
     }
-    for (let r = 0; r < runs.length; r++) {
-      if (!used.has(r)) next.push({ lo: runs[r].lo, hi: runs[r].hi, first: line, last: line, plo: runs[r].lo, phi: runs[r].hi, area: runs[r].hi - runs[r].lo + 1, maxRun: runs[r].hi - runs[r].lo + 1 })
-    }
-    open = next
   }
-  for (const band of open) emit(band)
+  ;[...lines, []].forEach((seg, line) => {
+    const runs = linkRuns(seg, link)
+    open = open.filter(b => {
+      // alone 이 띠 합집합과 견주면 괘선에 맞붙은 칠한 열(감색 머리 칸)이 괘선 띠에 붙고, 그 띠가 아래 행 괘선까지 차례로 삼켜 두꺼운 띠로
+      // 버려졌다(지역인재 합격자 표 행 괘선). 길이가 절반도 안 되는 런(칠한 칸·글자)은 다른 띠다
+      const prev = alone ? b.runs[b.runs.length - 1] : b
+      const run = runs.find(r => {
+        const short = Math.min(len(prev), len(r)) + 1
+        return overlap(prev, r) + 1 >= short * BAND_OVERLAP_RATIO && (!alone || short * 2 > Math.max(len(prev), len(r)))
+      })
+      if (!run) { close(b); return false }
+      runs.splice(runs.indexOf(run), 1)
+      b.runs.push(run)
+      b.lo = Math.min(b.lo, run.lo)
+      b.hi = Math.max(b.hi, run.hi)
+      return true
+    })
+    open.push(...runs.map(r => ({ ...r, first: line, runs: [r] })))
+  })
   return out
 }
 
@@ -873,26 +619,11 @@ function detectBands(
  * 픽셀 선분 → PDF pt LineSegment (bottom-up, classifyAndAdd 규약:
  * 수평선 y1==y2·x1<x2, 수직선 x1==x2·y1<y2).
  */
-export function rulingToPdfLines(
-  ruling: RulingLines,
-  scale: number,
-  pdfHeight: number,
-): { horizontals: LineSegment[]; verticals: LineSegment[] } {
-  const horizontals: LineSegment[] = ruling.horizontals.map(s => {
-    const y = pdfHeight - (s.y1 + s.y2) / 2 / scale
-    return {
-      x1: Math.min(s.x1, s.x2) / scale,
-      y1: y,
-      x2: Math.max(s.x1, s.x2) / scale,
-      y2: y,
-      lineWidth: s.thicknessPx / scale,
-    }
-  })
-  const verticals: LineSegment[] = ruling.verticals.map(s => {
-    const x = (s.x1 + s.x2) / 2 / scale
-    const yA = pdfHeight - Math.max(s.y1, s.y2) / scale
-    const yB = pdfHeight - Math.min(s.y1, s.y2) / scale
-    return { x1: x, y1: yA, x2: x, y2: yB, lineWidth: s.thicknessPx / scale }
-  })
-  return { horizontals, verticals }
+export function rulingToPdfLines(ruling: RulingLines, scale: number, pdfHeight: number): { horizontals: LineSegment[]; verticals: LineSegment[] } {
+  const toPt = (x1: number, y1: number, x2: number, y2: number, thick: number) =>
+    ({ x1: x1 / scale, y1: pdfHeight - y1 / scale, x2: x2 / scale, y2: pdfHeight - y2 / scale, lineWidth: thick / scale })
+  return {
+    horizontals: ruling.horizontals.map(s => { const y = (s.y1 + s.y2) / 2; return toPt(Math.min(s.x1, s.x2), y, Math.max(s.x1, s.x2), y, s.thicknessPx) }),
+    verticals: ruling.verticals.map(s => { const x = (s.x1 + s.x2) / 2; return toPt(x, Math.max(s.y1, s.y2), x, Math.min(s.y1, s.y2), s.thicknessPx) }),
+  }
 }

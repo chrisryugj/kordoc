@@ -120,7 +120,10 @@ grep -lE '"(node:)?(http|https|http2|net|tls|dgram)"' dist/*.js dist/*.cjs      
 `ORT_DISABLE_TELEMETRY=1`을 설정한다. ONNX Runtime 1.29의 POSIX 구현은 이 값으로
 통계 업로더·이벤트·영구 장치 식별자의 생성을 생략한다. 이는 통계 스레드가 프로세스
 종료 중 이미 해제된 mutex를 사용하는 충돌도 방지한다. kordoc가 초기화하기 전에 다른
-라이브러리가 이미 만든 런타임에는 소급 적용되지 않는다. Windows ETW는 이 환경변수의
+라이브러리가 이미 만든 런타임에는 소급 적용되지 않는다. `worker_threads` 의 워커 안에서
+kordoc을 부를 때도 적용되지 않는다. 워커의 `process.env` 는 사본이라 바꾼 값이 네이티브
+환경에 닿지 않는다. 이때는 프로세스를 시작할 때 `ORT_DISABLE_TELEMETRY=1` 을 주거나 워커를
+`new Worker(파일, { env: SHARE_ENV })` 로 연다. Windows ETW는 이 환경변수의
 제어 대상이 아니므로 운영체제 추적 정책은 별도로 확인해야 한다.
 근거: [ONNX Runtime 1.29 설정 구현](https://github.com/microsoft/onnxruntime/blob/v1.29.0/onnxruntime/core/platform/telemetry_environment.h),
 [POSIX 초기화 구현](https://github.com/microsoft/onnxruntime/blob/v1.29.0/onnxruntime/core/platform/posix/telemetry.cc).

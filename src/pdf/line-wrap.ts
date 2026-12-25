@@ -557,7 +557,8 @@ function stemOf(token: string): string {
 }
 /** wrap-dict-data 의 끝 조사 목록과 같다 (scripts/build-wrap-dict.mjs) */
 const DICT_PARTICLE = /(?:에서는|에서도|에서의|으로서|으로써|으로는|으로도|에게는|에게|에서|에는|에도|으로|까지|부터|이다|이며|이고|이나|과의|와의|의|을|를|이|가|은|는|에|로|과|와|도|만)$/
-let DICT: Set<string> | undefined
+/** 첫 글자마다 그 글자로 여는 낱말들 — 21만 낱말을 다 풀지 않고 물은 묶음만 푼다 */
+const DICT = new Map<string, Set<string>>()
 function dictJoins(left: string, right: string): boolean {
   const tail = left.match(/[가-힣]+$/)?.[0], run = right.match(/^[가-힣]+/)?.[0]
   if (!tail || !run) return false
@@ -566,16 +567,22 @@ function dictJoins(left: string, right: string): boolean {
   if (head && !/[·ㆍ‧･)」』’”A-Za-z0-9]$/.test(head)) return false
   // 뒤 조각은 한글 덩이 + 끝 문장부호, 또는 한글 덩이 바로 뒤 괄호 덧말("에너지기구(IEA)는")·가운뎃점·빗금("정책·제도")
   if (run.length !== right.replace(/[.,)」』’”;:]+$/, "").length && !/^[(·ㆍ‧･/]$/.test(right[run.length])) return false
-  DICT ??= unpackDict(WRAP_DICT_PACKED)
   const stem = run.replace(DICT_PARTICLE, "")
-  return DICT.has(tail + run) || (stem.length > 0 && stem !== run && DICT.has(tail + stem))
+  return inDict(tail + run) || (stem.length > 0 && stem !== run && inDict(tail + stem))
 }
-/** 앞머리 압축 풀기: 낱말마다 앞 낱말과 같은 앞머리 길이(숫자 한 자리) + 나머지 (scripts/build-wrap-dict.mjs) */
-function unpackDict(packed: string): Set<string> {
-  const words = new Set<string>()
-  let prev = ""
-  for (const m of packed.matchAll(/(\d)(\D*)/g)) words.add(prev = prev.slice(0, +m[1]) + m[2])
-  return words
+/**
+ * 앞머리 압축: 낱말마다 앞 낱말과 같은 앞머리 길이(숫자 한 자리) + 나머지 (scripts/build-wrap-dict.mjs). 가나다순이라 첫 글자가 같은
+ * 낱말은 "0" 다음에서 시작해 다음 "0" 앞에서 끝난다
+ */
+export function inDict(word: string): boolean {
+  let words = DICT.get(word[0])
+  if (!words) {
+    DICT.set(word[0], words = new Set())
+    const from = WRAP_DICT_PACKED.indexOf("0" + word[0]), end = WRAP_DICT_PACKED.indexOf("0", from + 1)
+    let prev = ""
+    if (from >= 0) for (const [, same, rest] of WRAP_DICT_PACKED.slice(from, end < 0 ? undefined : end).matchAll(/(\d)(\D*)/g)) words.add(prev = prev.slice(0, +same) + rest)
+  }
+  return words.has(word)
 }
 /** 단위·약어만 든 괄호 ("(%)", "(천원)", "(GMP)") */
 const BARE_UNIT_PAREN = /^\((?:%|‰|[가-힣]{1,3}|[A-Za-z]{1,5}|[A-Za-z]+\/[A-Za-z]+)\)[.,]?$/

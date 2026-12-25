@@ -159,7 +159,7 @@ export function handwritingFallbackModels(sel: OcrModelSelection): OcrModelSelec
 /** 엔진 캐시 키 — 같은 파일 셋이면 같은 세션을 쓴다 */
 export function ocrSelectionKey(sel: OcrModelSelection): string {
   const k = (s: OcrModelSource) => "spec" in s ? `spec:${s.spec.filename}` : `file:${s.file.sha256}:${s.file.path}`
-  return [k(sel.det), k(sel.rec), k(sel.dict)].join("|")
+  return JSON.stringify([k(sel.det), k(sel.rec), k(sel.dict)])
 }
 
 /** 모델 소스의 로컬 경로 (내장 모델은 캐시 경로) */
@@ -196,6 +196,10 @@ export async function ocrModelsCached(sel: OcrModelSelection = DEFAULT_OCR_MODEL
   return true
 }
 
+/** YAML 큰따옴표 글의 이스케이프 (YAML 1.2 5.7절) — 역슬래시는 "\\", 전각 공백은 "\u3000" 으로 적힌다 */
+const YAML_ESCAPE = /\\(?:(x[\dA-Fa-f]{2}|u[\dA-Fa-f]{4}|U(?:000[\dA-Fa-f]|0010)[\dA-Fa-f]{4})|(.))/g
+const YAML_NAMED: Record<string, string> = { 0: "\0", a: "\x07", b: "\b", t: "\t", n: "\n", v: "\v", f: "\f", r: "\r", e: "\x1b", N: "\x85", _: "\xa0", L: "\u2028", P: "\u2029" }
+
 /**
  * inference.yml 에서 `PostProcess.character_dict` 리스트를 추출.
  * 전체 YAML 파서 없이 해당 블록의 `- <char>` 라인만 순서대로 읽는다
@@ -223,9 +227,8 @@ export function parseCharacterDict(yml: string): string[] {
     if (m && m[1].length >= dictIndent) {
       let v = m[2]
       // YAML 인용 문자 처리 ('#' 같은 예약 문자는 인용됨)
-      if (v.length >= 2 && ((v.startsWith("'") && v.endsWith("'")) || (v.startsWith('"') && v.endsWith('"')))) {
-        v = v.slice(1, -1).replace(/''/g, "'")
-      }
+      if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) v = v.slice(1, -1).replace(/''/g, "'")
+      else if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) v = v.slice(1, -1).replace(YAML_ESCAPE, (_, code?: string, c = "") => code ? String.fromCodePoint(parseInt(code.slice(1), 16)) : YAML_NAMED[c] ?? c)
       chars.push(v)
       continue
     }

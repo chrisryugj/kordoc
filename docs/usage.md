@@ -284,9 +284,11 @@ await parse(buffer, {                   // 외부 OCR (Claude Vision, Tesseract 
 
 - 외부 OCR 함수는 OCR 할 쪽이면 쪽 전체를 받고, 텍스트층이 멀쩡한 쪽의 글 없는 그림(차트 등)이면 그 그림 영역만 잘라 받습니다. 결과는 그 그림 자리에 들어가고, 표 칸 안 그림이면 그 칸 안에 들어갑니다(#225).
 - 외부 OCR 완전 예제: [`examples/minicpm-ocr`](../examples/minicpm-ocr) — 자체 호스팅 MiniCPM-OCR(vLLM·SGLang·llama.cpp·Ollama)을 `OcrProvider` 로 연결합니다. 네트워크 호출은 예제 코드가 맡고 kordoc 본체는 통신하지 않습니다. 처리 시간·쪽 단위 CER 실측 스크립트도 들어 있습니다.
-- API 키 없이 로컬 CPU 로 읽습니다(PP-OCRv5 korean ONNX — 완성형 한글 11,172자 전량).
-  GPU를 쓰려면 `KORDOC_ORT_PROVIDERS=auto`를 설정합니다(OCR·수식·PII 모델 공통, 기본 `cpu`). 플랫폼별 GPU EP를 순서대로 시도하고, 모두 실패하면 CPU로 실행합니다 — Windows `dml`→`webgpu`, macOS `webgpu`, Linux x64 `cuda`→`webgpu`, Linux arm64 `cuda`. 직접 고르려면 `cuda,cpu`처럼 EP를 쉼표로 나열합니다. Linux x64 CUDA는 `npm install onnxruntime-node --onnxruntime-node-install=cuda12`로 CUDA EP를 받아야 하고, Linux arm64 공식 바이너리에는 GPU EP가 없습니다. EP에 따라 연산 오차로 인식 결과가 조금 달라질 수 있습니다.
-  CPU를 덜 쓰게 하려면 `KORDOC_ORT_THREADS=2`처럼 모델 계산에 쓸 스레드 수를 정합니다(기본은 물리 코어 수). 문서를 여러 프로세스로 나눠 읽거나 다른 작업과 함께 돌릴 때 씁니다. 우선순위를 낮춰 천천히 돌릴 때는 `KORDOC_OCR_PAGE_TIMEOUT_SEC=300`처럼 쪽 하나의 제한 시간을 늘립니다(기본은 글 120초, 수식 60초이고, 넘긴 쪽은 건너뛰고 경고합니다).
+- API 키 없이 로컬에서 읽습니다(PP-OCRv5 korean ONNX — 완성형 한글 11,172자 전량).
+  글 OCR은 줄을 여러 워커 스레드로 나눠 읽습니다. Apple Silicon 맥에서 Node로 돌리면 설정하지 않아도 검출과 줄 인식을 GPU(WebGPU)에 맡깁니다. GPU는 따로 띄운 프로세스에서 돌고, 값이 갈릴 수 있는 줄은 CPU로 다시 읽어 글과 상자를 CPU 결과와 맞춥니다(신뢰도는 소수점 아래 넷째 자리쯤에서 다를 수 있습니다). GPU를 못 쓰면 까닭을 stderr로 알리고 CPU로 읽습니다. GPU를 쓰지 않으려면 `KORDOC_ORT_PROVIDERS=cpu`를 설정합니다.
+  같은 GPU를 애플의 [MLX](https://github.com/ml-explore/mlx)로 쓰면 줄 인식 계산이 더 빠릅니다. 파이썬 가상 환경에 `pip install mlx`로 설치하고 `KORDOC_MLX_PYTHON`에 그 파이썬의 절대 경로를 줍니다(예: `KORDOC_MLX_PYTHON=/opt/kordoc-mlx/bin/python`). 값을 맞추는 방식은 WebGPU와 같습니다. MLX를 못 쓰면 까닭을 stderr로 알리고 WebGPU로 읽습니다.
+  다른 GPU를 쓰려면 `KORDOC_ORT_PROVIDERS=auto`를 설정합니다(OCR·수식·PII 모델 공통). 이때는 워커로 나누지 않고 지정한 EP 하나로 읽습니다. 플랫폼별 GPU EP를 순서대로 시도하고, 모두 실패하면 CPU로 실행합니다 — Windows `dml`→`webgpu`, macOS `webgpu`, Linux x64 `cuda`→`webgpu`, Linux arm64 `cuda`. 직접 고르려면 `cuda,cpu`처럼 EP를 쉼표로 나열합니다. Linux x64 CUDA는 `npm install onnxruntime-node --onnxruntime-node-install=cuda12`로 CUDA EP를 받아야 하고, Linux arm64 공식 바이너리에는 GPU EP가 없습니다. EP에 따라 연산 오차로 인식 결과가 조금 달라질 수 있습니다.
+  CPU를 덜 쓰게 하려면 `KORDOC_ORT_THREADS=2`처럼 모델 계산에 쓸 스레드 수를 정합니다(글 OCR 기본은 코어의 80%이고, 더 크게 줘도 8개까지만 씁니다. 스레드마다 모델을 따로 올려 메모리를 씁니다. 수식·PII는 물리 코어 수). 문서를 여러 프로세스로 나눠 읽거나 다른 작업과 함께 돌릴 때 씁니다. 우선순위를 낮춰 천천히 돌릴 때는 `KORDOC_OCR_PAGE_TIMEOUT_SEC=300`처럼 쪽 하나의 제한 시간을 늘립니다(기본은 글 120초, 수식 60초이고, 넘긴 쪽은 건너뛰고 경고합니다).
 - 텍스트층이 없거나 깨진 쪽만 OCR 하고, 스캔본의 표 구조도 복원합니다.
 - 모델 관리: `kordoc models --status` (폐쇄망은 `--export`/`--import`).
 - HWP·HWPX 본문에 넣은 그림 속 글은 `ocr: true`·`"force"`·함수일 때만 읽어, 그 그림 블록(`![image](image_001.png)`) 바로 뒤에 문단·표로 넣습니다

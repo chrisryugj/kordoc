@@ -4,35 +4,34 @@
  * 쪼개며 왼쪽 칸을 두 행으로 갈랐다(1행은 두 열 걸친 빈 칸, "2023" 은 2행). 칸 경계를 글이 가로지를 수는 없으니, 가로선의 왼쪽
  * 연장선에 왼쪽 칸 글이 위아래로 걸쳐 있으면 세로선을 위 가로선까지 늘려 왼쪽 칸을 두 행에 걸친 한 칸으로 둔다(OCR 전용)
  */
+import type { Box } from "../ocr/crop.js"
 import type { LineSegment } from "./line-types.js"
+import { maxOf, minOf } from "./large-arrays.js"
 
 const TOL = 2
 
-export function extendStraddledVerticals(
-  horizontals: LineSegment[],
-  verticals: LineSegment[],
-  items: Array<{ x: number; y: number; w: number; h: number }>,
-): LineSegment[] {
-  const lo = (l: LineSegment, k: "x" | "y") => Math.min(l[`${k}1`], l[`${k}2`]), hi = (l: LineSegment, k: "x" | "y") => Math.max(l[`${k}1`], l[`${k}2`])
-  const out = verticals.slice()
-  for (let i = 0; i < verticals.length; i++) {
-    const v = verticals[i], top = hi(v, "y")
+/** 선을 놓인 자리(at)와 뻗은 구간으로 편다 — 가로선은 ("y", "x"), 세로선은 ("x", "y") */
+export const extent = (across: "x" | "y", along: "x" | "y") => (l: Omit<LineSegment, "lineWidth">) =>
+  ({ at: l[`${across}1`], from: Math.min(l[`${along}1`], l[`${along}2`]), to: Math.max(l[`${along}1`], l[`${along}2`]) })
+
+export function extendStraddledVerticals(horizontals: LineSegment[], verticals: LineSegment[], items: Box[]): LineSegment[] {
+  const hs = horizontals.map(extent("y", "x")), vs = verticals.map(extent("x", "y"))
+  return verticals.map((line, i) => {
+    const { at: x, from: bottom, to: top } = vs[i]
     // 세로선 위끝에서 오른쪽으로 뻗는 가로선
-    const h = horizontals.find(o => Math.abs(o.y1 - top) <= TOL && Math.abs(lo(o, "x") - v.x1) <= TOL && hi(o, "x") > v.x1 + 10)
-    if (!h) continue
-    // 표 열 경계는 아래로 행 괘선 여럿을 가로지른다 — 조직도 연결선(web068)은 아니다
-    if (horizontals.filter(o => o.y1 < top - TOL && o.y1 > lo(v, "y") - TOL && lo(o, "x") < v.x1 - TOL && hi(o, "x") > v.x1 + TOL).length < 2) continue
-    const left = verticals.filter(o => o.x1 < v.x1 - TOL && lo(o, "y") <= top - TOL && hi(o, "y") >= top + TOL).sort((a, b) => b.x1 - a.x1)[0]
-    if (!left || horizontals.some(o => Math.abs(o.y1 - top) <= TOL && lo(o, "x") <= left.x1 + TOL && hi(o, "x") >= v.x1 - TOL)) continue
-    const above = horizontals.filter(o => o.y1 > top + TOL && lo(o, "x") <= left.x1 + TOL && hi(o, "x") >= hi(h, "x") - TOL).sort((a, b) => a.y1 - b.y1)[0]
-    if (!above) continue
-    // NormItem.y 는 아래 끝(쪽 아래가 0) — 글 키의 15% 넘게 위아래로 걸치고, 가로로는 왼쪽 칸 안에 다 들어야 한다
-    // (세로선 위를 가로지르는 묶음 머리 "출생아 수" 는 두 열에 걸친 칸이다)
-    const straddle = items.some(it =>
-      it.x >= left.x1 - TOL && it.x + it.w <= v.x1 + TOL && it.y < top - it.h * 0.15 && it.y + it.h > top + it.h * 0.15)
-    // 늘린 구간에 세로선 자리를 가로지르는 글(위 묶음 머리 "’23년 2/4분기")이 있으면 그 칸을 가르게 되니 늘리지 않는다
-    const crossed = items.some(it => it.x < v.x1 - TOL && it.x + it.w > v.x1 + TOL && it.y + it.h > top + TOL && it.y < above.y1 - TOL)
-    if (straddle && !crossed) out[i] = { ...v, y1: lo(v, "y"), y2: above.y1 }
-  }
-  return out
+    const right = hs.find(h => Math.abs(h.at - top) <= TOL && Math.abs(h.from - x) <= TOL && h.to > x + 10)
+    if (!right) return line
+    const left = maxOf(vs.filter(v => v.at < x - TOL && v.from <= top - TOL && v.to >= top + TOL).map(v => v.at))
+    const above = minOf(hs.filter(h => h.at > top + TOL && h.from <= left + TOL && h.to >= right.to - TOL).map(h => h.at))
+    return above < Infinity &&
+      // 표 열 경계는 아래로 행 괘선 여럿을 가로지른다 — 조직도 연결선(web068)은 아니다
+      hs.filter(h => h.at < top - TOL && h.at > bottom - TOL && h.from < x - TOL && h.to > x + TOL).length > 1 &&
+      !hs.some(h => Math.abs(h.at - top) <= TOL && h.from <= left + TOL && h.to >= x - TOL) &&
+      // NormItem.y 는 아래 끝(쪽 아래가 0) — 글 키의 15% 넘게 위아래로 걸치고, 가로로는 왼쪽 칸 안에 다 들어야 한다
+      // (세로선 위를 가로지르는 묶음 머리 "출생아 수" 는 두 열에 걸친 칸이다)
+      items.some(it => it.x >= left - TOL && it.x + it.w <= x + TOL && it.y < top - it.h * 0.15 && it.y + it.h > top + it.h * 0.15) &&
+      // 늘린 구간에 세로선 자리를 가로지르는 글(위 묶음 머리 "’23년 2/4분기")이 있으면 그 칸을 가르게 되니 늘리지 않는다
+      !items.some(it => it.x < x - TOL && it.x + it.w > x + TOL && it.y + it.h > top + TOL && it.y < above - TOL)
+      ? { ...line, y1: bottom, y2: above } : line
+  })
 }
