@@ -4,7 +4,7 @@
  */
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
-import { ln, elements, num, findFirst, columnGeom, buildPara, hasControl, isDeletedControl, measureTableHeight } from "./para-model.js"
+import { ln, elements, num, findFirst, columnGeom, buildPara, hasControl, isDeletedControl, measureTableHeight, startsColumnZone } from "./para-model.js"
 import type { PageGeom } from "./svg-content.js"
 import type { RenderStyles } from "./head-styles.js"
 import { maxOf } from "./layout.js"
@@ -86,17 +86,20 @@ export function staleWidthStart(root: Element, BODY_W: number, styles: RenderSty
   return count >= 10 ? start : -1
 }
 
-/** 최상위 문단 캐시가 쓸 수 없는지 — 쪽 나누기 없이 vertpos 0 인 문단이 셋 이상 잇달고, 그 앞 문단들 높이 합이 본문 높이 절반 이하 */
+/** 최상위 문단 캐시가 쓸 수 없는지 — 쪽 나누기 없이 vertpos 0 인 문단이 셋 이상 잇달고, 그 앞 문단들 높이 합이 본문 높이 절반 이하.
+ *  구역 중간에서 단 영역을 새로 여는 문단은 늘 0 부터 적힌다(rhwp shortcut: 한 줄짜리 두 단 영역과 소제목 영역이 번갈아 와 넷이 잇달아 0) */
 export function staleTopCache(root: Element, BODY_H: number): boolean {
   if (BODY_H <= 0) return false
-  let run = 0, sum = 0
+  let run = 0, sum = 0, head = true
   for (const p of elements(root)) {
     if (ln(p) !== "p") continue
+    const zone = !head && startsColumnZone(p)
+    head = false
     const lsa = findChildByLocalName(p, "linesegarray")
     const segs = lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []
     if (!segs.length) continue
     const v = num(segs[0], "vertpos")
-    if (v !== 0 || p.getAttribute("pageBreak") === "1" || p.getAttribute("columnBreak") === "1") { run = 0; sum = 0; continue }
+    if (v !== 0 || zone || p.getAttribute("pageBreak") === "1" || p.getAttribute("columnBreak") === "1") { run = 0; sum = 0; continue }
     if (run >= 2 && sum <= BODY_H / 2) return true
     const last = segs[segs.length - 1]
     // 글자처럼 놓은 개체가 줄보다 크면(종이 기준 크기 그림 — 줄 높이는 원래 크기로 저장된다) 개체 높이로 센다: 쪽을 넘는 그림 문단은 쪽 하나를 채운다

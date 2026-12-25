@@ -5,7 +5,7 @@
  *  - DASH 켬 1u·끔 1.5u(칸 테두리 0.12mm 8,144줄 켬 0.48·끔 0.72pt, 0.7mm 켬 2.88·끔 4.32pt), DOT 켬 5u·끔 3u(0.12mm 2.40·1.44pt),
  *    LONG_DASH 켬 10u·끔 3u, DASH_DOT·DASH_DOT_DOT 켬 10u 뒤 점(1u) 하나·둘, 사이는 모두 3u(rhwp issue10202 qr-patterns, 코리아 보도자료 156782334).
  *    이름과 달리 DASH 가 점처럼 짧고 DOT 이 길다. 종전엔 거꾸로 그렸다
- *  - CIRCLE 은 지름 W 의 점을 2W 마다(rhwp english 표 0.5mm, licbyl 18014629)
+ *  - CIRCLE 은 지름 W 의 점을 2W 마다(rhwp english 표 0.5mm, licbyl 18014629). 단 구분선은 지름 1.52W 를 3.64W 마다(rhwp shortcut 0.5mm: 2.16·5.16pt)
  *  - DOUBLE_SLIM 은 가는 선·틈·가는 선이 1:2:1(0.5mm 22,228줄 ±0.54pt 에 0.36pt 선 둘, 0.7mm ±0.72pt 에 0.48pt),
  *    SLIM_THICK 은 1:1:2, THICK_SLIM 은 2:1:1(1.0mm ∓0.90pt 에 0.72·1.44pt), SLIM_THICK_SLIM 은 2:2:5:2:2(rhwp 대각선샘플 5mm)
  */
@@ -46,7 +46,8 @@ function wavePath(x1: number, y1: number, x2: number, y2: number, h: number, hal
   return d
 }
 
-export interface LineStyle { type: string; widthPt: number; color: string }
+/** dotStep: CIRCLE 점 간격(pt), 기본 2W */
+export interface LineStyle { type: string; widthPt: number; color: string; dotStep?: number }
 
 /**
  * 선 하나(HWPUNIT 좌표) → `<line>`·`<path>` 들. color 는 이미 이스케이프된 글.
@@ -70,7 +71,7 @@ export function lineSvg(x1: number, y1: number, x2: number, y2: number, e: LineS
     const one2 = (h: number, half: number, sw: number, off: number): string => `<path d="${wavePath(X1, Y1 + off, X2, Y2 + off, h, half)}" fill="none" stroke="${e.color}" stroke-width="${sw.toFixed(2)}"/>`
     return e.type === "WAVE" ? one2(w * 2.7, w * 3, w * 0.82, 0) : one2(w * 2.7, w * 3, w * 0.6, -w * 0.9) + one2(w * 2.7, w * 3, w * 0.6, w * 0.9)
   }
-  return one(0, 0, 0, w, dashAttrs(e.type, w))
+  return one(0, 0, 0, w, dashAttrs(e.type, w, undefined, e.dotStep))
 }
 
 /** 구간 [시작, 끝]과 그 선을 가진 칸의 옆 변(시작 쪽·끝 쪽) 굵기의 절반(pt) */

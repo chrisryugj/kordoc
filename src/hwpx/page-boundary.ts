@@ -28,7 +28,7 @@ import { hwpxSwitchBranch } from "./chart-switch.js"
 import { applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
 import { hwpxTrailBreak } from "../page-trail-break.js"
-import { childElements, fillMissingSegs, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText } from "./page-dom.js"
+import { childElements, fillMissingSegs, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText, placeZones, turnsColumn } from "./page-dom.js"
 import { simulateWrap } from "./text-metrics.js"
 import { anchorAloneOnNextPage, hwpxFlowTable, int32, plainPara, tablePushesText, type CharSize } from "./page-flow-table.js"
 import { cellParaPages, hasInlineObject, inlineObjectSlots, resetTail, tableIntraBreaks, tableIntraCells, tailSpills } from "./page-cells.js"
@@ -208,7 +208,6 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   const section = findDescendant(root, "secPr")
   const paper = section && childElements(section).find(e => localName(e) === "pagePr")
   const colPr = findDescendant(root, "colPr")
-  const multiCol = colPr ? numAttr(colPr, "colCount") > 1 : false
 
   const margin = paper ? childElements(paper).find(e => localName(e) === "margin") : undefined
   const m = (side: string): number => margin ? numAttr(margin, side) : 0
@@ -220,6 +219,12 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   const slack = m("bottom") + m("footer")
   const paperW = paper ? numAttr(paper, paper.getAttribute("landscape") === "NARROWLY" ? "height" : "width") : 0
   const bodyW = paperW - m("left") - m("right") - (paper?.getAttribute("gutterType") === "TOP_BOTTOM" ? 0 : m("gutter"))
+  const paragraphs = childElements(root)
+  const tops = paragraphs.filter(p => localName(p) === "p")
+  fillMissingSegs(tops, body)
+  /** 단 영역이 여럿인 구역의 문단마다 단 수 */
+  const zoneCols = placeZones(root, tops, body, bodyW, section ? numAttr(section, "spaceColumns") : 0)
+  let multiCol = colPr ? numAttr(colPr, "colCount") > 1 : false
   const rowPages = new Map<Element, number[]>(), rowEnds = new Map<Element, number[]>(), cellPages = new Map<Element, CellParaPage[]>()
   const ctrlPages = new Map<Element, number>()
   /** 지역 좌표 다단 구역은 단을 쪽처럼 센다(cur 가 단 번호, 표도 단 높이로 흘린다). 돌려줄 때 단 수로 나눠 쪽으로 바꾼다 */
@@ -274,9 +279,6 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   /** 구역 첫 쪽에 아직 빈 문단(글·개체 없음)만 있다. leadWide: 그 빈 문단 줄이 본문 폭보다 넓게 저장됐다(이 쪽 폭으로 조판한 캐시가 아니다) */
   let leadBlank = true, leadWide = false
 
-  const paragraphs = childElements(root)
-  const tops = paragraphs.filter(p => localName(p) === "p")
-  fillMissingSegs(tops, body)
   // 개체 없는 글 문단만 든 구역에서 문단마다 저장 줄이 글을 다 담았으면(글자 크기로 줄 폭에 감은 줄 수 이하) 되감김 없이 본문을 넘은 문단 첫 줄부터
   // 다음 쪽이다(pastBody. rhwp issue3798 page_end_trailing_spill 한컴 2020 PDF 2쪽: 한 줄 문단 35개를 2400 간격으로 이어 적어 71400 이 본문 70018 아래).
   // 감으면 줄이 더 나오는 문단이 있으면 한컴이 다시 조판하는 낡은 캐시라 보지 않는다(rhwp hwpx-02 한컴 2022 PDF 5쪽: 긴 글 문단도 저장 줄 하나)
@@ -296,6 +298,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     const p = tops[ord]
     topParas++
     prevStay = lastStay; lastStay = undefined
+    if (zoneCols) multiCol = zoneCols[ord] > 1
 
     const explicit = p.getAttribute("pageBreak") === "1"
     if (rf && explicit && !first) {
@@ -377,7 +380,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         prevObjLine = inlineObj
         continue
       }
-      const brk = paraFirst && lead && v === prevV && body > 0 && prevSegEnd + vs <= body ? false : v < prevV
+      // 단 영역에서 다음 단으로 넘어간 줄(placeZones)은 쪽 나눔이 아니다
+      const brk = turnsColumn(s) || (paraFirst && lead && v === prevV && body > 0 && prevSegEnd + vs <= body) ? false : v < prevV
         // 쪽 아래 절반에서 줄 하나 폭(MIDPAGE_V)도 안 되게 되돌아간 빈 문단(개체 없음)은 새 쪽이 아니다(편람 바닥 빈 문단 55174 뒤 54674, 한컴 PDF
         // 같은 쪽). 크게 되돌아간 빈 문단은 앞 쪽에서 넘어온 표 꼬리 아래일 수 있어 새 쪽이다(rhwp hwp_table_test 한컴 PDF 3쪽: 62125 뒤 39759)
         ? (!multiCol || h <= prevH) && !(paraFirst && blankPara && body > 0 && v >= body / 2 && prevV - v < MIDPAGE_V)

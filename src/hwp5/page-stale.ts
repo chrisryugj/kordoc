@@ -10,6 +10,10 @@ import { normalizeCtrlId } from "./body-ctrl.js"
 export const CTRL_ID_TBL = 0x74626c20
 /** "gso " 그리기 개체 컨트롤 ID (body-ctrl.ts 와 같은 값) */
 export const CTRL_ID_GSO = 0x67736f20
+/** "cold" 단 정의 컨트롤 ID (body-ctrl.ts 와 같은 값) */
+export const CTRL_ID_COLD = 0x636f6c64
+/** "secd" 구역 정의 컨트롤 ID (body-ctrl.ts 와 같은 값) */
+export const CTRL_ID_SECD = 0x73656364
 /** 개체 공통 속성을 가진 컨트롤(표·그리기 개체·수식·OLE). 글자처럼 취급하면 높이가 줄 높이다 */
 export const OBJECT_CTRLS = new Set([CTRL_ID_TBL, CTRL_ID_GSO, 0x65716564 /* "eqed" */, 0x6f6c6520 /* "ole " */])
 

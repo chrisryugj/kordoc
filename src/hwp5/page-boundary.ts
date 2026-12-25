@@ -18,14 +18,12 @@ import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG
 import { normalizeCtrlId } from "./body-ctrl.js"
 import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, endsPageAt, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowSeg, type ReflowTable } from "../hwp-page-reflow.js"
-import { CTRL_ID_GSO, CTRL_ID_TBL, OBJECT_CTRLS, overrunTopCache, staleTopCache } from "./page-stale.js"
+import { CTRL_ID_COLD, CTRL_ID_GSO, CTRL_ID_SECD, CTRL_ID_TBL, OBJECT_CTRLS, overrunTopCache, staleTopCache } from "./page-stale.js"
+import { placeZones } from "./page-zones.js"
 import { ctrlCharPos, findCellEnd, findDirectTable, hwp5FlowTable, plainAnchorTable, plainPara, recordText, tablePushesText } from "./page-flow-table.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
 const MIDPAGE_V = 2000
-
-/** "cold" 단 정의 컨트롤 ID (body-ctrl.ts 와 같은 값) */
-const CTRL_ID_COLD = 0x636f6c64
 
 /** 섹션 페이지 감지 결과 */
 export interface Hwp5SectionPageDetect {
@@ -273,9 +271,6 @@ function hwp5CellParaPages(
   }
 }
 
-/** "secd" 구역 정의 컨트롤 ID (body-ctrl.ts 와 같은 값) */
-const CTRL_ID_SECD = 0x73656364
-
 /**
  * 렌더러가 찍지 않는 빈 구역인가(hwpx/page-dom.ts blankSection 과 같은 판정): 문단 글이 공백뿐이고 컨트롤은 구역·단 정의뿐, 목록(바탕쪽·머리말 등) 없음.
  * 렌더러의 판정(글·개체 없는 문단만, 바탕쪽 없음)보다 좁게 본다
@@ -301,13 +296,25 @@ export function detectHwp5SectionPages(records: HwpRecord[], charSize?: (id: num
   return d
 }
 
+/** 구역 용지(PAGE_DEF)와 본문 높이·아래 여백(꼬리말 포함)·본문 폭 */
+function pageGeom(records: HwpRecord[]): { paper: Buffer | undefined; body: number; slack: number; bodyW: number } {
+  const paper = records.find(r => r.tagId === 0x49 && r.level === 2 && r.data.length >= 40)?.data // PAGE_DEF
+  // PAGE_DEF: width u32@0 height@4 left@8 right@12 top@16 bottom@20 header@24 footer@28 gutter@32 attr@36(bit0 가로, bit1-2 제책 2=위로 넘기기)
+  const pd = (o: number): number => paper ? paper.readUInt32LE(o) : 0
+  const landscape = paper ? (pd(36) & 1) === 1 : false, gutterTB = paper ? ((pd(36) >>> 1) & 3) === 2 : false
+  const body = paper ? bodyHeight({ width: pd(0), height: pd(4), landscape, top: pd(16), bottom: pd(20), header: pd(24), footer: pd(28), gutterTop: gutterTB ? pd(32) : 0 }) : 0
+  return { paper, body, slack: pd(20) + pd(28), bodyW: (landscape ? pd(4) : pd(0)) - pd(8) - pd(12) - (gutterTB ? 0 : pd(32)) }
+}
+
 /** 흐름 표와 그 칸 안 중첩 표에 FlowTable.spanCap 을 단다(옛 HWP 형식 저장본) */
 function capSpans(ft: FlowTable): void {
   ft.spanCap = true
   for (const c of ft.cells) for (const p of c.paras) for (const n of p.nest ?? []) capSpans(n)
 }
 
-function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (id: number) => number | undefined, numberPara?: (shapeId: number) => boolean, spanCap = false, spaceBefore?: (shapeId: number) => number): Hwp5SectionPageDetect & { gapHost?: number } {
+function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id: number) => number | undefined, numberPara?: (shapeId: number) => boolean, spanCap = false, spaceBefore?: (shapeId: number) => number): Hwp5SectionPageDetect & { gapHost?: number } {
+  const { paper, body, slack, bodyW } = pageGeom(source)
+  const zones = placeZones(source, body, bodyW), records = zones?.records ?? source
   /** 본문 흐름 표(spanCap 이면 capSpans) */
   const flowTable = (k: number, ce: number): ReturnType<typeof hwp5FlowTable> => {
     const ft = hwp5FlowTable(records, k, ce, 0, charSize, numberPara)
@@ -316,16 +323,9 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
   }
   const pageAtPara: number[] = []
   const splitParagraphs: Hwp5SectionPageDetect["splitParagraphs"] = new Map()
-  const paper = records.find(r => r.tagId === 0x49 && r.level === 2 && r.data.length >= 40)?.data // PAGE_DEF
   // 단 정의(CTRL_HEADER "cold", 속성 u16@4 bit 2~9 단 수)가 둘 이상이면 다단 구역 (render/hwp5-scene.ts 와 같은 해석)
-  const multiCol = records.some(r => r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 6
+  let multiCol = records.some(r => r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 6
     && normalizeCtrlId(r.data.readUInt32LE(0)) === CTRL_ID_COLD && ((r.data.readUInt16LE(4) >>> 2) & 0xff) > 1)
-  // PAGE_DEF: width u32@0 height@4 left@8 right@12 top@16 bottom@20 header@24 footer@28 gutter@32 attr@36(bit0 가로, bit1-2 제책 2=위로 넘기기)
-  const pd = (o: number): number => paper ? paper.readUInt32LE(o) : 0
-  const landscape = paper ? (pd(36) & 1) === 1 : false, gutterTB = paper ? ((pd(36) >>> 1) & 3) === 2 : false
-  const body = paper ? bodyHeight({ width: pd(0), height: pd(4), landscape, top: pd(16), bottom: pd(20), header: pd(24), footer: pd(28), gutterTop: gutterTB ? pd(32) : 0 }) : 0
-  const slack = pd(20) + pd(28)
-  const bodyW = (landscape ? pd(4) : pd(0)) - pd(8) - pd(12) - (gutterTB ? 0 : pd(32))
   const rowPages = new Map<number, number[]>(), rowEnds = new Map<number, number[]>(), cellPages = new Map<number, CellParaPage[]>()
   const ctrlPages = new Map<number, number>()
   /** 지역 좌표 다단 구역은 단을 쪽처럼 센다(hwpx/page-boundary.ts 와 같다) */
@@ -409,6 +409,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
     const divideSort = rec.data.length >= 12 ? rec.data.readUInt8(11) : 0
     const explicit = (divideSort & 0x04) !== 0
     const ord = pageAtPara.length
+    if (zones) multiCol = zones.cols[ord] > 1
     if (rf && explicit && !first) {
       // 다시 흘린 구간은 다음 쪽 나누기에서 끝난다: 새 쪽부터 캐시 좌표로 센다
       cur = rf.page
@@ -542,7 +543,8 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
           // HWPX 쪽 다단 예외(colCount>1일 때 h 우측 점프 배제)는 여기선 미적용 —
           // pairs 10쌍에서 HWPX와 결과 동일 검증. 다단 HWP5에서 어긋나면 그쪽 규칙 이식
           // 쪽 아래 절반의 같은 vertpos 는 새 쪽이 아니다(hwpx/page-boundary.ts 와 같은 규칙). 문단 첫 줄은 앞 줄이 자리를 차지했을 때만 본다(같은 규칙)
-          const brk = !(paraFirst && lead && v === prevV && body > 0 && prevSegEnd + vs <= body) && ((v < prevV && !(paraFirst && blankPara && body > 0 && v >= body / 2 && prevV - v < MIDPAGE_V)) || (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) && prevSegEnd > v : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
+          // 단 영역에서 다음 단으로 넘어간 줄(placeZones)은 쪽 나눔이 아니다
+          const brk = !zones?.turns.get(k)?.has(off) && !(paraFirst && lead && v === prevV && body > 0 && prevSegEnd + vs <= body) && ((v < prevV && !(paraFirst && blankPara && body > 0 && v >= body / 2 && prevV - v < MIDPAGE_V)) || (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) && prevSegEnd > v : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
             // 글자처럼 놓은 개체만 든 한 줄 문단이 아래 여백까지도 넘치면 다음 쪽 맨 위(hwpx/page-boundary.ts 와 같다)
             || (paraFirst && overflow && !overflowAhead && v >= prevV)
             // 앞 개체 줄과 절반 넘게 겹쳐 저장된 개체 줄은 다음 쪽(hwpx/page-boundary.ts 와 같다)

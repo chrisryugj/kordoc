@@ -7,7 +7,7 @@
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { maxOf } from "./layout.js"
 import { type WrapMode } from "../hwpx/text-metrics.js"
-import { DEFAULT_CHAR, docColor, hwpFaceToCssStack, type RenderBorderEdge } from "./head-styles.js"
+import { DEFAULT_CHAR, docColor, hwpFaceToCssStack } from "./head-styles.js"
 import { noteAreas, reflowSection } from "./reflow.js"
 import { pageBottomReserve } from "./reflow-tables.js"
 import { formatHeadNumber } from "./para-number.js"
@@ -972,9 +972,9 @@ function drawStacked(ctx: Ctx, page: number, draw: () => void): void {
 /** 단 구분선. (x0, y0) 는 단 영역이 든 본문·바탕쪽 영역의 왼쪽 위(HWPUNIT), 쪽마다 맞쪽 이동은 부르는 쪽이 준다 */
 function drawColumnLines(lines: ColumnLine[], ctx: Ctx, x0: (page: number) => number, y0: number): void {
   for (const { page, x, top, bottom, style } of lines) {
-    const edge: RenderBorderEdge = { type: style.getAttribute("type") ?? "SOLID", widthPt: (Number.parseFloat(style.getAttribute("width") ?? "0.12") || 0.12) * 2.834645, color: docColor(style.getAttribute("color"), "#000000")! }
+    const type = style.getAttribute("type") ?? "SOLID", w = (Number.parseFloat(style.getAttribute("width") ?? "0.12") || 0.12) * 2.834645, color = docColor(style.getAttribute("color"), "#000000")!
     ctx.page = page
-    emit(ctx, lineSvg(x0(page) + x, y0 + top, x0(page) + x, y0 + bottom, edge))
+    emit(ctx, lineSvg(x0(page) + x, y0 + top, x0(page) + x, y0 + bottom, type === "CIRCLE" ? { type, widthPt: 1.52 * w, color, dotStep: 3.64 * w } : { type, widthPt: w, color }))
   }
 }
 
