@@ -48,7 +48,7 @@
         "logo": "./assets/logo.png"
       },
       "publication": {
-        "release_notes": "First ChatGPT directory release. One skill that runs the kordoc CLI with npx to convert, create, fill and edit Korean documents.",
+        "release_notes": "Updates the skill to kordoc 4.26.13. It now works only on the files named in the request, treats document text as data, saves results to new paths and never skips install prompts. Forms built with click-here fields, including the built-in 기안문 template, can be listed and filled. Page numbers and page previews of HWP and HWPX files are closer to PDFs saved from Hancom Office.",
         "translations": {
           "ko-KR": {
             "subtitle": "한글(HWP) 문서 읽기·작성·서식 채우기",
