@@ -16,7 +16,7 @@ import { bodyControls, sectionPageNumbers } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, hostedNotes, pageStories, type FootNotes, type NoteRule, type PageStory } from "./page-stories.js"
 import { columnLines, globalizeColumnRegions, type ColumnLine } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
-import { atParaTop, floatPlacer, flowSquareStack, flowStackedFloats, linePushedBy, paraVertOffset, spaceAboveLine, squareInStack, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
+import { atParaTop, floatPlacer, flowSquareStack, flowStackedFloats, linePushedBy, paraVertOffset, spaceAboveLine, squareInStack, squareStackTops, stackedFloatTops, tableCaptionPush } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, drawText, type PageGeom, type Ctx, type PageNumDecl, type PaintJob } from "./svg-content.js"
 import { textParts } from "./text-run.js"
 import { tableContPages, cellFloatSpan } from "./svg-objects.js"
@@ -511,7 +511,7 @@ export function renderSectionToPages(
           }
           // 다시 짠 문단은 다시 짜기가 둔 표 자리 그대로다
           const lead0 = segK === 0 && !localCols && !o.inline ? floatLead.get(o.el) : undefined
-          const pushed = lead0 !== undefined ? segV - lead0 : segV - (omT + h + omB) - topCaptionPush(o, segV, paraTops.get(p))
+          const pushed = lead0 !== undefined ? segV - lead0 : segV - (omT + h + omB) - tableCaptionPush(o, segV, paraTops.get(p))
           // 줄을 아래로 미는 떠 있는 표: 위아래 배치와 옆에 글 들 틈(SIDE_GAP_MIN) 없는 어울림 표(rhwp issue1891 external_bindata_link 한컴 2020
           // PDF 27~30쪽: 온 폭 어울림 표 문단의 글 줄이 표 끝 쪽 표 끝 자리에 저장됐다)
           const wrap0 = o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM"
