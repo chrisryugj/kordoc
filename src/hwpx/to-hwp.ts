@@ -101,8 +101,9 @@ function pushLosses(lossJson: string, options?: HwpxToHwpOptions): void {
 const ONE_COLUMN = '<hp:ctrl><hp:colPr id="" type="NEWSPAPER" layout="LEFT" colCount="1" sameSz="1" sameGap="0"/></hp:ctrl>'
 
 /**
- * rhwp 가 경고 없이 빠뜨리는 두 경우를 옮기기 전에 고친다. 머리(header.xml)의 구역 수 secCnt 가 실제보다 적으면 뒤 구역이 통째로 빠지고(한글도
- * 적힌 수만큼만 읽는다. 옛 rhwp 가 저장한 여러 구역 문서가 이렇다), 단 정의 colPr 가 하나도 없는 구역은 용지·여백이 기본값이 된다.
+ * rhwp 가 경고 없이 빠뜨리는 세 경우를 옮기기 전에 고친다. 머리(header.xml)의 구역 수 secCnt 가 실제보다 적으면 뒤 구역이 통째로 빠지고(한글도
+ * 적힌 수만큼만 읽는다. 옛 rhwp 가 저장한 여러 구역 문서가 이렇다), 단 정의 colPr 가 하나도 없는 구역은 용지·여백이 기본값이 된다. 배분·평행 다단은
+ * 한컴 공개 OWPML 정의의 이름(BALANCED_NEWSPAPER·PARALLEL)을 rhwp 0.9.0 이 모르고 일반 다단으로 옮긴다: rhwp 가 읽는 이름으로 바꿔 넘긴다.
  * 고칠 것이 없거나 읽지 못하는 ZIP 이면 받은 바이트 그대로 넘긴다(오류는 rhwp 가 낸다)
  */
 async function repairForRhwp(data: Uint8Array): Promise<Uint8Array> {
@@ -118,7 +119,9 @@ async function repairForRhwp(data: Uint8Array): Promise<Uint8Array> {
       changed = true
     }
     await edit(zip.file("Contents/header.xml"), xml => xml.replace(/(<hh:head\b[^>]*\bsecCnt=")(\d+)/, (all, lead: string, n: string) => Number(n) < paths.length ? lead + paths.length : all))
-    for (const path of paths) await edit(zip.file(path), xml => xml.includes("<hp:colPr") ? xml : xml.replace("</hp:secPr>", `</hp:secPr>${ONE_COLUMN}`))
+    for (const path of paths) await edit(zip.file(path), xml => xml.includes("<hp:colPr")
+      ? xml.replace(/(<hp:colPr\b[^>]*\btype=")(BALANCED_NEWSPAPER|PARALLEL)(?=")/g, (_, lead: string, type: string) => lead + (type === "PARALLEL" ? "Parallel" : "BalancedNewspaper"))
+      : xml.replace("</hp:secPr>", `</hp:secPr>${ONE_COLUMN}`))
     return changed ? await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }) : data
   } catch {
     return data
