@@ -157,3 +157,48 @@ describe("OCR 줄 맞춤 — 두 단 글은 좌우 줄을 묶지 않는다 (ODL 
     assert.ok(lines.some(l => l.includes("합") && l.includes("계") && l.includes("27,600")), JSON.stringify(lines))
   })
 })
+
+describe("OCR 줄 맞춤: 칸 경계", () => {
+  const H = 800
+  const line = (x1: number, y1: number, x2: number, y2: number) => ({ x1, y1: H - Math.max(y1, y2), x2, y2: H - Math.min(y1, y2), lineWidth: 1 })
+  // 가운데 네 열은 "규모" 아래에 작은 칸 넷이 있고 나머지 열은 두 줄 높이 머리 칸이다
+  const xs = [150, 217, 289, 354, 426, 538, 640, 757, 860, 960, 1060]
+  const ruling = {
+    horizontals: [line(150, 204, 1060, 204), line(217, 236, 538, 236), line(150, 272, 1060, 272), line(150, 320, 1060, 320)],
+    verticals: xs.map((x, i) => line(x, i > 1 && i < 5 ? 236 : 204, x, 320)),
+  }
+  const box = (text: string, x: number, y: number, w = 47, h = 22) => ({ text, x, y, w, h, confidence: 0.97 })
+  const tall = [box("구분", 162, 227), box("기능", 566, 227), box("기점", 785, 227), box("종점", 887, 227), box("등급", 231, 243), box("류별", 298, 243), box("폭원", 460, 243)]
+  const values = ["기정", "대로", "3", "7", "30", "보조", "1,200", "가온동", "나래동", "일반"].map((t, i) => box(t, xs[i] + 12, 285, 14 * t.length))
+  const heads = (items: ReturnType<typeof box>[]) => {
+    const table = ocrItemsToBlocks([...tall, ...items, ...values], 1, 1200, H, 1, ruling).find(b => b.type === "table")!.table!
+    return table.cells.slice(0, 2).map(row => row.map(c => c.text))
+  }
+  const want = [["구분", "규모", "", "", "", "기능", "연장\n(m)", "기점", "종점", "사용\n형태"], ["", "등급", "류별", "번호", "폭원", "", "", "", "", ""]]
+
+  it("위로 넓게 잡힌 아래 칸 상자가 두 줄 높이 머리 칸과 한 줄로 묶여도 윗칸으로 올라가지 않는다 (관보 토지조서 \"번호\")", () => {
+    assert.deepEqual(heads([box("규모", 353, 210, 48, 30), box("번호", 367, 230, 46, 35), box("연장", 675, 213), box("(m)", 675, 241), box("사용", 987, 213), box("형태", 987, 241)]), want)
+  })
+
+  it("아래로 넓게 잡힌 윗칸 상자도 아래 칸으로 내려가지 않는다 (관보 토지조서 \"규모\")", () => {
+    assert.deepEqual(heads([box("규모", 353, 213, 48, 27), box("번호", 367, 243), box("연장", 675, 223, 47, 31), box("(m)", 675, 251, 40, 20), box("사용", 987, 223, 47, 31), box("형태", 987, 251, 47, 20)]), want)
+  })
+
+  it("세로 괘선이 없는 분수선은 칸 경계가 아니다: 번호와 분자가 한 줄로 남는다 (수능 수학 \"③ 3π\")", () => {
+    const row = [box("3π-4", 326, 762, 87, 33), box("②", 560, 763, 60, 44), box("3π-2", 609, 763, 87, 42), box("3π", 916, 763, 31, 21), box("①", 277, 778, 50, 29), box("③", 844, 778, 28, 29)]
+    const under = [box("π+8", 892, 794, 76, 31), box("π+4", 337, 803, 65, 21), box("π+6", 620, 804, 65, 21)]
+    // 200dpi 로 그린 B4 쪽. 단을 나누는 세로선도, 아래쪽 표의 세로선도 분수선과 만나지 않는다
+    const scale = 200 / 72, pt = (x1: number, y1: number, x2: number, y2: number) => ({ x1: x1 / scale, y1: 1191 - y2 / scale, x2: x2 / scale, y2: 1191 - y1 / scale, lineWidth: 1 })
+    const bars = [[326, 412], [609, 695], [892, 967]].map(([x1, x2]) => pt(x1, 794, x2, 794))
+    const text = ocrItemsToBlocks([...row, ...under], 1, 842, 1191, scale, { horizontals: bars, verticals: [pt(1169, 407, 1169, 2964), pt(930, 1800, 930, 2100)] }).map(b => b.text).join("\n")
+    assert.match(text, /③ ?3π$/m, text)
+  })
+
+  it("옆 칸에만 있는 괘선은 이 칸의 줄을 나누지 않는다 (규격 표 \"101x108x110 (101x174x83)\")", () => {
+    // 왼쪽 열은 두 칸으로 나뉘고 오른쪽 열은 두 줄 높이 한 칸이다
+    const grid = { horizontals: [line(100, 200, 500, 200), line(100, 240, 250, 240), line(100, 280, 500, 280)], verticals: [100, 250, 500].map(x => line(x, 200, x, 280)) }
+    const cells = [box("가온", 150, 210), box("나래", 150, 250), box("101x108x110", 262, 222, 110, 20), box("(101x174x83)", 380, 222, 112, 34)]
+    const table = ocrItemsToBlocks(cells, 1, 1200, H, 1, grid).find(b => b.type === "table")!.table!
+    assert.deepEqual(table.cells.map(row => row.map(c => c.text)), [["가온", "101x108x110 (101x174x83)"], ["나래", ""]])
+  })
+})

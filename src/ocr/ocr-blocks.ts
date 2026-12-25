@@ -106,10 +106,20 @@ export function ocrItemsToBlocks(
   }
   // 줄마다 아래 끝을 중앙값으로 맞추고, 겹친 이웃 박스는 겹친 구간 가운데서 갈라 낱말 경계(따로 검출된 상자)를 공백으로 남긴다
   const placed = items.map(it => ({ it, text: it.text, x: it.x, right: it.x + it.w, bottom: it.y + it.h, space: false }))
+  // 옮긴 상자의 가운데가 칸 경계(세로 괘선과 만나는 가로 괘선)를 넘으면 다른 칸이다. 두 줄 높이 머리 칸("기능")과 한 줄로 묶인 둘째 줄
+  // 칸("번호")이 윗칸으로 올라갔다(관보 토지조서). 세로 괘선이 없는 분수선은 넘어도 된다("③" 과 분자 "3π" 가 한 줄, 수능 수학)
+  const { horizontals = [], verticals = [] } = extraLines ?? {}, near = 3 / scale
+  const rules = horizontals
+    .filter(h => verticals.some(v => v.x1 > h.x1 - near && v.x1 < h.x2 + near && Math.min(v.y1, v.y2) - near < h.y1 && Math.max(v.y1, v.y2) + near > h.y1))
+    .map(h => ({ y: (pdfH - h.y1) * scale, x1: h.x1 * scale, x2: h.x2 * scale }))
+  const crossesRule = (it: OcrItem, bottom: number) => {
+    const x = it.x + it.w / 2, from = it.y + it.h / 2, to = bottom - it.h / 2
+    return from !== to && rules.some(r => r.x1 < x && x < r.x2 && (r.y - from) * (r.y - to) < 0)
+  }
   for (const line of groupOcrLines(items, figureRegion)) {
     if (line.length < 2) continue
     const row = line.map(j => placed[j]), bottom = middle(row.map(p => p.bottom))
-    for (const p of row) p.bottom = bottom
+    for (const p of row) if (!crossesRule(p.it, bottom)) p.bottom = bottom
     row.sort((a, b) => a.it.x - b.it.x)
     for (let k = 1; k < row.length; k++) {
       const L = row[k - 1], R = row[k]
