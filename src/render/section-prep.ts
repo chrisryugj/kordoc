@@ -4,7 +4,7 @@
  */
 
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
-import { ln, elements, num, findFirst, columnGeom, buildPara, hasControl, isDeletedControl, measureTableHeight, startsColumnZone } from "./para-model.js"
+import { ln, elements, num, findFirst, columnGeom, buildPara, hasControl, isDeletedControl, measureTableHeight } from "./para-model.js"
 import type { PageGeom } from "./svg-content.js"
 import type { RenderStyles } from "./head-styles.js"
 import { maxOf } from "./layout.js"
@@ -84,56 +84,6 @@ export function staleWidthStart(root: Element, BODY_W: number, styles: RenderSty
     count++
   }
   return count >= 10 ? start : -1
-}
-
-/** 최상위 문단 캐시가 쓸 수 없는지 — 쪽 나누기 없이 vertpos 0 인 문단이 셋 이상 잇달고, 그 앞 문단들 높이 합이 본문 높이 절반 이하.
- *  구역 중간에서 단 영역을 새로 여는 문단은 늘 0 부터 적힌다(rhwp shortcut: 한 줄짜리 두 단 영역과 소제목 영역이 번갈아 와 넷이 잇달아 0) */
-export function staleTopCache(root: Element, BODY_H: number): boolean {
-  if (BODY_H <= 0) return false
-  let run = 0, sum = 0, head = true
-  for (const p of elements(root)) {
-    if (ln(p) !== "p") continue
-    const zone = !head && startsColumnZone(p)
-    head = false
-    const lsa = findChildByLocalName(p, "linesegarray")
-    const segs = lsa ? elements(lsa).filter(e => ln(e) === "lineseg") : []
-    if (!segs.length) continue
-    const v = num(segs[0], "vertpos")
-    if (v !== 0 || zone || p.getAttribute("pageBreak") === "1" || p.getAttribute("columnBreak") === "1") { run = 0; sum = 0; continue }
-    if (run >= 2 && sum <= BODY_H / 2) return true
-    const last = segs[segs.length - 1]
-    // 글자처럼 놓은 개체가 줄보다 크면(종이 기준 크기 그림 — 줄 높이는 원래 크기로 저장된다) 개체 높이로 센다: 쪽을 넘는 그림 문단은 쪽 하나를 채운다
-    // 글 없는 문단의 문단 기준 떠 있는 개체도 그 높이(+ 세로 오프셋)로 센다: 쪽 높이 표 하나씩 든 앵커 문단은 줄이 모두 0 이어도 쪽마다 한 문단이다
-    // (rhwp mafra-local-agri-rd-rfp-2027 한컴 2020 PDF 29쪽: 문단마다 69732 과제 표, 표를 빼고 세어 구역을 다시 짜 43쪽이었다). 글 있는 문단은 줄이
-    // 개체에 밀려야 하니 0 에 남은 줄은 망가진 캐시다(rhwp issue2439 page_local_float_exclusion: 글 문단이 모두 0, 다시 짜야 한다)
-    const kids = elements(p).flatMap(r => ln(r) === "run" ? elements(r) : [])
-    const blank = !kids.some(c => ln(c) === "t" && (c.textContent ?? "").trim() !== "")
-    const tallest = maxOf(kids.map(o => {
-      const pos = findChildByLocalName(o, "pos")
-      if (!pos) return 0
-      const h = num(findChildByLocalName(o, "sz"), "height")
-      if (pos.getAttribute("treatAsChar") === "1") return h
-      return blank && (pos.getAttribute("vertRelTo") ?? "PARA") === "PARA" ? Math.max(0, num(pos, "vertOffset")) + h : 0
-    }), 0)
-    sum += Math.max(num(last, "vertpos") + num(last, "vertsize") + num(last, "spacing"), tallest)
-    run++
-  }
-  return false
-}
-
-/** 최상위 줄이 쪽으로 되돌아가지 않고 본문 높이를 넘는 자리까지 이어지는 캐시 — 한컴 저장본은 쪽마다 0 부터 다시 센다(쪽 바닥을 넘친 줄은
- *  쪽마다 한 줄 몫이다). 본문 높이를 넘는 줄이 연달아 셋이고 본문 높이 두 배를 넘는 줄까지 있으면 쪽 좌표가 아니다(한컴이 아닌 도구가 1600 씩 늘려 적은
- *  캐시 — 1쪽에 1740pt 까지 그렸다). 한 쪽 몫 안에서 넘친 누적 줄은 한컴이 저장 줄 그대로 다음 쪽에 잇는다 — 다시 짜지 않고 쪽 나눔(svg-section spill)
- *  (rhwp issue3798 page_end_trailing_spill 한컴 2020 PDF: 본문 70018 아래 71400 ~ 83400 에 저장된 줄이 저장 간격 2400 그대로 2쪽. 다시 짜면 간격 1600 으로 1쪽) */
-export function overrunTopCache(root: Element, BODY_H: number): boolean {
-  if (BODY_H <= 0) return false
-  let over = 0
-  for (const p of elements(root)) {
-    if (ln(p) !== "p") continue
-    const lsa = findChildByLocalName(p, "linesegarray")
-    for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") { const v = num(sg, "vertpos"); over = v > BODY_H ? over + 1 : 0; if (over >= 3 && v > 2 * BODY_H) return true }
-  }
-  return false
 }
 
 /**

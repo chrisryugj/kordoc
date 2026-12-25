@@ -141,10 +141,12 @@ describe("본문 줄과 쪽 (HWP·HWPX)", () => {
       assert.equal(r.metadata?.pageCount, 1, fmt)
       assert.equal(r.blocks.find(b => b.text === "아래 글")?.pageNumber, 1, fmt)
     }
-    // 본문 폭으로 저장된 빈 문단 뒤 같은 0 은 캐시대로 새 쪽이다(rhwp p122 한컴 2020 PDF 3쪽: 빈 문단·그림 문단·빈 문단이 다 0. HWP 변환본은
-    // 이 꼴의 캐시를 섹션 근사로 돌려 HWPX 만 본다)
-    const kept = para(textRun("", secPr), [seg(0)]) + pic + para(textRun(""), [seg(0)])
-    assert.equal((await parse(await packDoc(kept))).metadata?.pageCount, 3)
+    // 본문 폭으로 저장된 빈 문단 뒤 같은 0 은 캐시대로 새 쪽이다(rhwp p122 한컴 2020 PDF 3쪽: 빈 문단·그림 문단·빈 문단이 다 0. 그림 높이 22238 은
+    // 종이 높이의 222.38% 다. HWP 변환본은 이 꼴의 캐시를 섹션 근사로 돌려 HWPX 만 본다). 높이가 22238 HWPUNIT 이면 세 문단이 한 쪽에 든다
+    const kept = (rel: string) => para(textRun("", secPr), [seg(0)]) +
+      para(`<hp:run charPrIDRef="0">${inlinePic(22238).replace(`heightRelTo="ABSOLUTE"`, `heightRelTo="${rel}"`)}<hp:t/></hp:run>`, [seg(0, 22238)]) + para(textRun(""), [seg(0)])
+    const read = async (rel: string) => { const { metadata: m } = await parse(await packDoc(kept(rel))); return [m?.pageMode, m?.pageCount] }
+    assert.deepEqual([await read("PAPER"), await read("PAGE"), await read("ABSOLUTE")], [["layout", 3], ["layout", 3], ["reflow", 1]])
     // 글이 든 첫 쪽 뒤 같은 자리 되돌림은 그대로 새 쪽이다(HWP 변환본은 이 꼴의 캐시를 섹션 근사로 돌려 HWPX 만 본다)
     const filled = para(textRun("첫 쪽 글", secPr), [seg(0)]) + para(textRun("둘째 쪽 글"), [seg(0)])
     assert.equal((await parse(await packDoc(filled))).metadata?.pageCount, 2)

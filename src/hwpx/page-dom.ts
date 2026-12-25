@@ -5,6 +5,8 @@
 
 import { ownColPr, zoneColumns } from "../render/column-regions.js"
 import { placeColumnZones } from "../hwp-column-zones.js"
+import { objectHeight, type TopPara } from "../hwp-stale-cache.js"
+import { hwpxSwitchBranch } from "./chart-switch.js"
 
 export const localName = (el: Element): string => {
   const n = el.nodeName
@@ -33,6 +35,44 @@ export function paraText(p: Element): string {
   let s = ""
   for (const r of childElements(p)) if (localName(r) === "run") for (const t of childElements(r)) if (localName(t) === "t") s += t.textContent ?? ""
   return s
+}
+
+/** hp:switch 로 감싼 차트의 차트 요소 (그 밖에는 그대로) */
+export function unwrapChartSwitch(el: Element): Element {
+  if (localName(el) !== "switch") return el
+  const selected = hwpxSwitchBranch(el)
+  if (!selected) return el
+  const [control, ...rest] = childElements(selected)
+  return control && rest.length === 0 && localName(control) === "chart" ? control : el
+}
+
+/** hp:sz 의 높이 (hwp-stale-cache.ts objectHeight) */
+export function sizeHeight(sz: Element, sheet: { paper: number; body: number }): number {
+  const rel = sz.getAttribute("heightRelTo") ?? "ABSOLUTE"
+  return objectHeight(numAttr(sz, "height"), rel === "PAPER" ? 0 : rel === "ABSOLUTE" ? 2 : 1, sheet)
+}
+
+/** 줄이 저장된 최상위 문단들 (hwp-stale-cache.ts) */
+export function storedTops(root: Element, sheet = { paper: 0, body: 0 }): TopPara[] {
+  const out: TopPara[] = []
+  let head = true
+  for (const p of childElements(root)) {
+    if (localName(p) !== "p") continue
+    const segs = linesegsOf(p), last = segs[segs.length - 1], first = head
+    head = false
+    if (!last) continue
+    const kids = childElements(p).flatMap(r => localName(r) === "run" ? childElements(r) : []), blank = paraText(p).trim() === ""
+    let tallest = 0
+    for (const o of kids) {
+      const k = childElements(unwrapChartSwitch(o)), pos = k.find(e => localName(e) === "pos"), sz = k.find(e => localName(e) === "sz")
+      if (!pos || !sz) continue
+      if (pos.getAttribute("treatAsChar") === "1") tallest = Math.max(tallest, sizeHeight(sz, sheet))
+      else if (blank && (pos.getAttribute("vertRelTo") ?? "PARA") === "PARA") tallest = Math.max(tallest, Math.max(0, numAttr(pos, "vertOffset") | 0) + sizeHeight(sz, sheet))
+    }
+    out.push({ lines: segs.map(s => numAttr(s, "vertpos") | 0), end: (numAttr(last, "vertpos") | 0) + numAttr(last, "vertsize") + numAttr(last, "spacing"), tallest,
+      fresh: p.getAttribute("pageBreak") === "1" || p.getAttribute("columnBreak") === "1" || (!first && kids.some(c => localName(c) === "ctrl" && childElements(c).some(e => localName(e) === "colPr"))) })
+  }
+  return out
 }
 
 /**

@@ -299,26 +299,28 @@ describe("render: 망가진 조판 캐시 판정과 떠 있는 표", () => {
   it("vertpos 0 문단이 잇달아도 쪽 높이 떠 있는 표를 품었으면 망가진 캐시가 아니다", async () => {
     // rhwp mafra-local-agri-rd-rfp-2027 한컴 2020 PDF 29쪽: 문단마다 쪽 높이(69732) 과제 표 하나, 줄은 모두 vertpos 0. 떠 있는 표 높이를 빼고 세어
     // 망가진 캐시로 보고 구역을 다시 짜 표 행을 쪽마다 한 번 더 갈라 43쪽이었다
-    const { staleTopCache } = await import("../src/render/section-prep.js")
+    const { staleTop } = await import("../src/hwp-stale-cache.js")
+    const { storedTops } = await import("../src/hwpx/page-dom.js")
     const { createXmlParser } = await import("../src/hwpx/parser-shared.js")
     const tbl = (wrap: string) => `<hp:tbl textWrap="${wrap}"><hp:sz width="40000" height="69732"/><hp:pos treatAsChar="0" vertRelTo="PARA" vertOffset="0"/></hp:tbl>`
     const p = (inner: string, pb = "0") => `<hp:p pageBreak="${pb}"><hp:run>${inner}</hp:run><hp:linesegarray><hp:lineseg vertpos="0" vertsize="1500" spacing="196"/></hp:linesegarray></hp:p>`
     const root = (body: string) => createXmlParser().parseFromString(`<hs:sec xmlns:hs="s" xmlns:hp="p">${body}</hs:sec>`, "text/xml").documentElement as unknown as Element
-    assert.equal(staleTopCache(root(p(tbl("TOP_AND_BOTTOM"), "1") + p("") + p(tbl("SQUARE")) + p(tbl("SQUARE"))), 70016), false)
+    assert.equal(staleTop(storedTops(root(p(tbl("TOP_AND_BOTTOM"), "1") + p("") + p(tbl("SQUARE")) + p(tbl("SQUARE")))), 70016), false)
     // 글만 든 문단이 잇달아 모두 0 이면 종전대로 망가진 캐시
-    assert.equal(staleTopCache(root(p("") + p("") + p("") + p("")), 70016), true)
+    assert.equal(staleTop(storedTops(root(p("") + p("") + p("") + p(""))), 70016), true)
   })
 })
 
 describe("render: 망가진 조판 캐시 판정과 글 있는 앵커 문단", () => {
   it("글 있는 문단의 떠 있는 표는 세지 않는다 — 줄이 표에 밀려야 하니 0 에 남은 글 줄들은 망가진 캐시", async () => {
     // rhwp issue2439 page_local_float_exclusion(한컴 2020 PDF 2쪽): 글 문단 다섯이 모두 vertpos 0, 둘째 문단에 63000 표. 표를 세면 캐시를 믿어 4쪽
-    const { staleTopCache } = await import("../src/render/section-prep.js")
+    const { staleTop } = await import("../src/hwp-stale-cache.js")
+    const { storedTops } = await import("../src/hwpx/page-dom.js")
     const { createXmlParser } = await import("../src/hwpx/parser-shared.js")
     const tbl = `<hp:tbl textWrap="TOP_AND_BOTTOM"><hp:sz width="22000" height="63000"/><hp:pos treatAsChar="0" vertRelTo="PARA" vertOffset="100"/></hp:tbl>`
     const p = (inner: string, text: string) => `<hp:p pageBreak="0"><hp:run>${inner}<hp:t>${text}</hp:t></hp:run><hp:linesegarray><hp:lineseg vertpos="0" vertsize="1400" spacing="600"/></hp:linesegarray></hp:p>`
     const root = createXmlParser().parseFromString(`<hs:sec xmlns:hs="s" xmlns:hp="p">${p("", "앞") + p(tbl, "앵커") + p("", "뒤") + p("", "")}</hs:sec>`, "text/xml").documentElement as unknown as Element
-    assert.equal(staleTopCache(root, 65762), true)
+    assert.equal(staleTop(storedTops(root), 65762), true)
   })
 })
 

@@ -8,7 +8,8 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { renderDocumentToScene } from "../src/render/document.js"
 import { escapeXml } from "../src/render/svg-render.js"
-import { staleTopCache } from "../src/render/section-prep.js"
+import { staleTop } from "../src/hwp-stale-cache.js"
+import { storedTops } from "../src/hwpx/page-dom.js"
 import { maxOf, minOf } from "../src/render/layout.js"
 import { createXmlParser } from "../src/hwpx/parser-shared.js"
 import { hwpx, section, SECPR, para, tbl, tc } from "./review50-render.js"
@@ -96,7 +97,7 @@ describe("R9 렌더 호출 스택 넘침", () => {
     const pic = `<hp:pic><hp:sz width="10" height="10"/><hp:pos treatAsChar="1"/></hp:pic>`
     const seg = `<hp:lineseg textpos="0" vertpos="0" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="48188" flags="393216"/>`
     const root = createXmlParser().parseFromString(section("", `<hp:p paraPrIDRef="0"><hp:run charPrIDRef="0">${pic.repeat(200_000)}</hp:run><hp:linesegarray>${seg}</hp:linesegarray></hp:p>`), "text/xml").documentElement as unknown as Element
-    assert.equal(staleTopCache(root, 70_000), false)
+    assert.equal(staleTop(storedTops(root), 70_000), false)
     const many = Array.from({ length: 300_000 }, (_, i) => i % 1000)
     assert.equal(maxOf(many), 999)
     assert.equal(minOf(many), 0)

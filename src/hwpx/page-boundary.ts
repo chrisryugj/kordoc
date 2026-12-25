@@ -24,11 +24,11 @@
  */
 
 import { buildPara, columnGeom, hasControl } from "../render/para-model.js"
-import { hwpxSwitchBranch } from "./chart-switch.js"
 import { applyLineMarks, bandBreaks, cacheMissesTable, flowTableRows, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
+import { overrunTop, staleTop } from "../hwp-stale-cache.js"
 import { hwpxTrailBreak } from "../page-trail-break.js"
-import { childElements, fillMissingSegs, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText, placeZones, turnsColumn } from "./page-dom.js"
+import { childElements, fillMissingSegs, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText, placeZones, storedTops, turnsColumn, unwrapChartSwitch } from "./page-dom.js"
 import { simulateWrap } from "./text-metrics.js"
 import { endNotesPage } from "./page-end-notes.js"
 import { anchorAloneOnNextPage, hwpxFlowTable, int32, plainPara, tablePushesText, type CharSize } from "./page-flow-table.js"
@@ -78,14 +78,6 @@ const findDescendant = (root: Element, local: string, maxDepth = 8): Element | n
     if (found) return found
   }
   return null
-}
-
-function unwrapChartSwitch(el: Element): Element {
-  if (localName(el) !== "switch") return el
-  const selected = hwpxSwitchBranch(el)
-  if (!selected) return el
-  const [control, ...rest] = childElements(selected)
-  return control && rest.length === 0 && localName(control) === "chart" ? control : el
 }
 
 function isInlineChart(el: Element): boolean {
@@ -218,6 +210,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   }) : 0
   const slack = m("bottom") + m("footer")
   const paperW = paper ? numAttr(paper, paper.getAttribute("landscape") === "NARROWLY" ? "height" : "width") : 0
+  const sheet = { paper: paper ? numAttr(paper, paper.getAttribute("landscape") === "NARROWLY" ? "width" : "height") : 0, body }
   const bodyW = paperW - m("left") - m("right") - (paper?.getAttribute("gutterType") === "TOP_BOTTOM" ? 0 : m("gutter"))
   const paragraphs = childElements(root)
   const tops = paragraphs.filter(p => localName(p) === "p")
@@ -775,6 +768,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     return (ft && flowTableRows(ft, top, body, slack)?.pages) ?? 0
   }))
 
+  // 표 높이가 빠진 캐시라 표 높이로 다시 흘린 구역(reflowFrom)은 본문을 넘는 줄이 있어도 그 쪽을 쓴다(rhwp issue2439 반복 점검표 한컴 2024 PDF 10쪽)
+  const stored = storedTops(root, sheet)
   return {
     paraPage,
     splitChartPages,
@@ -787,54 +782,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     rowEnds,
     cellPages,
     ctrlPages,
-    usable: (topParas > 0 && parasWithSegs === topParas && !staleTopCache(root, body, trackChartPages) && (reflowFrom.size > 0 || !overrunTopCache(root, body))) ||
+    usable: (topParas > 0 && parasWithSegs === topParas && !staleTop(stored, body) && (reflowFrom.size > 0 || !overrunTop(stored, body))) ||
       (trackChartPages && parasWithSegs === 0 && cur > 0 && !multiCol && hasExplicitChartPages(paragraphs)),
   }
-}
-
-/**
- * 한컴 캐시일 수 없는 최상위 줄: 쪽·단 나누기 없이 첫 줄 vertpos 0 인 문단이 다섯 이상 잇달고 그 앞 문단들 높이 합이 본문 높이 절반 이하
- * (렌더러 render/section-prep.ts staleTopCache 의 판정을 문단 수만 늘려 쓴다. 문단마다 줄 하나를 vertpos 0 으로 적은 변환본은 문단마다 새 쪽으로 읽혀
- * rhwp 규제영향분석서 64쪽 문서가 494쪽이었다). 이런 구역은 조판 캐시로 쪽을 셀 수 없다
- */
-function staleTopCache(root: Element, body: number, trackChartPages: boolean): boolean {
-  if (body <= 0) return false
-  let run = 0, sum = 0
-  for (const p of childElements(root)) {
-    if (localName(p) !== "p") continue
-    const segs = linesegsOf(p)
-    if (!segs.length) continue
-    if (numAttr(segs[0], "vertpos") !== 0 || p.getAttribute("pageBreak") === "1" || p.getAttribute("columnBreak") === "1") { run = 0; sum = 0; continue }
-    // 렌더러는 셋째 문단(run ≥ 2)부터 다시 조판하지만 파서는 다시 조판하지 못해 캐시를 버리면 섹션 근사가 된다. 다섯째 문단부터만 버린다
-    // (rhwp 한 쪽 그림 문단 셋·수식 문단 넷이 각 쪽인 표본은 인쇄본도 3·4쪽)
-    if (run >= 4 && sum <= body / 2) return true
-    const last = segs[segs.length - 1]
-    // 글자처럼 놓은 개체가 줄보다 크면 개체 높이로 센다: 쪽을 넘는 그림 문단은 쪽 하나를 채운다
-    let tallest = 0
-    for (const r of childElements(p)) if (localName(r) === "run") for (const o of childElements(r)) {
-      const k = childElements(trackChartPages ? unwrapChartSwitch(o) : o)
-      if (k.find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1") continue
-      const sz = k.find(e => localName(e) === "sz")
-      if (sz) tallest = Math.max(tallest, numAttr(sz, "height"))
-    }
-    sum += Math.max(numAttr(last, "vertpos") + numAttr(last, "vertsize") + numAttr(last, "spacing"), tallest)
-    run++
-  }
-  return false
-}
-
-/**
- * 최상위 줄이 쪽마다 0 으로 되돌아가지 않고 본문 높이를 넘는 자리에 연달아 셋 이상, 본문 두 배 너머까지 저장된 캐시(렌더 render/section-prep.ts
- * overrunTopCache 와 같은 판정): 쪽 좌표가 아니라서 줄마다 새 쪽으로 읽힌다(rhwp issue7642 수식 목록 한컴 2020 PDF 18쪽이 144쪽).
- * 표 높이가 빠진 캐시라 표 높이로 다시 흘린 구역(reflowFrom)은 그 쪽을 쓴다(rhwp issue2439 반복 점검표 한컴 2024 PDF 10쪽)
- */
-function overrunTopCache(root: Element, body: number): boolean {
-  if (body <= 0) return false
-  let over = 0
-  for (const p of childElements(root)) if (localName(p) === "p") for (const s of linesegsOf(p)) {
-    const v = numAttr(s, "vertpos")
-    over = v > body ? over + 1 : 0
-    if (over >= 3 && v > 2 * body) return true
-  }
-  return false
 }

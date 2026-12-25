@@ -15,7 +15,9 @@ import { ln, elements, num, findFirst, columnGeom, columnLeft, buildPara, isDele
 import { bodyControls, sectionPageNumbers } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, hostedNotes, pageStories, type FootNotes, type NoteRule, type PageStory } from "./page-stories.js"
 import { columnLines, globalizeColumnRegions, type ColumnLine } from "./column-regions.js"
-import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
+import { absoluteSizes, absoluteTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
+import { overrunTop, staleTop } from "../hwp-stale-cache.js"
+import { storedTops } from "../hwpx/page-dom.js"
 import { atParaTop, floatPlacer, flowSquareStack, flowStackedFloats, linePushedBy, paraVertOffset, spaceAboveLine, squareInStack, squareStackTops, stackedFloatTops, tableCaptionPush } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, drawText, type PageGeom, type Ctx, type PageNumDecl, type PaintJob } from "./svg-content.js"
 import { textParts } from "./text-run.js"
@@ -55,7 +57,8 @@ export function renderSectionToPages(
   for (const m of masters) absoluteSizes(m, geom)
   // 망가진 조판 캐시 — 쪽 나누기 없는 최상위 문단이 셋 이상 잇달아 vertpos 0 인데 앞 문단들 높이 합이 쪽 절반도 안 되면 한컴 캐시일 수 없다
   // (rhwp 시험 문서: 전 문단 vertpos 0 → 문단마다 새 쪽 33쪽, 한컴 PDF 2쪽). 최상위 문단 캐시를 버리고 다시 조판한다
-  const degenerate = staleTopCache(root, BODY_H) || overrunTopCache(root, BODY_H)
+  const stored = storedTops(root)
+  const degenerate = staleTop(stored, BODY_H) || overrunTop(stored, BODY_H)
   if (degenerate) {
     for (const p of elements(root)) if (ln(p) === "p") { const lsa = findChildByLocalName(p, "linesegarray"); if (lsa) p.removeChild(lsa) }
     ctxBase.warnings.push("조판 캐시가 맞지 않아(최상위 문단이 모두 같은 자리) 다시 조판해 렌더")

@@ -18,7 +18,8 @@ import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG
 import { normalizeCtrlId } from "./body-ctrl.js"
 import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, endsPageAt, flowTableRows, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowSeg, type ReflowTable } from "../hwp-page-reflow.js"
-import { CTRL_ID_COLD, CTRL_ID_GSO, CTRL_ID_SECD, CTRL_ID_TBL, OBJECT_CTRLS, overrunTopCache, staleTopCache } from "./page-stale.js"
+import { overrunTop, staleTop } from "../hwp-stale-cache.js"
+import { CTRL_ID_COLD, CTRL_ID_GSO, CTRL_ID_SECD, CTRL_ID_TBL, OBJECT_CTRLS, storedTops } from "./page-stale.js"
 import { coldColumns, placeZones } from "./page-zones.js"
 import { endNotesPage } from "./page-end-notes.js"
 import { ctrlCharPos, findCellEnd, findDirectTable, hwp5FlowTable, plainAnchorTable, plainPara, recordText, tablePushesText } from "./page-flow-table.js"
@@ -297,13 +298,13 @@ export function detectHwp5SectionPages(records: HwpRecord[], charSize?: (id: num
 }
 
 /** 구역 용지(PAGE_DEF)와 본문 높이·아래 여백(꼬리말 포함)·본문 폭 */
-function pageGeom(records: HwpRecord[]): { paper: Buffer | undefined; body: number; slack: number; bodyW: number } {
+function pageGeom(records: HwpRecord[]): { paper: Buffer | undefined; body: number; slack: number; bodyW: number; sheet: { paper: number; body: number } } {
   const paper = records.find(r => r.tagId === 0x49 && r.level === 2 && r.data.length >= 40)?.data // PAGE_DEF
   // PAGE_DEF: width u32@0 height@4 left@8 right@12 top@16 bottom@20 header@24 footer@28 gutter@32 attr@36(bit0 가로, bit1-2 제책 2=위로 넘기기)
   const pd = (o: number): number => paper ? paper.readUInt32LE(o) : 0
   const landscape = paper ? (pd(36) & 1) === 1 : false, gutterTB = paper ? ((pd(36) >>> 1) & 3) === 2 : false
   const body = paper ? bodyHeight({ width: pd(0), height: pd(4), landscape, top: pd(16), bottom: pd(20), header: pd(24), footer: pd(28), gutterTop: gutterTB ? pd(32) : 0 }) : 0
-  return { paper, body, slack: pd(20) + pd(28), bodyW: (landscape ? pd(4) : pd(0)) - pd(8) - pd(12) - (gutterTB ? 0 : pd(32)) }
+  return { paper, body, sheet: { paper: landscape ? pd(0) : pd(4), body }, slack: pd(20) + pd(28), bodyW: (landscape ? pd(4) : pd(0)) - pd(8) - pd(12) - (gutterTB ? 0 : pd(32)) }
 }
 
 /** 흐름 표와 그 칸 안 중첩 표에 FlowTable.spanCap 을 단다(옛 HWP 형식 저장본) */
@@ -313,7 +314,7 @@ function capSpans(ft: FlowTable): void {
 }
 
 function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id: number) => number | undefined, numberPara?: (shapeId: number) => boolean, spanCap = false, spaceBefore?: (shapeId: number) => number): Hwp5SectionPageDetect & { gapHost?: number } {
-  const { paper, body, slack, bodyW } = pageGeom(source)
+  const { paper, body, slack, bodyW, sheet } = pageGeom(source)
   const zones = placeZones(source, body, bodyW), records = zones?.records ?? source
   /** 본문 흐름 표(spanCap 이면 capSpans) */
   const flowTable = (k: number, ce: number): ReturnType<typeof hwp5FlowTable> => {
@@ -879,6 +880,7 @@ function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id
     const ft = flowTable(k, ce)
     return (ft && flowTableRows(ft, top, body, slack)?.pages) ?? 0
   }))
+  const stored = storedTops(records, sheet)
   return {
     pageAtPara,
     splitParagraphs,
@@ -891,6 +893,6 @@ function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id
     rowEnds,
     cellPages,
     ctrlPages,
-    usable: pageAtPara.length > 0 && parasWithSegs === pageAtPara.length && !staleTopCache(records, body) && (reflowFrom.size > 0 || !overrunTopCache(records, body)),
+    usable: pageAtPara.length > 0 && parasWithSegs === pageAtPara.length && !staleTop(stored, body) && (reflowFrom.size > 0 || !overrunTop(stored, body)),
   }
 }
