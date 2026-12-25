@@ -93,7 +93,7 @@ test("Claude directory guide offers three runnable examples and scoped installat
 test("Claude directory guide discloses what the plugin runs, downloads and stores", () => {
   const dir = json(".claude-plugin/marketplace.json").plugins[0].source.path
   const plugin = json(dir + "/.claude-plugin/plugin.json")
-  const [korean, english] = readFileSync(join(root, dir, "README.md"), "utf8").split("\n## English\n")
+  const [korean, english] = readFileSync(join(root, dir, "README.md"), "utf8").split(/\r?\n## English\r?\n/)
   assert.ok(english, "README has an English section")
   const modelOwners = new Set([...readFileSync(join(root, "src/ocr/models.ts"), "utf8").matchAll(/huggingface\.co\/([^/]+)\//g)].map(m => m[1]))
   assert.ok(modelOwners.size)
