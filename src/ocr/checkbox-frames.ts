@@ -1,9 +1,12 @@
 /** 서식 체크 칸 찾기(line-split.ts 에서 나눔): 가는 테두리 □·꺾쇠 [ ] 와 그 안의 표시 */
 
-import type { InkStats } from "./ink.js"
+import { type InkStats, grayAt, histogram } from "./ink.js"
 
 /** 체크 칸 한 개 — 박스 로컬 외곽, 칸 꼴(□ 네모·[] 꺾쇠 괄호), 칸 안에 표시가 있는지 */
 export interface CheckboxFrame { x0: number; x1: number; y0: number; y1: number; kind: "\u25a1" | "[]"; checked: boolean }
+
+/** 픽셀 표지 — 세로 변 능선(양옆보다 어두움)·가로 변 능선(위아래보다 어두움)·표시 획(글자 대비 절반 넘게 어두움) */
+const SIDE = 1, EDGE = 2, MARK = 4
 
 /**
  * 서식 체크 칸 후보 — 줄 상자 안에서 한 변이 줄 높이 0.15~1.0배(손글씨 표시가 위아래로 삐져 줄 상자가 커진다)인 정사각 테두리(□)나 네 귀퉁이만
@@ -13,184 +16,143 @@ export interface CheckboxFrame { x0: number; x1: number; y0: number; y1: number;
  * - 테두리는 가는 선이라 양옆(세로 변)·위아래(가로 변) k 픽셀 밖보다 뚜렷이 어두운 픽셀(능선)로 찾는다. 휴대폰 사진은 테두리가 글자보다
  *   한참 옅어(배경 195·테두리 120~170·글자 60) Otsu 문턱으로는 끊기고, 조명이 고르지 않아 한 문턱으로 못 잡는다. 굵은 글자 획 속은 양옆도 어두워 빠진다
  * - 변 덮임은 표시 획(글자 대비 절반 넘게 어두운 픽셀)에 가린 자리도 친다 — 체크 표시가 변을 덮고 지나간다. 점선 테두리(사진 서식의 ⬚)는 변을
- *   따라 칸 변 8% 안의 끊김을 잇는다
+ *   따라 줄 높이 4% 안의 끊김을 잇는다
  * - 세로 변 후보는 능선 열 무리이고, 짝이 되는 반대 변이 표시에 덮여 안 보이면 그 획 길이만큼 옆에 둔 정사각도 본다
  * - 표시는 칸 안(변 20% 또는 테두리 두께만큼 안쪽)에서 6% 넘게, 폭 35% 이상에 걸쳐야 한다 — 숫자 "[1]" 의 1 은 가는 세로 획 하나다. 속이 거의
  *   찬 칸(■)은 내지 않는다
+ * - wanted 를 주면 외곽 [x0, x1] 이 거기 드는 칸만 낸다(글을 바꿀 수 없는 자리는 재지 않아 몇 배 빠르다)
  */
-export function checkboxFrames(gray: Uint8Array, w: number, h: number, ink: InkStats): CheckboxFrame[] {
+export function checkboxFrames(gray: Uint8Array, w: number, h: number, ink: InkStats, wanted: (x0: number, x1: number) => boolean = () => true): CheckboxFrame[] {
   if (!ink.darkInk || h < 12 || w < h) return []
-  const sorted = Uint8Array.from(gray).sort(), bg = sorted[sorted.length >> 1]
+  const bg = grayAt(gray, gray.length >> 1)
   let n = 0, sum = 0
-  for (let i = 0; i < gray.length; i++) if (gray[i] <= ink.threshold) { n++; sum += gray[i] }
-  const dk = n ? sum / n : bg
-  if (bg - dk < 40) return []
-  const k = Math.max(2, Math.round(h * 0.05)), delta = Math.max(10, (bg - dk) * 0.12), mark = bg - (bg - dk) * 0.5
-  const at = (x: number, y: number) => gray[Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))]
-  const V = new Uint8Array(w * h), H = new Uint8Array(w * h)
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const v = gray[y * w + x]
-    if (v < Math.min(at(x - k, y), at(x + k, y)) - delta) V[y * w + x] = 1
-    if (v < Math.min(at(x, y - k), at(x, y + k)) - delta) H[y * w + x] = 1
-  }
-  const inside = (x: number, y: number) => x >= 0 && x < w && y >= 0 && y < h
-  const vr = (x: number, y: number) => inside(x, y) && V[y * w + x] === 1
-  const hr = (x: number, y: number) => inside(x, y) && H[y * w + x] === 1
-  const dark = (x: number, y: number) => inside(x, y) && gray[y * w + x] < mark
-  const sMin = Math.max(8, h * 0.15), sMax = h
-  // 변 덮임 지도 — 변 자리 ±1(세로 변은 열, 가로 변은 행)에 능선(또렷함용) 또는 능선·표시 획이 있고, 변을 따라 gap 안의 끊김(점선 테두리)은
-  // 잇는다. 열·행 누적합으로 후보마다 변 덮임을 상수 시간에 잰다
-  const gap = Math.max(1, Math.round(h * 0.04))
-  const vmap = (any: boolean) => {
-    const src = any ? VD : V, m = new Uint8Array(w * h)
-    for (let i = 0; i < w * h; i++) { const x = i % w; m[i] = src[i] | (x > 0 ? src[i - 1] : 0) | (x + 1 < w ? src[i + 1] : 0) }
-    const p = new Int32Array(w * (h + 1))
-    for (let x = 0; x < w; x++) for (let y = 0; y < h; y++) {
-      let on = 0
-      for (let d = -gap; d <= gap && !on; d++) { const yy = y + d; if (yy >= 0 && yy < h && m[yy * w + x]) on = 1 }
-      p[(y + 1) * w + x] = p[y * w + x] + on
-    }
-    return p
-  }
-  const hmap = (any: boolean) => {
-    const src = any ? HD : H, m = new Uint8Array(w * h)
-    for (let i = 0; i < w * h; i++) m[i] = src[i] | (i >= w ? src[i - w] : 0) | (i + w < w * h ? src[i + w] : 0)
-    const p = new Int32Array((w + 1) * h)
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-      let on = 0
-      for (let d = -gap; d <= gap && !on; d++) { const xx = x + d; if (xx >= 0 && xx < w && m[y * w + xx]) on = 1 }
-      p[y * (w + 1) + x + 1] = p[y * (w + 1) + x] + on
-    }
-    return p
-  }
-  // 능선 또는 표시 획
-  const VD = new Uint8Array(w * h), HD = new Uint8Array(w * h)
-  for (let i = 0; i < w * h; i++) { const dk = gray[i] < mark ? 1 : 0; VD[i] = V[i] | dk; HD[i] = H[i] | dk }
-  const VA = vmap(true), VR = vmap(false), HA = hmap(true), HR = hmap(false)
-  const vside = (x: number, ya: number, yb: number, any: boolean) => { const p = any ? VA : VR; return (p[(yb + 1) * w + x] - p[ya * w + x]) / (yb - ya + 1) }
-  const hside = (xa: number, xb: number, y: number, any: boolean) => { if (y < 0 || y >= h) return 0; const p = any ? HA : HR; return (p[y * (w + 1) + xb + 1] - p[y * (w + 1) + xa]) / (xb - xa + 1) }
-  // 가로 변은 변 자리 ±2 행 중 가장 잘 덮인 행
-  const hbest = (xa: number, xb: number, y: number, any: boolean) => Math.max(hside(xa, xb, y - 2, any), hside(xa, xb, y - 1, any), hside(xa, xb, y, any), hside(xa, xb, y + 1, any), hside(xa, xb, y + 2, any))
-  // 세로 변 후보 — 열마다 가장 길게 이어진 능선(이웃 열 포함, 점선이라 몇 행 끊김 허용), 이어진 열은 한 무리로
-  const strokes: Array<{ x0: number; x1: number; x: number; y0: number; y1: number }> = []
-  for (let x = 0; x < w; x++) {
-    let best = 0, bestTop = 0, start = -1, miss = 0
-    for (let y = 0; y <= h; y++) {
-      if (y < h && (vr(x - 1, y) || vr(x, y) || vr(x + 1, y))) { if (start < 0) start = y; miss = 0 } else if (start >= 0 && (y === h || ++miss > gap)) {
-        // 마지막 능선 행까지 — 크롭 아래 끝에 닿은 변도 닫는다
-        const l = (y === h ? h - 1 - miss : y - miss) - start + 1
-        if (l > best) { best = l; bestTop = start }
-        start = -1; miss = 0
+  histogram(gray).forEach((c, v) => { if (v <= ink.threshold) { n += c; sum += c * v } })
+  const depth = bg - (n ? sum / n : bg)
+  if (depth < 40) return []
+  const k = Math.max(2, Math.round(h * 0.05)), delta = Math.max(10, depth * 0.12), dark = bg - depth * 0.5
+  const gap = Math.max(1, Math.round(h * 0.04)), sMin = Math.max(8, h * 0.15)
+  // 표지판 — 상자 밖 3px 까지 넘겨 보므로 빈 테두리를 두른다
+  const stride = w + 3, marks = new Uint8Array(stride * (h + 6)), spot = (x: number, y: number) => (y + 3) * stride + x
+  // 열마다 이웃 열까지 본 세로 변 능선이 가장 길게 이어진 구간 [top, top + long) — 점선이라 gap 행까지의 끊김은 잇는다
+  const start = new Int32Array(w), last = new Int32Array(w).fill(-h), top = new Int32Array(w), long = new Int32Array(w)
+  for (let y = 0, i = 0; y < h; y++) {
+    const up = Math.min(y, k) * w, down = Math.min(h - 1 - y, k) * w
+    for (let x = 0; x < w; x++, i++) {
+      const v = gray[i]
+      if (v >= 255 - delta) continue
+      const side = v < Math.min(gray[i - Math.min(x, k)], gray[i + Math.min(w - 1 - x, k)]) - delta
+      marks[spot(x, y)] = (side ? SIDE : 0) | (v < Math.min(gray[i - up], gray[i + down]) - delta ? EDGE : 0) | (v < dark ? MARK : 0)
+      for (let c = Math.max(0, x - 1); side && c <= Math.min(w - 1, x + 1); c++) {
+        if (y - last[c] > gap + 1) start[c] = y
+        last[c] = y
+        if (y - start[c] >= long[c]) { long[c] = y - start[c] + 1; top[c] = start[c] }
       }
     }
-    if (best < sMin * 0.8) continue
-    const p = strokes[strokes.length - 1]
-    if (p && x - p.x1 <= 1) { p.x1 = x; if (best > p.y1 - p.y0) { p.x = x; p.y0 = bestTop; p.y1 = bestTop + best } } else strokes.push({ x0: x, x1: x, x, y0: bestTop, y1: bestTop + best })
   }
-  const corner = (x: number, y: number) => { for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (vr(x + dx, y + dy) || hr(x + dx, y + dy) || dark(x + dx, y + dy)) return true; return false }
-  const found: Array<CheckboxFrame & { score: number }> = [], seen = new Set<string>()
-  // 줄기가 곧은지 — 줄마다 줄기 능선의 바깥 끝을 모아 10~90% 구간이 길이 6%(2px) 안. 표시 획은 능선이 아니라 세지 않는다
-  const lineStraight = (xc: number, y0: number, y1: number, outward: -1 | 1, size: number) => {
-    const ends: number[] = []
-    for (let y = y0 + 1; y <= y1 - 1; y++) for (let t = 3; t >= -3; t--) if (vr(xc + outward * t, y)) { ends.push(xc + outward * t); break }
-    if (ends.length < 3) return true
-    ends.sort((p, q) => p - q)
-    return ends[Math.floor(ends.length * 0.9)] - ends[Math.floor(ends.length * 0.1)] <= Math.max(2, size * 0.06)
+  /** 두 끝을 넣은 구간 [x0, x1]×[y0, y1] 에 그 표지가 있나 */
+  const has = (what: number, x0: number, x1: number, y0: number, y1: number) => {
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (marks[spot(x, y)] & what) return true
+    return false
   }
-  // lx·rx 는 두 세로 변의 대표 열, lw·rw 는 변 두께 — 외곽(x0·x1)은 변 두께까지 넣는다(빠진 칸을 넣을 때 양옆 빈 자리를 재는 기준)
-  const tryBox = (lx: number, rx: number, ya: number, lw: number, rw: number) => {
-    const d = rx - lx
-    const y0 = Math.max(0, ya), y1 = Math.min(h - 1, ya + d)
-    if (d < sMin || d > sMax || lx < 0 || rx >= w || y1 - y0 < d * 0.8) return
-    const hook = Math.max(2, Math.round(d * 0.25))
-    const lc = vside(lx, y0, y1, true), rc = vside(rx, y0, y1, true)
-    if (lc < 0.75 || rc < 0.75) return
-    const tc = hbest(lx, rx, y0, true), bc = hbest(lx, rx, y1, true)
-    const hooks = Math.min(hbest(lx, lx + hook, y0, true), hbest(rx - hook, rx, y0, true), hbest(lx, lx + hook, y1, true), hbest(rx - hook, rx, y1, true))
-    // 꺾쇠는 네 모서리가 각져야 — 둥근 괄호 ( ) 는 위아래 끝이 줄기 열에서 벗어나 모서리 자리가 빈다
-    const square = corner(lx, y0) && corner(rx, y0) && corner(lx, y1) && corner(rx, y1)
-    // 꺾쇠 줄기는 곧다 — 줄마다 줄기 능선의 바깥 끝을 모아 10~90% 구간이 칸 변 6%(2px) 안이다. 둥근 괄호는 가운데가 바깥으로 불룩하다.
-    // 표시 획은 능선이 아니라 세지 않는다(표시가 줄기를 덮고 삐져나간다)
-    const straight = (xc: number, outward: -1 | 1) => lineStraight(xc, y0, y1, outward, d)
-    // 칸 안 — 변 20% 또는 테두리 두께만큼 안쪽에서 표시 획의 양과 가로 폭
-    const m = Math.max(2, Math.round(d * 0.2), lw + 2, rw + 2), ix0 = lx + m, ix1 = rx - m, iy0 = y0 + m, iy1 = y1 - m
-    if (ix1 <= ix0 || iy1 <= iy0) return
-    let c = 0, a = 0, mx0 = w, mx1 = -1
-    for (let y = iy0; y <= iy1; y++) for (let x = ix0; x <= ix1; x++) { a++; if (gray[y * w + x] < mark) { c++; if (x < mx0) mx0 = x; if (x > mx1) mx1 = x } }
-    const fill = c / a
-    if (fill >= 0.6) return
-    const checked = fill >= 0.06 && mx1 - mx0 + 1 >= (ix1 - ix0 + 1) * 0.35
-    // □ 는 바깥 귀퉁이가 찬다 — 변 가운데 60% 구간의 가장 바깥 테두리 능선 행·열로 외곽을 잡고 그 네 귀퉁이(변 10% 크기)에 잉크가 있는지 본다
-    // (점선은 하나쯤 빈다, 표시가 덮은 칸은 둘까지). 원 글머리 ○·ㅇ 은 외곽 귀퉁이가 반지름의 40% 만큼 비었다 — 변 덮임은 점선을 잇는 여유 탓에
-    // 원호도 넘는다. 표시 획은 굵어 능선이 적으니 외곽을 칸 밖으로 끌지 않는다
-    const ink = (x: number, y: number) => vr(x, y) || hr(x, y)
-    // 귀퉁이 픽셀은 두 변이 만나 어느 쪽으로도 능선이 아니다 — 귀퉁이는 잉크로 본다
-    const any = (x: number, y: number) => ink(x, y) || dark(x, y)
-    const outer = (from: number, to: number, step: number, at: (t: number, u: number) => boolean, ua: number, ub: number) => {
-      for (let t = from; step > 0 ? t <= to : t >= to; t += step) for (let u = ua; u <= ub; u++) if (at(t, u)) return t
-      return NaN
+  // 변 덮임 — 세로 변은 열 at, 가로 변은 행 at 의 [a, b] 에서 이웃 줄(±1)까지 본 표지가 gap 안에 있는 비율. 줄마다 누적합을 한 번 만들어 둔다
+  const sums = new Map<number, Int32Array>()
+  const cover = (what: number, at: number, a: number, b: number) => {
+    const [size, step, base, side] = what & SIDE ? [h, stride, spot(at, 0), 1] : [w, 1, spot(0, at), stride]
+    if (at < 0 || !(what & SIDE) && at >= h) return 0
+    let p = sums.get(at * 8 + what)
+    if (!p) {
+      sums.set(at * 8 + what, p = new Int32Array(size + 1))
+      for (let t = -gap, seen = -gap - 1; t < size; t++) {
+        const q = base + (t + gap) * step
+        if (t + gap < size && (marks[q - side] | marks[q] | marks[q + side]) & what) seen = t + gap
+        if (t >= 0) p[t + 1] = p[t] + +(seen >= t - gap)
+      }
     }
-    const ex0 = Math.round(lx + d * 0.2), ex1 = Math.round(rx - d * 0.2), ey0 = Math.round(y0 + d * 0.2), ey1 = Math.round(y1 - d * 0.2)
-    const top = outer(y0 - 3, y0 + 3, 1, (y, x) => ink(x, y), ex0, ex1), bot = outer(y1 + 3, y1 - 3, -1, (y, x) => ink(x, y), ex0, ex1)
-    const lft = outer(lx - 3, lx + 3, 1, (x, y) => ink(x, y), ey0, ey1), rgt = outer(rx + 3, rx - 3, -1, (x, y) => ink(x, y), ey0, ey1)
-    const cw = Math.max(1, Math.round(d * 0.1))
-    const filled = (cx: number, cy: number, sx: 1 | -1, sy: 1 | -1) => { for (let i = 0; i < cw; i++) for (let j = 0; j < cw; j++) if (any(cx + sx * i, cy + sy * j)) return true; return false }
-    const corners = [top, bot, lft, rgt].some(isNaN) ? 0 : [filled(lft, top, 1, 1), filled(rgt, top, -1, 1), filled(lft, bot, 1, -1), filled(rgt, bot, -1, -1)].filter(Boolean).length
-    const kind = tc >= 0.75 && bc >= 0.75 ? (corners >= (checked ? 2 : 3) ? "\u25a1" : null) : square && hooks >= 0.6 && tc < 0.75 && bc < 0.75 && straight(lx, -1) && straight(rx, 1) ? "[]" : null
-    if (!kind) return
-    // 또렷함 — 능선만으로 변 덮임 0.5 넘는 변이 셋 이상(인쇄한 가는 테두리). 굵은 글자 획으로 된 꼴은 능선이 적다
-    // 꺾쇠는 위아래 변 대신 네 귀퉁이 갈고리로 본다
-    const ridge = kind === "\u25a1" ? [hbest(lx, rx, y0, false), hbest(lx, rx, y1, false)]
-      : [Math.min(hbest(lx, lx + hook, y0, false), hbest(rx - hook, rx, y0, false)), Math.min(hbest(lx, lx + hook, y1, false), hbest(rx - hook, rx, y1, false))]
-    const clear = [vside(lx, y0, y1, false), vside(rx, y0, y1, false), ...ridge].filter(v => v >= 0.5).length >= 3
-    // 또렷하지 않은 꼴은 버린다 — 표시에 가린 자리를 변으로 쳐 주면 진한 글자 획이 모두 칸 꼴이 된다
-    if (!clear) return
-    const key = `${lx - lw},${rx + rw},${y0}`
-    if (seen.has(key)) return
-    seen.add(key)
-    found.push({ x0: Math.max(0, lx - lw), x1: Math.min(w - 1, rx + rw), y0, y1, kind, checked, score: lc + rc + Math.max(tc + bc, 2 * hooks) })
+    return (p[b + 1] - p[a]) / (b - a + 1)
   }
-  // 넓은 꺾쇠 — 두 줄기가 곧고(straight), 네 귀퉁이에 안쪽으로 꺾인 갈고리(높이 25%)가 있고, 위아래 변 가운데는 비었다. 표시는 칸 안 높이
-  // 35% 이상에 걸쳐야 한다(넓은 칸 안의 체크는 폭을 다 덮지 않는다)
-  const tryBracket = (lx: number, rx: number, y0: number, y1: number, lw: number, rw: number) => {
-    const len = y1 - y0, d = rx - lx, hook = Math.max(2, Math.round(len * 0.25)), gap = Math.max(1, Math.round(len * 0.08))
-    if (vside(lx, y0, y1, false) < 0.75 || vside(rx, y0, y1, false) < 0.75) return
-    const hooks = Math.min(hbest(lx, lx + hook, y0, true), hbest(rx - hook, rx, y0, true), hbest(lx, lx + hook, y1, true), hbest(rx - hook, rx, y1, true))
-    if (hooks < 0.6 || hbest(lx + hook + gap, rx - hook - gap, y0, true) >= 0.75 || hbest(lx + hook + gap, rx - hook - gap, y1, true) >= 0.75) return
-    const corners = [corner(lx, y0), corner(rx, y0), corner(lx, y1), corner(rx, y1)].every(Boolean)
-    if (!corners || !lineStraight(lx, y0, y1, -1, len) || !lineStraight(rx, y0, y1, 1, len)) return
-    const m = Math.max(2, Math.round(len * 0.2), lw + 2, rw + 2), ix0 = lx + m, ix1 = rx - m, iy0 = y0 + m, iy1 = y1 - m
-    if (ix1 <= ix0 || iy1 <= iy0) return
-    let c = 0, a = 0, my0 = h, my1 = -1
-    for (let y = iy0; y <= iy1; y++) for (let x = ix0; x <= ix1; x++) { a++; if (gray[y * w + x] < mark) { c++; if (y < my0) my0 = y; if (y > my1) my1 = y } }
-    if (c / a >= 0.6) return
-    const checked = c / a >= 0.03 && my1 - my0 + 1 >= (iy1 - iy0 + 1) * 0.35
-    const key = `[${lx - lw},${rx + rw},${y0}`
-    if (seen.has(key)) return
-    seen.add(key)
-    found.push({ x0: Math.max(0, lx - lw), x1: Math.min(w - 1, rx + rw), y0, y1, kind: "[]", checked, score: 2 + hooks * 2 })
+  /** 가로 변은 변 자리 ±2 행 중 가장 잘 덮인 행 */
+  const edge = (a: number, b: number, y: number, what = EDGE | MARK) => {
+    let best = 0
+    for (let d = -2; d <= 2; d++) best = Math.max(best, cover(what, y + d, a, b))
+    return best
   }
-  for (let i = 0; i < strokes.length; i++) {
-    const L = strokes[i], len = L.y1 - L.y0
+  /** 변 바깥(out 쪽) 3px 에서 안쪽 3px 까지 들어가며 처음 걸리는 줄 — 없으면 NaN */
+  const outermost = (at: number, out: number, hit: (t: number) => boolean) => {
+    for (let t = 3; t >= -3; t--) if (hit(at + out * t)) return at + out * t
+    return NaN
+  }
+  const found = new Map<string, CheckboxFrame & { score: number }>()
+  // 칸 하나를 본다 — lx·rx 는 두 세로 변의 대표 열, size 는 칸의 한 변(broad 넓은 꺾쇠는 높이), lw·rw 는 변 두께. 외곽(x0·x1)은 변 두께까지
+  // 넣는다(빠진 칸을 넣을 때 양옆 빈 자리를 재는 기준)
+  const examine = (lx: number, rx: number, y0: number, y1: number, size: number, lw: number, rw: number, broad = false) => {
+    // 넓은 꺾쇠는 표시 없이도 두 줄기가 이어지고 위아래 변 가운데가 비어야 한다
+    const side = broad ? SIDE : SIDE | MARK, lc = cover(side, lx, y0, y1), rc = cover(side, rx, y0, y1), x0 = Math.max(0, lx - lw), x1 = Math.min(w - 1, rx + rw)
+    if (lc < 0.75 || rc < 0.75 || !wanted(x0, x1)) return
+    // 위아래 변이 다 차면 □, 다 비면 갈고리만 있는 꺾쇠. 한쪽만 찬 꼴은 칸이 아니다
+    const hook = Math.max(2, Math.round(size * 0.25)), inset = broad ? hook + Math.max(1, Math.round(size * 0.08)) : 0
+    // 좁은 꺾쇠는 갈고리를 빼면 볼 가운데가 없다 — 빈 것으로 본다
+    const [tc, bc] = [y0, y1].map(y => rx - lx < inset * 2 ? 0 : edge(lx + inset, rx - inset, y)), closed = tc >= 0.75
+    if (closed !== bc >= 0.75 || closed && broad) return
+    /** 가로 변 양끝 갈고리(변 25%)의 덮임 — 덜 덮인 쪽 */
+    const hooked = (y: number, what?: number) => Math.min(edge(lx, lx + hook, y, what), edge(rx - hook, rx, y, what)), hooks = Math.min(hooked(y0), hooked(y1))
+    // 꺾쇠는 네 모서리가 각져야 — 둥근 괄호 ( ) 는 위아래 끝이 줄기 열에서 벗어나 모서리 자리가 빈다. 줄기는 곧아야 — 줄마다 줄기 능선의 바깥
+    // 끝을 모아 10~90% 구간이 길이 6%(2px) 안이다. 둥근 괄호는 가운데가 바깥으로 불룩하다. 표시 획은 능선이 아니라 세지 않는다
+    const angular = () => [[lx, -1], [rx, 1]].every(([x, out]) => {
+      if (![y0, y1].every(y => has(SIDE | EDGE | MARK, x - 1, x + 1, y - 1, y + 1))) return false
+      const ends: number[] = []
+      for (let y = y0 + 1; y < y1; y++) ends.push(outermost(x, out, t => has(SIDE, t, t, y, y)))
+      const seen = ends.filter(e => e === e).sort((p, q) => p - q)
+      return seen.length < 3 || seen[Math.floor(seen.length * 0.9)] - seen[Math.floor(seen.length * 0.1)] <= Math.max(2, size * 0.06)
+    })
+    if (!closed && (hooks < 0.6 || !angular())) return
+    // 칸 안 — 변 20% 또는 테두리 두께만큼 안쪽에서 표시 획의 양과 획이 걸친 폭. 안이 없거나 거의 찼으면 칸이 아니다. 넓은 칸 안의 체크는 폭을 다
+    // 덮지 않아 폭 대신 높이로 본다
+    const m = Math.max(2, Math.round(size * 0.2), lw + 2, rw + 2), iw = rx - lx - 2 * m + 1, ih = y1 - y0 - 2 * m + 1
+    let n = 0, l = w, r = -1, t = h, b = -1
+    for (let y = y0 + m; y <= y1 - m; y++) for (let x = lx + m; x <= rx - m; x++) if (marks[spot(x, y)] & MARK) { n++; l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = y }
+    const fill = n / (iw * ih), checked = broad ? fill >= 0.03 && b - t + 1 >= ih * 0.35 : fill >= 0.06 && r - l + 1 >= iw * 0.35
+    if (iw < 2 || ih < 2 || fill >= 0.6) return
+    if (closed) {
+      // □ 는 바깥 귀퉁이가 찬다 — 변 가운데 60% 구간의 가장 바깥 테두리 능선 행·열로 외곽을 잡고 그 네 귀퉁이(변 10% 크기)에 잉크가 있는지 본다
+      // (점선은 하나쯤 빈다, 표시가 덮은 칸은 둘까지). 원 글머리 ○·ㅇ 은 외곽 귀퉁이가 반지름의 40% 만큼 비었다 — 변 덮임은 점선을 잇는 여유 탓에
+      // 원호도 넘는다. 표시 획은 굵어 능선이 적으니 외곽을 칸 밖으로 끌지 않는다. 귀퉁이 픽셀은 두 변이 만나 어느 쪽으로도 능선이 아니라 잉크로 본다
+      const mid = (a: number, b: number) => [Math.round(a + size * 0.2), Math.round(b - size * 0.2)] as const, xs = mid(lx, rx), ys = mid(y0, y1)
+      const row = (y: number) => has(SIDE | EDGE, ...xs, y, y), col = (x: number) => has(SIDE | EDGE, x, x, ...ys)
+      const top = outermost(y0, -1, row), bottom = outermost(y1, 1, row), left = outermost(lx, -1, col), right = outermost(rx, 1, col), c = Math.max(1, Math.round(size * 0.1)) - 1
+      const corners = [[left, top], [right - c, top], [left, bottom - c], [right - c, bottom - c]].filter(([x, y]) => has(SIDE | EDGE | MARK, x, x + c, y, y + c)).length
+      if (isNaN(top + bottom + left + right) || corners < (checked ? 2 : 3)) return
+    }
+    // 또렷함 — 능선만으로 변 덮임 0.5 넘는 변이 셋 이상(인쇄한 가는 테두리, 꺾쇠의 위아래는 갈고리로 본다). 표시에 가린 자리를 변으로 쳐 주면
+    // 진한 글자 획이 모두 칸 꼴이 되는데, 굵은 획은 능선이 적다. 넓은 꺾쇠는 줄기를 이미 능선으로만 쟀다
+    const ridges = [lx, rx].map(x => cover(SIDE, x, y0, y1)).concat([y0, y1].map(y => (closed ? edge(lx, rx, y, EDGE) : hooked(y, EDGE)))), key = [broad, lx - lw, rx + rw, y0].join()
+    if (!found.has(key) && (broad || ridges.filter(v => v >= 0.5).length >= 3)) found.set(key, { x0, x1, y0, y1, kind: closed ? "\u25a1" : "[]", checked, score: broad ? 2 + hooks * 2 : lc + rc + Math.max(tc + bc, 2 * hooks) })
+  }
+  const tryBox = (lx: number, rx: number, ya: number, lw: number, rw: number) => {
+    const d = rx - lx, y0 = Math.max(0, ya), y1 = Math.min(h - 1, ya + d)
+    if (d >= sMin && d <= h && lx >= 0 && rx < w && y1 - y0 >= d * 0.8) examine(lx, rx, y0, y1, d, lw, rw)
+  }
+  // 세로 변 후보 — 능선이 길게 이어진 열, 이어진 열은 한 무리로(대표는 가장 긴 열)
+  const strokes: Array<{ x0: number; x1: number; x: number; y0: number; y1: number }> = []
+  for (let x = 0; x < w; x++) {
+    if (long[x] < sMin * 0.8) continue
+    const p = strokes[strokes.length - 1], own = { x, y0: top[x], y1: top[x] + long[x] }
+    if (!p || x - p.x1 > 1) strokes.push({ x0: x, x1: x, ...own })
+    else Object.assign(p, { x1: x }, long[x] > p.y1 - p.y0 && own)
+  }
+  strokes.forEach((L, i) => {
+    const len = L.y1 - L.y0, lw = L.x1 - L.x0, near = strokes.slice(i + 1).filter(R => R.x - L.x <= Math.max(h, len * 2.5))
     // 짝 획 — 칸 높이를 두 획의 위끝·아래끝에 맞춰 본다(옅은 변은 끊겨 짧고, 표시가 걸친 변은 표시만큼 길다)
-    for (let j = i + 1; j < strokes.length; j++) {
-      const R = strokes[j], d = R.x - L.x
-      if (d < sMin) continue
-      if (d > sMax) break
-      if (L.x1 - L.x0 > d * 0.3 || R.x1 - R.x0 > d * 0.3) continue
-      for (const ya of new Set([L.y0, R.y0, L.y1 - d, R.y1 - d])) tryBox(L.x, R.x, ya, L.x1 - L.x0, R.x1 - R.x0)
+    for (const R of near) {
+      const d = R.x - L.x, rw = R.x1 - R.x0
+      if (Math.max(lw, rw) <= d * 0.3) for (const ya of new Set([L.y0, R.y0, L.y1 - d, R.y1 - d])) tryBox(L.x, R.x, ya, lw, rw)
     }
     // 반대 변이 표시에 덮인 칸 — 획 길이를 한 변으로 왼쪽·오른쪽에
-    if (L.x1 - L.x0 <= len * 0.3) for (const d of [len - 1, len, len + 1]) { tryBox(L.x - d, L.x, L.y0, L.x1 - L.x0, L.x1 - L.x0); tryBox(L.x, L.x + d, L.y0, L.x1 - L.x0, L.x1 - L.x0) }
+    if (lw <= len * 0.3) for (const d of [len - 1, len, len + 1]) for (const x of [L.x - d, L.x]) tryBox(x, x + d, L.y0, lw, lw)
     // 넓은 꺾쇠 칸 "[    ]" — 길이가 비슷한(±25%) 두 획이 높이의 0.6~2.5배 떨어져 마주 본다(서식의 [ ] 는 글자 한두 자 너비로 벌린다)
-    for (let j = i + 1; j < strokes.length; j++) {
-      const R = strokes[j], d = R.x - L.x, rlen = R.y1 - R.y0
-      if (d > len * 2.5) break
-      if (d < len * 0.6 || d < sMin || Math.abs(rlen - len) > len * 0.25) continue
-      const y0 = Math.max(L.y0, R.y0), y1 = Math.min(L.y1, R.y1) - 1
-      if (y1 - y0 < len * 0.8) continue
-      tryBracket(L.x, R.x, y0, y1, L.x1 - L.x0, R.x1 - R.x0)
+    for (const R of near) {
+      const d = R.x - L.x, y0 = Math.max(L.y0, R.y0), y1 = Math.min(L.y1, R.y1) - 1
+      if (d <= len * 2.5 && d >= Math.max(len * 0.6, sMin) && Math.abs(R.y1 - R.y0 - len) <= len * 0.25 && y1 - y0 >= len * 0.8) examine(L.x, R.x, y0, y1, y1 - y0, lw, R.x1 - R.x0, true)
     }
-  }
-  return found.sort((p, q) => q.score - p.score).map(({ score: _, ...f }) => f)
+  })
+  return [...found.values()].sort((p, q) => q.score - p.score).map(({ score: _, ...f }) => f)
 }

@@ -105,6 +105,16 @@ export function fillRecInput(rgb: Uint8Array, w: number, width: number, out: Flo
   }
 }
 
+/**
+ * 쪽 그림(RGB)을 det 모델 입력으로: 0~1 로 줄여 채널 평균을 빼고 표준편차로 나눈 뒤 B·G·R 면 차례로 늘어놓는다.
+ * GPU 프로세스에 글로 넘겨 돌리므로(ort-pool) 이 함수 밖의 것을 쓰지 않는다
+ */
+export function detInput(rgb: Uint8Array, plane: number, mean: number[], std: number[]): Float32Array {
+  const out = new Float32Array(3 * plane)
+  for (let i = 0; i < plane; i++) for (let c = 0; c < 3; c++) out[c * plane + i] = (rgb[i * 3 + 2 - c] / 255 - mean[c]) / std[c]
+  return out
+}
+
 /** 칸 경계 세로선이 상자 끝에서 이만큼(상자 높이 배수) 안쪽이어야 가른다 — 이웃 칸 글자 하나("6,796몽")는 높이보다 좁다 */
 const CELL_RULE_MARGIN = 0.7
 

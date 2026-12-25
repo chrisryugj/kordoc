@@ -29,7 +29,7 @@ kordoc scan.pdf --ocr-mode on --ocr-watermark
 
 ## 확인 방법과 한계
 
-`node --import tsx --test tests/ocr-watermark*.test.ts tests/page-images.test.ts tests/line-extract.test.ts`로 합성 스캔과 표, 삽화를 확인한다. 내장 OCR과 좌표를 맞추는 시험은 모델이 있어야 실행된다.
+`node --import tsx --test tests/ocr-prop-ruling*.test.ts tests/ocr-prop-flow*.test.ts`로 합성 스캔과 표, 삽화를 확인한다. 내장 OCR과 좌표를 맞추는 시험은 모델이 있어야 실행된다.
 
 - 같은 쪽에서 보정 전후의 PNG와 글자 좌표를 비교한다. OCR 없이 그림만 요청해도 되고, 외부 OCR을 쓰면 한 쪽의 그림과 글자를 함께 받아도 인식 함수를 한 번만 호출한다.
 - 원본에 워터마크가 없어도 밝은 도안이나 표의 음영이 달라질 수 있다. 배경이 보이지 않는 굵은 글자와 짙은 사선은 일부 남을 수 있다.

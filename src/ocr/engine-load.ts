@@ -11,12 +11,12 @@ import { KordocError, OPTIONAL_DEP_INSTALL_HINT } from "../utils.js"
 /** 로컬 모델 파일 크기 상한 — PP-OCRv5 server det 가 88MB, 가장 큰 rec 도 수십 MB */
 const MAX_LOCAL_MODEL_BYTES = 1024 * 1024 * 1024
 
-export async function tryImport<T>(name: string, loader: () => Promise<T>): Promise<T> {
+export async function tryImport<T>(name: string, loader: () => Promise<T>, what = "내장 OCR"): Promise<T> {
   try {
     return await loader()
   } catch (e) {
     throw new Error(
-      `내장 OCR 을 사용하려면 optional dependency '${name}' 이 필요합니다. ` +
+      `${what} 을 사용하려면 optional dependency '${name}' 이 필요합니다. ` +
         `\`npm install ${name}\` 후 다시 실행하세요.${OPTIONAL_DEP_INSTALL_HINT} 원인: ${(e as Error).message}`,
     )
   }

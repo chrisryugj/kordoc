@@ -10,18 +10,14 @@
  * HEIC 는 optional dependency `libheif-js`(image/heic)로 RGBA 로 디코딩해 sharp 에 넘긴다.
  */
 
-import { restoreWatermarkLeads } from "./watermark-lines.js"
 import { WatermarkFilter } from "./watermark.js"
-import { rescueEmptyCells } from "./empty-cell-rescue.js"
-import { rereadStackedCells } from "./stacked-cell-lines.js"
 import type { ExtractedImage, IRBlock, OcrPageLines, ParseOptions, ParseWarning } from "../types.js"
 import { KordocError, OPTIONAL_DEP_INSTALL_HINT } from "../utils.js"
-import { getOcrEngine, type OcrPageStats } from "./engine.js"
-import { ensureOcrModelsFor } from "./models.js"
 import { applyImageFormulas } from "./image-formula.js"
-import { detectRulingLines, rulingToPdfLines } from "./ruling-lines.js"
-import { MAX_OCR_PIXELS, builtinOcrConfig, cellEdgeHorizontals, cellEdgeVerticals, ocrIrText, ocrItemsToBlocks, pageLines, recognizeOcrPage, reportModelDownload } from "./pdf-ocr.js"
-import { deskewPage, rotateOcrPage, straightenPhoto, verticalsStraightened } from "./deskew.js"
+import { rulingToPdfLines } from "./ruling-lines.js"
+import { ocrIrText, ocrItemsToBlocks } from "./ocr-blocks.js"
+import { builtinOcrConfig, lossWarnings, MAX_OCR_PIXELS, openOcrEngine, pageLines, readUpright } from "./raster-ocr.js"
+import { deskewPage, straightenPhoto } from "./deskew.js"
 import type { ModelFetchGate } from "./fetch-gate.js"
 import type { PageRaster } from "./page-images.js"
 import { imageFormat, type ImageKind } from "../detect.js"
@@ -96,76 +92,58 @@ export async function parseImageDocument(
   }
 
   const { data: decoded, width: decodedW, height: decodedH, density, shrink } = await decodeToRgba(buffer, page - 1)
-  let width = decodedW, height = decodedH
+  layOnWhite(decoded, decodedW)
   if (shrink < 1) warnings.push({ page, code: "PARTIAL_PARSE", message: "OCR 래스터 픽셀 상한으로 이미지 해상도를 축소했습니다 (작은 글자 인식 결손 가능)" })
-  // 픽셀 상한으로 줄인 이미지는 같은 지면을 낮은 해상도로 본 것 — px/pt 도 같은 비율로
   // 스캔·사진 기울기 보정 — 인식과 괘선 감지가 같은(바로 선) 래스터를 본다
   // 크게 기울거나 어두운 배경 위에서 찍은 사진(영수증)은 먼저 넓힌 캔버스로 돌린다 — 좌표는 돌린 래스터 기준(눕힌 쪽 세우기와 같다)
-  const photo = straightenPhoto(decoded, width, height)
-  if (photo) ({ width, height } = photo)
   // 돌린 사진은 쪽 기울기를 다시 재지 않는다 — 넓힌 캔버스의 흰 귀퉁이와 어두운 배경 경계를 전역 문턱이 글줄로 읽어 5° 를 더 돌렸다
-  const deskewed = photo ? { rgba: photo.rgba, angle: 0, dewarp: undefined } : deskewPage(decoded, width, height)
-  // 원근을 편 쪽도 이미지 비가 종이 판형 비가 아니다 — 기울어진 쪽처럼 4·6배판으로 보지 않는다
-  const scale = imageScale(width / shrink, height / shrink, density, !!photo || deskewed.angle !== 0 || !!deskewed.dewarp) * shrink
-  let data = deskewed.rgba
-  const angle = deskewed.angle
-
-  const config = fetchGate ? { ...builtinOcrConfig(options), fetchGate } : builtinOcrConfig(options)
-  await ensureOcrModelsFor(config.models, reportModelDownload)
-  if (config.handwriting && !config.autoRec?.lazy) await ensureOcrModelsFor(config.handwriting, reportModelDownload)
-  const engine = await getOcrEngine(config.models)
-  const stats: OcrPageStats = { droppedLowConf: 0, ...(config.lines === "all" ? { dropped: [] } : {}) }
-  // 괘선을 먼저 찾아 검출 상자를 표 칸·행 경계에서 가른다 — PDF OCR(ocrOnePage)과 같은 순서. 인식 뒤에 찾으면 이웃 칸 글이 한 상자로
-  // 묶여 인식됐다(통계 보도자료 표 "2023 2024p ’23년대비" → "20232024p’23")
-  let ruling = detectRulingLines(data, width, height, scale, { slopeTolerant: deskewed.angle === 0 && verticalsStraightened(deskewed.dewarp, height) })
-  let input = filter?.apply(data, width, height) ?? data
-  const tuning = { ...config.tuning, retryWatermarkRows: input !== data, flipProbe: true }
-  let items = await recognizeOcrPage(engine, config, tuning, input, width, height, stats,
-    [...(ruling.cellDividers ?? []), ...cellEdgeVerticals(ruling)], cellEdgeHorizontals(ruling))
-  // 가로 표를 눕혀 찍은 쪽 — 래스터를 세워 괘선부터 다시 읽는다(좌표·블록 상자는 세운 쪽 기준)
-  let dewarp = deskewed.dewarp
-  if (stats.pageRotation) {
-    ({ rgba: data, input, width, height } = rotateOcrPage(data, input, width, height, stats.pageRotation))
-    delete stats.pageRotation
-    // 편 기준점은 세우기 전 행 기준이라 세운 래스터 좌표에 맞지 않는다 — 싣지 않는다
-    dewarp = undefined
-    ruling = detectRulingLines(data, width, height, scale)
-    items = await recognizeOcrPage(engine, config, { ...tuning, orientPage: false, flipProbe: false }, input, width, height, stats,
-      [...(ruling.cellDividers ?? []), ...cellEdgeVerticals(ruling)], cellEdgeHorizontals(ruling))
-  }
-  // 쪽 검출이 놓친 빈 칸 글 — 괘선 칸만 잘라 다시 읽는다(empty-cell-rescue)
-  if (config.tuning.postprocess) items = [...items, ...await rescueEmptyCells(engine, config.tuning, data, width, height, ruling, items)]
-  // 좁은 닫힌 상자에 쌓인 줄 가운데 검출이 놓친 줄: 상자 안을 줄 띠로 갈라 다시 읽는다(stacked-cell-lines)
-  if (config.tuning.postprocess) {
-    const stacked = await rereadStackedCells(engine, config.tuning, data, width, height, ruling, items)
-    if (stacked.add.length) items = [...items.filter(it => !stacked.drop.has(it)), ...stacked.add]
-  }
-  const filtered = input !== data && config.tuning.postprocess
-  if (filtered) restoreWatermarkLeads(items, data, width)
+  const photo = straightenPhoto(decoded, decodedW, decodedH), { width, height } = photo ?? { width: decodedW, height: decodedH }
+  const straight = photo ? { rgba: photo.rgba, angle: 0 } : deskewPage(decoded, width, height)
+  // 원근을 편 쪽도 이미지 비가 종이 판형 비가 아니다 — 기울어진 쪽처럼 4·6배판으로 보지 않는다.
+  // 픽셀 상한으로 줄인 이미지는 같은 지면을 낮은 해상도로 본 것 — px/pt 도 같은 비율로
+  const scale = imageScale(width / shrink, height / shrink, density, !!photo || straight.angle !== 0 || !!straight.dewarp) * shrink
+  const config = { ...builtinOcrConfig(options), ...(fetchGate && { fetchGate }) }
+  const read = await readUpright(await openOcrEngine(config), config, { ...straight, width, height, scale, turnedScale: scale }, filter, true)
   // 수식 OCR(선택) — 수식 자리 글상자를 $LaTeX$ 로 (image-formula)
-  if (options?.formulaOcr) items = await applyImageFormulas(items, data, width, height, warnings)
-  const lines = config.lines ? pageLines(page, width, height, scale, angle, items, stats.dropped, false, dewarp, filtered) : undefined
-  const raster = options?.pageImages ? { raster: { data, width, height } } : undefined
-  if (stats.droppedLowConf > 0) {
-    warnings.push({
-      page,
-      message: `저신뢰 OCR 라인 ${stats.droppedLowConf}개 폐기 (인식 결손 가능)`,
-      code: "OCR_LOW_CONF",
-    })
-  }
-  if (stats.truncatedBoxes) {
-    warnings.push({ page, message: `OCR 검출 상자가 너무 많아 ${stats.truncatedBoxes}개는 인식하지 않음 (일부 글 결손)`, code: "PARTIAL_PARSE" })
+  const formula: ParseWarning[] = [], items = options?.formulaOcr ? await applyImageFormulas(read.items, read.rgba, read.width, read.height, formula) : read.items
+  // 수식 OCR 은 래스터 하나를 늘 1쪽으로 적는다 — 읽던 쪽으로 고친다
+  warnings.push(...formula.map(w => ({ ...w, page, message: w.message.replace(/^페이지 1 /, `페이지 ${page} `) })), ...lossWarnings(read.stats, page))
+  const out = {
+    warnings, lines: config.lines && pageLines(page, read.width, read.height, scale, read.angle, items, read.stats.dropped, false, read.dewarp, read.filtered),
+    ...(options?.pageImages && { raster: { data: read.rgba, width: read.width, height: read.height } }),
   }
   if (items.length === 0) {
     warnings.push({ page, message: "이미지에서 텍스트를 인식하지 못했습니다", code: "OCR_FAILED" })
-    return { blocks: [], warnings, lines, ...raster }
+    return { blocks: [], ...out }
   }
-
-  const pdfW = width / scale
-  const pdfH = height / scale
+  const pdfH = read.height / scale
   // 돌려 세운 쪽(기울기 보정·사진 바로 세우기)은 짧은 세로선이 덜 잡혀 열린 변 추정이 다른 표와 붙이거나 표를 갈랐다
-  const extraLines = { ...rulingToPdfLines(ruling, scale, pdfH), ...(angle === 0 && !photo ? { unrotated: true as const } : {}) }
-  return { blocks: ocrItemsToBlocks(items, page, pdfW, pdfH, scale, extraLines, options?.tables !== false), warnings, lines, ...raster }
+  const extraLines = { ...rulingToPdfLines(read.ruling!, scale, pdfH), ...(read.angle === 0 && !photo && { unrotated: true as const }) }
+  return { blocks: ocrItemsToBlocks(items, page, read.width / scale, pdfH, scale, extraLines, options?.tables !== false), ...out }
+}
+
+/** 글 가장자리에서 이만큼(px) 안에 밝은 화소가 있으면 그림자나 외곽선을 두른 밝은 글이다 */
+const HALO_PX = 12
+
+/**
+ * 투명한 바탕에 어두운 글을 쓴 그림을 흰 종이에 얹는다(제자리). 투명한 화소는 보통 검정(0,0,0)으로 적혀 있어 바탕까지 잉크가 됐다(검은 글 네 줄을
+ * 하나도 못 읽음). 밝은 글은 그 검정 바탕에서 읽히므로 그대로 둔다. 글의 밝기는 투명한 곳과 맞닿은 화소로 본다 — 모든 화소로 보면 짙은 엠블럼 옆
+ * 흰 글이 흰 종이에 묻힌다. 맞닿은 화소가 없으면(모두 반투명) 모든 화소로 본다. 투명한 화소에 밝은 색이 적힌 그림과 불투명한 그림은 바뀌지 않는다
+ */
+export function layOnWhite(rgba: Uint8Array, width: number): void {
+  const light = (p: number) => rgba[p] * 77 + rgba[p + 1] * 150 + rgba[p + 2] * 29 > 128 << 8, solid = (p: number) => rgba[p + 3] >= 128
+  // 투명한 정도로 무게를 둔 바탕과, 불투명한 정도로 무게를 둔 글의 (모두, 밝은 것)
+  const paper = [0, 0], ink = [0, 0], edge = [0, 0], add = (sum: number[], weight: number, bright: boolean) => { sum[0] += weight; if (bright) sum[1] += weight }
+  for (let p = 0; p < rgba.length; p += 4) { add(paper, 255 - rgba[p + 3], light(p)); add(ink, rgba[p + 3], light(p)) }
+  if (!paper[0] || paper[1] * 2 > paper[0]) return
+  // 가로로 HALO_PX 안에 밝은 화소가 있는 자리를 적고, 가장자리마다 위아래로 HALO_PX 줄을 본다
+  const lit = new Uint8Array(rgba.length / 4)
+  for (let i = 0; i < lit.length; i++) if (solid(i * 4) && light(i * 4)) lit.fill(1, Math.max(i - i % width, i - HALO_PX), Math.min(i - i % width + width, i + HALO_PX + 1))
+  const haloed = (i: number) => { for (let d = -HALO_PX; d <= HALO_PX; d++) if (lit[i + d * width]) return true; return false }
+  for (let i = 0; i < lit.length; i++) for (const j of [i + 1, i + width]) if (j < lit.length && solid(i * 4) !== solid(j * 4)) add(edge, 1, haloed(solid(i * 4) ? i : j))
+  const [n, bright] = edge[0] ? edge : ink
+  if (bright * 2 > n) return
+  for (let i = 0; i < rgba.length; i++) rgba[i] = i % 4 < 3 ? Math.round(255 + (rgba[i] - 255) * rgba[i | 3] / 255) : 255
 }
 
 type MetaInfo = { density?: number; width?: number; height?: number; orientation?: number; pages?: number }
@@ -262,7 +240,9 @@ export async function decodeToRgba(
   // 이미 RGBA 로 디코딩했고 축소할 필요가 없으면 그대로 반환 — sharp 를 거치면 같은 RGBA 를 한 번 더 복사한다
   if (px && shrink === 1) return { ...px, density: meta.density, shrink }
   let chain = open().rotate()
-  if (shrink < 1) chain = chain.resize(Math.max(1, Math.floor(w0 * shrink)), Math.max(1, Math.floor(h0 * shrink)), { fit: "fill" })
+  // 한 변이 1px 아래로 줄어 1px 로 올린 그림은 다른 변을 상한에서 자른다
+  const side = (v: number) => Math.min(MAX_OCR_PIXELS, Math.max(1, Math.floor(v * shrink)))
+  if (shrink < 1) chain = chain.resize(side(w0), side(h0), { fit: "fill" })
   const { data, info } = await chain.ensureAlpha().raw().toBuffer({ resolveWithObject: true })
   if (kind === "avif") flushHeifCache(sharp)
   return {

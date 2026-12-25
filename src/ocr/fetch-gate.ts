@@ -35,8 +35,37 @@ export class ModelFetchGate {
   }
 }
 
+/** 함께 읽는 쪽들의 시계. 쪽 하나의 시간은 함께 읽는 쪽 수로 나눈 몫만 흐른다: 서로 기다린 시간으로 멀쩡한 쪽을 버리지 않고,
+ *  멎은 쪽은 다른 쪽이 끝난 뒤 제 속도로 재어 끊는다 */
+export class SharedClock {
+  private at = Date.now()
+  private fetched = 0
+  private lost = 0
+  private reading = 0
+  constructor(private readonly gate: Pick<ModelFetchGate, "heldMs">) { this.fetched = gate.heldMs(this.at) }
+
+  /** 쪽 하나를 읽는다. 끝날 때까지 함께 읽는 쪽으로 센다 */
+  async count<T>(read: Promise<T>): Promise<T> {
+    this.heldMs()
+    this.reading++
+    try { return await read } finally {
+      this.heldMs()
+      this.reading--
+    }
+  }
+
+  /** 제 쪽을 읽는 데 쓰지 못한 시간 합(ms) — 모델을 받은 시간과 다른 쪽의 몫 */
+  heldMs(now = Date.now()): number {
+    const fetched = this.gate.heldMs(now), passed = now - this.at, own = Math.max(0, passed - (fetched - this.fetched))
+    this.lost += passed - own / Math.max(1, this.reading)
+    this.at = now
+    this.fetched = fetched
+    return this.lost
+  }
+}
+
 /** 쪽 하나의 제한 시간. gate 가 받기를 기다린 시간은 빼고 잰다(받는 동안은 쪽 시간이 흐르지 않는다) */
-export async function withPageTimeout<T>(promise: Promise<T>, ms: number, msg: string, gate?: ModelFetchGate): Promise<T> {
+export async function withPageTimeout<T>(promise: Promise<T>, ms: number, msg: string, gate?: Pick<ModelFetchGate, "heldMs">): Promise<T> {
   // 제한 시간으로 끝난 뒤의 원 promise 실패가 unhandled rejection 이 되지 않게 흡수
   promise.catch(() => {})
   const start = Date.now(), held0 = gate?.heldMs(start) ?? 0
@@ -48,7 +77,7 @@ export async function withPageTimeout<T>(promise: Promise<T>, ms: number, msg: s
         const check = () => {
           const now = Date.now(), left = ms - (now - start - ((gate?.heldMs(now) ?? 0) - held0))
           if (left <= 0) reject(new Error(msg))
-          else timer = setTimeout(check, left)
+          else timer = setTimeout(check, Math.ceil(left))
         }
         timer = setTimeout(check, ms)
       }),

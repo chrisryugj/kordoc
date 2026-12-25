@@ -32,7 +32,7 @@ export interface PageRaster {
 
 export class PageImageSink {
   private readonly images: PageImage[] = []
-  private artwork?: Map<number, PageArtwork>
+  private readonly artwork = new Map<number, PageArtwork>()
   /** 다룬 페이지 — 담은 것과 상한으로 뺀 것 (뺀 페이지를 다시 렌더링하려다 두 번 세지 않게) */
   private readonly seen = new Set<number>()
   private bytes = 0
@@ -73,14 +73,12 @@ export class PageImageSink {
   /** 출력 방향에 맞춘 PDF 좌표를 쓴다. 출력 가능한 최대 쪽 수만큼만 기억한다. */
   beginArtwork(width: number, height: number): PageArtwork | undefined {
     if (this.format !== "watermark-reduced" || width <= 0 || height <= 0 || !Number.isFinite(width * height) ||
-        (this.artwork?.size ?? 0) >= Math.floor(this.maxPixels / MIN_PAGE_PIXELS)) return
+        this.artwork.size >= Math.floor(this.maxPixels / MIN_PAGE_PIXELS)) return
     return new PageArtwork(width, height)
   }
 
   protectFigures(page: number, art: PageArtwork, images: ImageRegion[] = []): void {
-    if (!art.prepare(images)) return
-    this.artwork ??= new Map()
-    this.artwork.set(page, art)
+    if (art.prepare(images)) this.artwork.set(page, art)
   }
 
   /** 래스터 → 페이지 이미지 (담지는 않는다) */
@@ -88,7 +86,7 @@ export class PageImageSink {
     let webp: Uint8Array | undefined, png: Uint8Array | undefined
     if (this.format === "watermark-reduced") {
       // 선택한 쪽과 처리 순서에 따라 결과가 달라지지 않도록 앞쪽의 반복 근거를 쓰지 않는다.
-      const art = transformed ? undefined : this.artwork?.get(pageNumber)
+      const art = transformed ? undefined : this.artwork.get(pageNumber)
       png = encodeEditedPng(width, height, copy => new WatermarkFilter().apply(data, width, height, "export", copy, art))
     } else if (this.format === "webp") {
       if (this.webp === undefined) this.webp = await loadWebpEncoder()
@@ -115,8 +113,9 @@ export class PageImageSink {
   /** 쪽 번호 순 목록. 뺀 페이지·PNG 로 바꿔 낸 페이지는 경고로 알린다 */
   finish(warnings: ParseWarning[]): PageImage[] {
     if (this.skipped) warnings.push({ message: `pageImages ${this.skipped}페이지 생략 — 상한(누적 ${Math.round(this.maxBytes / 1048576)}MB·래스터 픽셀 합계 ${this.maxPixels / 100_000_000}억) 도달. pages 로 나눠서 읽으세요`, code: "SKIPPED_IMAGE" })
-    if (this.asPng && !this.webp) warnings.push({ message: "pageImages 를 WebP 로 내려면 optional dependency 'sharp' 가 필요합니다 — PNG 로 냈습니다. `npm install sharp` 후 다시 실행하세요", code: "PARTIAL_PARSE" })
-    else if (this.asPng) warnings.push({ message: `pageImages ${this.asPng}페이지는 WebP 로 내지 못해 PNG 로 냈습니다 (가로·세로 16,383px 한도 초과 또는 인코딩 실패)`, code: "SKIPPED_IMAGE" })
+    if (this.asPng) warnings.push(this.webp
+      ? { message: `pageImages ${this.asPng}페이지는 WebP 로 내지 못해 PNG 로 냈습니다 (가로·세로 16,383px 한도 초과 또는 인코딩 실패)`, code: "SKIPPED_IMAGE" }
+      : { message: "pageImages 를 WebP 로 내려면 optional dependency 'sharp' 가 필요합니다 — PNG 로 냈습니다. `npm install sharp` 후 다시 실행하세요", code: "PARTIAL_PARSE" })
     return this.images.sort((a, b) => a.pageNumber - b.pageNumber)
   }
 }

@@ -128,7 +128,9 @@ Since 4.18.4, the native OCR and formula engines (and the name and address model
 before dynamically loading ONNX Runtime and Transformers. With this value, the POSIX implementation of ONNX Runtime 1.29 skips
 creating the statistics uploader, events and the persistent device identifier. This also prevents a crash in which the statistics
 thread uses an already-freed mutex during process exit. It does not apply retroactively to a runtime that another library created
-before kordoc initialized it. Windows ETW is not controlled by this environment variable, so check the operating system's tracing
+before kordoc initialized it. Nor does it apply when kordoc is called inside a `worker_threads` worker: `process.env` there is a copy,
+so the value never reaches the native environment. In that case start the process with `ORT_DISABLE_TELEMETRY=1`, or open the worker
+with `new Worker(file, { env: SHARE_ENV })`. Windows ETW is not controlled by this environment variable, so check the operating system's tracing
 policy separately.
 Sources: [ONNX Runtime 1.29 setting](https://github.com/microsoft/onnxruntime/blob/v1.29.0/onnxruntime/core/platform/telemetry_environment.h),
 [POSIX initialization](https://github.com/microsoft/onnxruntime/blob/v1.29.0/onnxruntime/core/platform/posix/telemetry.cc).

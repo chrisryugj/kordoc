@@ -8,60 +8,51 @@
 import type { ClusterItem } from "./cluster-detector.js"
 import { ocrTextGaps } from "../ocr/text-gaps.js"
 
-const OCR_NUMERIC_CELL = /^[+-]?\d+(?:[,.]\d+)*%?$/
 export const OCR_GROUPED_NUMBER = /^[+-]?\d{1,3}(?:\s+\d{3})+(?:[.,]\d+)?%?$/
+
+/** 빈 구간이 가장 많이(둘 이상) 겹치는 곳의 가운데. 겹친 수가 같으면 widest 일 때 가장 넓은 곳, 아니면 맨 왼쪽 */
+export function commonGap(gaps: Array<{ left: number; right: number }>, widest = false): number | undefined {
+  const ends = gaps.flatMap(g => [{ x: g.left, step: 1 }, { x: g.right, step: -1 }]).sort((a, b) => a.x - b.x)
+  let active = 0, most = 1, width = Infinity, cut: number | undefined
+  ends.forEach(({ x, step }, i) => {
+    active += step
+    const room = ends[i + 1]?.x - x
+    if (room > 0 && (active > most || widest && active === most && room > width)) { most = active; width = room; cut = x + room / 2 }
+  })
+  return cut
+}
 
 /** 머리행의 픽셀 빈 구간을 숫자 값이 갈린 서로 다른 본문 두 행 이상이 지지할 때만 열을 늘린다. */
 export function supportedOcrColumnCuts(rows: Array<Array<{ col: number; items: ClusterItem[] }>>): Map<number, number> {
   const cuts = new Map<number, number>()
-  for (const head of rows[0] ?? []) {
-    if (head.items.length !== 1 || head.items[0].fontName !== "ocr") continue
-    const candidates: number[] = []
-    for (const gap of ocrTextGaps(head.items[0])) {
-      const text = head.items[0].text
-      if (!/\p{L}/u.test(text.slice(0, gap.at)) || !/\p{L}/u.test(text.slice(gap.at))) continue
-      const intervals: Array<{ left: number; right: number }> = []
-      for (const row of rows.slice(1)) {
-        const cell = row.find(c => c.col === head.col)
-        if (!cell || cell.items.some(it => it.fontName !== "ocr")) continue
-        let interval: { left: number; right: number } | undefined
-        if (cell.items.length === 1) {
-          const it = cell.items[0]
-          interval = ocrTextGaps(it).find(g => isOcrNumericSplit(it.text, g.at))
-        } else if (isOcrNumericPair(cell.items)) {
-          const [a, b] = [...cell.items].sort((a, b) => a.x - b.x)
-          // OCR box의 여백·잡음은 겹칠 수 있다. 독립적으로 읽은 두 숫자는 각 중심의 양쪽에 둔다.
-          interval = { left: a.x + a.w / 2, right: b.x + b.w / 2 }
-        }
-        if (interval) {
-          const left = Math.max(gap.left, interval.left), right = Math.min(gap.right, interval.right)
-          if (right > left) intervals.push({ left, right })
-        }
-      }
+  for (const { col, items: [head, ...more] } of rows[0] ?? []) {
+    if (more.length || head.fontName !== "ocr") continue
+    const found = ocrTextGaps(head).flatMap(gap => {
+      if (!halves(head.text, gap.at).every(t => /\p{L}/u.test(t))) return []
       // 서로 다른 행의 공통 빈 구간을 훑는다. 머리행 빈 구간의 가운데가 본문과 같을 필요는 없다.
-      const events = intervals.flatMap(i => [{ x: i.left, delta: 1 }, { x: i.right, delta: -1 }]).sort((a, b) => a.x - b.x)
-      let active = 0, bestCount = 1, bestWidth = 0, cut: number | undefined
-      for (let i = 0; i < events.length;) {
-        const x = events[i].x
-        while (i < events.length && events[i].x === x) active += events[i++].delta
-        const width = i < events.length ? events[i].x - x : 0
-        if (active >= 2 && width > 0 && (active > bestCount || active === bestCount && width > bestWidth)) {
-          bestCount = active; bestWidth = width; cut = x + width / 2
-        }
-      }
-      if (cut !== undefined) candidates.push(cut)
-    }
-    if (candidates.length === 1) cuts.set(head.col, candidates[0])
+      return commonGap(rows.slice(1).flatMap(row => {
+        const items = row.find(c => c.col === col)?.items ?? [], [a, b] = [...items].sort((a, b) => a.x - b.x)
+        // OCR box의 여백·잡음은 겹칠 수 있다. 독립적으로 읽은 두 숫자는 각 중심의 양쪽에 둔다.
+        const split = isOcrNumericPair(items) ? { left: a.x + a.w / 2, right: b.x + b.w / 2 }
+          : items.length === 1 && a.fontName === "ocr" ? ocrTextGaps(a).find(g => isOcrNumericSplit(a.text, g.at)) : undefined
+        const left = Math.max(gap.left, split?.left ?? Infinity), right = Math.min(gap.right, split?.right ?? 0)
+        return right > left ? [{ left, right }] : []
+      }), true) ?? []
+    })
+    if (found.length === 1) cuts.set(col, found[0])
   }
   return cuts
 }
 
+const halves = (text: string, at: number) => [text.slice(0, at).trim(), text.slice(at).trim()]
+
+/** 따로인 두 수인가: 천 단위를 띄어 쓴 한 수("34 875")는 아니다 */
+const twoNumbers = (texts: string[]) => texts.every(t => /^[+-]?\d+(?:[,.]\d+)*%?$/.test(t)) && !OCR_GROUPED_NUMBER.test(texts.join(" "))
+
 export function isOcrNumericPair(items: ClusterItem[]): boolean {
-  return items.length === 2 && items.every(it => it.fontName === "ocr" && OCR_NUMERIC_CELL.test(it.text.trim())) &&
-    !OCR_GROUPED_NUMBER.test([...items].sort((a, b) => a.x - b.x).map(it => it.text.trim()).join(" "))
+  return items.length === 2 && items.every(it => it.fontName === "ocr") && twoNumbers([...items].sort((a, b) => a.x - b.x).map(it => it.text.trim()))
 }
 
 export function isOcrNumericSplit(text: string, at: number): boolean {
-  return !OCR_GROUPED_NUMBER.test(text.trim()) && /\s/.test((text[at - 1] ?? "") + (text[at] ?? "")) &&
-    OCR_NUMERIC_CELL.test(text.slice(0, at).trim()) && OCR_NUMERIC_CELL.test(text.slice(at).trim())
+  return /\s/.test(text.slice(at - 1, at + 1)) && twoNumbers(halves(text, at))
 }

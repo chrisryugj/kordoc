@@ -48,7 +48,7 @@ JS
 단위 test는 native model 없이도 실행된다.
 
 ```bash
-node --import tsx --test tests/ocr-column-recovery.test.ts
+node --import tsx --test tests/ocr-prop-rows.test.ts tests/ocr-prop-pdftable.test.ts
 npm run typecheck
 npm test
 npm run build
