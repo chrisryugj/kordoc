@@ -5,6 +5,7 @@
  */
 import type { Box } from "./crop.js"
 import type { PageRecognizer, OcrItem, OcrPageStats, OcrTuning } from "./engine.js"
+import { RETRY_SCORE } from "./engine-params.js"
 import { shared } from "./page-read.js"
 import type { RulingLines } from "./ruling-lines.js"
 
@@ -14,6 +15,9 @@ const TOL = 3
 /** 괘선 가운데에서 이만큼 안쪽을 본다 — 괘선이 더 굵거나 겹선이면 그 잉크 밖부터 */
 const INSET = 4
 const PAD = 16
+
+/** 잉크 화소인가. 초록이 219 이상이면 그것만으로 휘도 128 을 넘어, 흰 화소는 한 번만 읽고 지나간다. 투명한 화소는 잉크가 아니다 */
+const isInk = (rgba: Uint8Array, p: number) => rgba[p + 1] < 219 && rgba[p + 3] >= 128 && rgba[p] * 77 + rgba[p + 1] * 150 + rgba[p + 2] * 29 < 128 * 256
 
 /** 네 변이 괘선으로 닫힌 칸의 안쪽 — 왼쪽 칸부터, 같은 열이면 위에서 아래로 */
 function closedCells({ horizontals, verticals }: RulingLines, maxArea: number): Box[] {
@@ -62,10 +66,7 @@ export async function rescueEmptyCells(
     if (items.some(it => Math.min(it.x + it.w, x + w) > Math.max(it.x, x) && Math.min(it.y + it.h, y + h) > Math.max(it.y, y))) continue
     const need = Math.max(40, w * h * 0.01)
     let ink = 0
-    for (let q = y; q < y + h && ink < need; q++) for (let p = (q * width + x) * 4, end = p + w * 4; p < end; p += 4) {
-      // 초록이 219 이상이면 그것만으로 휘도 128 을 넘는다 — 흰 화소는 한 번만 읽고 넘어간다. 투명한 화소는 잉크가 아니다
-      if (rgba[p + 1] < 219 && rgba[p + 3] >= 128 && rgba[p] * 77 + rgba[p + 1] * 150 + rgba[p + 2] * 29 < 128 * 256) ink++
-    }
+    for (let q = y; q < y + h && ink < need; q++) for (let p = (q * width + x) * 4, end = p + w * 4; p < end; p += 4) if (isInk(rgba, p)) ink++
     if (ink < need) continue
     // 흰 여백을 둘러 읽는다 — 칸에 딱 맞춘 그림은 가장자리 글자를 검출기가 조각냈다
     const cropW = w + PAD * 2, cropH = h + PAD * 2, crop = new Uint8Array(cropW * cropH * 4).fill(255)
@@ -81,6 +82,16 @@ export async function rescueEmptyCells(
       return { ...box, x: left, y: top, w: wide, h: tall }
     }
     const read = await engine.recognizePage(crop, cropW, cropH, { droppedLowConf: 0 }, { ...tuning, orientPage: false })
+    // 확신해 읽은 줄이 없고 읽은 줄이 칸 잉크의 절반도 덮지 못하면 글이 아니다. 칸에 든 로고·QR·지도·막대에서 "L"·"1" 이 나왔다
+    if (!read.some(it => it.confidence >= RETRY_SCORE)) {
+      let all = 0, covered = 0
+      for (let q = 0; q < cropH; q++) for (let p = 0; p < cropW; p++) {
+        if (!isInk(crop, (q * cropW + p) * 4)) continue
+        all++
+        if (read.some(it => p >= it.x && p < it.x + it.w && q >= it.y && q < it.y + it.h)) covered++
+      }
+      if (covered * 2 < all) continue
+    }
     for (const it of read) {
       // 겹친 다른 글에 이미 든 조각은 두 번 읽은 것이다("담당" 위의 "당", "부서" 귀퉁이를 문 "서" → "담당당부서서")
       if (read.some(o => o.text.length > it.text.length && o.text.includes(it.text) && shared(o, it) >= Math.min(o.w * o.h, it.w * it.h) * 0.4)) continue

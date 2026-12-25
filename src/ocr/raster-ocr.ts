@@ -237,11 +237,16 @@ export async function readUpright(engine: PageRecognizer, config: Readonly<Built
     items = await read({ ...tuning, orientPage: false, flipProbe: false })
   }
   if (ruling && whole && postprocess) {
-    // 쪽 검출이 놓친 빈 칸 글 — 괘선 칸만 잘라 다시 읽는다. 좁은 닫힌 상자에 쌓인 줄 가운데 놓친 줄은 상자 안을 줄 띠로 갈라 다시 읽는다
+    // 쪽 검출이 놓친 칸 글: 좁은 닫힌 상자에 쌓인 줄은 상자 안을 줄 띠로 나눠 다시 읽고, 그래도 빈 칸은 칸만 잘라 검출부터 다시 한다.
+    // 차례를 바꾸면 쌓인 글이 글자 조각으로 읽혀 채워지고("도면 / 번호" → "L / 번 / 호") 줄 띠로 읽을 빈 상자가 남지 않는다(관보 토지조서)
     const again = flipProbe ? config.tuning : tuning
+    // 잘못 읽은 줄이 빠지면 그 줄이 가로지르던 이웃 상자도 읽을 수 있어("사용 / 형태"), 뺀 줄이 있으면 한 번 더 본다
+    for (let pass = 0; pass < 2; pass++) {
+      const { add, drop } = await rereadStackedCells(engine, again, rgba, width, height, ruling, items)
+      items = [...items.filter(it => !drop.has(it)), ...add]
+      if (!drop.size) break
+    }
     items = [...items, ...await rescueEmptyCells(engine, again, rgba, width, height, ruling, items)]
-    const { add, drop } = await rereadStackedCells(engine, again, rgba, width, height, ruling, items)
-    if (add.length) items = [...items.filter(it => !drop.has(it)), ...add]
   }
   const filtered = input !== rgba && postprocess
   if (filtered) restoreWatermarkLeads(items, rgba, width)

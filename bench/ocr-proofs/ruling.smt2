@@ -23,7 +23,7 @@
 
 ; @id ruling-72
 ; @say 휘도가 128 보다 어두운 화소는 초록이 219 보다 작다 — 초록만 보고 먼저 거르는 지름길이 잉크를 놓치지 않는다
-; @src src/ocr/empty-cell-rescue.ts | if (rgba[p + 1] < 219 && rgba[p + 3] >= 128 && rgba[p] * 77 + rgba[p + 1] * 150 + rgba[p + 2] * 29 < 128 * 256) ink++
+; @src src/ocr/empty-cell-rescue.ts | const isInk = (rgba: Uint8Array, p: number) => rgba[p + 1] < 219 && rgba[p + 3] >= 128 && rgba[p] * 77 + rgba[p + 1] * 150 + rgba[p + 2] * 29 < 128 * 256
 (push)
 (declare-const r Int) (declare-const g Int) (declare-const b Int)
 (assert (and (<= 0 r 255) (<= 0 g 255) (<= 0 b 255) (< (+ (* 77 r) (* 150 g) (* 29 b)) (* 128 256))))
