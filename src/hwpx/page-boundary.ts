@@ -27,10 +27,11 @@ import { buildPara, columnGeom, hasControl } from "../render/para-model.js"
 import { applyLineMarks, bandBreaks, cacheMissesTable, flowTableRows, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
 import { overrunTop, staleTop } from "../hwp-stale-cache.js"
+import { BlankTail, maxPage } from "../page-blank-tail.js"
 import { hwpxTrailBreak } from "../page-trail-break.js"
-import { childElements, fillMissingSegs, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText, placeZones, storedTops, turnsColumn, unwrapChartSwitch } from "./page-dom.js"
+import { childElements, fillMissingSegs, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText, placeZones, sizeHeight, storedTops, turnsColumn, unwrapChartSwitch } from "./page-dom.js"
 import { simulateWrap } from "./text-metrics.js"
-import { endNotesPage } from "./page-end-notes.js"
+import { endNotesPage, footNoteHeights } from "./page-end-notes.js"
 import { anchorAloneOnNextPage, hwpxFlowTable, int32, plainPara, tablePushesText, type CharSize } from "./page-flow-table.js"
 import { cellParaPages, hasInlineObject, inlineObjectSlots, resetTail, tableIntraBreaks, tableIntraCells, tailSpills } from "./page-cells.js"
 
@@ -242,10 +243,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
    *  감추기를 켠 구역의 넘친 빈 문단과 되돌아가기 앞의 빈 문단은 앞 쪽 바닥 아래에 남는다. rhwp issue7486 pr7487 한컴 2020 PDF: 빈 문단만 쌓아 저장한
    *  구역 아홉이 2 ~ 5쪽인데 parse 쪽 수는 1 이었다) */
   const blankSpills = !multiCol && (section && findDescendant(section, "visibility"))?.getAttribute("hideFirstEmptyLine") !== "1"
-  /** 글·컨트롤이 있는 마지막 쪽(없으면 첫 쪽)의 줄 끝과 그 쪽 글 줄이 모두 본문 안에 드는가 */
-  let full = { page: 0, end: 0, fits: true }
-  /** 그 뒤 쪽에 처음 놓인 빈 문단의 줄 높이, 그 빈 문단들 가운데 넘쳐서 넘긴 것(blankSpills)이 있는가, 쪽·단 나누기가 있는가 */
-  let tail: { h: number; spilled: boolean; broke: boolean } | undefined
+  const blankTail = new BlankTail(body)
   /** 다시 흘리는 구간 (reflowFrom 문단부터 다음 쪽 나누기 앞까지) */
   let rf: PageReflow | undefined
 
@@ -322,6 +320,10 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     // 떠 있는 개체(글자처럼 놓지 않은 표·그림 등)가 있는 문단
     const floatObj = childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => OBJECT_TAGS.has(localName(o)) && childElements(o).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1"))
     const blankPara = paraText(p).trim() === "" && !childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => OBJECT_TAGS.has(localName(o))))
+    /** 글도 구역·단 정의 밖의 컨트롤도 없다. bigPic: 본문보다 큰 글자처럼 놓은 그림이 있다 (blankTail) */
+    const bare = blankPara && !hasControl(p) && childElements(p).every(r => localName(r) !== "run" || childElements(r).every(o => /^(t|ctrl|secPr)$/.test(localName(o))))
+    const bigPic = inlineObj && childElements(p).some(r => localName(r) === "run" && childElements(r).some(o => localName(o) !== "tbl" && OBJECT_TAGS.has(localName(o))
+      && childElements(o).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") === "1" && sizeHeight(childElements(o).find(e => localName(e) === "sz") ?? o, sheet) > body))
     // 구역 첫 쪽에 본문 폭보다 넓게 저장된 빈 문단만 있고 이 문단 첫 줄이 앞 줄과 같은 자리에 저장됐는데 앞 줄 끝에 이어 그 아래 들면 쪽 나눔이
     // 아니다: 이 쪽 폭으로 조판하지 않은 캐시라 한컴이 다시 조판해 남는 자리에 드는 줄을 넘기지 않는다(rhwp stored-nested-content-flow 합성 입력
     // 한컴 2020 PDF 1쪽: 본문 폭 28800 에 줄 끝 42520 인 구역 정의 빈 문단 0 뒤 같은 0 에 저장된 표 문단). 본문 폭으로 저장된 빈 문단 뒤 같은
@@ -464,16 +466,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         const o = spillObjs.find(o => o.vertOffset >= 0 && v + o.vertOffset + o.outTop + o.height + o.outBottom > body)
         if (o) floatSpill = { el: o.el, page: cur, need: o.height }
       }
-      const th = numAttr(s, "textheight")
-      if (cur > full.page && (!blankPara || hasControl(p))) { full = { page: cur, end: 0, fits: true }; tail = undefined }
-      if (cur > full.page) {
-        tail ??= { h: th, spilled: false, broke: false }
-        tail.spilled ||= past
-        tail.broke ||= explicit || p.getAttribute("columnBreak") === "1"
-      } else {
-        full.end = Math.max(full.end, v - pageTopV + th + sp)
-        full.fits &&= blankPara || v - pageTopV + th <= body
-      }
+      blankTail.line(cur, v - pageTopV, numAttr(s, "textheight"), sp, bare, explicit || p.getAttribute("columnBreak") === "1", bigPic)
       paraFirst = false
       prevV = v
       prevH = h
@@ -505,6 +498,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
       placed.flows.forEach((f, n) => { if (f) applyLineMarks(list[n].ft!, f.flow, f.base, rowPages, cellPages) })
       paraPage.set(p, placed.page)
       endPages[ord] = rf.page
+      blankTail.closed(rf.page)
       first = false
       continue
     }
@@ -739,10 +733,14 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
       suppressMidReset = false
     }
     endPages[ord] = cur
+    if (!bare) blankTail.closed(cur, startPage === cur ? footNoteHeights(p) : [])
   }
-  // 넘친 빈 문단으로 넘긴 끝 쪽은 마지막 내용 쪽의 줄 끝에 빈 줄을 이어도 본문 안에 들거나 그 쪽 글 줄이 이미 넘쳤으면 없는 쪽이다(렌더 section-prep.ts
-  // trimTrailingBlankPages 의 쪽 나누기 아닌 갈래와 같다: 앞 줄과 떨어져 본문 밖에 저장된 끝 빈 문단. 각주 영역은 보지 않는다)
-  if (tail?.spilled && !tail.broke && !(full.fits && full.end + tail.h > body)) cur = full.page
+  if (!rf && !deferPages && body > 0) {
+    const sp = childElements(childElements(section ?? root).find(e => localName(e) === "footNotePr") ?? root).find(e => localName(e) === "noteSpacing")
+    const gap = (name: string, d: number): number => sp?.getAttribute(name) ? numAttr(sp, name) : d
+    cur = blankTail.last(cur, maxPage([rowPages, rowEnds, ctrlPages, ...splitChartPages.values()], cellPages), { line: gap("aboveLine", 850) + gap("belowLine", 567), between: gap("betweenNotes", 283) })
+    for (const [p, d] of paraPage) if (d > cur) paraPage.set(p, cur)
+  }
   // 구역 끝까지 쪽을 넘기지 않았어도 미룬 표는 다음 쪽을 차지한다
   if (deferPages) floatEnd = Math.max(floatEnd, cur + deferPages)
   if (rf) {

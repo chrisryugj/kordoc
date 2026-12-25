@@ -1,11 +1,18 @@
-/** HWPX 구역 끝 미주가 놓이는 마지막 쪽(흐름 규칙은 hwp-end-notes.ts) */
+/** HWPX 구역 끝 미주가 놓이는 마지막 쪽(흐름 규칙은 hwp-end-notes.ts)과 문단에 단 각주 높이 */
 
 import { endNoteStart, flowEndNotes, type EndNoteLine } from "../hwp-end-notes.js"
 import { floatsBelow, notesIn } from "../render/page-stories.js"
 import { columnAt, columnGeom } from "../render/para-model.js"
+import { noteBottom } from "../render/reflow-tables.js"
 import { childElements, linesegsOf, localName, numAttr } from "./page-dom.js"
 
 const child = (e: Element | undefined, name: string): Element | undefined => e && childElements(e).find(c => localName(c) === name)
+
+/** 문단에 단 각주마다 높이. 쪽에서 갈리는 떠 있는 표 칸의 각주는 어느 쪽 것인지 몰라 뺀다(render/section-prep.ts trimTrailingBlankPages 와 같다) */
+export function footNoteHeights(p: Element): number[] {
+  const cut = (el: Element): boolean => localName(el) === "tbl" && /^(CELL|TABLE)$/.test(el.getAttribute("pageBreak") ?? "") && child(el, "pos")?.getAttribute("treatAsChar") !== "1"
+  return childElements(p).filter(r => localName(r) === "run").flatMap(r => childElements(r)).filter(el => !cut(el)).flatMap(el => notesIn(el, "footNote")).filter(n => child(n, "subList")).map(noteBottom)
+}
 
 /**
  * endPages: 최상위 문단마다 끝난 쪽. end: 본문이 끝난 쪽, 단마다 0 부터 저장된 구역이면 단, 다시 흘린 구역이면 바닥. 미주가 없으면 end.page.

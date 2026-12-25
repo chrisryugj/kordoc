@@ -1,15 +1,43 @@
-/** HWP 5 구역 끝 미주가 놓이는 마지막 쪽(흐름 규칙은 hwp-end-notes.ts) */
+/** HWP 5 구역 끝 미주가 놓이는 마지막 쪽(흐름 규칙은 hwp-end-notes.ts)과 문단에 단 각주 높이 */
 
 import { endNoteStart, flowEndNotes, type EndNoteFloat, type EndNoteLine } from "../hwp-end-notes.js"
 import { columnAt } from "../render/para-model.js"
 import type { HwpRecord } from "./record.js"
-import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER } from "./record.js"
+import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_TABLE } from "./record.js"
 import { CTRL_EN, CTRL_FN, normalizeCtrlId } from "./body-ctrl.js"
 import { recordText } from "./page-flow-table.js"
 import { CTRL_ID_COLD, CTRL_ID_TBL, OBJECT_CTRLS } from "./page-stale.js"
 import { coldColumns } from "./page-zones.js"
 
 const TAG_FOOTNOTE_SHAPE = 0x4a
+
+/** 주석 모양(첫째 각주, 둘째 미주)의 구분선 위·아래 간격 i16@16·18 과 주석 사이 간격 i16@20 */
+export function noteGaps(records: HwpRecord[], nth: 0 | 1): { above: number; below: number; between: number } | undefined {
+  const d = records.filter(r => r.tagId === TAG_FOOTNOTE_SHAPE && r.data.length >= 22)[nth]?.data
+  return d && { above: d.readInt16LE(16), below: d.readInt16LE(18), between: d.readInt16LE(20) }
+}
+
+/** 최상위 문단([from, to))에 단 각주마다 높이. 쪽에서 갈리는 떠 있는 표 칸의 각주는 어느 쪽 것인지 몰라 뺀다(hwpx/page-end-notes.ts 와 같다) */
+export function footNoteHeights(records: HwpRecord[], from: number, to: number): number[] {
+  const out: number[] = []
+  let note: number | undefined, cut: number | undefined
+  for (let k = from; k < to; k++) {
+    const { level, tagId, data: d } = records[k]
+    if (note !== undefined && level <= note) note = undefined
+    if (cut !== undefined && level <= cut) cut = undefined
+    const id = tagId === TAG_CTRL_HEADER && d.length >= 4 ? normalizeCtrlId(d.readUInt32LE(0)) : 0
+    if (cut === undefined && id === CTRL_ID_TBL && d.length >= 8 && (d.readUInt32LE(4) & 1) === 0 && splits(records, k, to)) cut = level
+    else if (cut === undefined && note === undefined && id === CTRL_FN) { note = level; out.push(0) }
+    else if (note !== undefined && level === note + 2 && tagId === TAG_PARA_LINE_SEG) for (let o = 0; o + 36 <= d.length; o += 36) out[out.length - 1] = Math.max(out[out.length - 1], d.readInt32LE(o + 4) + d.readInt32LE(o + 12))
+  }
+  return out
+}
+
+/** 쪽 경계에서 나누는 표(속성 bit 0~1)인가 */
+function splits(records: HwpRecord[], k: number, to: number): boolean {
+  for (let i = k + 1; i < to && records[i].level > records[k].level; i++) if (records[i].level === records[k].level + 1 && records[i].tagId === TAG_TABLE) return records[i].data.length >= 4 && (records[i].data.readUInt32LE(0) & 3) !== 0
+  return false
+}
 
 /**
  * endPages: 최상위 문단마다 끝난 쪽. end: 본문이 끝난 쪽, 단마다 0 부터 저장된 구역이면 단, 다시 흘린 구역이면 바닥. 미주가 없으면 end.page.
@@ -50,11 +78,9 @@ export function endNotesPage(records: HwpRecord[], endPages: number[], end: { pa
   }
   closePara()
   if (!notes.length || !last || body <= 0) return end.page
-  // 구역의 둘째 주석 모양이 미주: 구분선 위·아래 간격 i16@16·18, 미주 사이 i16@20
-  const shape = records.filter(r => r.tagId === TAG_FOOTNOTE_SHAPE && r.data.length >= 22)[1]?.data
-  const g = coldColumns(cold, bodyW)
+  const gaps = noteGaps(records, 1), g = coldColumns(cold, bodyW)
   const start = endNoteStart({
     page: end.page, col: end.col ?? Math.min(g.n - 1, columnAt(g, last.readInt32LE(24))), y: end.y ?? last.readInt32LE(4) + last.readInt32LE(8),
-  }, shape ? shape.readInt16LE(16) + shape.readInt16LE(18) : 567, footed)
-  return flowEndNotes(notes, start, g.n, body, shape ? shape.readInt16LE(20) : 283)
+  }, gaps ? gaps.above + gaps.below : 567, footed)
+  return flowEndNotes(notes, start, g.n, body, gaps?.between ?? 283)
 }

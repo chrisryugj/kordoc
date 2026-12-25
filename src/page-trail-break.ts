@@ -15,6 +15,7 @@ import { recordText } from "./hwp5/page-flow-table.js"
 import { OBJECT_CTRLS } from "./hwp5/page-stale.js"
 import { blankHwp5Section, type Hwp5SectionPageDetect } from "./hwp5/page-boundary.js"
 import { bodyHeight } from "./hwp-table-page.js"
+import { maxPage } from "./page-blank-tail.js"
 import type { SectionPageDetect } from "./hwpx/page-boundary.js"
 import { childElements, linesegsOf, localName, numAttr, OBJECT_TAGS } from "./hwpx/page-dom.js"
 
@@ -55,13 +56,6 @@ export function trailBreakPages(paras: TrailPara[], pages: number, body: number,
     bottom = Math.max(bottom, sg.v + h)
   }
   return bottom <= body * 0.4 ? 0 : pages - tp
-}
-
-const maxPage = (maps: Array<Map<unknown, number> | Map<unknown, number[]>>, cells: Map<unknown, Array<{ page: number }>>): number => {
-  let m = -1
-  for (const map of maps) for (const v of map.values()) for (const n of Array.isArray(v) ? v : [v]) m = Math.max(m, n)
-  for (const list of cells.values()) for (const c of list) m = Math.max(m, c.page)
-  return m
 }
 
 /** HWPX 구역 루트 → 그 구역이 마지막 구역이면 세지 않을 끝 쪽 수(hwpx/parser.ts 가 읽는다) */

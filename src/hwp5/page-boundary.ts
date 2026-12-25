@@ -18,10 +18,11 @@ import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG
 import { normalizeCtrlId } from "./body-ctrl.js"
 import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, endsPageAt, flowTableRows, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowSeg, type ReflowTable } from "../hwp-page-reflow.js"
-import { overrunTop, staleTop } from "../hwp-stale-cache.js"
+import { objectHeight, overrunTop, staleTop } from "../hwp-stale-cache.js"
+import { BlankTail, maxPage } from "../page-blank-tail.js"
 import { CTRL_ID_COLD, CTRL_ID_GSO, CTRL_ID_SECD, CTRL_ID_TBL, OBJECT_CTRLS, storedTops } from "./page-stale.js"
 import { coldColumns, placeZones } from "./page-zones.js"
-import { endNotesPage } from "./page-end-notes.js"
+import { endNotesPage, footNoteHeights, noteGaps } from "./page-end-notes.js"
 import { ctrlCharPos, findCellEnd, findDirectTable, hwp5FlowTable, plainAnchorTable, plainPara, recordText, tablePushesText } from "./page-flow-table.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
@@ -348,6 +349,7 @@ function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id
   let floatEnd = 0
   /** 통째 다음 쪽으로 미룬 표가 차지한 쪽 수(hwpx/page-boundary.ts 와 같다) */
   let deferPages = 0
+  const blankTail = new BlankTail(body)
   /** 앞 문단 마지막 줄 끝(vertpos + 줄 높이 + 간격)과 그 쪽 */
   let lastEnd = 0, lastPage = -1
   /** 마지막 글 있는 문단의 마지막 줄 바닥과 그 쪽 */
@@ -485,7 +487,11 @@ function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id
     // 구역 첫 쪽에 본문 폭보다 넓게 저장된 빈 문단만 있고 이 문단 첫 줄이 앞 줄과 같은 자리에 저장됐는데 앞 줄 끝에 이어 그 아래 들면 쪽 나눔이
     // 아니다(hwpx/page-boundary.ts 와 같다). 빈 문단은 글도 구역·단 정의 밖의 컨트롤도 없는 문단이다
     const lead = leadBlank && leadWide && cur === 0 && !explicit && !multiCol
-    if (hasText || records.slice(i + 1, j).some(r => r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 4 && ![CTRL_ID_COLD, CTRL_ID_SECD].includes(normalizeCtrlId(r.data.readUInt32LE(0))))) leadBlank = false
+    /** 글도 구역·단 정의 밖의 컨트롤도 없다. bigPic: 본문보다 큰 글자처럼 놓은 그림이 있다 (blankTail) */
+    const bare = !hasText && !records.slice(i + 1, j).some(r => r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 4 && ![CTRL_ID_COLD, CTRL_ID_SECD].includes(normalizeCtrlId(r.data.readUInt32LE(0))))
+    const bigPic = inlineObj && records.slice(i + 1, j).some(r => r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 24 && normalizeCtrlId(r.data.readUInt32LE(0)) === CTRL_ID_GSO
+      && (r.data.readUInt32LE(4) & 1) === 1 && objectHeight(r.data.readUInt32LE(20), (r.data.readUInt32LE(4) >>> 18) & 3, sheet) > body)
+    if (!bare) leadBlank = false
     else for (const r of records.slice(i + 1, j)) if (r.tagId === TAG_PARA_LINE_SEG && r.level === 1) for (let off = 0; off + 36 <= r.data.length; off += 36) if (r.data.readInt32LE(off + 24) + r.data.readInt32LE(off + 28) > bodyW + 500) leadWide = true
     // 글자처럼 놓은 개체만 든 한 줄 문단이 아래 여백까지도 넘치나, 뒤 문단이 되돌아가 저장됐나(hwpx/page-boundary.ts overflow·overflowAhead 와 같다)
     let overflow = false, overflowAhead = false
@@ -611,6 +617,7 @@ function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id
             const o = spillObjs.find(o => o.vertOffset >= 0 && v + o.vertOffset + o.outTop + o.height + o.outBottom > body)
             if (o) floatSpill = { k: o.k, page: cur, need: o.height }
           }
+          blankTail.line(cur, v - pageTopV, r.data.readInt32LE(off + 12), sp, bare, (divideSort & 0x0c) !== 0, bigPic)
           linePos.push([r.data.readUInt32LE(off), cur])
           paraFirst = false
           prevV = v
@@ -648,6 +655,7 @@ function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id
       if (hadSegs) parasWithSegs++
       pageAtPara.push(placed.page)
       endPages.push(rf.page)
+      blankTail.closed(rf.page)
       first = false
       i = j
       continue
@@ -850,7 +858,13 @@ function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id
       suppressMidReset = true
     }
     endPages.push(cur)
+    if (!bare) blankTail.closed(cur, startPage === cur ? footNoteHeights(records, i + 1, j) : [])
     i = j
+  }
+  if (!rf && !deferPages && body > 0) {
+    const g = noteGaps(records, 0)
+    cur = blankTail.last(cur, maxPage([rowPages, rowEnds, ctrlPages], cellPages), { line: g ? g.above + g.below : 1417, between: g?.between ?? 283 })
+    pageAtPara.forEach((d, n) => { pageAtPara[n] = Math.min(d, cur) })
   }
   // 구역 끝까지 쪽을 넘기지 않았어도 미룬 표는 다음 쪽을 차지한다
   if (deferPages) floatEnd = Math.max(floatEnd, cur + deferPages)
