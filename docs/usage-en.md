@@ -189,7 +189,7 @@ npx kordoc fill --template gian -j values.json -o draft.hwpx
 npx kordoc fill templates:간이기안문 -f '제목=…' -o report.hwpx   # positional form works too
 ```
 
-- Click-here fields are matched by name first, then remaining keys by label — works on any HWPX form with click-here fields.
+- Click-here fields are matched by name first, then remaining keys by label — works on any HWPX or HWP 5.x form with click-here fields, in every output format (`--format`).
 - Multi-line values become in-paragraph line breaks; the original formatting is kept.
 - API: `extractClickHereFields` → `fillHwpx(buf, values)`. The MCP `fill_form` tool takes the same templates via `template`.
 
@@ -485,7 +485,7 @@ npx kordoc doc.pdf --format json --no-images        # no images (also --plain, -
 # fill forms
 npx kordoc fill form.hwpx -f '성명=홍길동,주소=서울' -o filled.hwpx
 npx kordoc fill form.hwpx -j values.json -o filled.hwpx
-npx kordoc fill form.hwpx --dry-run                                 # list fields only (incl. click-here)
+npx kordoc fill form.hwpx --dry-run                                 # list fields only (incl. click-here and blank "Name:" lines)
 npx kordoc fill form.hwpx -j fields.json --dry-run                  # cell (table, row, col) per key and array index, writes nothing
 npx kordoc fill form.hwpx -j values.json --formats '{"날짜":"yy.mm.dd"}' # per-field value format
 npx kordoc fill form.hwpx -j values.json --require-unique           # refuse if one key matches 2+ spots
@@ -660,7 +660,7 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 | `parse_table` | the Nth table only |
 | `parse_chunks` | RAG structure chunks — heading/outline breadcrumbs + standalone table chunks. With `row_pages`, table chunks carry per-row source page ranges |
 | `compare_documents` | compare two documents (cross-format). A changed block shows the new text with the old text below it, a changed table lists each cell as old → new. Above 200,000 characters the unchanged blocks are left out |
-| `parse_form` | form fields as JSON. Past 200,000 characters the reply stops at a field boundary and gives `next_offset` (pass it as `field_offset` to continue) |
+| `parse_form` | form fields as JSON. Click-here fields are in `clickHereFields` (name, guide text, current value). Past 200,000 characters the reply stops at a field boundary and gives `next_offset` (pass it as `field_offset` to continue) |
 | `fill_form` | fill a form (HWPX format-preserving, format/uniqueness guards, built-in `template`, values from a JSON `fields_file` — values stay out of the conversation and the reply shows only their lengths). ⚠️ lines in the reply name keys whose value was overwritten and fields left unfilled, with the reason |
 | `patch_document` | apply edited Markdown back into the original HWPX/HWP, format preserved |
 | `convert_to_hwpx` | HWP → HWPX — HWP 5.x keeps its formatting (fonts, paragraph shapes, tables, pictures, shapes, equations, headers, footnotes, charts), HWP 3.x carries text and tables only. Needs `output_path` when a same-name .hwpx already exists |
