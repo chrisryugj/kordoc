@@ -9,7 +9,7 @@ Claude에서 HWP·HWPX를 읽고 Markdown 초안을 HWPX로 만듭니다. 서식
 
 - **실행**: 이 저장소에서 개발해 npm에 공개하는 kordoc 프로그램을 사용자 컴퓨터에서 실행합니다. 스킬에 적힌 버전 하나만 쓰므로 권한 요청에는 `npx kordoc@`와 그 버전으로 시작하는 명령이 표시됩니다. 명령과 파일 경로를 확인하고 승인하세요. Node.js 20 이상이 필요합니다.
 - **내려받기**: 처음 실행할 때 kordoc과 의존 패키지를 npm에서 받습니다. Linux x64에서는 문자 인식용 패키지 onnxruntime-node가 설치되면서 Microsoft의 CUDA 실행 파일을 NuGet에서 더 받습니다.
-- **인식 모델**: 이미지나 스캔 문서의 문자 인식을 처음 요청하면 공개 모델을 Hugging Face에서 받습니다. 기본 모델은 PaddlePaddle 계정의 PP-OCRv5(약 18MB)이고, 손글씨가 있으면 Rebeccaaaaaaaa 계정의 korean-handwriting-rec(약 15MB)를 더 받습니다. 받은 파일은 SHA-256 값이 맞을 때만 씁니다. 내려받기를 막는 설정은 [폐쇄망 설치](https://github.com/chrisryugj/kordoc/blob/main/docs/offline-deployment.md)에 있습니다.
+- **인식 모델**: 이미지나 스캔 문서의 문자 인식을 처음 요청하면 공개 모델을 Hugging Face에서 받습니다. 기본 모델은 PaddlePaddle 계정의 PP-OCRv5(약 18MB)이고, 손글씨가 있으면 Rebeccaaaaaaaa 계정의 korean-handwriting-rec(약 15MB)를 더 받습니다. 받은 파일은 SHA-256 값이 맞을 때만 씁니다. 환경 변수 `KORDOC_OFFLINE`을 `1`로 설정하면 모델을 내려받지 않습니다.
 - **저장**: 결과는 새 파일로 저장하고 원본을 덮어쓰지 않습니다. 인식 모델은 홈 폴더의 `.cache/kordoc`에 보관하며 이 폴더를 지우면 삭제됩니다.
 
 ## 개인정보
@@ -46,7 +46,7 @@ KorDoc reads Korean HWP and HWPX documents, creates HWPX from Markdown, fills fo
 
 - **Runs**: the kordoc program on your computer. It is developed in this repository and published on npm. The skill names the one exact version it uses, so permission prompts show a command that starts with `npx kordoc@` and that version. Check the command and file paths before approving. Node.js 20 or later is required.
 - **Downloads**: kordoc and its dependencies from npm on the first run. On Linux x64, installing the text recognition package onnxruntime-node also downloads Microsoft's CUDA binaries from NuGet.
-- **Recognition models**: a public model from Hugging Face the first time you ask for text in an image or scanned document. The default is PP-OCRv5 from the PaddlePaddle account (about 18 MB). Handwriting adds korean-handwriting-rec from the Rebeccaaaaaaaa account (about 15 MB). A downloaded file is used only if its SHA-256 matches. [Offline deployment](https://github.com/chrisryugj/kordoc/blob/main/docs/offline-deployment-en.md) explains how to block these downloads.
+- **Recognition models**: a public model from Hugging Face the first time you ask for text in an image or scanned document. The default is PP-OCRv5 from the PaddlePaddle account (about 18 MB). Handwriting adds korean-handwriting-rec from the Rebeccaaaaaaaa account (about 15 MB). A downloaded file is used only if its SHA-256 matches. Set the environment variable `KORDOC_OFFLINE` to `1` to block these downloads.
 - **Stores**: results in a new file, without overwriting the original. Recognition models stay in `.cache/kordoc` in your home folder until you delete it.
 
 ### Privacy

@@ -7,7 +7,7 @@
     "url": "https://github.com/chrisryugj"
   },
   "homepage": "https://github.com/chrisryugj/kordoc/blob/main/plugins/kordoc/README.md",
-  "repository": "https://github.com/chrisryugj/kordoc.git",
+  "repository": "https://github.com/chrisryugj/kordoc/tree/main/plugins/kordoc",
   "license": "MIT",
   "version": "4.26.14",
   "keywords": [

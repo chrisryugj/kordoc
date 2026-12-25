@@ -40,10 +40,12 @@ test("Claude ships the skill alone and Codex keeps its local MCP server", () => 
 })
 
 test("Claude uses its own document guide for the directory and help link", () => {
-  const dir = json(".claude-plugin/marketplace.json").plugins[0].source.path
+  const { path: dir, url } = json(".claude-plugin/marketplace.json").plugins[0].source
+  const repo = url.replace(/\.git$/, "")
   const plugin = json(dir + "/.claude-plugin/plugin.json")
   const guide = readFileSync(join(root, dir, "README.md"), "utf8")
-  assert.equal(plugin.documentationUrl, plugin.repository.replace(/\.git$/, "") + "/blob/main/" + dir + "/README.md")
+  assert.equal(plugin.documentationUrl, repo + "/blob/main/" + dir + "/README.md")
+  assert.equal(plugin.repository, repo + "/tree/main/" + dir, "Link the plugin folder, not the repository front page")
   assert.match(guide, /HWPX/)
   assert.doesNotMatch(guide, /\bMCP\b|\bkordoc(?:@\S+)?\s+setup\b|claude\s+mcp\s+add/i)
 })
@@ -101,7 +103,7 @@ test("Claude directory guide discloses what the plugin runs, downloads and store
   const modelOwners = new Set([...readFileSync(join(root, "src/ocr/models.ts"), "utf8").matchAll(/huggingface\.co\/([^/]+)\//g)].map(m => m[1]))
   assert.ok(modelOwners.size)
   for (const part of [korean, english]) {
-    for (const fact of ["Node.js 20", "`npx kordoc@`", "npm", "onnxruntime-node", "ONNX Runtime", "NuGet", "Hugging Face", ...modelOwners, "docs/offline-deployment", ".cache/kordoc", "/SECURITY.md"]) {
+    for (const fact of ["Node.js 20", "`npx kordoc@`", "npm", "onnxruntime-node", "ONNX Runtime", "NuGet", "Hugging Face", ...modelOwners, "`KORDOC_OFFLINE`", ".cache/kordoc", "/SECURITY.md"]) {
       assert.ok(part.includes(fact), `README discloses ${fact} in both languages`)
     }
   }
