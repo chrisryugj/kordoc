@@ -68,7 +68,8 @@ export function parseParagraph(
   }
   const numDef = numId && numId !== "0" ? numbering.get(numId) : undefined
   const label = numDef ? counterOf(numbering).next(numId, ilvl, numDef) : undefined
-  if (!text) return null
+  // 글 없이 각주·미주만 단 문단(그림이나 표 칸에 단 출처 각주)은 각주만 든 빈 문단으로(ODT 와 같다): 각주 글이 경고 없이 빠졌다
+  if (!text) return footnoteText ? { type: "paragraph", text: "", footnoteText } : null
 
   // Heading 판별 — 번호 매긴 제목은 번호째("5.1 개요"). 문단에 직접 건 개요 수준은 스타일이 제목 수준을 주지 않는 문단을 제목으로 올리거나
   // 본문 수준(9)으로 내릴 때만 쓴다. 스타일이 수준을 주는 문단에 직접 수준 0 을 일괄로 건 서식(KS 표준안 부속서 A.1·A.5.1·조항 6.4.3.1)에서
@@ -331,9 +332,12 @@ export function nestBulletItems(blocks: IRBlock[]): void {
 }
 
 /** 칸 글 한 줄: 글머리표 항목은 본문 목록과 같은 "- " 를 앞에 둔다(번호 항목은 라벨이 이미 글 앞에 있다).
- *  칸은 평문이라 목록 블록의 표지가 빠져 글머리표 항목이 보통 문단과 구별되지 않았다 */
-function cellItemText(block: IRBlock): string {
-  return bulletItems.has(block) ? `- ${block.text}` : block.text ?? ""
+ *  칸은 평문이라 목록 블록의 표지가 빠져 글머리표 항목이 보통 문단과 구별되지 않았다.
+ *  각주는 HWPX 와 같은 꼴 "(주: …)" 로 글 뒤에 (글만 담아 각주가 경고 없이 빠졌다). 글도 각주도 없으면 빈 글 */
+function cellItemText(block: IRBlock | null): string {
+  if (!block) return ""
+  const text = bulletItems.has(block) ? `- ${block.text}` : block.text ?? ""
+  return block.footnoteText ? `${text} (주: ${block.footnoteText})`.trim() : text
 }
 
 /** 셀 내용 수집 — 문단 + 셀 안 중첩 표 텍스트 평탄화 (hml과 동일 규약, 문서 순서 유지) */
@@ -361,12 +365,13 @@ function collectCellText(
   for (const el of effectiveChildElements(tc)) {
     if (matchesLocal(el, "p")) {
       const block = parseParagraph(el, styles, numbering, footnotes, rels)
-      // 칸 안 문단의 각주는 HWPX 와 같은 꼴 "(주: …)" 로 칸 글에 (글만 담아 각주가 경고 없이 빠졌다)
-      if (block?.text) line(cellItemText(block) + (block.footnoteText ? ` (주: ${block.footnoteText})` : ""))
+      const text = cellItemText(block)
+      if (block?.text) line(text)
       pictures(el)
+      if (text && !block?.text) line(text)
       for (const tp of collectTextboxParagraphs(el)) {
-        const tb = parseParagraph(tp, styles, numbering, footnotes, rels)
-        if (tb?.text) line(cellItemText(tb))
+        const boxed = cellItemText(parseParagraph(tp, styles, numbering, footnotes, rels))
+        if (boxed) line(boxed)
         pictures(tp)
       }
     } else if (matchesLocal(el, "tbl")) {

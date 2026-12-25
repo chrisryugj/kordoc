@@ -277,7 +277,9 @@ export function collectInline(
   let footnoteText: string | undefined
 
   // 각주·미주 참조 → footnoteText. 한 문단에 여럿이면 앞 주석을 덮지 않고 잇는다. 링크·단순 필드 안 참조와 한 실행의 둘째 참조부터는 글이 빠졌다
+  // 숨긴 실행(w:vanish)의 참조는 글과 같이 내지 않는다
   const addNotes = (r: Element): void => {
+    if (isHiddenRun(r)) return
     for (const ref of effectiveChildElements(r)) {
       const kind = matchesLocal(ref, "footnoteReference") ? "" : matchesLocal(ref, "endnoteReference") ? "e:" : undefined
       const note = kind === undefined ? undefined : footnotes.get(kind + (getAttr(ref, "id") ?? ""))
