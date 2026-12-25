@@ -357,11 +357,13 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     const overObjs = spillObjs.filter(o => !o.caption)
     const nextFirst = overObjs.length && ord + 1 < tops.length ? linesegsOf(tops[ord + 1])[0] : undefined
     const nextFirstV = nextFirst ? numAttr(nextFirst, "vertpos") : undefined
-    /** 이 줄(v) 다음 줄이 되돌아가거나 같은 자리에 저장됐나 */
-    const nextBack = (line: number, v: number): boolean => {
+    /** 이 줄 다음 줄(문단 끝이면 뒤 문단 첫 줄)의 vertpos */
+    const nextAt = (line: number): number | undefined => {
       const n = segs[line + 1] ?? (ord + 1 < tops.length ? linesegsOf(tops[ord + 1])[0] : undefined)
-      return !!n && numAttr(n, "vertpos") <= v
+      return n && numAttr(n, "vertpos")
     }
+    /** 이 줄(v) 다음 줄이 되돌아가거나 같은 자리에 저장됐나 */
+    const nextBack = (line: number, v: number): boolean => (nextAt(line) ?? Infinity) <= v
     for (let line = 0; line < segs.length; line++) {
       const s = segs[line]
       const v = numAttr(s, "vertpos")
@@ -387,8 +389,11 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
         : (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) && prevSegEnd > v : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
           || (paraFirst && overflow && !overflowAhead)
           // 글자처럼 놓은 개체 줄이 앞 개체 줄과 절반 넘게 겹쳐 저장됐으면 다음 쪽이다(licbyl 증권거래세법 시행규칙 주권등의 거래명세서 한컴 PDF 2쪽:
-          // 앞쪽 서식 표 줄 0·높이 73291 뒤 뒤쪽 서식 표 줄 700)
-          || (paraFirst && inlineObj && prevObjLine && prevSegEnd - v > Math.max(1000, vs / 2))
+          // 앞쪽 서식 표 줄 0·높이 73291 뒤 뒤쪽 서식 표 줄 700). 앞 줄 끝에 이어도 본문에 들고 뒤 줄까지 겹쳐 저장됐으면 표 높이가 줄에
+          // 반영되지 않은 좌표다(rhwp issue8733 original 한컴 2020 PDF 1쪽: 높이 3262 ~ 4775 인 표 줄 일곱이 1600 씩 떨어져 저장됐다. 식약처 위기대응
+          // 교육 제안요청서 한컴 PDF 2·3쪽: 높이 65341 그림 줄 0 뒤 500 의 표 줄은 이어도 드는 높이지만 뒤 줄이 그 표 아래에 저장돼 새 쪽이다)
+          || (paraFirst && inlineObj && prevObjLine && prevSegEnd - v > Math.max(1000, vs / 2)
+            && !(body > 0 && prevSegEnd + vs <= body && (nextAt(line) ?? 0) < v + vs))
           // 글도 개체도 없는 문단 첫 줄이 앞 개체 줄 위 절반에 저장됐으면 다음 쪽(hwp5/page-boundary.ts 와 같다)
           || (paraFirst && blankPara && prevObjLine && v > prevV && prevSegEnd - v > Math.max(1000, (prevSegEnd - prevV) / 2))
           // 글 문단도 쪽 위쪽에서 앞 개체 줄 끝보다 위에 저장됐고 앞 줄 끝에 이으면 본문을 넘으면 다음 쪽(hwp5/page-boundary.ts 와 같다)
@@ -767,7 +772,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     rowEnds,
     cellPages,
     ctrlPages,
-    usable: (topParas > 0 && parasWithSegs === topParas && !staleTopCache(root, body, trackChartPages)) ||
+    usable: (topParas > 0 && parasWithSegs === topParas && !staleTopCache(root, body, trackChartPages) && (reflowFrom.size > 0 || !overrunTopCache(root, body))) ||
       (trackChartPages && parasWithSegs === 0 && cur > 0 && !multiCol && hasExplicitChartPages(paragraphs)),
   }
 }
@@ -803,3 +808,18 @@ function staleTopCache(root: Element, body: number, trackChartPages: boolean): b
   return false
 }
 
+/**
+ * 최상위 줄이 쪽마다 0 으로 되돌아가지 않고 본문 높이를 넘는 자리에 연달아 셋 이상, 본문 두 배 너머까지 저장된 캐시(렌더 render/section-prep.ts
+ * overrunTopCache 와 같은 판정): 쪽 좌표가 아니라서 줄마다 새 쪽으로 읽힌다(rhwp issue7642 수식 목록 한컴 2020 PDF 18쪽이 144쪽).
+ * 표 높이가 빠진 캐시라 표 높이로 다시 흘린 구역(reflowFrom)은 그 쪽을 쓴다(rhwp issue2439 반복 점검표 한컴 2024 PDF 10쪽)
+ */
+function overrunTopCache(root: Element, body: number): boolean {
+  if (body <= 0) return false
+  let over = 0
+  for (const p of childElements(root)) if (localName(p) === "p") for (const s of linesegsOf(p)) {
+    const v = numAttr(s, "vertpos")
+    over = v > body ? over + 1 : 0
+    if (over >= 3 && v > 2 * body) return true
+  }
+  return false
+}

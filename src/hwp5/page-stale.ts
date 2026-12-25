@@ -1,5 +1,5 @@
 /**
- * HWP5 쪽 경계 프리패스(page-boundary.ts)의 개체 컨트롤 ID 와 한컴 캐시일 수 없는 최상위 줄 판정(staleTopCache).
+ * HWP5 쪽 경계 프리패스(page-boundary.ts)의 개체 컨트롤 ID 와 한컴 캐시일 수 없는 최상위 줄 판정(staleTopCache·overrunTopCache).
  */
 
 import type { HwpRecord } from "./record.js"
@@ -41,6 +41,18 @@ export function staleTopCache(records: HwpRecord[], body: number): boolean {
     if (run >= 4 && sum <= body / 2) return true
     sum += Math.max(end, tallest)
     run++
+  }
+  return false
+}
+
+/** hwpx/page-boundary.ts overrunTopCache 와 같은 판정: 되돌아가지 않고 본문 높이를 넘는 최상위 줄이 연달아 셋 이상, 본문 두 배 너머까지 */
+export function overrunTopCache(records: HwpRecord[], body: number): boolean {
+  if (body <= 0) return false
+  let over = 0
+  for (const r of records) if (r.tagId === TAG_PARA_LINE_SEG && r.level === 1) for (let off = 0; off + 36 <= r.data.length; off += 36) {
+    const v = r.data.readInt32LE(off + 4)
+    over = v > body ? over + 1 : 0
+    if (over >= 3 && v > 2 * body) return true
   }
   return false
 }

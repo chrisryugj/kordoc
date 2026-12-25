@@ -3,6 +3,8 @@
  *
  * - HWP 5 표의 바깥 여백은 부호 있는 16비트다. −1(0xFFFF)을 65535 로 읽으면 행마다 본문을 넘어 표가 행 수만큼 쪽을 차지했다
  *   (rhwp issue9817 근로복지지표 보고서 한컴 2020 PDF 332쪽이 942쪽)
+ * - 글자처럼 놓은 표 줄이 앞 표 줄과 겹쳐 저장됐어도 이어 놓으면 본문에 드는 줄은 같은 쪽이다(rhwp issue8733 original 한컴 2020 PDF 1쪽이 7쪽)
+ * - 최상위 줄이 쪽마다 0 으로 되돌아가지 않는 캐시는 쪽 좌표가 아니다: 다시 짜 그린 쪽으로 센다(rhwp issue7642 수식 목록 한컴 2020 PDF 18쪽이 144쪽)
  */
 
 import { describe, it } from "node:test"
@@ -53,6 +55,39 @@ describe("한컴 조판에서 나올 수 없는 값이 저장된 문서의 쪽",
       const r = await parse(buf)
       assert.ok(r.success, fmt)
       if (r.success) assert.equal(r.metadata?.pageCount, 1, fmt)
+    }
+  })
+
+  it("앞 표 줄과 겹쳐 저장된 표 줄도 이어 놓으면 본문에 드는 것은 같은 쪽", async () => {
+    const box = (h: number, v: number, lead = "") => para(lead + table(1, h, { inline: true, out: 0 }), seg(v, h))
+    // 줄 높이 4000 인 표 줄 다섯이 1600 씩 떨어져 저장됐다: 이어 놓으면 23000
+    const body = box(4000, 0, secPr) + [1600, 3200, 4800, 6400].map(v => box(4000, v)).join("")
+    for await (const [fmt, buf] of both(body)) {
+      const r = await parse(buf)
+      assert.ok(r.success, fmt)
+      if (r.success) assert.equal(r.metadata?.pageCount, 1, fmt)
+    }
+  })
+
+  it("쪽 높이 그림 줄 다음에 겹쳐 저장된 표 줄은 뒤 줄이 그 표 아래에 저장됐으면 다음 쪽", async () => {
+    // 식약처 위기대응 교육 제안요청서 한컴 PDF 2·3쪽: 높이 65341 줄 0 뒤 500 의 표 줄(3262), 그 뒤 6662
+    const body = para(secPr + table(1, 60000, { inline: true, out: 0 }), seg(0, 60000)) + para(table(1, 3000, { inline: true, out: 0 }), seg(500, 3000)) + para(text("뒤 글"), seg(4100))
+    for await (const [fmt, buf] of both(body)) {
+      const r = await parse(buf)
+      assert.ok(r.success, fmt)
+      if (r.success) assert.equal(r.metadata?.pageCount, 2, fmt)
+    }
+  })
+
+  it("되돌아가지 않고 본문 두 배 너머까지 저장된 줄은 다시 짜서 센다", async () => {
+    // 1600 씩 100줄 = 160000: 한 쪽에 41줄씩 3쪽
+    const body = Array.from({ length: 100 }, (_, n) => para((n ? "" : secPr) + text(`${n + 1}째 줄`), seg(n * 1600))).join("")
+    for await (const [fmt, buf] of both(body)) {
+      const r = await parse(buf)
+      assert.ok(r.success, fmt)
+      if (!r.success) continue
+      assert.equal(r.metadata?.pageMode, "reflow", fmt)
+      assert.equal(r.metadata?.pageCount, 3, fmt)
     }
   })
 })
