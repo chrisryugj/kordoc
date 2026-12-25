@@ -45,10 +45,10 @@ export function xmlTextLength(root: Node, refs?: (el: Element) => number): numbe
   return n
 }
 
-/** 블록 글 글자 수 (하위 목록·표 칸 글까지) */
+/** 블록 글 글자 수 (하위 목록·표 칸 글·표 캡션까지). 표 칸은 빈 칸도 한 자로 센다: 거의 빈 큰 표를 참조마다 다시 내면 글자 없이도 결과가 분다 */
 export function blockTextLength(b: IRBlock): number {
-  let n = b.text?.length ?? 0
+  let n = (b.text?.length ?? 0) + (b.table?.caption?.length ?? 0)
   for (const c of b.children ?? []) n += blockTextLength(c)
-  for (const row of b.table?.cells ?? []) for (const cell of row) n += cell?.text?.length ?? 0
+  for (const row of b.table?.cells ?? []) for (const cell of row) n += (cell?.text?.length ?? 0) + 1
   return n
 }

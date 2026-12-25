@@ -35,12 +35,13 @@ import { blockTextLength, spendText, textBudget, xmlTextLength, type TextBudget 
 import { REL_COMMENTS, REL_COMMENT_AUTHORS, commentAuthors, slideComments } from "./comments.js"
 import { nameTable } from "../shared/name-table.js"
 import { openOoxml } from "../shared/ooxml-package.js"
+import { excelObjectBlocks, excelObjects, isExcelObject, type ExcelObjects } from "../shared/excel-object.js"
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 (DOCX 와 같은 값) */
 const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
 /** 그림·개체 파트 — images:false 면 풀지 않으니 ZIP 상한에서도 뺀다 (DOCX #108 과 같은 규약) */
 const MEDIA_PART_RE = /^ppt\/(?:media|embeddings)\//
-/** 그림이 아닌 미디어·OLE 임베드 — 파서가 어느 때도 풀지 않는다(ZIP 상한에서 늘 뺀다) */
+/** 그림이 아닌 미디어·OLE 임베드 — 파서가 그림·XML 로 풀지 않는다(ZIP 상한에서 늘 뺀다). 엑셀 개체는 제 상한(excel-object.ts) 안에서만 푼다 */
 const NEVER_READ_RE = /^ppt\/(?:embeddings\/.*|media\/.+\.(?:mp4|m4v|mov|avi|wmv|mpe?g|mkv|webm|mp3|wav|m4a|wma|aac|ogg|flac|mid|bin))$/i
 /** ZIP 엔트리 상한 — 슬라이드마다 slide·rels·notes·notes rels 네 파트에 그림이 붙어
  *  HWPX·DOCX 기본(500)으로는 200장 남짓한 보통 발표 자료도 막힌다 */
@@ -447,6 +448,8 @@ interface SlideContext {
   content?: Map<Element, boolean>
   /** 읽은 차트·SmartArt 파트 → 블록 (문서 하나) */
   graphics: Map<string, IRBlock[]>
+  /** 끼운 엑셀 개체를 표로 낼 때(charts 옵션, layoutTables "keep" 아님)만 */
+  excel?: ExcelObjects
   /** 문서 하나의 본문 글자 예산: 슬라이드·노트 글은 읽기 전에 원문으로, 차트·SmartArt 글은 낼 때 센다 */
   text: TextBudget
   /** 문서 하나의 표 칸 예산(HWP·HWPX 와 같은 claimTableCells): 표·차트 표가 함께 쓴다 */
@@ -454,16 +457,31 @@ interface SlideContext {
 }
 
 /**
- * 개체(OLE) 틀의 미리보기 그림(ECMA-376 1부 §19.3.2.4 p:oleObj > p:pic). 없으면 null. PowerPoint 는 mc:Choice(VML 을 읽는 앱용)에는 그림 없는
- * p:oleObj 를, mc:Fallback 에 그림 든 p:oleObj 를 둔다: 갈래가 같은 개체라 그림이 있는 첫 갈래를 쓴다
+ * 개체(OLE) 틀의 p:oleObj 들(ECMA-376 1부 §19.3.2.4). PowerPoint 는 mc:Choice(VML 을 읽는 앱용)에는 그림 없는 p:oleObj 를, mc:Fallback 에
+ * 그림 든 p:oleObj 를 둔다: 갈래가 같은 개체라 필요한 것이 있는 첫 갈래를 쓴다
  */
-function objectPicture(data: Element): Element | null {
+function objectBranches(data: Element): Element[] {
   const branches = childrenByLocalName(data, "AlternateContent").flatMap(elementChildren)
-  for (const parent of [data, ...branches]) {
-    const pic = findPath(parent, "oleObj", "pic")
+  return [data, ...branches].map(parent => findChildByLocalName(parent, "oleObj")).filter(ole => ole !== null)
+}
+
+/** 개체 틀의 미리보기 그림(p:oleObj > p:pic). 없으면 null */
+function objectPicture(data: Element): Element | null {
+  for (const ole of objectBranches(data)) {
+    const pic = findChildByLocalName(ole, "pic")
     if (pic) return pic
   }
   return null
+}
+
+/** 끼운 엑셀 개체의 통합 문서 파트. charts 를 켰을 때만, 엑셀 개체가 아니거나 바깥 파일 링크(External 관계)면 undefined */
+function excelPart(data: Element, ctx: SlideContext): string | undefined {
+  if (!ctx.excel) return undefined
+  for (const ole of objectBranches(data)) {
+    const part = ctx.rels.get(getRelId(ole) ?? "")?.target
+    if (part && isExcelObject(getAttr(ole, "progId"), part)) return part
+  }
+  return undefined
 }
 
 /** frame 은 그림을 품은 개체 틀: 설명(imageAlt)이 그림이 아니라 틀에 적힌다 */
@@ -505,8 +523,15 @@ async function pictureBlock(pic: Element, ctx: SlideContext, frame?: Element): P
   return { type: "image", text: filename, pageNumber: ctx.page, ...(descr ? { alt: escapeLiteralTags(escapeLiteralDollar(descr)) } : {}) }
 }
 
-/** 그래픽 틀의 차트(c:chart r:id → 차트 파트)·SmartArt(dgm:relIds r:dm → 데이터 파트) → 표·목록 블록. 못 읽으면 빈 배열 */
+/** 그래픽 틀의 끼운 엑셀 개체(p:oleObj r:id → 통합 문서 파트)·차트(c:chart r:id → 차트 파트)·SmartArt(dgm:relIds r:dm → 데이터 파트) → 표·목록 블록. 못 읽으면 빈 배열 */
 async function graphicDataBlocks(data: Element, uri: string, ctx: SlideContext): Promise<IRBlock[]> {
+  const excel = excelPart(data, ctx)
+  if (excel) {
+    // 낼 때마다 본문 글자 예산에 센다: 큰 시트 하나를 개체 수천 개가 가리켜도 결과 글이 개체 수만큼 불지 않게
+    const sheets = await excelObjectBlocks(ctx.excel!, excel, ctx.warnings, `PPTX ${ctx.page}쪽`, ctx.page)
+    for (const b of sheets) spendText(ctx.text, blockTextLength(b))
+    return sheets.map(b => onPage(b, ctx.page))
+  }
   const isChart = /chart/i.test(uri), isDiagram = /diagram/i.test(uri)
   // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다 — 표 서수가 원본 표와 어긋난다
   if ((!isChart && !isDiagram) || !ctx.options?.charts || ctx.options.layoutTables === "keep") return []
@@ -710,7 +735,7 @@ function contentOf(el: Element, ctx: SlideContext, depth: number): boolean {
     case "graphicFrame": {
       const data = findPath(el, "graphic", "graphicData")
       if (!data) return false
-      if (findChildByLocalName(data, "tbl") || objectPicture(data)) return true
+      if (findChildByLocalName(data, "tbl") || objectPicture(data) || excelPart(data, ctx)) return true
       const uri = getAttr(data, "uri") ?? ""
       return !!ctx.options?.charts && ctx.options.layoutTables !== "keep" && /chart|diagram/i.test(uri)
     }
@@ -931,6 +956,7 @@ export async function parsePptxDocument(
   const orderBudget = { left: ORDER_BUDGET }
   const tableBudget = newTableCellBudget()
   const graphics = new Map<string, IRBlock[]>()
+  const excel = options?.charts && options.layoutTables !== "keep" ? excelObjects(zip, tableBudget) : undefined
   const text = textBudget("PPTX")
   let lastSection: number | undefined // 제목을 이미 낸 구역 — 구역 첫 슬라이드가 쪽 범위 밖이거나 숨겨졌으면 그 구역에서 처음 나오는 슬라이드 앞에 낸다
   // 쪽 범위(-p·pages) — 슬라이드 1장 = 1쪽. 종전엔 범위를 무시하고 모든 슬라이드를 냈다
@@ -977,7 +1003,7 @@ export async function parsePptxDocument(
       spendText(text, xmlTextLength(tree))
       const styles = await inheritedPlaceholders(zip, rels, layoutCache, warnings)
       const inherited = byPosition ? styles : undefined
-      await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links, inherited, styles, orderBudget, graphics, text, tableBudget }, blocks)
+      await walkShapes(tree, { zip, rels, page, warnings, options, imageNames, images, links, inherited, styles, orderBudget, graphics, excel, text, tableBudget }, blocks)
       depthCutWarning(root, `PPTX ${part}`, warnings)
     }
     const notes = await notesText(zip, rels, warnings, page, readNotes, text)
