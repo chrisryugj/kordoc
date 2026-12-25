@@ -239,7 +239,7 @@ export interface IRCell {
    * blocks가 있으면 text는 blocks의 평탄화 텍스트(하위 호환용)다.
    */
   blocks?: IRBlock[]
-  /** 제목 셀 여부 (HWP5 width_ref bit2 / HWPX header 속성) — v3.0 */
+  /** 제목 셀 여부 (HWP5 width_ref bit2 / HWPX header 속성) — v3.0. DOCX 는 머리 행 반복(w:tblHeader) 행의 칸 */
   isHeader?: boolean
   /**
    * 칸 좌표 — PDF·OCR 표에서 괘선이나 칸 클립으로 찾은 칸에만 있다 (블록 `bbox` 와 같은 PDF pt, 아래 원점).
@@ -371,7 +371,8 @@ export interface ParseOptions {
    *  눌리지 않는다. 안전한 스킴(http·https·mailto·tel, `#`)만. 기본 false — LLM·RAG 에는 주소를 두 번 싣는 표기라서 */
   htmlCellLinks?: boolean
   /** `"gfm"`: 모든 표를 HTML 없이 GFM 파이프 표로 — 세로 병합 칸은 덮인 행마다 같은 값, 가로 병합 칸은 시작 칸에만 값, 셀 안 표는 부모 표 뒤 독립 표로 꺼내고
-   *  부모·자식 관계를 `<!-- <table id="t2" parent_id="t1" /> -->` 표지로 남긴다(RAG 색인용). `htmlTables: true` 와 함께 쓸 수 없다(`htmlTables: false` 는 된다). 기본: 병합·중첩 표는 HTML */
+   *  부모·자식 관계를 `<!-- <table id="t2" parent_id="t1" /> -->` 표지로 남긴다(RAG 색인용). 모든 칸이 머리 칸(`IRCell.isHeader`)인 행이 맨 위부터 두 줄 이상이면
+   *  표 윗줄 표지에 `header_rows="2"` 처럼 그 수를 적는다(GFM 머리는 한 줄뿐이다). `htmlTables: true` 와 함께 쓸 수 없다(`htmlTables: false` 는 된다). 기본: 병합·중첩 표는 HTML */
   tableFormat?: "gfm"
   /** 표 오른쪽 끝의 빈 열(서식 문서의 입력란) 보존 (#47).
    *  기본 false: 마크다운 가독성을 위해 후행 빈 열을 트림.

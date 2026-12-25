@@ -85,9 +85,9 @@ interface RunResult {
   italic: boolean
 }
 
-/** rPr 의 켜고 끄는 속성(w:b·w:i·w:vanish, ST_OnOff)이 켜졌는가 — 요소가 있고 w:val 이 없거나 0·false·off 가 아닐 때.
+/** rPr·trPr 의 켜고 끄는 속성(w:b·w:i·w:vanish·w:tblHeader, ST_OnOff)이 켜졌는가 — 요소가 있고 w:val 이 없거나 0·false·off 가 아닐 때.
  *  `<w:b w:val="0"/>` 은 굵게를 끈다(굵은 제목 스타일 안에서 일부 글만 보통 굵기로 되돌릴 때 Word 가 쓴다) */
-function isOn(rPr: Element | undefined, name: string): boolean {
+export function isOn(rPr: Element | undefined, name: string): boolean {
   const el = rPr ? getChildElements(rPr, name)[0] : undefined
   if (!el) return false
   const val = getAttr(el, "val")

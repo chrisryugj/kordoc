@@ -529,20 +529,47 @@ export function cellToMarkdown(cell: IRCell, separator: string): string {
 /**
  * tableFormat "gfm" 표 — 파이프 표 뒤에 셀 안 표를 전위 깊이 우선으로 꺼내 둔다. 셀에는 자식 표 자리에
  * `<!-- <table parent_id child_id /> -->`, 자식 표 바로 윗줄에 `<!-- <table id parent_id /> -->`.
+ * 자식 표가 있는 루트 표는 바로 윗줄에 부모 없는 id 표지 — 셀 표지의 parent_id 가 가리키는 표가 어느 것인지 드러낸다.
+ * 머리 행(leadingHeaderRows)이 두 줄 이상 그려지면 그 표의 표지에 `header_rows` 로 그 수를 적는다 — GFM 머리는 한 줄이라
+ * 둘째 줄부터는 본문 행으로 그려진다. 맨 위부터 그려진 행 수다(구분선은 세지 않는다).
  * 맨 줄의 HTML 태그는 CommonMark HTML 블록을 열어 뒤 표를 원문으로 남기고, 셀 안 태그는 HTML 파서가 진짜 표로 열어 — 주석으로 감싼다
  */
-function tableToGfm(table: IRTable): string {
+function tableToGfm(table: IRTable, parentId?: string): string {
   if (table.rows === 0 || table.cols === 0) return ""
   const nested: { table: IRTable; md: string }[] = []
   const markerless = new Map<IRCell, string>()
+  const shown = { headerRows: 0 }
   // 세로 병합 칸은 덮인 행마다 같은 값을 채운다 — 행 단위로 잘린 청크도 각 행이 자기 값을 갖게. 표지는 시작 칸에만
-  const md = pipeTable(table, cell => gfmCellText(cell, table.markdownId!, nested, markerless), (cell, text) => markerless.get(cell) ?? text)
+  const md = pipeTable(table, cell => gfmCellText(cell, table.markdownId!, nested, markerless), (cell, text) => markerless.get(cell) ?? text, shown)
   if (!md) return ""
-  const out = [md]
-  for (const child of nested) {
-    out.push("", ...captionToMarkdown(child.table, true), `<!-- <table id="${child.table.markdownId}" parent_id="${table.markdownId}" /> -->`, child.md)
-  }
+  const headerRows = shown.headerRows > 1 ? ` header_rows="${shown.headerRows}"` : ""
+  const out = parentId || headerRows || hasNestedTables(table)
+    ? [`<!-- <table id="${table.markdownId}"${parentId ? ` parent_id="${parentId}"` : ""}${headerRows} /> -->`, md]
+    : [md]
+  for (const child of nested) out.push("", ...captionToMarkdown(child.table, true), child.md)
   return out.join("\n")
+}
+
+/**
+ * 표 맨 위부터 이어진 머리 행 수 — 행의 모든 자리가 머리 칸(`IRCell.isHeader`)이거나 머리 칸이 걸친 자리인 행만 센다.
+ * 머리 칸과 보통 칸이 섞인 행(행 이름 열), 머리 칸이 위에서 걸쳐 내려왔을 뿐인 행은 세지 않는다 — 본문 행을 머리 행이라 알리지 않게.
+ * 쪽마다 되풀이할 행을 세는 headerRowCount(hwp-table-page)와 쓰임이 다르다: 거기는 걸친 칸을 자를 수 없어 그런 행까지 넣는다
+ */
+function leadingHeaderRows(table: IRTable): number {
+  const { cells, rows, cols } = table
+  // 열마다 위 머리 칸이 걸쳐 내려온 끝(그 행은 넣지 않는다). 보통 칸을 만나면 바로 끝나니 걸친 칸은 늘 머리 칸이다
+  const until = new Array<number>(cols).fill(0)
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      if (until[c] > r) continue
+      const cell = cells[r]?.[c]
+      if (!cell?.isHeader) return r
+      const end = r + Math.max(1, cell.rowSpan || 1), span = Math.max(1, cell.colSpan || 1)
+      for (let dc = 0; dc < span && c + dc < cols; dc++) until[c + dc] = end
+      c += span - 1
+    }
+  }
+  return rows
 }
 
 /** gfm 셀 글 — 셀 안 표는 표지로 바꾸고 nested 에 모은다(셀 안 순서). 구분선은 뺀다. 표지와 글 사이는 공백, 문단 사이는 <br>.
@@ -559,7 +586,7 @@ function gfmCellText(cell: IRCell, parentId: string, nested: { table: IRTable; m
     let part: string
     const marker = b.type === "table" && !!b.table
     if (marker) {
-      const md = tableToGfm(b.table!)
+      const md = tableToGfm(b.table!, parentId)
       if (!md) continue
       nested.push({ table: b.table!, md })
       part = `<!-- <table parent_id="${parentId}" child_id="${b.table!.markdownId}" /> -->`
@@ -592,10 +619,9 @@ function tableToMarkdown(table: IRTable, gfm = false): string {
   const { cells, rows: numRows, cols: numCols } = table
 
   // tableFormat "gfm": 아래에서 HTML 로 가는 표(구조 콘텐츠·renderAsTable·병합)도 파이프 표로.
-  // 자식 표가 있는 루트 표는 바로 윗줄에 부모 없는 id 표지 — 셀 표지의 parent_id 가 가리키는 표가 어느 것인지 드러낸다
-  if (gfm && (hasStructuredCellContent(table) || table.renderAsTable || hasMergedCells(table))) {
-    const md = tableToGfm(table)
-    return md && hasNestedTables(table) ? `<!-- <table id="${table.markdownId}" /> -->\n${md}` : md
+  // 머리 행이 두 줄 이상인 여러 열 표도 이 길로 — 표지를 다는 곳이 여기 하나다(병합·구조 콘텐츠가 없으면 파이프 표는 아래와 같다)
+  if (gfm && (hasStructuredCellContent(table) || table.renderAsTable || hasMergedCells(table) || (numCols > 1 && leadingHeaderRows(table) > 1))) {
+    return tableToGfm(table)
   }
 
   // 구조 콘텐츠(중첩표·구분선)는 항상 HTML (#76 — hasNestedTables 일반화). GFM 은 셀 안 표를 담을 수
@@ -645,9 +671,11 @@ function tableToMarkdown(table: IRTable, gfm = false): string {
 }
 
 /** 파이프 표 — 병합 칸은 시작 칸에만 값, 덮인 칸은 빈 칸. rowSpanFill 을 주면 세로 병합의 덮인 행(시작 열)에
- *  그 값을 넣는다(시작 칸 글을 받아 채울 글을 낸다). 가로로 덮인 칸은 그대로 빈 칸 */
-function pipeTable(table: IRTable, cellText: (cell: IRCell) => string, rowSpanFill?: (cell: IRCell, text: string) => string): string {
+ *  그 값을 넣는다(시작 칸 글을 받아 채울 글을 낸다). 가로로 덮인 칸은 그대로 빈 칸.
+ *  shown 을 주면 그려진 행 가운데 머리 행(leadingHeaderRows) 수를 적어 준다 */
+function pipeTable(table: IRTable, cellText: (cell: IRCell) => string, rowSpanFill?: (cell: IRCell, text: string) => string, shown?: { headerRows: number }): string {
   const { cells, rows: numRows, cols: numCols } = table
+  const headerRows = shown ? leadingHeaderRows(table) : 0
 
   // 병합 셀: 행/열 병합된 셀은 빈 칸으로
   const display: string[][] = Array.from({ length: numRows }, () => Array(numCols).fill(""))
@@ -688,6 +716,7 @@ function pipeTable(table: IRTable, cellText: (cell: IRCell) => string, rowSpanFi
     const row = display[r]
     // 앵커 셀이 전부 빈 텍스트인 진짜 빈 행은 문서 구조 — 보존해야 왕복이 성립한다
     if (row.every(cell => cell === "") && row.some((_, c) => skip.has(`${r},${c}`))) continue
+    if (r < headerRows) shown!.headerRows++
     uniqueRows.push(row)
   }
 

@@ -277,6 +277,38 @@ describe("DOCX 파서", () => {
     assert.ok(result.markdown.includes("|"))
   })
 
+  it("머리 행 반복(w:tblHeader) 행의 칸은 머리 칸이다", async () => {
+    // 셋째 행은 표시를 껐고, 넷째 행은 첫 행부터 이어지지 않아 Word 가 되풀이하지 않는다
+    const row = (cells: string[], trPr = ""): string =>
+      `<w:tr>${trPr}${cells.map(text => `<w:tc><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`).join("")}</w:tr>`
+    const repeat = "<w:trPr><w:tblHeader/></w:trPr>"
+    const buffer = await createDocx(`<w:tbl>
+      ${row(["구분", "값"], repeat)}
+      ${row(["단위", "원"], repeat)}
+      ${row(["가", "1"], '<w:trPr><w:tblHeader w:val="0"/></w:trPr>')}
+      ${row(["나", "2"], repeat)}
+    </w:tbl>`)
+    const result = await parse(buffer, { tableFormat: "gfm" })
+    assert.equal(result.success, true)
+    if (!result.success) return
+    const table = result.blocks.find(b => b.type === "table")!.table!
+    assert.deepEqual(table.cells.map(cells => cells.map(cell => !!cell.isHeader)), [[true, true], [true, true], [false, false], [false, false]])
+    assert.ok(result.markdown.includes('<!-- <table id="t1" header_rows="2" /> -->\n| 구분 | 값 |'), result.markdown)
+  })
+
+  it("머리 행의 칸이 다음 행까지 세로 병합돼도 표시한 행만 머리 행이다", async () => {
+    const tc = (text: string, pr = ""): string => `<w:tc>${pr ? `<w:tcPr>${pr}</w:tcPr>` : ""}<w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`
+    const buffer = await createDocx(`<w:tbl>
+      <w:tr><w:trPr><w:tblHeader/></w:trPr>${tc("구분", '<w:vMerge w:val="restart"/>')}${tc("값")}</w:tr>
+      <w:tr>${tc("", "<w:vMerge/>")}${tc("1")}</w:tr>
+      <w:tr>${tc("나")}${tc("2")}</w:tr>
+    </w:tbl>`)
+    const result = await parse(buffer, { tableFormat: "gfm" })
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.equal(result.markdown.includes("header_rows"), false, result.markdown)
+  })
+
   it("테이블 셀 병합 (gridSpan)", async () => {
     const buffer = await createDocx(`
       <w:tbl>
