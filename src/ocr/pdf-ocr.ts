@@ -99,7 +99,12 @@ export async function runPdfOcr(
         pixels = Math.min(pixels, w * h * OCR_RENDER_SCALE ** 2)
       } catch { /* 크기도 못 읽는 쪽은 ocrOnePage 가 그 쪽만 실패로 낸다 */ }
       while (reading.length && (reading.length >= atOnce || reading.reduce((n, r) => n + r.pixels, pixels) > MAX_OCR_PIXELS)) await reading.shift()!.settle()
-      onProgress?.(++done, targets.size)
+      // 취소하면 진행률 함수가 던진다. 함께 읽던 쪽의 모델 계산까지 끝난 뒤에 알린다. 먼저 알리면, 부른 쪽이 곧바로 그 워커 스레드를
+      // 끝낼 때 계산 중이던 onnxruntime 이 프로세스를 죽인다(GPU 없이 회의록 스캔을 취소하면 16번 가운데 13번)
+      try { onProgress?.(++done, targets.size) } catch (e) {
+        for (const r of reading) await r.settle()
+        throw e
+      }
       const own: ParseWarning[] = []
       let told = own
       const read = clock.count(withPageTimeout(

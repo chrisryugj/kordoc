@@ -101,6 +101,16 @@ it("제한 시간을 넘긴 쪽은 앞 쪽을 담는 동안이나 결과를 돌�
   } finally { mock.timers.reset() }
 }) // flow-17
 
+it("취소하면 함께 읽던 쪽이 모두 끝난 뒤에 알린다", async () => {
+  let reading = 0, most = 0
+  const engine = { recognizePage: async () => { most = Math.max(most, ++reading); await new Promise(done => setTimeout(done, 20 * reading)); reading--; return [] } } as unknown as PageRecognizer
+  await withEngine(engine, async o => {
+    const stop = (current: number) => { if (current > 3) throw new Error("취소") }
+    await assert.rejects(runPdfOcr(pdf(Array(6).fill([30, 30])), new Set([1, 2, 3, 4, 5, 6]), "builtin", [], stop, true, undefined, undefined, { ...PRINTED, models: builtinOcrConfig(o).models }), /취소/)
+  })
+  assert.deepEqual([most, reading], [3, 0])
+})
+
 // ── 그림 영역
 
 prop("겹쳐 그린 그림 영역이 같은 줄을 함께 덮어도 그 줄은 블록과 줄 목록에 한 번만, 영역 변에 잘리지 않은 글로 나온다", 200, async g => {
