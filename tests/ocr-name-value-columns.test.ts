@@ -1,4 +1,4 @@
-/** OCR 표 이름·값 열 가르기 — 세로선 없이 빈칸으로 가른 "국적 | 입국자" 가 한 칸에 붙은 순위표 열을 두 열로 나눈다 (src/ocr/ocr-name-value-columns.ts) */
+/** OCR 표 이름·값 열 가르기 — 세로선 없이 빈칸으로 가른 "국적 | 입국자" 가 한 칸에 붙은 순위표 열을 두 열로 나눈다 (src/ocr/ocr-table-repair.ts) */
 
 import { it } from "node:test"
 import assert from "node:assert/strict"

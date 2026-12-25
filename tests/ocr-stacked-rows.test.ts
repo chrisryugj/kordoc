@@ -1,4 +1,4 @@
-/** OCR 표 쌓인 행 가르기 — 행 사이 괘선 없는 통계표에서 한 칸에 줄바꿈으로 쌓인 여러 행 숫자를 행으로 나눈다 (src/ocr/ocr-stacked-rows.ts) */
+/** OCR 표 쌓인 행 가르기 — 행 사이 괘선 없는 통계표에서 한 칸에 줄바꿈으로 쌓인 여러 행 숫자를 행으로 나눈다 (src/ocr/ocr-table-repair.ts) */
 
 import { it } from "node:test"
 import assert from "node:assert/strict"
