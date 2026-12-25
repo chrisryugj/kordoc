@@ -67,6 +67,20 @@ export function recordText(data: Buffer): string {
   return s
 }
 
+/** 문단 records[i, j) 에 앵커한, 쪽 아래에 붙인 위아래 배치 개체가 본문 바닥에서 차지하는 높이. 없으면 0 (hwpx/page-flow-table.ts 와 같다). 공통 속성
+ *  bit 0 글자처럼 취급, bit 3~4 vertRelTo(1 쪽), bit 5~7 세로 정렬(2 아래), bit 21~23 배치(1 위아래) */
+export function pageBottomReserve(records: HwpRecord[], i: number, j: number): number {
+  let h = 0
+  for (let k = i + 1; k < j; k++) {
+    const { tagId, level, data: c } = records[k]
+    if (tagId !== TAG_CTRL_HEADER || level !== 1 || c.length < 36 || !OBJECT_CTRLS.has(normalizeCtrlId(c.readUInt32LE(0)))) continue
+    const a = c.readUInt32LE(4)
+    if ((a & 1) !== 0 || ((a >>> 3) & 3) !== 1 || ((a >>> 5) & 7) !== 2 || ((a >>> 21) & 7) !== 1) continue
+    h = Math.max(h, c.readInt32LE(8) + c.readUInt32LE(20) + c.readInt16LE(32) + c.readInt16LE(34))
+  }
+  return h
+}
+
 /** 표가 뒤 글을 표 아래로 미는지(hwpx/page-boundary.ts tablePushesText 와 같다). 공통 속성 bit 0 글자처럼 취급, bit 3~4 vertRelTo(2·3 문단),
  *  bit 21~23 배치(0 어울림·1 위아래·2 글 뒤·3 글 앞), bit 10~12 가로 정렬 */
 export function tablePushesText(c: Buffer, bodyW: number): boolean {

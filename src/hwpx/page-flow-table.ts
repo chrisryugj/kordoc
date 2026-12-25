@@ -18,6 +18,18 @@ export function plainPara(p: Element): boolean {
 /** int32 로 저장된 음수(uint32 표기) */
 export const int32 = (v: number): number => v >= 2 ** 31 ? v - 2 ** 32 : v
 
+/** 문단에 앵커한, 쪽 아래에 붙인 위아래 배치 개체가 본문 바닥에서 차지하는 높이. 없으면 0 (render/reflow-tables.ts pageBottomReserve 와 같은 조건, 표는 저장 높이) */
+export function pageBottomReserve(p: Element): number {
+  let r = 0
+  for (const run of childElements(p)) if (localName(run) === "run") for (const o of childElements(run)) {
+    if (!OBJECT_TAGS.has(localName(o)) || o.getAttribute("textWrap") !== "TOP_AND_BOTTOM") continue
+    const k = childElements(o), pos = k.find(e => localName(e) === "pos"), sz = k.find(e => localName(e) === "sz"), om = k.find(e => localName(e) === "outMargin")
+    if (!pos || !sz || pos.getAttribute("treatAsChar") === "1" || pos.getAttribute("vertRelTo") !== "PAGE" || pos.getAttribute("vertAlign") !== "BOTTOM") continue
+    r = Math.max(r, int32(numAttr(pos, "vertOffset")) + numAttr(sz, "height") + (om ? numAttr(om, "top") + numAttr(om, "bottom") : 0))
+  }
+  return r
+}
+
 /**
  * 표가 뒤 글을 표 아래로 미는지: 글자처럼 취급(줄이 표를 품는다), 문단 기준 위아래 배치, 옆에 글 들 자리가 없는 문단 기준 어울림.
  * 글 앞·뒤 배치와 쪽·종이 기준 표는 글을 밀지 않는다(렌더러 쪽 프리패스와 같은 구분). 그런 표가 쪽을 넘어도 뒤 글의 쪽은 그대로다

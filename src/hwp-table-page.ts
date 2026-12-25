@@ -601,10 +601,11 @@ export function stackFits(fts: FlowTable[], starts: Array<{ top: number; page: n
  * 앵커 줄이 앞 표에 밀려 저장됐으면(줄 = 앞 표 바닥 prevBottom) 이 표는 줄을 밀지 않았다. 앞 표 아래(줄 자리)에 쌓이니 거기서 남은 자리를 본다
  * (#399 제안요청서 한컴 저장본: 표 셋 문단의 줄 72305 = 첫 표 바닥, 둘째 표 29873 은 남은 3380 에 안 들어 다음 쪽 맨 위, 셋째 표는 그 아래.
  * 줄을 둘째 표가 민 자리로 보면 다 앵커 쪽이었다). 아니면 줄이 문단 위에서 이 표 높이만큼 내려가지 않은 표만 제 자리(flowTop)에서 본다.
+ * wide = 이 표와 앞 표가 모두 본문 폭 절반보다 넓다.
  * 돌려주는 값: "below" = 앞 표 아래에 쌓여 넘어간 표(앵커 쪽 뒤 빈 문단은 앵커 줄 아래 앵커 쪽 바닥에 남는다), "own" = 제 자리에서 넘어간 표, null = 넘어가지 않는다
  */
 export function followerNextPage(t: FlowTable & { vertOffset: number }, o: {
-  segV: number; paraTop: number; hasText: boolean; body: number; floor: number; prevBottom?: number; prevSum?: number; prevTableBottom?: number
+  segV: number; paraTop: number; hasText: boolean; body: number; floor: number; prevBottom?: number; prevSum?: number; prevTableBottom?: number; wide?: boolean
 }): "below" | "own" | null {
   const whole = t.outTop + t.declared + t.outBottom
   if (whole > o.body) return null
@@ -612,7 +613,22 @@ export function followerNextPage(t: FlowTable & { vertOffset: number }, o: {
   // (한컴 PDF: 외교부 인사 보도자료 끝 문단의 표 둘은 앞 줄 끝부터 쌓여 줄 67819 = 둘 바닥, 둘 다 1쪽. 맞는지 보지 않으면 둘째 표를 2쪽으로 넘겼다)
   const start = o.segV - (o.prevSum ?? 0), target = Math.max(o.paraTop, o.prevTableBottom ?? 0)
   if (o.prevBottom !== undefined && Math.abs(o.prevBottom - o.segV) <= 100 && Math.abs(start - target) <= 300) return o.segV + whole > o.body ? "below" : null
-  return o.segV - o.paraTop < whole - 100 && flowTop(o.segV, o.paraTop, o.hasText, t, o.floor) + t.declared + t.outBottom > o.body ? "own" : null
+  // 줄이 문단 위에 그대로 저장돼 표에 밀리지 않은 캐시라도 나란히 놓일 수 없는 폭의 표(wide)는 앞 표 아래에 쌓인다(rhwp issue1663 한컴 2020 PDF
+  // 2쪽: 본문 65762 의 빈 문단에 앵커한 높이 60000·58800 표 둘, 그 줄과 뒤 빈 문단 셋이 모두 0)
+  const under = o.wide && o.segV - o.paraTop <= 100 ? o.paraTop + (o.prevSum ?? 0) + t.outTop : 0
+  return o.segV - o.paraTop < whole - 100 && Math.max(flowTop(o.segV, o.paraTop, o.hasText, t, o.floor), under) + t.declared + t.outBottom > o.body ? "own" : null
+}
+
+/** 앵커 줄에서 세로 오프셋만큼 내려와 쪽을 넘긴 표가 앵커 쪽에 남긴 빈자리: 그 쪽과 표 위 */
+export interface GapAbove { page: number; top: number }
+
+/**
+ * 그 빈자리에 놓인 글 문단인가: 첫 줄(first)이 앞 줄 끝(prevEnd, 문단 위 간격 before 까지) 바로 아래이고 끝 줄 바닥(bottom)이 표보다 위다. 한컴은 그 문단을
+ * 앵커 쪽에 두고, 그 뒤 되돌아간 문단부터 표가 끝난 쪽이다(rhwp issue3637 한컴 PDF 18 ~ 20쪽: 줄 2380 에서 7700 내려온 세 쪽 표 위 7000 에
+ * "건설기계관리법", 표 끝 아래 5604 의 빈 문단은 20쪽)
+ */
+export function inGapAbove(gap: GapAbove, first: number, bottom: number, prevEnd: number, before = 0): boolean {
+  return first >= prevEnd - 100 && first <= prevEnd + before + 300 && bottom > first && bottom <= gap.top + 100
 }
 
 /** 앞 쪽 끝(prevEnd)에서 시작한 표의 저장 높이(첫 쪽 몫)가 본문 바닥 근처(1000 안, mayCrossPage 와 같은 폭)까지 찬다 */

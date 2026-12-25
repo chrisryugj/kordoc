@@ -3,6 +3,9 @@
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse, hwpxToHwp, type ParseSuccess } from "../../src/index.js"
+import { detectHwp5SectionPages } from "../../src/hwp5/page-boundary.js"
+import { openHwp5Container, readHwp5SectionRecords, readHwp5SectionStreams } from "../../src/hwp5/parser.js"
+import { TAG_PARA_HEADER, TAG_PARA_LINE_SEG } from "../../src/hwp5/record.js"
 
 const NS = `xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"`
 
@@ -42,4 +45,21 @@ export async function readBoth<T>(body: string, pick: (r: ParseSuccess) => T): P
   const hwpx = await pack(body)
   const of = async (buf: Buffer): Promise<T> => { const r = await parse(buf); assert.ok(r.success); return pick(r) }
   return { hwpx: await of(hwpx), hwp: await of(Buffer.from(await hwpxToHwp(hwpx))) }
+}
+
+/** 저장된 줄로 정한 HWP 쪽 수. HWP 로 옮길 때 글 없는 문단의 줄이 빠지므로 최상위 문단에는 자리 0 의 줄을 채운다 */
+export async function hwpCachedPages(body: string): Promise<number> {
+  const c = openHwp5Container(Buffer.from(await hwpxToHwp(await pack(body))))
+  const records = readHwp5SectionRecords(c, readHwp5SectionStreams(c), [])[0]!
+  const data = Buffer.alloc(36)
+  for (const [at, v] of [[8, 1000], [12, 1000], [16, 850], [20, 600], [28, 42520]]) data.writeInt32LE(v, at)
+  const filled = records.flatMap((r, i) => {
+    if (r.tagId !== TAG_PARA_HEADER || r.level !== 0) return [r]
+    const end = records.findIndex((n, k) => k > i && n.level === 0)
+    const own = records.slice(i + 1, end < 0 ? undefined : end)
+    return own.some(n => n.level === 1 && n.tagId === TAG_PARA_LINE_SEG) ? [r] : [r, { tagId: TAG_PARA_LINE_SEG, level: 1, size: 36, data }]
+  })
+  const d = detectHwp5SectionPages(filled)
+  assert.ok(d.usable)
+  return d.pages
 }
