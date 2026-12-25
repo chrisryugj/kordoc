@@ -11,7 +11,7 @@
  *  ③ 양방향(수평/수직) 컷을 모두 계산해 더 큰 갭 선택 + 최소 갭 5pt
  */
 
-import { groupByY, mergeLineSimple, dominantStyle, computeBBox, type NormItem } from "./text-line.js"
+import { ARROW_HEAD, groupByY, mergeLineSimple, dominantStyle, computeBBox, type NormItem } from "./text-line.js"
 import { bodyLineJoins, type WrapLexicon } from "./line-wrap.js"
 import { maxOf, minOf } from "./large-arrays.js"
 
@@ -113,7 +113,8 @@ export function xyCutOrder(items: NormItem[], gapThreshold: number, depth = 0, w
 
   const hValid = hCut.gap >= minGap
   const vValid = (vCut.gap >= vMinGap || (vCut.gap >= PROSE_GUTTER_MIN_GAP && isProseGutter(items, vCut.position))) &&
-    !splitsSpacedLabel(items, vCut.position) && !splitsLoneRowTail(items, vCut.position) && !splitsEmptyFieldRows(items, vCut.position) && !splitsMarkerColumn(items, vCut.position)
+    !splitsSpacedLabel(items, vCut.position) && !splitsLoneRowTail(items, vCut.position) && !splitsEmptyFieldRows(items, vCut.position) && !splitsMarkerColumn(items, vCut.position) &&
+    !arrowRows(items.filter(i => i.x + i.w / 2 < vCut.position), items.filter(i => i.x + i.w / 2 >= vCut.position))
 
   // 축 선택: 기본 Y 우선 (한국 공문서는 단일 컬럼 위주 — 코퍼스 검증 결과 Y 우선이 안정적).
   // 단, 수직 갭이 수평 갭보다 명백히 크면(1.5×) 컬럼 분리로 보고 X 우선
@@ -219,6 +220,17 @@ function splitsMarkerColumn(items: NormItem[], cutX: number): boolean {
 }
 
 const MARKER_ITEM = /^(\d{1,3})\)$/
+
+/**
+ * 화살표 줄 — 양쪽에 글이 있는 줄마다 오른쪽 글이 화살표로 시작하면 두 단이 아니라 "앞말 → 뒷말" 한 줄씩이다. 가르면 앞말이 모두 먼저 나오고
+ * 뒷말이 뒤에 몰렸다(선거 사례집 일러두기 "‘「공직선거법」’ ⇢ ‘선거법’ 또는 ‘법’으로 표기" 다섯 줄). 왼쪽이 빈 줄은 뒷말이 넘어간 줄이다
+ */
+export function arrowRows(left: NormItem[], right: NormItem[]): boolean {
+  const shared = groupByY([...right].sort((a, b) => b.y - a.y))
+    .map(row => row.reduce((a, b) => (b.x < a.x ? b : a)))
+    .filter(r => left.some(l => Math.abs(l.y - r.y) <= l.fontSize * 0.5))
+  return shared.length > 0 && shared.every(r => ARROW_HEAD.test(r.text))
+}
 
 /**
  * 번호 열 머리글 — 번호 바로 위 줄(줄 간격 두 배 안)에 왼쪽·오른쪽 머리글이 나란히 놓이고, 왼쪽 머리글 왼끝이 번호 열 왼끝에,

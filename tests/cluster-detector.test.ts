@@ -24,6 +24,14 @@ describe("detectClusterTables", () => {
     assert.deepEqual(detectClusterTables(items, 1), [])
   })
 
+  it("화살표로 시작하는 뒷말뿐인 두 칸 줄은 목록이고, 화살표 없는 머리 행이 있으면 표다", () => {
+    const list = [["● 공직선거관리규칙", "규칙"], ["● 지방교육자치법", "교자법"], ["● 선거관리위원회", "선관위"], ["● 정치자금법", "자금법"]]
+      .flatMap(([a, b], k) => [item(a, 105, 400 - k * 16, 100, 10), item(`⇢ ${b}`, 274, 400 - k * 16, 60, 10)])
+    assert.deepEqual(detectClusterTables(list, 1), [])
+    const table = detectClusterTables([item("본래 이름", 105, 416, 50, 10), item("줄인 이름", 274, 416, 50, 10), ...list], 1)
+    assert.deepEqual(table.map(t => t.table.cells.map(row => row.map(c => c.text)))[0]?.slice(0, 2), [["본래 이름", "줄인 이름"], ["● 공직선거관리규칙", "⇢ 규칙"]])
+  })
+
   it("OCR 두 단 본문: 장식 원을 읽은 한 글자 box 는 셀 길이 평균에서 뺀다 (ODL 141 포스터 오른쪽 단)", () => {
     // 번호 원·장식 원을 OCR 이 "0"·"6" 으로 읽은 box 가 본문 줄 사이마다 끼어 있다 — 평균에 넣으면 두 단 본문이 2열 표가 됐다
     const boxes: Array<[string, number, number, number, number, number]> = [

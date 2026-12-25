@@ -23,6 +23,7 @@ import type { WrapLexicon } from "./line-wrap.js"
 import { maxOf, minOf, pushAll } from "./large-arrays.js"
 import { Y_TOL, MIN_ROWS, MIN_COLS, type RowGroup, detectHeaderRow, mergeOverlappingRows, mergeMultiLineRows, groupByBaseline, hasSuspiciousGaps, extractColumnClusters, findTableRegionsByHeader, findTableRegions } from "./cluster-rows.js"
 import { buildClusterTable } from "./cluster-build.js"
+import { ARROW_HEAD } from "./text-line.js"
 
 /** parser.ts의 NormItem과 동일한 인터페이스 */
 export interface ClusterItem {
@@ -142,7 +143,7 @@ export function detectClusterTables(items: ClusterItem[], pageNum: number, rejec
   // 산문 역할의 후보도 표가 아니다 (table-roles.ts). 목차·차트는 호출 측이 그 영역의 글로 바꾼다
   return results.filter(r => {
     const twoColumns = isTwoColumnProse(r)
-    const prose = twoColumns || isProseTable(r.table) || gaplessCjkLines(r) || isFootnoteList(r, items) || isNumberedList(r) ||
+    const prose = twoColumns || isProseTable(r.table) || gaplessCjkLines(r) || isFootnoteList(r, items) || isNumberedList(r) || isArrowList(r) ||
       [...r.usedItems].every(it => it.fontName === "ocr") && isProseFragmentTable(r.table)
     if (prose && rejected) rejected.prose++
     // OCR 두 단 본문은 단 경계(군집 상자들 사이 빈 x 띠 가운데 양쪽 글이 고른 가장 넓은 것)를 알린다 — 호출 측이 글 판정으로 못 찾은
@@ -191,6 +192,16 @@ function isNumberedList(r: ClusterTableResult): boolean {
   if (marks.length !== filled.length) return false
   const text = minOf([...r.usedItems].filter(i => !marks.includes(i)).map(i => i.x))
   return text - maxOf(marks.map(i => i.x + i.w)) <= 3 * maxOf(marks.map(i => i.fontSize))
+}
+
+/**
+ * "앞말 → 뒷말" 목록 — 두 칸뿐이고 채워진 행마다 둘째 칸이 화살표로 시작하면 한 줄씩 적은 목록이다(선거 사례집 "● ‘선거관리위원회’ ⇢ ‘선관위’로 표기").
+ * 화살표 없는 머리 행이 있으면 표다("종전 | 변경")
+ */
+function isArrowList(r: ClusterTableResult): boolean {
+  if (r.table.cols !== 2) return false
+  const filled = r.table.cells.filter(row => row.some(cell => cell.text.trim()))
+  return filled.length > 1 && filled.every(row => row[0].text.trim() && ARROW_HEAD.test(row[1].text.trim()))
 }
 
 /**

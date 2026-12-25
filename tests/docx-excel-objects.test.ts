@@ -54,6 +54,17 @@ describe("DOCX 엑셀 개체", () => {
     assert.match(r.blocks[0].table!.caption!, /^엑셀 개체: ./)
   })
 
+  it("통합 문서의 숨긴 시트는 표에 표시하고, 경고는 쪽 번호 없이 엑셀 개체라고 적어 바깥 문서에 낸다", async () => {
+    const main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    const book = await workbook({ 예산: [["항목", "금액"], ["인건비", "1200"]], 비고: [["구분", "내용"], ["가온시", "협의 중"]] }, {
+      "xl/workbook.xml": `<workbook xmlns="${main}" xmlns:r="${REL}"><sheets><sheet name="예산" sheetId="1" r:id="rId1"/><sheet name="비고" sheetId="2" state="hidden" r:id="rId2"/></sheets></workbook>`,
+    })
+    const r = await read(object(), "book1.xlsx", book)
+    assert.deepEqual(r.blocks.map(b => b.invisibleText?.map(m => [m.reason, m.text])), [undefined, [["hidden", "구분 내용 가온시 협의 중"]]])
+    assert.deepEqual(r.warnings?.filter(w => w.code === "INVISIBLE_TEXT"), [{ code: "INVISIBLE_TEXT", message: "엑셀 개체 보이지 않는 글 1/1곳(숨긴 시트, 10자): 구분 내용 가온시 협의 중" }])
+    assert.equal((await read(object(), "book1.xlsx", book, {})).warnings?.some(w => w.code === "INVISIBLE_TEXT") ?? false, false, "표를 내지 않으면 알리지 않는다")
+  })
+
   it("표 칸 안 개체는 그 표 바로 뒤에, 칸에는 미리보기 그림이 남지 않는다", async () => {
     const r = await read(`<w:tbl><w:tr><w:tc>${text("칸 글")}${object()}</w:tc><w:tc>${text("옆 칸")}</w:tc></w:tr></w:tbl>`, "book1.xlsx", await BOOK)
     assert.deepEqual(r.blocks.map(b => b.table?.caption), [undefined, "엑셀 개체: 예산", "엑셀 개체: 비고"])

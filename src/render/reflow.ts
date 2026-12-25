@@ -386,6 +386,13 @@ function reflowBlockFlow(
         if (bodyFlow && s0 && num(s0, "vertpos") < cursorBefore) pageLimit = bodyH
         if (reserveC > 0) pageLimit = bodyH - reserveC
         if (bodyFlow && band && s0 && num(s0, "vertpos") < cursorBefore) zones.splice(zones.indexOf(band), 1)
+        // 저장 줄이 되돌아가 쪽이 넘어갔으면 앞 쪽에 고정된 개체의 띠도 지났다(rhwp issue6101 36501883 한컴 2020 PDF 2쪽: 1쪽 위 두문 표의 바닥 18750 이
+        // 2쪽 17280 에 다시 짠 문단을 1470 밀었다). 다단은 되돌아간 줄이 같은 쪽의 다음 단일 수 있어 둔다
+        if (bodyFlow && areaW === counter.bodyW && zones.some(z => z.paper)) {
+          let prev = cursorBefore, turned = false
+          for (const e of elements(lsa)) if (ln(e) === "lineseg") { turned ||= num(e, "vertpos") < prev; prev = num(e, "vertpos") }
+          if (turned) zones.splice(0, zones.length, ...zones.filter(z => !z.paper))
+        }
         const bottom = cachedParagraphBottom(lsa, bodyFlow)
         if (Number.isFinite(bottom)) {
           cursorV = bottom

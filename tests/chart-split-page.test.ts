@@ -218,7 +218,7 @@ test("tall inline charts in the selected switch branch preserve saved pages", as
   assert.equal(result.metadata.pageCount, 5)
   const untracked = await parse(input, { pages: [5], reflowPages: false })
   assert.ok(untracked.success)
-  assert.equal(untracked.metadata.pageMode, "section")
+  assert.deepEqual([untracked.metadata.pageMode, untracked.metadata.pageCount], ["layout", 5])
 })
 
 test("a tall inactive chart cannot make short repeated lines a usable page cache", async () => {

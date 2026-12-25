@@ -1,8 +1,8 @@
 /**
- * 보이지 않게 적힌 글 알림: 흰 바탕에 흰 글자, 3pt 미만 글자. 파서가 읽으면서 아는 글자 모양과 바탕만으로 찾고 글은 빼지 않는다(원문 보존).
+ * 보이지 않게 적힌 글 알림: 흰 바탕에 흰 글자, 3pt 미만 글자, 엑셀의 숨긴 시트·행·열. 파서가 읽으면서 아는 모양과 바탕만으로 찾고 글은 빼지 않는다(원문 보존).
  * kordoc 을 쓰는 앱이 문서를 AI 에게 읽힐 때 사람 눈에 안 보이는 글(숨긴 지시문)을 가려 낼 수 있게 사실만 낸다: 어느 글이 왜 안 보이는지.
  * 로고 옆에 흰 글자로 적은 기관 이름처럼 해롭지 않은 것도 같이 걸린다. 가리는 것은 호출자 몫이다.
- * 파서(HWPX·HWP 5.x·DOCX·PDF)는 문단·줄마다 모으고(noteInvisible·addInvisible), 블록을 다 만든 뒤 reportInvisible 이 블록 표지와 경고를 단다
+ * 파서(HWPX·HWP 5.x·DOCX·PDF·XLSX)는 문단·줄·칸마다 모으고(noteInvisible·addInvisible), 블록을 다 만든 뒤 reportInvisible 이 블록 표지와 경고를 단다
  */
 
 import type { IRBlock, InvisibleText, ParseWarning } from "./types.js"
@@ -63,6 +63,9 @@ interface InvisibleHit {
   /** PDF: 글이 시작하는 자리(블록 bbox 와 같은 좌표)와, 앞 곳에서 줄만 바뀌어 이어진 글인가(같은 블록이면 한 곳으로 센다) */
   at?: { x: number; y: number }
   goesOn?: boolean
+  /** 엑셀: 글이 든 표 블록(있으면 글로 찾지 않는다)과 칸 주소 */
+  block?: IRBlock
+  cells?: string
 }
 
 /** 문서 하나의 보이지 않는 글 모음 */
@@ -80,6 +83,8 @@ export const invisibleLog = (): InvisibleLog => ({ hits: [], paras: 0, more: { l
 const unmark = (s: string): string => s.replace(/[\x1C-\x1F]/g, "").replace(/\\([$<])|<\/?(?:u|sup|sub)>/g, (_m, literal?: string) => literal ?? "")
 /** 견주는 글: 표기를 풀고 빈칸을 뺀다 */
 const squash = (s: string): string => unmark(s).replace(/\s+/g, "")
+/** 글자 수: 표기를 풀고 빈칸을 뺀 길이 */
+export const inkLength = (s: string): number => (/[\s\\<\x1C-\x1F]/.test(s) ? squash(s).length : s.length)
 
 /**
  * 문단 하나의 보이지 않는 조각을 곳으로 모은다. 사이에 보이는 글이 없는 같은 까닭의 조각은 한 곳이다(낱말마다 글자 모양을 나눈 문서가 곳 수를
@@ -95,10 +100,10 @@ export function noteInvisible(log: InvisibleLog, pieces: InvisiblePiece[], conte
   }
 }
 
-/** 곳 하나를 모은다 */
-export function addInvisible(log: InvisibleLog, hit: Omit<InvisibleHit, "chars">): void {
+/** 곳 하나를 모은다. 글을 앞부분만 담은 곳은 글자 수(chars)를 따로 준다 */
+export function addInvisible(log: InvisibleLog, hit: Omit<InvisibleHit, "chars"> & { chars?: number }): void {
   if (!/[\p{L}\p{N}]/u.test(hit.text)) return
-  const chars = squash(hit.text).length
+  const chars = hit.chars ?? inkLength(hit.text)
   if (log.hits.length < MAX_INVISIBLE_HITS) log.hits.push({ ...hit, chars })
   else if (chars >= WARN_MIN_CHARS) log.more.long++
   else { log.more.short++; log.more.shortChars += chars }
@@ -156,7 +161,12 @@ function blockFinder(blocks: IRBlock[]): (hit: InvisibleHit) => number {
   }
 }
 
-const REASON_LABEL: Record<InvisibleReason, string> = { color: "흰 글자", size: `${INVISIBLE_PT}pt 미만 글자`, mode: "그리지 않는 글자" }
+const REASON_LABEL: Record<Exclude<InvisibleReason, "hidden">, string> = { color: "흰 글자", size: `${INVISIBLE_PT}pt 미만 글자`, mode: "그리지 않는 글자" }
+/** 경고에 적는 까닭. 엑셀이면 칸 주소까지("흰 글자 B3:C9"·"숨긴 행 5:20"·"숨긴 시트") */
+const reasonLabel = ({ reason, cells }: InvisibleText): string => {
+  const what = reason !== "hidden" ? REASON_LABEL[reason] : cells ? `숨긴 ${/^\d/.test(cells) ? "행" : "열"}` : "숨긴 시트"
+  return cells ? `${what} ${cells}` : what
+}
 
 /** 결과에 없을 수 있는 글을 가리는 기준 */
 export interface InvisibleScope {
@@ -178,7 +188,7 @@ export function reportInvisible(log: InvisibleLog, blocks: IRBlock[], warnings: 
   for (const hit of log.hits) {
     const outside = !!pages && !(hit.page !== undefined && pages.has(hit.page))
     if (outside && hit.chars < WARN_MIN_CHARS) continue
-    const at = find(hit)
+    const at = hit.block ? blocks.indexOf(hit.block) : find(hit)
     if (at < 0 && (outside || foundOnly)) continue
     const text = unmark(hit.text).replace(/\s+/g, " ").trim(), last = places[places.length - 1]?.entry
     if (hit.goesOn && at === prevAt && last?.reason === hit.reason) {
@@ -187,7 +197,7 @@ export function reportInvisible(log: InvisibleLog, blocks: IRBlock[], warnings: 
       continue
     }
     prevAt = at
-    const entry: InvisibleText = { text: text.slice(0, SNIPPET), chars: hit.chars, reason: hit.reason }
+    const entry: InvisibleText = { text: text.slice(0, SNIPPET), chars: hit.chars, reason: hit.reason, ...(hit.cells ? { cells: hit.cells } : {}) }
     if (at >= 0) (blocks[at].invisibleText ??= []).push(entry)
     places.push({ entry, page: (at >= 0 ? blocks[at].pageNumber : undefined) ?? hit.page })
   }
@@ -196,7 +206,7 @@ export function reportInvisible(log: InvisibleLog, blocks: IRBlock[], warnings: 
   const shortChars = places.reduce((n, p) => p.entry.chars < WARN_MIN_CHARS ? n + p.entry.chars : n, log.more.shortChars)
   found.slice(0, MAX_INVISIBLE_WARNINGS).forEach(({ entry, page }, n) => warnings.push({
     ...(page !== undefined ? { page } : {}),
-    message: `보이지 않는 글 ${n + 1}/${long}곳(${REASON_LABEL[entry.reason]}, ${entry.chars}자): ${entry.text.slice(0, 40)}`,
+    message: `보이지 않는 글 ${n + 1}/${long}곳(${reasonLabel(entry)}, ${entry.chars}자): ${entry.text.slice(0, 40)}`,
     code: "INVISIBLE_TEXT",
   }))
   if (shortChars >= SHORT_TOTAL_CHARS) {

@@ -344,9 +344,10 @@ export function reflowPara(
     // 용지 기준 어울림 개체 — 본문 좌표(용지 좌표에서 본문 원점을 뺀다)로 영역을 둔다. 같은 쪽의 뒤 문단 줄도 피해 간다
     // (한컴 저장본: 용지 왼쪽 3872 + 바깥 852 그림 35840 옆 줄 horzpos 37164 = 3872 − 왼쪽 여백 4252 + 852 + 35840 + 852)
     // 용지 기준 위 정렬 위아래 배치 개체는 같은 쪽 뒤 글이 겹치지 못하는 온 폭 띠다 — 띠에 닿는 줄부터 띠 아래로, 쪽에 안 들면 다음 쪽
-    // (한컴 PDF: 용지 위 48283 그림 27084 에 닿은 문단이 새 쪽 800 — 종전엔 흐름에서 빼 그림 자리에 글을 겹쳤다)
+    // (한컴 PDF: 용지 위 48283 그림 27084 에 닿은 문단이 새 쪽 800 — 종전엔 흐름에서 빼 그림 자리에 글을 겹쳤다). 쪽 기준 개체도 본문 위에서 잰 같은 띠다
+    // (rhwp issue7696 page-anchored-band 한컴 2024 PDF 3쪽: 본문 20000 에서 시작하는 높이 15000 사각형 위에 열 줄, 나머지 줄은 그 아래)
     const paperBand = wrapAttr === "TOP_AND_BOTTOM" && (pos?.getAttribute("vertAlign") ?? "TOP") === "TOP"
-    if (vertRel === "PAPER" && bodyFlow && (wrapAttr !== "TOP_AND_BOTTOM" || paperBand)) {
+    if (bodyFlow && (paperBand ? vertRel !== "PARA" : vertRel === "PAPER" && wrapAttr !== "TOP_AND_BOTTOM")) {
       const [oxL, oyT, paperW] = paperOrigin(p)
       const hRel = pos?.getAttribute("horzRelTo") ?? "COLUMN", hAlign = pos?.getAttribute("horzAlign") ?? "LEFT"
       const ho = num(pos, "horzOffset"), base = hRel === "PAPER" ? -oxL : hRel === "PARA" ? marginL : 0, span = hRel === "PAPER" ? paperW : hRel === "PARA" ? avail : areaW

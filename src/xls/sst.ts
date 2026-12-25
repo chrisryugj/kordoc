@@ -14,6 +14,8 @@
 import { decodeCompressed, decodeUtf16Le } from "./encoding.js"
 import { combineWithContinue, type BiffRecord, OP_SST } from "./record.js"
 import type { ScriptKind } from "../script-tags.js"
+import { MAX_RICH_STRINGS } from "../xlsx/invisible.js"
+import type { XlsHiding } from "./invisible.js"
 
 /** 서식 run: [글자 자리 ich, 첨자 종류]. 그 자리부터 다음 run 앞까지 ([MS-XLS] 2.5.129 FormatRun) */
 export type SstRun = [number, ScriptKind | null]
@@ -21,8 +23,8 @@ export type SstRun = [number, ScriptKind | null]
 interface ParseStringResult {
   text: string
   consumed: number
-  /** 첨자 run 이 하나라도 있는 문자열의 run 목록 (scriptOf 를 줬을 때만) */
-  runs?: SstRun[]
+  /** 서식 run 의 [글자 자리 ich, FontIndex] (readRuns 일 때만) */
+  runs?: Array<[number, number]>
 }
 
 /**
@@ -47,7 +49,7 @@ function parseString(
   offset: number,
   segments: number[],
   segCursor: { idx: number },
-  scriptOf?: (ifnt: number) => ScriptKind | null,
+  readRuns: boolean,
 ): ParseStringResult | null {
   if (offset + 3 > buf.length) return null
 
@@ -118,15 +120,15 @@ function parseString(
   const text = decodeUtf16Le(Buffer.concat(charBytes))
 
   // rich runs: FormatRun = ich(2) + ifnt(2). 글자 뒤에 와서 CONTINUE 경계에 새 flags 바이트가 없다
-  let runs: SstRun[] | undefined
-  if (richSt && scriptOf && off + 4 * cRun <= buf.length) {
-    const list: SstRun[] = []
+  let runs: Array<[number, number]> | undefined
+  if (richSt && readRuns && off + 4 * cRun <= buf.length) {
+    const list: Array<[number, number]> = []
     for (let k = 0; k < cRun; k++) {
       const ich = buf.readUInt16LE(off + 4 * k)
-      if (ich < cch) list.push([ich, scriptOf(buf.readUInt16LE(off + 4 * k + 2))])
+      if (ich < cch) list.push([ich, buf.readUInt16LE(off + 4 * k + 2)])
     }
     // run 은 ich 오름차순이어야 한다: 어긋난 파일도 글자가 겹치거나 빠지지 않게 정렬
-    if (list.some(([, kind]) => kind)) runs = list.sort((a, b) => a[0] - b[0])
+    if (list.length) runs = list.sort((a, b) => a[0] - b[0])
   }
   if (richSt) off += 4 * cRun
   // extRst 스킵
@@ -157,10 +159,10 @@ export function decodeSST(records: BiffRecord[]): string[] {
 }
 
 /**
- * SST 디코딩 + 첨자 run. scriptOf 는 FontIndex → 첨자 종류(Font.sss), 주지 않으면 run 을 읽지 않는다.
- * runs 는 첨자 run 이 든 문자열(isst)만 담는다
+ * SST 디코딩 + 첨자 run. scriptOf 는 FontIndex → 첨자 종류(Font.sss), 주지 않으면 첨자를 보지 않는다.
+ * runs 는 첨자 run 이 든 문자열(isst)만 담는다. hiding 을 주면 안 보이는 글꼴의 조각이 든 문자열을 그 styles.runs 에 채운다
  */
-export function decodeSSTRuns(records: BiffRecord[], scriptOf?: (ifnt: number) => ScriptKind | null): { strings: string[]; runs: Map<number, SstRun[]> } {
+export function decodeSSTRuns(records: BiffRecord[], scriptOf?: (ifnt: number) => ScriptKind | null, hiding?: XlsHiding): { strings: string[]; runs: Map<number, SstRun[]> } {
   const runs = new Map<number, SstRun[]>()
   const sstIndex = records.findIndex(r => r.opcode === OP_SST)
   if (sstIndex < 0) return { strings: [], runs }
@@ -175,9 +177,14 @@ export function decodeSSTRuns(records: BiffRecord[], scriptOf?: (ifnt: number) =
   let off = 8
   const segCursor = { idx: 0 } // 문자열 간 공유 단조 커서
   for (let i = 0; i < cstUnique && off < combined.length; i++) {
-    const r = parseString(combined, off, segments, segCursor, scriptOf)
+    const r = parseString(combined, off, segments, segCursor, !!scriptOf || !!hiding?.pieces)
     if (!r) break
-    if (r.runs) runs.set(strings.length, r.runs)
+    if (r.runs) {
+      const scripts = scriptOf ? r.runs.map(([ich, ifnt]): SstRun => [ich, scriptOf(ifnt)]) : []
+      if (scripts.some(([, kind]) => kind)) runs.set(strings.length, scripts)
+      const pieces = hiding?.pieces && hiding.styles.runs.size < MAX_RICH_STRINGS ? hiding.pieces(r.text, r.runs) : undefined
+      if (pieces) hiding!.styles.runs.set(strings.length, pieces)
+    }
     strings.push(r.text)
     off += r.consumed
   }

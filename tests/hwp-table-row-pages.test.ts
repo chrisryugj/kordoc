@@ -543,10 +543,10 @@ describe("칸 안 쪽 나눔과 조판 캐시 판정", () => {
     const r = await parse(await pack(["하나", "둘", "셋", "넷", "다섯", "여섯"].map((t, i) => p(t, 0, i ? {} : { lead })).join("")), { reflowPages: false })
     assert.ok(r.success)
     if (r.success) assert.equal(r.metadata?.pageMode, "section")
-    // 넷까지는 문단마다 쪽(한 쪽 그림·수식 문단 표본)
+    // 넷도 같다(rhwp metafile-tone-controls 한컴 PDF 1쪽: 한 줄 문단 넷이 모두 0). 쪽 높이 개체가 든 문단이면 문단마다 쪽이다(hwp-stale-cache.test.ts)
     const four = await parse(await pack(["하나", "둘", "셋", "넷"].map((t, i) => p(t, 0, i ? {} : { lead })).join("")))
     assert.ok(four.success)
-    if (four.success) assert.deepEqual([four.metadata?.pageMode, four.metadata?.pageCount], ["layout", 4])
+    if (four.success) assert.deepEqual([four.metadata?.pageMode, four.metadata?.pageCount], ["reflow", 1])
   })
 
   it("다단 구역의 표는 쪽 흐름에 넣지 않는다", async () => {

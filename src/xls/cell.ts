@@ -10,6 +10,7 @@
 import { escapeLiteralTags, tidyScriptTags, wrapScript } from "../script-tags.js"
 import type { SstRun } from "./sst.js"
 import { escapeLiteralDollar, MAX_TABLE_CELLS } from "../table/builder.js"
+import { ALL_CELLS, markCell, type HidingStyles, type SheetHides, type ValueKind } from "../xlsx/invisible.js"
 import {
   OP_NUMBER,
   OP_RK,
@@ -25,6 +26,11 @@ import {
   OP_SHRFMLA,
   OP_ARRAY,
   OP_HLINK,
+  OP_ROW,
+  OP_COLINFO,
+  OP_CONDFMT,
+  OP_CONDFMT12,
+  OP_BKHIM,
   OP_BOF,
   OP_EOF,
   DT_CHART,
@@ -33,6 +39,7 @@ import {
   decodeRk,
   readCellHeader,
   type BiffRecord,
+  type CellHeader,
 } from "./record.js"
 import { decodeUtf16Le, decodeCompressed } from "./encoding.js"
 import { decodeHLink, hyperlinkRgce } from "./hlink.js"
@@ -188,6 +195,7 @@ function sstCellText(text: string, runs: SstRun[] | undefined): string {
  * @param bofIndex 본 시트 BOF의 records 인덱스
  * @param sst 디코딩된 SST
  * @param convertNum 숫자 셀 변환 훅 (날짜 서식 xf → ISO 문자열) — 미지정 시 숫자 그대로
+ * @param look 글을 안 보이게 하는 서식과, 이 시트에서 안 보이는 것을 모을 곳
  * @returns RawSheet — 다음 시트로 넘어갈 수 있는 endIndex 포함
  */
 export function extractSheetCells(
@@ -196,6 +204,7 @@ export function extractSheetCells(
   sst: string[],
   convertNum?: (n: number, ixfe: number) => CellValue,
   sstRuns?: Map<number, SstRun[]>,
+  look?: { styles: HidingStyles; hides: SheetHides },
 ): { sheet: RawSheet; endIndex: number } {
   const cells: RawCell[] = []
   const merges: MergeRange[] = []
@@ -207,10 +216,12 @@ export function extractSheetCells(
   // 칸은 BIFF8 열 끝 안만, 시트마다 표 칸 상한까지만 담는다. 종전엔 밖 칸도 객체로 다 만든 뒤 표로 펼 때 버려, MULRK 레코드
   // (칸 10,920개)로 된 16.5MB XLS 가 RSS 953MB, 열 256 안 칸만 31MB 면 2.2GB 였다. 상한에 닿으면 뒤 칸은 건너뛰고 병합만 더 읽는다
   let capped = false, mergesCapped = false
-  const add =(row: number, col: number, value: CellValue): void => {
+  const add = ({ row, col, ixfe }: CellHeader, value: CellValue, kind: ValueKind, isst?: number): void => {
     if (col >= BIFF8_COLS) return
     if (cells.length >= MAX_TABLE_CELLS) { capped = true; return }
     cells.push({ row, col, value })
+    const xf = look?.styles.xfs.get(ixfe), runs = isst === undefined ? undefined : look?.styles.runs.get(isst)
+    if (look && (xf || runs) && value !== null && value !== "") markCell(look.hides, row, col, xf, kind, runs)
   }
 
   let i = bofIndex + 1
@@ -241,7 +252,7 @@ export function extractSheetCells(
         const h = readCellHeader(rec.data)
         if (h && rec.data.length >= 14) {
           const n = rec.data.readDoubleLE(6)
-          add(h.row, h.col, convertNum ? convertNum(n, h.ixfe) : n)
+          add(h, convertNum ? convertNum(n, h.ixfe) : n, "number")
         }
         break
       }
@@ -249,7 +260,7 @@ export function extractSheetCells(
         const h = readCellHeader(rec.data)
         if (h && rec.data.length >= 10) {
           const n = decodeRk(rec.data.readInt32LE(6))
-          add(h.row, h.col, convertNum ? convertNum(n, h.ixfe) : n)
+          add(h, convertNum ? convertNum(n, h.ixfe) : n, "number")
         }
         break
       }
@@ -257,7 +268,7 @@ export function extractSheetCells(
         const m = decodeMulRk(rec.data, BIFF8_COLS)
         if (m) {
           for (const c of m.cells) {
-            add(m.row, c.col, convertNum ? convertNum(c.value, c.ixfe) : c.value)
+            add({ row: m.row, col: c.col, ixfe: c.ixfe }, convertNum ? convertNum(c.value, c.ixfe) : c.value, "number")
           }
         }
         break
@@ -268,14 +279,14 @@ export function extractSheetCells(
           const isst = rec.data.readUInt32LE(6)
           let value = escapedSst.get(isst)
           if (value === undefined) escapedSst.set(isst, (value = sstCellText(sst[isst] ?? "", sstRuns?.get(isst)))) // 태그 모양 글자 "<sub>" 는 \<sub> (#122)
-          add(h.row, h.col, value)
+          add(h, value, "text", isst)
         }
         break
       }
       case OP_LABEL: {
         const h = readCellHeader(rec.data)
         if (h) {
-          add(h.row, h.col, escapeLiteralTags(escapeLiteralDollar(decodeLabelString(rec.data))))
+          add(h, escapeLiteralTags(escapeLiteralDollar(decodeLabelString(rec.data))), "text")
         }
         break
       }
@@ -294,15 +305,16 @@ export function extractSheetCells(
             const next = records[j]
             if (next && next.opcode === OP_STRING) {
               const { text, last } = decodeFormulaString(records, j)
-              add(h.row, h.col, escapeLiteralTags(escapeLiteralDollar(text)))
+              add(h, escapeLiteralTags(escapeLiteralDollar(text)), "text")
               i = last // String 레코드(와 이어진 CONTINUE)까지 건너뛰기
             } else {
-              add(h.row, h.col, "")
+              add(h, "", "text")
             }
           } else {
             // 결과가 빈 글로 남은 칸(계산한 적 없음)도 HYPERLINK 의 결과는 둘째 인자 그대로라 상수면 화면 글을 안다
             const v = result.value ?? (link?.label ? escapeLiteralTags(escapeLiteralDollar(link.label)) : null)
-            add(h.row, h.col, convertNum && typeof v === "number" ? convertNum(v, h.ixfe) : v)
+            // 값으로 온 글은 오류 값이다(글 결과는 위의 String 레코드로 온다). HYPERLINK 의 상수 글만 글이다
+            add(h, convertNum && typeof v === "number" ? convertNum(v, h.ixfe) : v, typeof v === "number" ? "number" : result.value === null ? "text" : "other")
           }
         }
         break
@@ -312,11 +324,7 @@ export function extractSheetCells(
         if (h && rec.data.length >= 8) {
           const v = rec.data.readUInt8(6)
           const isErr = rec.data.readUInt8(7) === 1
-          if (isErr) {
-            add(h.row, h.col, errorCodeToText(v))
-          } else {
-            add(h.row, h.col, v === 1)
-          }
+          add(h, isErr ? errorCodeToText(v) : v === 1, "other")
         }
         break
       }
@@ -351,8 +359,27 @@ export function extractSheetCells(
         if (l && l.col < BIFF8_COLS) links.push({ row: l.row, col: l.col, target: l.url, ...(l.location ? { location: l.location } : {}) })
         break
       }
+      // 보이지 않는 글(xlsx/invisible.ts): 숨긴 행·열과, 흰 글자를 보이게 하는 칠(조건부 서식의 범위, 시트 배경 그림)
+      case OP_ROW:
+        if (look && rec.data.length >= 14 && rec.data.readUInt16LE(12) & 0x20) look.hides.rows.add(rec.data.readUInt16LE(0))
+        break
+      case OP_COLINFO:
+        if (look && rec.data.length >= 10 && rec.data.readUInt16LE(8) & 0x01) look.hides.cols.push([rec.data.readUInt16LE(0), rec.data.readUInt16LE(2)])
+        break
+      case OP_CONDFMT:
+      case OP_CONDFMT12: {
+        // refBound(rwFirst rwLast colFirst colLast): CondFmt 는 ccf(2)·플래그(2) 뒤, CondFmt12 는 그 앞에 머리 12바이트가 더 있다
+        const at = rec.opcode === OP_CONDFMT ? 4 : 16
+        if (!look || rec.data.length < at + 8) break
+        const [r1, r2, c1, c2] = [0, 2, 4, 6].map(k => rec.data.readUInt16LE(at + k))
+        look.hides.painted.push({ r1, c1, r2, c2 })
+        break
+      }
+      case OP_BKHIM:
+        look?.hides.painted.push(ALL_CELLS)
+        break
       default:
-        // 무시 (Row, Window, GUTS, etc)
+        // 무시 (Window, GUTS, etc)
         break
     }
 

@@ -6,6 +6,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { figureColumnBands } from "../src/pdf/page-regions.js"
+import { xyCutOrder } from "../src/pdf/xy-cut.js"
 import type { NormItem } from "../src/pdf/text-line.js"
 
 const item = (text: string, x: number, y: number, w: number, fontSize = 9): NormItem =>
@@ -60,5 +61,24 @@ describe("figureColumnBands — 단 끝줄과 쪽 꼬리말", () => {
     const bands = figureColumnBands(items, [])
     const band = (t: string) => bands?.findIndex(g => g.some(i => i.text === t)) ?? -1
     assert.equal(band("이는"), band("‘컴퓨터"), JSON.stringify(bands?.map(g => g.map(i => i.text))))
+  })
+
+  /** "앞말 → 뒷말" 줄 rows 와 그 위의 전폭 본문 열 줄. 화살표는 x 274, 뒷말은 x 288 에서 시작한다 */
+  const arrows = (rows: Array<[string, string]>) => [
+    ...Array.from({ length: 10 }, (_, k) => item(`full line ${k}`, 85, 400 - k * 16, 390, 10)),
+    ...rows.flatMap(([a, b], k) => [...(a ? [item(a, 105, 201 - k * 16, 100, 10)] : []), item(b, 288, 201 - k * 16, 106, 10)]),
+    // 화살표는 뒷말과 다른 글꼴이라 글 뒤에 따로 온 조각이고 밑줄이 1pt 낮다
+    ...rows.flatMap(([a, b], k) => a && b !== "오른쪽 단 글" ? [item(k % 2 ? "⇢" : "→", 274, 200 - k * 16, 10, 10)] : []),
+  ]
+  const joined = (groups: NormItem[][], a: string, b: string) => groups.some(g => g.some(i => i.text === a) && g.some(i => i.text === b))
+
+  it("앞말마다 화살표 뒷말이 같은 줄에 놓인 목록은 두 단이 아니다", () => {
+    const list: Array<[string, string]> = [["● 공직선거관리규칙", "규칙"], ["● 지방교육자치법", "교자법"], ["", "(부칙 포함)"], ["● 선거관리위원회", "선관위"]]
+    assert.equal(figureColumnBands(arrows(list), []), null)
+    const cut = xyCutOrder(arrows(list).slice(10), 15)
+    for (const [a, b] of list) if (a) assert.ok(joined(cut, a, b), JSON.stringify(cut.map(g => g.map(i => i.text))))
+    // 화살표 없는 줄이 하나라도 나란하면 두 단이다
+    const columns = figureColumnBands(arrows([...list, ["왼쪽 단 글", "오른쪽 단 글"]]), [])
+    assert.ok(columns && !joined(columns, "● 공직선거관리규칙", "규칙"))
   })
 })

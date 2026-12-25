@@ -179,9 +179,12 @@ export function cellLines(c: FlowCellInput, synthetic: boolean, zeroShift = fals
       for (const t of p.nest) {
         const d = t.vertOffset + t.outTop + t.declared + t.outBottom
         // 한컴 캐시는 앵커 줄을 표 아래에 두거나(문단 위에서 줄까지 표 높이) 다음 문단을 표 아래에 둔다(칸이 마지막 문단이면 칸 저장 높이가 표를 품는다)
-        const missed = raw - rawEnd < d - 100 && (next !== undefined ? next - raw < d - 100 : c.height < raw + d - 100)
-        const boxes = missed ? tableBoxes(t) : null
-        if (!boxes) continue
+        const below = raw - rawEnd < d - 100
+        const missed = below && (next !== undefined ? next - raw < d - 100 : c.height < raw + d - 100)
+        // 쪽을 넘긴 중첩 표: 저장 높이는 첫 쪽 몫이고 뒤 문단은 끝 쪽 자리에 저장돼 표 바로 아래도, 행을 다 쌓은 높이 아래도 아니다
+        const far = below && next !== undefined && next - raw > d + 3000
+        const boxes = missed || far ? tableBoxes(t) : null
+        if (!boxes || (far && next - raw >= boxes.total - 1000)) continue
         const t0 = (y === anchor ? anchor + t.vertOffset : y) + t.outTop
         for (const [a, b, row, src, cell, pad, rep] of boxes.lines) {
           out.push([t0 + a, t0 + b, { para: i, nest: { table: t, row, ...(cell !== undefined ? { cell } : {}), src }, ...(cell !== undefined && src?.brk ? { brk: true as const } : {}), ...(pad ? { pad } : {}), ...(rep ? { rep } : {}) }])

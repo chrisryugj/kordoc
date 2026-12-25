@@ -196,6 +196,11 @@ export function resetTail(tbl: Element): { tail: number; base: number } {
   return { tail, base }
 }
 
+/** 한컴이 쪽에서 가르지 않는 표: 글자처럼 놓은 표와 나누지 않는 표(pageBreak NONE). 칸 줄이 되돌아가도 쪽 나눔이 아니라 칸 안의 단이나 맞지 않는
+ *  캐시다(licbyl 5·18민주유공자 교육지원 신청서 한컴 PDF 2쪽: 둘째 쪽 표의 칸 글이 2단이라 3쪽으로 셌다. 렌더 table-pages.ts splitTable 과 같다) */
+export const keptWhole = (tbl: Element): boolean => tbl.getAttribute("pageBreak") === "NONE" ||
+  childElements(tbl).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") === "1"
+
 export function tableIntraBreaks(tbl: Element): number {
   return bandBreaks(tableIntraCells(tbl))
 }

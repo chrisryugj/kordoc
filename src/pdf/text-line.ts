@@ -610,6 +610,9 @@ export function groupByY(items: NormItem[]): NormItem[][] {
   return lines
 }
 
+/** 화살표로 시작하는 글 — "앞말 → 뒷말" 줄의 뒷말 */
+export const ARROW_HEAD = /^[→⇒⇢➔➜➝➞➡⟶⟹]/
+
 /**
  * 첨자 줄 병합 — 본문 줄보다 살짝 위에 뜬 작은 글자 조각(각주 마커 `*`, 원문자 ①,
  * 덧말)이 groupByY에서 별도 줄로 분리된 것을 본문 줄에 흡수한다.
