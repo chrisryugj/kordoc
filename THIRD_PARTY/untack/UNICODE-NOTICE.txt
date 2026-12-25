@@ -1,0 +1,14 @@
+The single-byte legacy codepage tables in
+crates/untack-core/src/legacy/codepages.rs are derived from Unicode's
+vendor mapping archive. Their URLs and SHA-256 hashes are recorded in
+crates/untack-core/src/legacy/codepages_sources.json.
+
+Copyright (c) 1991-2026 Unicode, Inc.
+Unicode License V3: see UNICODE-LICENSE.txt in this directory.
+
+The Romanian and Croatian Macintosh mapping data also carry this notice:
+Copyright (c) 1995-2002, 2005 by Apple Computer, Inc., all rights reserved.
+
+Microsoft's named numeric codepage tables are used when available. The
+published Apple external tables supply Romanian and Croatian mappings.
+Historical font-specific variants are not inferred from workbook bytes.

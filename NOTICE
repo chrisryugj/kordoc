@@ -384,3 +384,19 @@ Modifications:
 - 없음(가중치를 싣지 않고 켤 때만 받는다)
 
 License text: https://huggingface.co/schift-io/schift-ko-pii-ax-v1/blob/main/LICENSE
+
+================================================================================
+
+Untack v0.1.10
+https://github.com/LimePencil/untack
+
+Copyright (c) 2026 Jaeyoung Shin
+Licensed under the MIT License.
+
+Used in:
+- src/cell/untack/ — WASI reactor and JavaScript loaders for HanCell Cell8 parsing.
+
+Modifications:
+- Built the binary reader from the release tag, compressed it with Brotli, and bundled the matching Untack loaders.
+
+License, dependency notices, and release provenance: THIRD_PARTY/untack/
