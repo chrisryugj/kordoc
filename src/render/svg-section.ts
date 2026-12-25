@@ -169,6 +169,8 @@ export function renderSectionToPages(
     let lastSA = 0
     /** 앞 문단까지 위아래 배치 표·그림·도형이 끝난 쪽·바닥(본문 로컬). 문단 위와 쌓인 개체의 문단 위 판정(flowStackedFloats floor) */
     let tbBottom: { page: number; y: number } | undefined
+    /** 앞 문단들의 한 쪽에 든 위아래 배치 표(겹침 금지)가 차지한 자리: 쪽·위아래(본문 로컬)·가로, 바깥 여백까지 */
+    const bands: Array<{ page: number; top: number; bottom: number; x: [number, number] }> = []
     /** 바로 앞 줄 — 쪽 바닥을 넘친 줄을 새 쪽으로 옮길 때 */
     let prevSeg: { s: Element; p: Element; pages: number[]; idx: number; vs: number; sp: number } | undefined
     /** 앞 쪽 바닥에 안 들어 새 쪽 맨 위로 넘어간 빈 문단만 있는 쪽 — 바로 뒤 쪽·단 나누기 문단이 이 쪽에 선다 */
@@ -589,11 +591,27 @@ export function renderSectionToPages(
           // 줄 위에 두면 앞 표와 포개진다. rhwp issue8627 한컴 2020 PDF: 칸 안 그림으로 자란 앞 표 바닥 55318 바로 위 앵커 줄 54959 의 뒤 표)
           const overFloor = !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 && tbBottom && tbBottom.page === pagesOf[0] && floorPara !== p &&
             segV <= tbBottom.y && tbBottom.y - segV <= 1000 && !m0.chars.some(c => c.ch.trim() !== "") ? MT + tbBottom.y + omT : 0
-          const ty = Math.max(ty0, overFloor)
-          if (overFloor > ty0 || lead0 !== undefined) backPlace.set(o.el, { page: pagesOf[0], y: ty })
+          // 앞 문단의 표보다 위에서 시작해 그 표에 걸치는 뒤 문단의 표는 앞 표 바로 아래로 밀린다. 거기서 본문 바닥을 넘으면 칸 나눔 표도 가르지 않고 다음 쪽 맨 위다(gapNext).
+          // 뒤 글은 저장된 줄 자리 그대로다. 겹침을 허용한 표, 쪽 영역 제한을 끈 표, 옆에 나란한 표, 앞 표 안에서 시작하는 표(앞 표 높이를 크게 어림한 것이다. licbyl 국민연금 연계법
+          // 시행규칙 사망신고서 한컴 PDF 2쪽)는 밀리지 않는다(rhwp issue10691 float-table-crosses-band 7종
+          // 한컴 2022·2024 PDF: 줄 11200 + 오프셋 4070 의 표 21901 과 줄 12800 의 표 24886 이 15270 과 37171 에, 40000 이면 2쪽 맨 위. 두 표를 겹쳐 그렸다)
+          const spanB = floatSpanX(o.el, o.width, BODY_W, m0.paraPrId != null ? geom0.get(m0.paraPrId) : undefined)
+          const solid = !o.inline && !multiCol && !localCols && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 && pos?.getAttribute("allowOverlap") !== "1"
+          let crossed = 0
+          if (solid && pos?.getAttribute("flowWithText") !== "0") {
+            const top0 = Math.max(ty0, overFloor) - MT - omT
+            let top = top0
+            for (const b of bands) {
+              if (b.page !== pagesOf[0] || b.x[0] >= spanB[1] || spanB[0] >= b.x[1] || (top === top0 ? top >= b.top : top >= b.bottom)) continue
+              if (top + omT + h + omB > b.top + 100) top = b.bottom
+            }
+            if (top > top0) crossed = MT + top + omT
+          }
+          const ty = Math.max(ty0, overFloor, crossed)
+          if (overFloor > ty0 || crossed > 0 || lead0 !== undefined) backPlace.set(o.el, { page: pagesOf[0], y: ty })
           // 앞 표 위 틈에 들지 않아 앞 표 끝 쪽으로 옮긴 문단의 표는 그 쪽 다음 쪽 맨 위에서 시작한다. 문단 흐름은 앞 표 꼬리 아래에 이어진다
           // (rhwp issue8480 prism 한컴 2024 PDF 82~84쪽: 57727 표가 83쪽 맨 위에서 84쪽까지, 82쪽 <표 6> 꼬리 아래는 뒤 문단의 작은 표와 주석)
-          const gapNext = floorPara === p && !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0
+          const gapNext = !o.inline && wrapP === "TOP_AND_BOTTOM" && nTb === 1 && segK === 0 && (floorPara === p || crossed > 0 && crossed + h + omB > MT + BODY_H)
           // 위 캡션은 표 위에 선다. 행 계획은 그리기(drawObject)와 같이 캡션 아래 표 위에서
           const capTop = !o.inline ? captionOf(o.el) : null, capOff = capTop?.side === "TOP" ? capTop.h + capTop.gap : 0
           // 앞 표에 밀린 줄의 표는 줄 자리에 그리지만 첫 쪽에 남길 행은 줄 − 위 간격에서 잰다(planTableRows)
@@ -641,6 +659,10 @@ export function renderSectionToPages(
           if (pushLike) {
             const pg = (stackF ? pagesOf[0] ?? cur : pagesOf[segK]) + span.pages, y = (span.pages ? span.endY - MT : ty - MT + h) + (capTop?.side === "BOTTOM" ? capTop.h + capTop.gap : 0) + omB
             if (wrapP === "TOP_AND_BOTTOM" && (!tbBottom || pg > tbBottom.page || (pg === tbBottom.page && y > tbBottom.y))) tbBottom = { page: pg, y }
+            if (solid && span.pages === 0) {
+              const top = ty - MT - omT, k = bands.findIndex(b => b.page > pg || (b.page === pg && b.top > top))
+              bands.splice(k < 0 ? bands.length : k, 0, { page: pg, top, bottom: y, x: spanB })
+            }
             // 글·글자처럼 놓은 개체가 든 첫 줄 하나 쪽 문단의 표: 아래(문단 끝)에서 줄이 표에 덮였는지 본다
             if (!localCols && segK === 0 && pagesOf.every(q => q === pagesOf[0]) && hasInk) {
               ownFloats.push({ el: o.el, page: pagesOf[0] + (stackF?.page ?? 0), y: ty })
