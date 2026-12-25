@@ -16,16 +16,15 @@
 import type { HwpRecord } from "./record.js"
 import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER } from "./record.js"
 import { normalizeCtrlId } from "./body-ctrl.js"
-import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, endsPageAt, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
+import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, endsPageAt, flowTableRows, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowSeg, type ReflowTable } from "../hwp-page-reflow.js"
-import { CTRL_ID_GSO, CTRL_ID_TBL, OBJECT_CTRLS, staleTopCache } from "./page-stale.js"
+import { CTRL_ID_COLD, CTRL_ID_GSO, CTRL_ID_SECD, CTRL_ID_TBL, OBJECT_CTRLS, overrunTopCache, staleTopCache } from "./page-stale.js"
+import { coldColumns, placeZones } from "./page-zones.js"
+import { endNotesPage } from "./page-end-notes.js"
 import { ctrlCharPos, findCellEnd, findDirectTable, hwp5FlowTable, plainAnchorTable, plainPara, recordText, tablePushesText } from "./page-flow-table.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
 const MIDPAGE_V = 2000
-
-/** "cold" 단 정의 컨트롤 ID (body-ctrl.ts 와 같은 값) */
-const CTRL_ID_COLD = 0x636f6c64
 
 /** 섹션 페이지 감지 결과 */
 export interface Hwp5SectionPageDetect {
@@ -56,17 +55,23 @@ export interface Hwp5SectionPageDetect {
 }
 
 /**
- * 지역 좌표 다단 구역의 단 수(아니면 0): 최상위 단 정의(CTRL_HEADER "cold", 속성 u16@4 bit 2~9 단 수, 간격 u16@6)가 하나뿐인 다단 구역에서
- * 최상위 줄 horzpos 가 모두 단 폭보다 작으면 되돌림마다 다음 단이다(hwpx/page-boundary.ts localColumns 와 같다)
+ * 지역 좌표 다단 구역의 단 수(아니면 0): 최상위 단 정의(CTRL_HEADER "cold")가 하나뿐인 다단 구역에서
+ * 최상위 줄 horzpos 가 모두 첫 단 폭보다 작으면 되돌림마다 다음 단이다(hwpx/page-boundary.ts localColumns 와 같다)
  */
 function localColumns(records: HwpRecord[], bodyW: number): number {
   const defs = records.filter(r => r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 8 && normalizeCtrlId(r.data.readUInt32LE(0)) === CTRL_ID_COLD)
   if (defs.length !== 1 || bodyW <= 0) return 0
-  const n = (defs[0].data.readUInt16LE(4) >>> 2) & 0xff
+  const { n, w } = coldColumns(defs[0].data, bodyW)
   if (n < 2) return 0
-  const colW = (bodyW - defs[0].data.readUInt16LE(6) * (n - 1)) / n
-  for (const r of records) if (r.tagId === TAG_PARA_LINE_SEG && r.level === 1) for (let off = 0; off + 36 <= r.data.length; off += 36) if (r.data.readInt32LE(off + 24) >= colW) return 0
+  for (const r of records) if (r.tagId === TAG_PARA_LINE_SEG && r.level === 1) for (let off = 0; off + 36 <= r.data.length; off += 36) if (r.data.readInt32LE(off + 24) >= w) return 0
   return n
+}
+
+/** 최상위 문단(PARA_HEADER 자리 i)의 첫 줄 vertpos */
+function firstLineV(records: HwpRecord[], i: number): number | undefined {
+  let k = i + 1
+  while (k < records.length && records[k].level > 0 && !(records[k].tagId === TAG_PARA_LINE_SEG && records[k].level === 1)) k++
+  return k < records.length && records[k].level === 1 && records[k].data.length >= 8 ? records[k].data.readInt32LE(4) : undefined
 }
 
 /** 칸 문단([pi+1, pe))의 PARA_TEXT 를 하나로 합쳐 돌려준다 */
@@ -266,9 +271,6 @@ function hwp5CellParaPages(
   }
 }
 
-/** "secd" 구역 정의 컨트롤 ID (body-ctrl.ts 와 같은 값) */
-const CTRL_ID_SECD = 0x73656364
-
 /**
  * 렌더러가 찍지 않는 빈 구역인가(hwpx/page-dom.ts blankSection 과 같은 판정): 문단 글이 공백뿐이고 컨트롤은 구역·단 정의뿐, 목록(바탕쪽·머리말 등) 없음.
  * 렌더러의 판정(글·개체 없는 문단만, 바탕쪽 없음)보다 좁게 본다
@@ -294,13 +296,25 @@ export function detectHwp5SectionPages(records: HwpRecord[], charSize?: (id: num
   return d
 }
 
+/** 구역 용지(PAGE_DEF)와 본문 높이·아래 여백(꼬리말 포함)·본문 폭 */
+function pageGeom(records: HwpRecord[]): { paper: Buffer | undefined; body: number; slack: number; bodyW: number } {
+  const paper = records.find(r => r.tagId === 0x49 && r.level === 2 && r.data.length >= 40)?.data // PAGE_DEF
+  // PAGE_DEF: width u32@0 height@4 left@8 right@12 top@16 bottom@20 header@24 footer@28 gutter@32 attr@36(bit0 가로, bit1-2 제책 2=위로 넘기기)
+  const pd = (o: number): number => paper ? paper.readUInt32LE(o) : 0
+  const landscape = paper ? (pd(36) & 1) === 1 : false, gutterTB = paper ? ((pd(36) >>> 1) & 3) === 2 : false
+  const body = paper ? bodyHeight({ width: pd(0), height: pd(4), landscape, top: pd(16), bottom: pd(20), header: pd(24), footer: pd(28), gutterTop: gutterTB ? pd(32) : 0 }) : 0
+  return { paper, body, slack: pd(20) + pd(28), bodyW: (landscape ? pd(4) : pd(0)) - pd(8) - pd(12) - (gutterTB ? 0 : pd(32)) }
+}
+
 /** 흐름 표와 그 칸 안 중첩 표에 FlowTable.spanCap 을 단다(옛 HWP 형식 저장본) */
 function capSpans(ft: FlowTable): void {
   ft.spanCap = true
   for (const c of ft.cells) for (const p of c.paras) for (const n of p.nest ?? []) capSpans(n)
 }
 
-function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (id: number) => number | undefined, numberPara?: (shapeId: number) => boolean, spanCap = false, spaceBefore?: (shapeId: number) => number): Hwp5SectionPageDetect & { gapHost?: number } {
+function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id: number) => number | undefined, numberPara?: (shapeId: number) => boolean, spanCap = false, spaceBefore?: (shapeId: number) => number): Hwp5SectionPageDetect & { gapHost?: number } {
+  const { paper, body, slack, bodyW } = pageGeom(source)
+  const zones = placeZones(source, body, bodyW), records = zones?.records ?? source
   /** 본문 흐름 표(spanCap 이면 capSpans) */
   const flowTable = (k: number, ce: number): ReturnType<typeof hwp5FlowTable> => {
     const ft = hwp5FlowTable(records, k, ce, 0, charSize, numberPara)
@@ -308,17 +322,12 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
     return ft
   }
   const pageAtPara: number[] = []
+  /** 최상위 문단마다 끝난 쪽 */
+  const endPages: number[] = []
   const splitParagraphs: Hwp5SectionPageDetect["splitParagraphs"] = new Map()
-  const paper = records.find(r => r.tagId === 0x49 && r.level === 2 && r.data.length >= 40)?.data // PAGE_DEF
   // 단 정의(CTRL_HEADER "cold", 속성 u16@4 bit 2~9 단 수)가 둘 이상이면 다단 구역 (render/hwp5-scene.ts 와 같은 해석)
-  const multiCol = records.some(r => r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 6
+  let multiCol = records.some(r => r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 6
     && normalizeCtrlId(r.data.readUInt32LE(0)) === CTRL_ID_COLD && ((r.data.readUInt16LE(4) >>> 2) & 0xff) > 1)
-  // PAGE_DEF: width u32@0 height@4 left@8 right@12 top@16 bottom@20 header@24 footer@28 gutter@32 attr@36(bit0 가로, bit1-2 제책 2=위로 넘기기)
-  const pd = (o: number): number => paper ? paper.readUInt32LE(o) : 0
-  const landscape = paper ? (pd(36) & 1) === 1 : false, gutterTB = paper ? ((pd(36) >>> 1) & 3) === 2 : false
-  const body = paper ? bodyHeight({ width: pd(0), height: pd(4), landscape, top: pd(16), bottom: pd(20), header: pd(24), footer: pd(28), gutterTop: gutterTB ? pd(32) : 0 }) : 0
-  const slack = pd(20) + pd(28)
-  const bodyW = (landscape ? pd(4) : pd(0)) - pd(8) - pd(12) - (gutterTB ? 0 : pd(32))
   const rowPages = new Map<number, number[]>(), rowEnds = new Map<number, number[]>(), cellPages = new Map<number, CellParaPage[]>()
   const ctrlPages = new Map<number, number>()
   /** 지역 좌표 다단 구역은 단을 쪽처럼 센다(hwpx/page-boundary.ts 와 같다) */
@@ -402,6 +411,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
     const divideSort = rec.data.length >= 12 ? rec.data.readUInt8(11) : 0
     const explicit = (divideSort & 0x04) !== 0
     const ord = pageAtPara.length
+    if (zones) multiCol = zones.cols[ord] > 1
     if (rf && explicit && !first) {
       // 다시 흘린 구간은 다음 쪽 나누기에서 끝난다: 새 쪽부터 캐시 좌표로 센다
       cur = rf.page
@@ -460,15 +470,13 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
         if (r.tagId !== TAG_CTRL_HEADER || r.level !== 1 || r.data.length < 36 || normalizeCtrlId(r.data.readUInt32LE(0)) !== CTRL_ID_GSO) continue
         const a = r.data.readUInt32LE(4)
         if ((a & 1) !== 0 || ((a >>> 3) & 3) !== 2 || ((a >>> 5) & 7) !== 0 || (a & 0x2000) === 0 || ((a >>> 21) & 7) !== 1) continue
-        const o = { vertOffset: r.data.readInt32LE(8), height: r.data.readUInt32LE(20), outTop: r.data.readUInt16LE(32), outBottom: r.data.readUInt16LE(34) }
+        const o = { vertOffset: r.data.readInt32LE(8), height: r.data.readUInt32LE(20), outTop: r.data.readInt16LE(32), outBottom: r.data.readInt16LE(34) }
         spillObjs.push({ k, ...o })
         // 캡션 있는 개체(바로 아래 수준 LIST_HEADER)는 뺀다(page-flow-table.ts 칸 개체와 같다)
         if (records[k + 1]?.tagId !== TAG_LIST_HEADER) overObjs.push(o)
       }
       if (overObjs.length) {
-        let k = j + 1
-        while (k < records.length && records[k].level > 0 && !(records[k].tagId === TAG_PARA_LINE_SEG && records[k].level === 1)) k++
-        if (k < records.length && records[k].level === 1 && records[k].data.length >= 8) nextFirstV = records[k].data.readInt32LE(4)
+        nextFirstV = firstLineV(records, j)
       }
     }
     /** 글도 개체도 없는 빈 문단: 쪽 아래 절반에서 줄 하나 폭도 안 되게 되돌아가면 새 쪽이 아니다(hwpx/page-boundary.ts 와 같다) */
@@ -485,11 +493,9 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       const v0 = seg.length === 1 && seg[0].data.length === 36 ? seg[0].data.readInt32LE(4) : 0, vs0 = seg.length === 1 ? seg[0].data.readInt32LE(8) : 0
       overflow = v0 > 0 && v0 + vs0 > body + slack && vs0 <= body
       if (overflow && j < records.length) {
-        let k = j + 1
-        while (k < records.length && records[k].level > 0 && !(records[k].tagId === TAG_PARA_LINE_SEG && records[k].level === 1)) k++
         const next = records[j]
         const nextExplicit = next.data.length >= 12 && (next.data.readUInt8(11) & 0x04) !== 0
-        const nv = k < records.length && records[k].level === 1 && records[k].data.length >= 8 ? records[k].data.readInt32LE(4) : -1
+        const nv = firstLineV(records, j) ?? -1
         overflowAhead = nv >= vs0 && nv < v0 && !nextExplicit
       }
     }
@@ -500,7 +506,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       for (let k = i + 1; k < j; k++) {
         const c = records[k].data
         if (records[k].tagId === TAG_CTRL_HEADER && records[k].level === 1 && c.length >= 36 && OBJECT_CTRLS.has(normalizeCtrlId(c.readUInt32LE(0))) && (c.readUInt32LE(4) & 1) === 1)
-          h = Math.max(h, c.readUInt32LE(20) + c.readUInt16LE(32) + c.readUInt16LE(34))
+          h = Math.max(h, c.readUInt32LE(20) + c.readInt16LE(32) + c.readInt16LE(34))
       }
       const explicit = records[i].data.length >= 12 && (records[i].data.readUInt8(11) & 0x04) !== 0
       const data = Buffer.alloc(36)
@@ -536,14 +542,16 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
             prevObjLine = inlineObj
             continue
           }
-          // HWPX 쪽 다단 예외(colCount>1일 때 h 우측 점프 배제)는 여기선 미적용 —
-          // pairs 10쌍에서 HWPX와 결과 동일 검증. 다단 HWP5에서 어긋나면 그쪽 규칙 이식
+          // 다단에서 되돌아간 줄이 앞 줄보다 오른쪽이면 옆 단이다(hwpx/page-boundary.ts 와 같다). 단마다 가로 0 부터 저장된 구역(localCols)은 가로 자리로 단을
+          // 가릴 수 없고, cur 가 단 번호라 들여 쓴 첫 줄이어도 다음 단으로 넘긴다
           // 쪽 아래 절반의 같은 vertpos 는 새 쪽이 아니다(hwpx/page-boundary.ts 와 같은 규칙). 문단 첫 줄은 앞 줄이 자리를 차지했을 때만 본다(같은 규칙)
-          const brk = !(paraFirst && lead && v === prevV && body > 0 && prevSegEnd + vs <= body) && ((v < prevV && !(paraFirst && blankPara && body > 0 && v >= body / 2 && prevV - v < MIDPAGE_V)) || (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) && prevSegEnd > v : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
+          // 단 영역에서 다음 단으로 넘어간 줄(placeZones)은 쪽 나눔이 아니다
+          const brk = !zones?.turns.get(k)?.has(off) && !(multiCol && !localCols && v < prevV && h > prevH) && !(paraFirst && lead && v === prevV && body > 0 && prevSegEnd + vs <= body) && ((v < prevV && !(paraFirst && blankPara && body > 0 && v >= body / 2 && prevV - v < MIDPAGE_V)) || (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) && prevSegEnd > v : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
             // 글자처럼 놓은 개체만 든 한 줄 문단이 아래 여백까지도 넘치면 다음 쪽 맨 위(hwpx/page-boundary.ts 와 같다)
             || (paraFirst && overflow && !overflowAhead && v >= prevV)
             // 앞 개체 줄과 절반 넘게 겹쳐 저장된 개체 줄은 다음 쪽(hwpx/page-boundary.ts 와 같다)
-            || (paraFirst && inlineObj && prevObjLine && prevSegEnd - v > Math.max(1000, vs / 2))
+            || (paraFirst && inlineObj && prevObjLine && prevSegEnd - v > Math.max(1000, vs / 2)
+              && !(body > 0 && prevSegEnd + vs <= body && ((off + 40 < r.data.length ? r.data.readInt32LE(off + 40) : firstLineV(records, j)) ?? 0) < v + vs))
             // 글도 개체도 없는 문단 첫 줄이 앞 개체 줄 위 절반에 저장됐으면 다음 쪽(hwpx/page-boundary.ts 와 같다. rhwp issue10455 천안 폐기물 계획
             // 한컴 2020 PDF 149쪽: 0 의 높이 63637 간지 표 줄 뒤 400 빈 문단부터 빈 쪽)
             || (paraFirst && blankPara && prevObjLine && v > prevV && prevSegEnd - v > Math.max(1000, (prevSegEnd - prevV) / 2))
@@ -630,7 +638,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
         ks.push(k)
         const ft = flowTable(k, ce)
         markZeroShift(ft, strictBreaks, zeroBreaks, body, slack)
-        list.push({ ft, pushes: tablePushesText(c, bodyW), declared: c.readUInt32LE(20), outTop: c.readUInt16LE(32), outBottom: c.readUInt16LE(34), vertOffset: Math.max(0, c.readInt32LE(8)) })
+        list.push({ ft, pushes: tablePushesText(c, bodyW), declared: c.readUInt32LE(20), outTop: c.readInt16LE(32), outBottom: c.readInt16LE(34), vertOffset: Math.max(0, c.readInt32LE(8)) })
       }
       const placed = rf.place({ segs: segList, hasText, tables: list }, plainPara(records, j))
       unsizedFrom ??= rf.unsizedFrom
@@ -638,6 +646,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       placed.flows.forEach((f, n) => { if (f) applyLineMarks(list[n].ft!, f.flow, f.base, rowPages, cellPages) })
       if (hadSegs) parasWithSegs++
       pageAtPara.push(placed.page)
+      endPages.push(rf.page)
       first = false
       i = j
       continue
@@ -718,9 +727,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       // 통째 다음 쪽 맨 위로 미룬 표(deferTable, hwpx/page-boundary.ts 와 같다)
       let nextV: number | undefined
       if (ft && flow && !breaks && !chain && !stack && !placed?.shift && segList.length && j < records.length && tablePushesText(r.data, bodyW)) {
-        let q = j + 1
-        while (q < records.length && records[q].level > 0 && !(records[q].tagId === TAG_PARA_LINE_SEG && records[q].level === 1)) q++
-        if (q < records.length && records[q].level === 1 && records[q].data.length >= 8) nextV = records[q].data.readInt32LE(4)
+        nextV = firstLineV(records, j)
       }
       const lastSeg = segList[segList.length - 1]
       const deferred = nextV !== undefined ? deferTable(ft!, flow!, body, slack, nextV, lastSeg.v + lastSeg.vs, segEnd) : null
@@ -753,7 +760,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
         // 넘으면 빈 꼬리 조각 한 쪽 더(한컴 2020 PDF: 4쪽에 걸친 설명문·동의서 표가 5쪽 맨 위에 빈 조각, 뒤 빈 문단도 그 쪽. 넘는 몫 1682. 남는 자리가
         // 327·395 인 별표·행 나눔 표는 그 쪽에서 끝난다. rhwp issue9833 농업 직업교육 보고서 한컴 PDF 194쪽: 넘는 몫이 484 인 네 쪽 1×1 표도 그 쪽에서
         // 끝나고 뒤 "2) 전남생명과학고" 는 195쪽)
-        const outs = r.data.length >= 36 ? r.data.readUInt16LE(32) + r.data.readUInt16LE(34) : 0
+        const outs = r.data.length >= 36 ? r.data.readInt16LE(32) + r.data.readInt16LE(34) : 0
         // 끝 쪽 칸 뒤 문단의 중첩 표가 저장 높이보다 자라 본문 바닥을 넘어도 한 쪽 더(grownTailSpills, hwpx/page-boundary.ts 와 같다)
         const spill = breaks > 0 && (!flow || (flow.rolled && flow.pages <= breaks)) && body - (tailBase + outs) >= 1000 && tail + outs > body + 1000 ? 1
           : breaks > 0 && ft && flow && flow.pages <= breaks && grownTailSpills(ft, body) ? 1 : 0
@@ -841,6 +848,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       cur += intraAdd
       suppressMidReset = true
     }
+    endPages.push(cur)
     i = j
   }
   // 구역 끝까지 쪽을 넘기지 않았어도 미룬 표는 다음 쪽을 차지한다
@@ -851,9 +859,10 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
     floatEnd = Math.max(floatEnd, rf.floatEnd)
     if (rf.unmeasuredFrom !== undefined) cacheGapFrom ??= rf.unmeasuredFrom
   }
+  const endCol = localCols ? cur % localCols : undefined
   if (localCols) {
     const pg = (d: number): number => Math.floor(d / localCols)
-    pageAtPara.forEach((d, n) => { pageAtPara[n] = pg(d) })
+    for (const pages of [pageAtPara, endPages]) pages.forEach((d, n) => { pages[n] = pg(d) })
     for (const s of splitParagraphs.values()) for (const b of s.breaks) b.page = pg(b.page)
     for (const [k, d] of ctrlPages) ctrlPages.set(k, pg(d))
     for (const m of [rowPages, rowEnds]) for (const [k, ds] of m) m.set(k, ds.map(pg))
@@ -864,6 +873,12 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
     cur = pg(cur)
     floatEnd = pg(floatEnd)
   }
+  floatEnd = Math.max(floatEnd, endNotesPage(records, endPages, { page: cur, col: endCol, y: rf?.y }, body, bodyW, (k, top) => {
+    let ce = k + 1
+    while (ce < records.length && records[ce].level > records[k].level) ce++
+    const ft = flowTable(k, ce)
+    return (ft && flowTableRows(ft, top, body, slack)?.pages) ?? 0
+  }))
   return {
     pageAtPara,
     splitParagraphs,
@@ -876,6 +891,6 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
     rowEnds,
     cellPages,
     ctrlPages,
-    usable: pageAtPara.length > 0 && parasWithSegs === pageAtPara.length && !staleTopCache(records, body),
+    usable: pageAtPara.length > 0 && parasWithSegs === pageAtPara.length && !staleTopCache(records, body) && (reflowFrom.size > 0 || !overrunTopCache(records, body)),
   }
 }

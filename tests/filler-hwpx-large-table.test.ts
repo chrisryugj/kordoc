@@ -15,6 +15,7 @@ import { parseHwpxDocument } from "../src/hwpx/parser.js"
 import { previewTextFromBlocks } from "../src/roundtrip/preview-text.js"
 import { markdownToHwpx } from "../src/index.js"
 import type { IRBlock } from "../src/types.js"
+import { assertGrowth, elapsed } from "./time-budget.js"
 
 const SEC_NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"`
 const P = `<hp:p id="0" paraPrIDRef="0" styleIDRef="0" pageBreak="0" columnBreak="0" merged="0">`
@@ -51,16 +52,8 @@ const rowHeads = (n: number): string[][] => Array.from({ length: n }, (_, g) => 
 ]).flat()
 
 /** 8배 크기에 시간 32배 미만(제곱이면 64배). 작은 쪽이 잡음에 묻히게 빠르면 0.2초를 바닥으로 */
-async function assertNotQuadratic<T>(small: T, big: T, run: (x: T) => unknown): Promise<void> {
-  const time = async (x: T): Promise<number> => {
-    let best = Infinity
-    for (let k = 0; k < 3; k++) { const t0 = performance.now(); await run(x); best = Math.min(best, performance.now() - t0) }
-    return best
-  }
-  await time(small)
-  const a = await time(small), b = await time(big)
-  assert.ok(b < Math.max(200, a * 32), `작은 것 ${a.toFixed(1)}ms, 8배 ${b.toFixed(1)}ms`)
-}
+const assertNotQuadratic = <T>(small: T, big: T, run: (x: T) => unknown): Promise<void> =>
+  assertGrowth(elapsed(() => run(small)), elapsed(() => run(big)), a => Math.max(200, a * 32))
 
 describe("fillHwpx: 큰 표", () => {
   it("칸마다 표 전체를 다시 훑지 않는다", async () => {

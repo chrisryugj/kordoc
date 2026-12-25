@@ -6,7 +6,7 @@
 
 import { readInputFile } from "./shared/input-file.js"
 import { detectFormat, detectOle2Format, detectZipFormat } from "./detect.js"
-import { fillFormFields } from "./form/filler.js"
+import { fillBlocks } from "./form/fill-blocks.js"
 import { fillHwpx } from "./form/filler-hwpx.js"
 import type { FillInput } from "./form/match.js"
 import { markdownToHwpx } from "./hwpx/generator.js"
@@ -42,6 +42,8 @@ export interface FillFormOutput {
  * - "hwpx-preserve": HWPX 입력 → 원본 ZIP XML 직접 수정 (테두리/폰트/병합 등 100% 보존)
  * - "hwpx": 아무 포맷 → IRBlock → Markdown → HWPX 생성 (스타일 초기화됨)
  * - "markdown": 아무 포맷 → IRBlock → Markdown
+ *
+ * 누름틀이 든 HWPX·HWP 5.x 는 어느 출력이든 누름틀 이름으로 먼저 채운다.
  *
  * @example
  * ```ts
@@ -107,7 +109,7 @@ export async function fillForm(
     throw new Error(`서식 파싱 실패: ${parsed.error}`)
   }
 
-  const fill = fillFormFields(parsed.blocks, values)
+  const { rejected: _rejected, clickHere: _clickHere, ...fill } = await fillBlocks(buffer, parsed.blocks, values)
   const markdown = blocksToMarkdown(fill.blocks)
 
   if (outputFormat === "hwpx") {

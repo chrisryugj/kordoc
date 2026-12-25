@@ -3,6 +3,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { deflateSync } from "node:zlib"
 import { parse } from "../src/index.js"
+import { assertGrowth, cpuMs } from "./time-budget.js"
 import { BODY, cat, cf, deck, drawing, fbse, fopt, OTHER, outlineRef, overlapped, pf, pp9Tags, rec, shape, style, text, textBox, u16, u32, u8, utf16, type Slide } from "./review65-ppt-build.js"
 
 /** pib(1부터)를 보이는 그림 도형 */
@@ -50,15 +51,13 @@ describe("PPT 되풀이 예산", () => {
     const elapsed = async (atoms: number) => {
       const list = [...text(BODY, "\r".repeat(200_000)), ...Array.from({ length: atoms }, () => style())]
       const file = deck([{ list, shapes: [textBox("본문")] }])
-      const t = performance.now()
+      const t = cpuMs()
       const r = await parse(file)
       assert.ok(r.success)
       assert.equal(r.markdown, "본문")
-      return performance.now() - t
+      return cpuMs() - t
     }
-    await elapsed(1) // 데우기
-    const one = await elapsed(1), many = await elapsed(300)
-    assert.ok(many < one * 10 + 200, `레코드 1개 ${one.toFixed(0)}ms, 300개 ${many.toFixed(0)}ms`)
+    await assertGrowth(() => elapsed(1), () => elapsed(300), a => a * 10 + 200)
   })
 
   it("길이 0 인 첨자 run 은 문단에 담지 않는다: 두 글자 글 하나에 빈 run 2만 개를 두고 도형 2,000개가 가리키는 0.28MB 파일이 23초였다", async () => {
@@ -66,16 +65,14 @@ describe("PPT 되풀이 예산", () => {
     const empty = Array.from({ length: 5000 }, (_, i) => cf(0, position(i % 2 ? 30 : -30)))
     const file = (runs: Buffer[]) => deck([{ list: text(BODY, "m2", style(pf(3), cf(1), ...runs, cf(1, position(30)), cf(1))), shapes: Array.from({ length: 2000 }, () => shape({ box: outlineRef(0) })) }])
     const elapsed = async (runs: Buffer[]) => {
-      const f = file(runs), t = performance.now()
+      const f = file(runs), t = cpuMs()
       const r = await parse(f)
       assert.ok(r.success)
       assert.equal(r.blocks.length, 2000)
       assert.equal(r.blocks[0].text, "m<sup>2</sup>")
-      return performance.now() - t
+      return cpuMs() - t
     }
-    await elapsed([]) // 데우기
-    const none = await elapsed([]), many = await elapsed(empty)
-    assert.ok(many < none * 5 + 500, `빈 run 0개 ${none.toFixed(0)}ms, 5,000개 ${many.toFixed(0)}ms`)
+    await assertGrowth(() => elapsed([]), () => elapsed(empty), a => a * 5 + 500)
   })
 
   it("글자 수로 세어지지 않는 빈 run·번호 항목은 레코드 예산에서 뺀다: 슬라이드 2,000장이 그림 하나를 겹쳐 가리키는 1MB 파일이 16초였다", async () => {

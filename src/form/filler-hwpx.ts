@@ -27,7 +27,7 @@ import { processChartRows } from "./process-chart.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
-import { normalizeLabel, labelBase, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, inCellSlot, isAllLabelRow, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite } from "./match.js"
+import { normalizeLabel, labelBase, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite } from "./match.js"
 import type { FormField } from "../types.js"
 
 /** 이름표 칸 안 번호 자리 「(증) 제      호」: 제와 호 사이 빈칸 */
@@ -423,7 +423,8 @@ export async function fillHwpx(
       const inCellRows = new Set(table.rows.filter((row, r) => !skipRows.has(r) && isInCellLabelRow(row.map(cellLabelText)) && isInCellLabelRow(row.map(c => cellLines(c).join("\n")))))
 
       // 이름표·값·이름표·값 꼴 표의 값 열 칸은 이름표가 아니다 (pairValueCells, 인식과 같은 규칙). 병합 없는 고른 격자만
-      const pairValues = pairValueCells(table.rows.every(row => row.every(c => c.rowSpan <= 1 && c.colSpan <= 1)) ? table.rows.map(row => row.map(cellLabelText)) : [])
+      const grid = table.rows.every(row => row.every(c => c.rowSpan <= 1 && c.colSpan <= 1)) ? table.rows.map(row => row.map(cellLabelText)) : []
+      const pairValues = pairValueCells(grid), filledPairs = isFilledPairs(grid, pairValues)
 
       /** 처리 절차 그림 행(processChartRows)은 격자 행 번호로 본다 */
       const inProcess = (rowIdx: number): boolean => process.get(table)?.has(table.rows[rowIdx]?.[0]?.rowAddr ?? rowIdx) ?? false
@@ -438,7 +439,7 @@ export async function fillHwpx(
         }
         // 칸이 모두 이름표인 행: 옆 칸은 다음 머리라 값 칸이 아니다(isAllLabelRow). 첫 행이면 열 머리라 아래 전략 2 가 머리 아래 칸에
         // 쓰고, 표 가운데 행이면 칸 안 라벨 채우기만 한다("신청인 | 성명(법인명) | 생년월일(법인등록번호)")
-        const allLabels = isAllLabelRow(cells.map(cellLabelText), (cells[0]?.rowSpan ?? 1) > 1)
+        const allLabels = !(filledPairs && rowIdx > 0) && isAllLabelRow(cells.map(cellLabelText), (cells[0]?.rowSpan ?? 1) > 1)
         if (allLabels && rowIdx === 0 && firstRowAllLabels) continue
         for (let colIdx = 0; colIdx < cells.length; colIdx++) {
           if (pairValues.has(colIdx)) continue

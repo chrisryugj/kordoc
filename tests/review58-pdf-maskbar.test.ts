@@ -7,6 +7,7 @@ import assert from "node:assert/strict"
 import { foldFractionBars } from "../src/pdf/fraction-bars.js"
 import type { NormItem } from "../src/pdf/text-line.js"
 import type { LineSegment } from "../src/pdf/line-types.js"
+import { assertGrowth, cpuMs } from "./time-budget.js"
 
 const item = (text: string, x: number, y: number, w: number): NormItem =>
   ({ text, x, y, w, h: 10, fontSize: 10, fontName: "F", isHidden: false }) as NormItem
@@ -23,18 +24,17 @@ function page(n: number) {
   return { items, masks }
 }
 
-test("마스크 막대 분수 제자리 넣기가 분수 수에 선형이다 (8배 크기에 시간 16배 미만)", () => {
+test("마스크 막대 분수 제자리 넣기가 분수 수에 선형이다 (8배 크기에 시간 16배 미만)", async () => {
   const time = (n: number) => {
     const { items, masks } = page(n)
-    const t = performance.now()
+    const t = cpuMs()
     const r = foldFractionBars(items, [], [], masks)
     assert.equal(r.bars.size, n)
-    return performance.now() - t
+    return cpuMs() - t
   }
   time(500) // 데우기
-  const small = time(4000), large = time(32000)
-  // 고치기 전: 4천 개 약 0.4초 → 3만 2천 개 58초(100배 넘게)
-  assert.ok(large < small * 16, `분수 4천 개 ${small.toFixed(0)}ms → 3만 2천 개 ${large.toFixed(0)}ms (${(large / small).toFixed(1)}배, 선형이면 8배)`)
+  // 고치기 전: 4천 개 약 0.4초 → 3만 2천 개 58초(100배 넘게). 선형이면 8배
+  await assertGrowth(() => time(4000), () => time(32000), a => a * 16)
 })
 
 test("한 번 병합한 차례가 분수마다 찾아 끼우던 차례와 같다(조각 차례가 섞이고 같은 높이 분수가 겹쳐도)", () => {

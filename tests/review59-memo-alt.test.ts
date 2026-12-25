@@ -9,6 +9,7 @@ import JSZip from "jszip"
 import { parse } from "../src/index.js"
 import { docxComments } from "../src/docx/comments.js"
 import { DOMParser } from "../src/xml/dom.js"
+import { assertGrowth, elapsed } from "./time-budget.js"
 
 const NS = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
 const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -34,26 +35,16 @@ async function pptx(L: number, n: number): Promise<ArrayBuffer> {
   return zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" })
 }
 
-const ratio = async (few: () => Promise<unknown> | unknown, many: () => Promise<unknown> | unknown) => {
-  const time = async (f: () => Promise<unknown> | unknown) => { const t = performance.now(); await f(); return performance.now() - t }
-  await time(few); await time(many) // 데우기
-  // 다섯 번 번갈아 재고 가장 빠른 값: 한 번만 재면 작은 쪽(수 ms)이 다른 일에 흔들려 비율이 두 배 넘게 튀었다
-  let small = Infinity, large = Infinity
-  for (let i = 0; i < 5; i++) { small = Math.min(small, await time(few)); large = Math.min(large, await time(many)) }
-  return { small, large }
-}
-
 test("PPTX: 메모가 긴 문단 둘을 번갈아 가리켜도 메모마다 문단 전체를 다시 견주지 않는다 (메모 100배에 시간 5배 미만)", async () => {
   const few = await pptx(300_000, 4), many = await pptx(300_000, 400)
   const run = (b: ArrayBuffer) => async () => { const r = await parse(b); assert.ok(r.success && r.memos?.length) }
-  const { small, large } = await ratio(run(few), run(many))
   // 고치기 전: 메모 4개 약 0.15초, 400개 약 4.7초(30배 넘음)
-  assert.ok(large < small * 5, `메모 4개 ${small.toFixed(0)}ms → 400개 ${large.toFixed(0)}ms (${(large / small).toFixed(1)}배)`)
+  await assertGrowth(elapsed(run(few)), elapsed(run(many)), a => a * 5)
 })
 
 const runs = (ch: string, k: number) => Array.from({ length: k }, () => `<w:r><w:t>${ch.repeat(50)}</w:t></w:r>`).join("")
 
-test("DOCX: 메모가 긴 문단 둘을 번갈아 가리켜도 문단 글을 메모마다 다시 만들지 않는다 (메모 100배에 시간 10배 미만)", () => {
+test("DOCX: 메모가 긴 문단 둘을 번갈아 가리켜도 문단 글을 메모마다 다시 만들지 않는다 (메모 100배에 시간 10배 미만)", async () => {
   const body = (n: number) => {
     let a = runs("가", 4000), b = runs("나", 4000)
     for (let k = 0; k < n; k++) (k % 2 ? (b += `<w:r><w:commentReference w:id="${k}"/></w:r>`) : (a += `<w:r><w:commentReference w:id="${k}"/></w:r>`))
@@ -62,15 +53,13 @@ test("DOCX: 메모가 긴 문단 둘을 번갈아 가리켜도 문단 글을 메
   const comments = (n: number) => new DOMParser().parseFromString(`<w:comments ${W}>${Array.from({ length: n }, (_, k) => `<w:comment w:id="${k}"><w:p><w:r><w:t>m${k}</w:t></w:r></w:p></w:comment>`).join("")}</w:comments>`, "text/xml")
   const [b4, c4, b400, c400] = [body(4), comments(4), body(400), comments(400)]
   let out: ReturnType<typeof docxComments> = []
-  return ratio(() => docxComments(c4, b4), () => { out = docxComments(c400, b400) }).then(({ small, large }) => {
-    assert.equal(out.length, 400)
-    assert.equal(out.find(m => m.text === "m1")?.paragraph, "나".repeat(200_000))
-    // 고치기 전: 메모마다 문단(4,000조각) 글을 다시 만들어 100배 남짓
-    assert.ok(large < small * 10, `메모 4개 ${small.toFixed(0)}ms → 400개 ${large.toFixed(0)}ms (${(large / small).toFixed(1)}배)`)
-  })
+  // 고치기 전: 메모마다 문단(4,000조각) 글을 다시 만들어 100배 남짓
+  await assertGrowth(elapsed(() => docxComments(c4, b4)), elapsed(() => { out = docxComments(c400, b400) }), a => a * 10)
+  assert.equal(out.length, 400)
+  assert.equal(out.find(m => m.text === "m1")?.paragraph, "나".repeat(200_000))
 })
 
-test("DOCX: 겹친 범위 여럿이 긴 글을 덮어도 붙은 글이 같고, 범위마다 글을 따로 잇지 않는다 (범위 100배에 시간 10배 미만)", () => {
+test("DOCX: 겹친 범위 여럿이 긴 글을 덮어도 붙은 글이 같고, 범위마다 글을 따로 잇지 않는다 (범위 100배에 시간 10배 미만)", async () => {
   const make = (n: number) => {
     const starts = Array.from({ length: n }, (_, k) => `<w:commentRangeStart w:id="${k}"/>`).join("")
     const ends = Array.from({ length: n }, (_, k) => `<w:commentRangeEnd w:id="${k}"/>`).join("")
@@ -79,12 +68,10 @@ test("DOCX: 겹친 범위 여럿이 긴 글을 덮어도 붙은 글이 같고, �
     return () => docxComments(cm, body)
   }
   const few = make(4), many = make(400)
-  return ratio(few, many).then(({ small, large }) => {
-    const out = many()
-    assert.equal(out.length, 400)
-    assert.equal(out[399].anchor, "다".repeat(200_000))
-    assert.equal(out[0].offset, 0)
-    // 고치기 전: 범위 400개가 4,000조각을 따로 이어 100배 남짓
-    assert.ok(large < small * 10, `범위 4개 ${small.toFixed(0)}ms → 400개 ${large.toFixed(0)}ms (${(large / small).toFixed(1)}배)`)
-  })
+  // 고치기 전: 범위 400개가 4,000조각을 따로 이어 100배 남짓
+  await assertGrowth(elapsed(few), elapsed(many), a => a * 10)
+  const out = many()
+  assert.equal(out.length, 400)
+  assert.equal(out[399].anchor, "다".repeat(200_000))
+  assert.equal(out[0].offset, 0)
 })

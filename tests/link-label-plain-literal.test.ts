@@ -10,6 +10,7 @@ import assert from "node:assert/strict"
 import { markdownToHwpx, parse } from "../src/index.js"
 import { escapeGfm } from "../src/table/md-escape.js"
 import { toPlainMarkdown } from "../src/plain-markdown.js"
+import { budget } from "./time-budget.js"
 
 const LINK = "[&#91;붙임 2&#93; 명단 (참조)](http://a.kr/list)"
 const DOC = `앞 글 ${LINK} 뒤 글\n\n| 가 | 나 |\n|---|---|\n| ${LINK} | 2 |\n\n<table>\n<tr><td colspan="2">${LINK}</td></tr>\n<tr><td>1</td><td>2</td></tr>\n</table>\n`
@@ -55,5 +56,5 @@ test("라벨 찾기는 링크 주소 수에 선형이다 (주소 2만 개)", () 
   const t0 = performance.now()
   const out = escapeGfm(text)
   assert.ok(out.startsWith("\\&#91; ") && out.endsWith("\\&#93;"))
-  assert.ok(performance.now() - t0 < 3000, `${(performance.now() - t0).toFixed(0)}ms`)
+  assert.ok(performance.now() - t0 < budget(3000), `${(performance.now() - t0).toFixed(0)}ms`)
 })

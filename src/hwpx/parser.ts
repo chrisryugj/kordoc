@@ -46,7 +46,7 @@ import { CHART_ELEMENT, hwpxMayHoldCharts, loadHwpxChartParts } from "./chart-pa
 export { extractHwpxMetadataOnly } from "./metadata.js"
 
 /** Section fallback must replace provisional layout pages throughout the block tree. */
-function assignSectionPage(block: IRBlock, sectionNum: number): void {
+function assignSectionPage(block: IRBlock, sectionNum: number | undefined): void {
   const pending = [block]
   while (pending.length > 0) {
     const current = pending.pop()!
@@ -133,6 +133,10 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
 
   const sectionPaths = await resolveSectionPaths(zip)
   if (sectionPaths.length === 0) throw new KordocError("HWPX에서 섹션 파일을 찾을 수 없습니다")
+  // 한컴은 header 의 구역 수만큼만 연다(render/svg-render.ts 와 같다. rhwp hwpx-02 한컴 PDF 5쪽: secCnt 1 에 구역 파일 둘, 둘째 구역 글이 PDF 에 없다).
+  // 뒤 구역은 글만 내고 쪽은 주지 않는다
+  const openCount = Math.min(styleMap.sectionCount ?? Infinity, sectionPaths.length)
+  if (openCount < sectionPaths.length) warnings.push({ message: `문서 머리에 적힌 구역 수는 ${openCount}, 구역 파일은 ${sectionPaths.length}개: 한글은 ${openCount + 1}번째 구역부터 열지 않습니다(글은 쪽 번호 없이 결과에 넣었습니다)`, code: "INVISIBLE_TEXT" })
 
   // (#66) 실제 페이지 경계: 조판 캐시(linesegarray)가 있으면 pages 필터를 실제 페이지로
   // 적용해야 하므로 섹션을 미리 스킵할 수 없다 — 전 섹션 파싱 후 모드 확정, 블록 단위 필터.
@@ -184,9 +188,14 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
     // reflowPages 두 번째 읽기: 조판 캐시로 못 센 구역은 렌더러가 그린 쪽으로(page-reflow-fallback.ts)
     if (probe) shared.reflowPages = root => renderedSectionPages(root, probe.get(sectionPaths[si]))
     if (chartParts) await chartParts.readDocument(document)
-    const baseBefore = shared.pageState.base
+    const baseBefore = shared.pageState.base, stateBefore = { ...shared.pageState }
     const section = parseSectionDocument(document, src.hasDeleteBegins, styleMap, warnings, si + 1, shared,
       chartSource ? (doc, ctx) => chartSource.inspectSection(file.name, doc, ctx) : undefined)
+    if (si >= openCount) {
+      shared.pageState = stateBefore
+      clearRowPages(section)
+      for (const b of section) assignSectionPage(b, undefined)
+    }
     // 펼침 인자는 블록 약 12만 개부터 호출 스택을 넘어 구역이 통째로 빠진다.
     for (const b of section) allBlocks.push(b)
     sectionRanges.push({ sectionNum: si + 1, start, end: allBlocks.length, faint: shared.invisible.log.hits.length })
@@ -237,7 +246,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   // 문서 끝의 빈 구역(글·개체·바탕쪽 없음)은 쪽으로 세지 않는다 — 렌더러도 찍지 않는다(licbyl2 과세자료 제출 서식 HWPX 한컴 PDF 1쪽:
   // 서식 구역 뒤 빈 구역이 조판 캐시로 한 쪽이라 2쪽이었다)
   let tailBlank = 0
-  let lastSec = sectionPaths.length - 1
+  let lastSec = openCount - 1
   for (; lastSec > 0 && (blankPages[lastSec] ?? -1) >= 0; lastSec--) tailBlank += blankPages[lastSec]
   // 내용 있는 마지막 구역 끝의 쪽 나누기 빈 문단 쪽도 렌더처럼 세지 않는다(앞 쪽 내용이 본문 위 40% 를 넘을 때, page-trail-break.ts)
   tailBlank += trailPages[lastSec] ?? 0

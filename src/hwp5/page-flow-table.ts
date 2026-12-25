@@ -79,7 +79,7 @@ export function tablePushesText(c: Buffer, bodyW: number): boolean {
   if (wrap !== 0) return false
   const w = c.readUInt32LE(16), ho = c.readInt32LE(12)
   const x0 = align === 2 || align === 4 ? bodyW - ho - w : align === 1 ? (bodyW - w) / 2 + ho : ho
-  return sideGap(x0 - c.readUInt16LE(28), x0 + w + c.readUInt16LE(30), bodyW) < SIDE_GAP_MIN
+  return sideGap(x0 - c.readInt16LE(28), x0 + w + c.readInt16LE(30), bodyW) < SIDE_GAP_MIN
 }
 
 /**
@@ -149,7 +149,7 @@ export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth
           // 문단 기준 글자처럼 아닌 어울림·위아래 배치 표의 저장 아래 끝(FlowPara.ext)
           const qa = q.data.length >= 36 ? q.data.readUInt32LE(4) : 1
           if ((qa & 1) === 0 && ((qa >>> 3) & 3) === 2 && ((qa >>> 21) & 7) <= 1 && q.data.readUInt32LE(20) < 2 ** 31)
-            para.ext = Math.max(para.ext ?? 0, Math.max(0, q.data.readInt32LE(8)) + q.data.readUInt16LE(32) + q.data.readUInt32LE(20) + q.data.readUInt16LE(34))
+            para.ext = Math.max(para.ext ?? 0, Math.max(0, q.data.readInt32LE(8)) + q.data.readInt16LE(32) + q.data.readUInt32LE(20) + q.data.readInt16LE(34))
           // 글자처럼 놓은 표: 칸 문단 쪽을 그 표 행에도 단다(TABLE 레코드 행 수 u16@4)
           const nti = q.data.length >= 8 && (q.data.readUInt32LE(4) & 1) === 1 ? findDirectTable(records, y + 1, e, q.level + 1) : -1
           if (nti >= 0 && records[nti].data.length >= 8) (para.inline ??= []).push({ key: y, rows: records[nti].data.readUInt16LE(4) })
@@ -159,7 +159,7 @@ export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth
         if (q.tagId === TAG_CTRL_HEADER && q.data.length >= 36 && normalizeCtrlId(q.data.readUInt32LE(0)) === CTRL_ID_GSO && records[y + 1]?.tagId !== TAG_LIST_HEADER) {
           const a = q.data.readUInt32LE(4)
           if ((a & 1) === 0 && ((a >>> 3) & 3) === 2 && ((a >>> 21) & 7) === 1 && q.data.readUInt32LE(20) < 2 ** 31) {
-            (para.objs ??= []).push({ vertOffset: Math.max(0, q.data.readInt32LE(8)), height: q.data.readUInt32LE(20), outTop: q.data.readUInt16LE(32), outBottom: q.data.readUInt16LE(34) })
+            (para.objs ??= []).push({ vertOffset: Math.max(0, q.data.readInt32LE(8)), height: q.data.readUInt32LE(20), outTop: q.data.readInt16LE(32), outBottom: q.data.readInt16LE(34) })
           }
         }
         if (q.tagId === TAG_PARA_TEXT) para.text += recordText(q.data)
@@ -181,7 +181,8 @@ export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth
   }
   return {
     key: k, rows, cells, cellSplit: (tattr & 3) >= 2, repeatHeader: ((tattr >>> 2) & 1) === 1,
-    outTop: c.readUInt16LE(32), outBottom: c.readUInt16LE(34), declared: c.readUInt32LE(20),
+    // 바깥 여백은 부호 있는 16비트다. −1(0xFFFF)을 65535 로 읽으면 행마다 본문을 넘어 표가 행 수만큼 쪽을 차지했다(rhwp issue9817 근로복지지표 보고서 한컴 2020 PDF 332쪽을 942쪽으로)
+    outTop: c.readInt16LE(32), outBottom: c.readInt16LE(34), declared: c.readUInt32LE(20),
     vertOffset: Math.max(0, c.readInt32LE(8)),
     ...(pageRel ? { pageRel } : {}),
   }

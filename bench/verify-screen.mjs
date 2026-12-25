@@ -29,11 +29,14 @@ import sharp from "sharp"
 const CORPUS = "bench/corpus", SETS = ["korea-kr-pairs", "rhwp"], MAX_PAGES = 20
 /** 한 쪽의 차이가 지난 배포판보다 이만큼(%) 넘게 커지면 실패. 바뀐 쪽을 모두 더한 값은 SUM_SLACK 까지 봐준다 */
 const PAGE_SLACK = 0.08, SUM_SLACK = 0.5
-/** 기준으로 쓸 수 없는 PDF 와 까닭 */
+/** 기준으로 쓸 수 없는 PDF(/ 로 끝나면 그 폴더 전체)와 까닭 */
 const NOT_TRUTH = {
   "rhwp/task-001": "한 장에 두 쪽을 모아 찍었다",
   "rhwp/issue5821/condensed_ratio_title_box": "긴 문서에서 잘라 낸 쪽이라 저장된 줄 자리가 첫 줄부터 103px 아래인데, PDF 는 맨 위부터 새로 놓고 찍었다",
+  "rhwp/issue5447/": "다른 편집기가 차트 자료만 고쳤다. 렌더가 쓰는 개체 그림은 고치기 전 것이고, PDF 는 고친 자료로 새로 그린 것이다",
+  "rhwp/issue5652/": "issue5447 과 같은 문서",
 }
+const notTruth = stem => Object.keys(NOT_TRUTH).some(k => k.endsWith("/") ? stem.startsWith(k) : stem === k)
 const args = process.argv.slice(2), has = name => args.includes(`--${name}`)
 const opt = (name, fallback) => args.find(a => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 const mean = list => list.reduce((a, b) => a + b, 0) / list.length
@@ -120,7 +123,7 @@ async function work() {
 function listDocs(set) {
   if (!existsSync(join(CORPUS, set))) return []
   const files = readdirSync(join(CORPUS, set), { recursive: true }).map(f => `${set}/${f.replaceAll("\\", "/")}`).sort(), names = new Set(files), nth = new Map()
-  return files.filter(f => /\.pdf$/i.test(f) && !NOT_TRUTH[f.slice(0, -4)] && readFileSync(join(CORPUS, f)).includes("Hancom PDF")).flatMap(pdfFile => {
+  return files.filter(f => /\.pdf$/i.test(f) && !notTruth(f.slice(0, -4)) && readFileSync(join(CORPUS, f)).includes("Hancom PDF")).flatMap(pdfFile => {
     const stem = pdfFile.slice(0, -4), no = /^korea-kr-pairs\/(\d+)_/.exec(stem)?.[1]
     if (no) nth.set(no, (nth.get(no) ?? 0) + 1)
     const name = !no ? stem : nth.get(no) > 1 ? `${no}-${nth.get(no)}` : no

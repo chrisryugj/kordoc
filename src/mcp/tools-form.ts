@@ -4,9 +4,10 @@ import { z } from "zod"
 import { mkdir, stat, realpath } from "fs/promises"
 import { decodeText, readInputFile } from "../shared/input-file.js"
 import { extname, dirname, join, resolve, basename } from "path"
-import { parse, detectFormat, detectZipFormat, detectOle2Format, blocksToMarkdown, extractFormFields, fillFormFields, markdownToHwpx, fillHwpx, patchHwpx, patchHwp, BUILTIN_TEMPLATES, resolveBuiltinTemplate, readBuiltinTemplate } from "../index.js"
+import { parse, detectFormat, detectZipFormat, detectOle2Format, blocksToMarkdown, extractFormFields, markdownToHwpx, fillHwpx, patchHwpx, patchHwp, BUILTIN_TEMPLATES, resolveBuiltinTemplate, readBuiltinTemplate } from "../index.js"
 import { fillWithUniqueGuard, normalizeLabel, type FillInput, type FillValue } from "../form/match.js"
 import { readRoster, fillRoster } from "../form/batch.js"
+import { fillBlocks, listFormFields } from "../form/fill-blocks.js"
 import { MAX_SEAL_MM, MAX_SHIFT_MM } from "../form/seal.js"
 import { KordocError, cutIndex } from "../utils.js"
 import type { PatchSkip } from "../types.js"
@@ -167,7 +168,7 @@ export function registerFormTools(mcp: McpServer): void {
 
   server.tool(
     "parse_form",
-    "한국 서식 문서에서 레이블-값 쌍을 구조화된 JSON으로 추출합니다. 양식/서식 문서에 최적화. 응답이 200,000자를 넘거나 field_offset 을 주면 필드 경계에서 끊은 { total, offset, next_offset, confidence, fields } 로 답합니다: next_offset 을 field_offset 에 넣어 이어 받으세요.",
+    "한국 서식 문서에서 레이블-값 쌍을 구조화된 JSON으로 추출합니다. 양식/서식 문서에 최적화. 누름틀(CLICK_HERE)이 있으면 clickHereFields 에 이름·안내문·현재 값을 함께 냅니다: fill_form 에는 그 이름을 그대로 쓰세요. 응답이 200,000자를 넘거나 field_offset 을 주면 필드 경계에서 끊은 { total, offset, next_offset, confidence, fields } 로 답합니다(누름틀은 fields 뒤 순번): next_offset 을 field_offset 에 넣어 이어 받으세요.",
     {
       file_path: z.string().min(1).describe("서식 문서 파일의 절대 경로"),
       field_offset: z.number().int().min(0).optional().describe("이 순번(0부터) 필드부터 답합니다. 앞 응답의 next_offset 을 넣어 이어 받기"),
@@ -185,10 +186,15 @@ export function registerFormTools(mcp: McpServer): void {
           }
         }
 
-        const form = extractFormFields(result.blocks)
+        const form = await listFormFields(buffer, result.blocks)
+        const clickHere = form.clickHereFields
+        type Item = (typeof form.fields)[number] | NonNullable<typeof clickHere>[number]
         return {
-          content: [{ type: "text", text: jsonPage(
-            JSON.stringify(form, null, 2), "fields", form.fields, { confidence: form.confidence }, field_offset,
+          content: [{ type: "text", text: jsonPage<Item>(
+            JSON.stringify(form, null, 2),
+            // 누름틀도 같은 순번으로 나눠 담는다. 쪽마다 통째로 실으면 누름틀이 많은 서식은 응답 상한을 넘는다
+            clickHere ? list => ({ fields: (list as Item[]).filter(f => "label" in f), clickHereFields: (list as Item[]).filter(f => "name" in f) }) : "fields",
+            [...form.fields, ...clickHere ?? []], { confidence: form.confidence }, field_offset,
             (f, keep) => ({ ...f, value: f.value.slice(0, cutIndex(f.value, Math.floor(f.value.length * keep))), value_truncated: true }), MAX_RESPONSE_CHARS) }],
         }
       } catch (err) {
@@ -335,12 +341,9 @@ export function registerFormTools(mcp: McpServer): void {
         }
 
         const formInfo = extractFormFields(result.blocks)
-        const irInputs = buildFillInputs(fields, formats)
-        const fillResult = require_unique
-          ? await fillWithUniqueGuard(irInputs, (vals, blocked) => fillFormFields(result.blocks, vals, blocked))
-          : { ...fillFormFields(result.blocks, irInputs), rejected: [] as string[] }
+        const fillResult = await fillBlocks(buffer, result.blocks, buildFillInputs(fields, formats), { requireUnique: require_unique, signal })
 
-        if (fillResult.filled.length === 0 && formInfo.fields.length === 0) {
+        if (fillResult.filled.length === 0 && formInfo.fields.length === 0 && fillResult.clickHere === 0) {
           return {
             content: [{ type: "text", text: `서식 필드를 찾을 수 없습니다. 일반 문서이거나 서식 패턴이 감지되지 않았습니다.` }],
             isError: true,
@@ -358,6 +361,7 @@ export function registerFormTools(mcp: McpServer): void {
           fillResult.rejected.length > 0 ? `모호 라벨 거부(2곳+ 매칭): ${fillResult.rejected.join(", ")}` : null,
           fillResult.unmatched.length > 0 ? `매칭 실패: ${fillResult.unmatched.join(", ")}` : null,
           formInfo.fields.length > 0 ? `서식 필드: ${formInfo.fields.length}개 (확신도 ${(formInfo.confidence * 100).toFixed(0)}%)` : null,
+          fillResult.clickHere > 0 ? `누름틀: ${fillResult.clickHere}개` : null,
         ].filter(Boolean).join(" | ") + unmatchedHint(fillResult.unmatched, !!fillResult.warnings?.length)
 
         const warnLines = fillWarnLines(fillResult.warnings ?? [], mask_values)

@@ -66,7 +66,7 @@ export function bigPng(w: number, h: number): Buffer {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw, { level: 9 })), chunk("IEND", Buffer.alloc(0))])
 }
 
-export interface ChildOut { ok: boolean; error?: string; ms: number; baseRssMB: number; maxRssMB: number; pages?: number; warnings?: string[]; len?: number; dataUrls?: number; crash?: string }
+export interface ChildOut { ok: boolean; error?: string; ms: number; cpuMs: number; baseRssMB: number; maxRssMB: number; pages?: number; warnings?: string[]; len?: number; dataUrls?: number; crash?: string }
 
 const child = join(dirname(fileURLToPath(import.meta.url)), "review50-render-child.ts")
 let dir: string | undefined
@@ -84,6 +84,6 @@ export function renderInChild(name: string, buf: Uint8Array, mode: "scene" | "ht
     return JSON.parse(out.trim().split("\n").pop()!)
   } catch (e) {
     const err = e as { status?: number; signal?: string }
-    return { ok: false, crash: `status=${err.status} signal=${err.signal}`, ms: 0, baseRssMB: 0, maxRssMB: 0 }
+    return { ok: false, crash: `status=${err.status} signal=${err.signal}`, ms: 0, cpuMs: 0, baseRssMB: 0, maxRssMB: 0 }
   }
 }

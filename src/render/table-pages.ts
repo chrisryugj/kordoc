@@ -5,7 +5,7 @@
  * 칸마다 (칸 위 여백 + 줄 바닥) ≤ 남은 높이 − 칸 아래 여백 인 줄까지 이 쪽, 남은 줄에 칸 위아래 여백을 더한 높이가 다음 쪽 조각.
  */
 
-import { elements, ln, num, findFirst, cellColumns, cellContentExtent, cellHasText, startsColumnZone, measureTableHeight, measureTableRowHeights, cellsByRow, rowGroupEnds, reflowedParas, cutPartStarts, collectCells, captionOf, captionExtra, type CellModel } from "./para-model.js"
+import { elements, ln, num, findFirst, cellColumns, cellContentExtent, cellHasText, startsColumnZone, measureTableHeight, measureTableRowHeights, cellsByRow, rowGroupEnds, reflowedParas, cutPartStarts, collectCells, captionOf, captionExtra, cellLineBack, noCellLine, type CellModel } from "./para-model.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { subFloatBottoms, type SubFloat } from "./reflow-tables.js"
 import { maxOf, minOf } from "./layout.js"
@@ -47,12 +47,11 @@ const afterCross = new WeakSet<Element>()
 
 /**
  * 칸 subList 최상위 문단 줄 — 연속 좌표 [위, 아래]와 그 줄. 한컴이 이미 칸을 쪽에서 갈라 저장한 칸은 줄 vertpos 가 다음 쪽 기준 0 으로
- * 되돌아간다(한컴 저장본: 20020 → 0) — 되돌아가는 곳마다 앞 줄 끝(+간격)에 잇는다. 첫 줄(vertpos 0)만 앞 쪽에 남기고 가른 칸은
- * 다음 줄도 0 이라 되돌아가지 않는다 — 같은 vertpos 가 같거나 왼쪽 가로 위치에서 다시 오면 그것도 쪽 나눔이다(본문 쪽 판정과 같다)
+ * 되돌아간다(한컴 저장본: 20020 → 0) — 되돌아가는 곳(cellLineBack)마다 앞 줄 끝(+간격)에 잇는다
  */
 export function cellLineBoxes(c: CellModel, bodyH?: number): Array<{ seg: Element; top: number; bottom: number; part: number; origin: number }> {
   const out: Array<{ seg: Element; top: number; bottom: number; part: number; origin: number }> = []
-  let shift = 0, prevV = Number.NEGATIVE_INFINITY, prevH = 0, prevSavedEnd = 0, prevEnd = 0, part = 0
+  let shift = 0, prev = noCellLine, prevEnd = 0, part = 0
   // 칸 안 다단은 되돌아감이 다음 단이다 — 쪽 나눔으로 잇지 않는다
   const cols = cellColumns(c.sub)
   /** 앞 문단에 앵커한 위아래 배치 표의 저장 바닥(문단 첫 줄 + 오프셋 + 높이) — 다음 문단 첫 줄이 그보다 위면 표가 쪽을 넘어 그 끝 쪽에 저장된 줄이다 */
@@ -67,19 +66,16 @@ export function cellLineBoxes(c: CellModel, bodyH?: number): Array<{ seg: Elemen
     const zone = out.length > 0 && startsColumnZone(p)
     for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") {
       const v = num(sg, "vertpos"), hz = num(sg, "horzpos")
-      // 앞 줄이 그 자리에서 끝났으면(간격 음수로 겹친 빈 문단) 같은 vertpos 라도 쪽 나눔이 아니다
-      if ((v < prevV || (v === prevV && hz <= prevH && prevSavedEnd > v)) && !cols) { shift = prevEnd - v; if (!(zone && first)) part++ }
+      if (cellLineBack(v, hz, first, prev) && !cols) { shift = prevEnd - v; if (!(zone && first)) part++ }
       // 앞 문단의 쪽을 넘는 떠 있는 표 바닥보다 위에 저장된 다음 문단 첫 줄은 그 표가 끝나는 쪽의 줄이다 — 되돌아가지 않아도 쪽 나눔
       // (같은 판 한컴 PDF: 별표 틀 칸 안 75·67·40행 표 뒤 문단 32865·63726·72077 이 각 표가 끝나는 쪽 — 같은 쪽으로 보면 6쪽이 겹쳤다)
-      else if ((!nestedCell && bodyH !== undefined && floatBottom > bodyH && first && !cols && v >= prevV && v < floatBottom - 1000) || afterCross.has(sg) || cutPartStarts.has(sg)) { shift = prevEnd - v; part++ }
+      else if ((!nestedCell && bodyH !== undefined && floatBottom > bodyH && first && !cols && v >= prev.v && v < floatBottom - 1000) || afterCross.has(sg) || cutPartStarts.has(sg)) { shift = prevEnd - v; part++ }
       // 문단 영역 위 = 앞 줄 끝(글 있는 앵커 문단은 첫 줄이 표 아래로 밀려 저장된다)
-      if (first) pTop = prevSavedEnd > 0 && prevSavedEnd <= v ? prevSavedEnd : v
+      if (first) pTop = prev.end > 0 && prev.end <= v ? prev.end : v
       first = false
-      prevV = v
-      prevH = hz
       // 줄 높이는 textheight 다. 글자처럼 취급하는 개체가 다음 줄로 간 줄은 vertsize 에 개체 높이가 남아 있다(reflow 의 줄 높이와 같은 규칙)
       const lineH = num(sg, "textheight", num(sg, "vertsize"))
-      prevSavedEnd = v + lineH + num(sg, "spacing")
+      prev = { v, h: hz, right: hz + num(sg, "horzsize"), end: v + lineH + num(sg, "spacing") }
       const top = v + shift, bottom = top + lineH
       prevEnd = bottom + num(sg, "spacing")
       // origin = 이 부분(쪽)의 저장 좌표 0 의 연속 좌표 — 쪽 안 줄 위치는 저장 vertpos 그대로(앞 간격 포함)
@@ -138,7 +134,7 @@ function cellLines(c: CellModel, bodyH?: number): [number, number][] {
 }
 
 /** 칸 안에 띄워 놓는 그림·도형 요소 */
-const FLOAT_SHAPES = new Set(["pic", "rect", "ellipse", "arc", "polygon", "curve", "container", "ole"])
+const FLOAT_SHAPES = new Set(["pic", "rect", "ellipse", "arc", "polygon", "curve", "container", "ole", "chart"])
 
 /** 개체 상자(바깥 여백과 캡션까지) 위에서 개체 위까지 */
 const leadOf = (el: Element): number => { const cap = captionOf(el); return num(findChildByLocalName(el, "outMargin"), "top") + (cap?.side === "TOP" ? cap.h + cap.gap : 0) }
@@ -622,7 +618,7 @@ function planRows(tbl: Element, cells: CellModel[], rowH: number[], ty: number, 
   /** 이 행에서 시작하는 칸(여러 행 칸도) 가운데 첫 줄이 이 쪽에 안 드는 칸이 있다. 그러면 행째 다음 쪽이다(rhwp issue7182 rowbreak_cell_picture_only_paragraph
    *  한컴 2020 PDF 3·4쪽: 그림 행과 함께 시작하는 두 행 병합 칸의 한 줄이 남은 713 에 안 들어 4쪽 맨 위) */
   const startsOver = (r: number): boolean => byRow[r].some(c => { const b = cellLineBoxes(c, BODY_H)[0]; return !!b && c.marginT + b.bottom + c.marginB > cutBottom - y })
-  const heightOf = (r: number): number => cellSplit ? shares.height(spanTextLeft) : rowH[r]
+  const heightOf = (r: number): number => cellSplit ? shares.height(spanTextLeft, c => out[c.ra][0].page < page) : rowH[r]
   let h = 0
   for (let r = 0; r < nRows; r++) {
     shares.enter(r, r > 0 ? drawn(out[r - 1]) : 0)
@@ -695,7 +691,7 @@ function planRows(tbl: Element, cells: CellModel[], rowH: number[], ty: number, 
     const staleParts = !!boxes && hParts > 0 && page > 0 && rowCells.every(c => {
       const bs = boxes.get(c.el) ?? []
       if (!bs.length) return true
-      if (c.sub && ["tbl", "pic", "rect", "ellipse", "polygon", "line", "curve", "arc", "container", "equation", "ole"].some(t => findFirst(c.sub!, t))) return false
+      if (c.sub && ["tbl", "pic", "rect", "ellipse", "polygon", "line", "curve", "arc", "container", "equation", "ole", "chart"].some(t => findFirst(c.sub!, t))) return false
       return y + c.marginT + maxOf(bs.map(q => q.bottom)) + c.marginB + outB <= pageBottom
     })
     /** 줄 없는 조각의 칸 범위 */
@@ -841,7 +837,7 @@ function planRows(tbl: Element, cells: CellModel[], rowH: number[], ty: number, 
     // 갈라 저장한 병합 칸이라도 칸 글 전체(이은 줄 바닥)가 칸 첫 행 자리부터 이 쪽에 다 들면 저장 갈림은 다른 조판의 값이다(위 staleParts 와 같다.
     // rhwp task2287 교육과정 지도 한컴 2022 PDF 153쪽: 세 행 병합 칸 여덟 줄 가운데 끝 줄을 다음 쪽 0 에 저장했는데 칸 높이 11782 가 여덟 줄을 품고,
     // PDF 는 그 줄과 다음 행까지 153쪽에 찍었다. 가르면 렌더가 한 쪽 늘었다)
-    const staleTail = !!tail && page > 0 && out[tail.c.ra]?.length === 1 && !(tail.c.sub && ["tbl", "pic", "rect", "ellipse", "polygon", "line", "curve", "arc", "container", "equation", "ole"].some(t => findFirst(tail.c.sub!, t)))
+    const staleTail = !!tail && page > 0 && out[tail.c.ra]?.length === 1 && !(tail.c.sub && ["tbl", "pic", "rect", "ellipse", "polygon", "line", "curve", "arc", "container", "equation", "ole", "chart"].some(t => findFirst(tail.c.sub!, t)))
       && out[tail.c.ra][0].y + tail.c.marginT + maxOf(cellLineBoxes(tail.c, BODY_H).map(b => b.bottom)) + tail.c.marginB + outB <= pageBottom
     if (tail && !staleTail && out[tail.c.ra]?.length === 1 && out[tail.c.ra][0].page === page && out[tail.c.ra][0].y + tail.ext[0] <= pageBottom + 100 &&
       rowCells.every(c => cellContentExtent(c) + c.marginT + c.marginB <= pageBottom - y)) {

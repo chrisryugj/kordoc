@@ -120,7 +120,7 @@ if (result.success) {
 | `xlsxPercent` | `--xlsx-percent` | XLSX·XLS 백분율 서식(내장 9·10, % 든 사용자 서식) 칸을 엑셀 화면처럼 `25%`·`12.34%` 로. 기본 끔(칸의 원래 값 `0.25` 그대로) |
 | `xlsxImages` | `--xlsx-images` | XLSX·XLS 시트 그림(XLSX 그리기 파트의 xdr:pic, XLS 시트 MsoDrawing 의 그림 도형)을 시트 표 뒤 그림 블록과 `images` 로. 패키지 밖 링크 그림은 읽지 않고 `SKIPPED_IMAGE`. 기본 끔(끄면 출력 불변, 그림 파트를 읽지 않음) |
 | `pptxOrder` | `--pptx-order position` | PPTX·PPT 슬라이드 안 도형을 읽는 순서. 기본 `"xml"`: 슬라이드 XML 에 저장된 순서(만든 순서). `"position"`: 화면 위 자리로 위→아래·왼→오른쪽, 제목 개체 틀 먼저(그룹·mc:AlternateContent 는 한 덩어리, 위치 없는 개체 틀은 레이아웃·마스터 자리를 물려받음). 겹쳐서 자를 수 없거나 위치를 모르는 도형이 있는 슬라이드·그룹 안은 저장 순서, `layoutTables: "keep"` 에서는 저장 순서 (#316). PPT 는 도형의 OfficeArtClientAnchor(슬라이드)·OfficeArtChildAnchor(그룹 안) 자리로 같은 규칙(제목 글 먼저, 그룹은 한 덩어리, 표 그룹 안은 그리는 순서) |
-| `charts` | `--charts` | 차트 값을 표로(캡션 "차트: 제목 (종류)", 첫 열 항목·분산형은 x 값, 그 뒤 계열 열), SmartArt 를 중첩 목록으로. HWP·HWPX·DOCX·PPTX·XLSX·ODT(차트 개체 `Object N/content.xml` 의 자체 표를 계열·항목 칸 범위대로, 끄면 미리보기 그림). HWP·HWPX·PPT 안 엑셀 개체(OLE)도 시트 표로(캡션 "엑셀 개체: 시트 이름", PPT 는 바깥 개체 저장소 ExOleObjStg 의 Workbook, 엑셀 개체가 아니거나 못 읽으면 미리보기 그림). 기본 끔(끄면 출력 불변), `layoutTables: "keep"` 에서는 내지 않음 |
+| `charts` | `--charts` | 차트 값을 표로(캡션 "차트: 제목 (종류)", 첫 열 항목·분산형은 x 값, 그 뒤 계열 열), SmartArt 를 중첩 목록으로. HWP·HWPX·DOCX·PPTX·XLSX·ODT(차트 개체 `Object N/content.xml` 의 자체 표를 계열·항목 칸 범위대로, 끄면 미리보기 그림). HWP·HWPX·PPT·PPTX·DOCX 안 엑셀 개체(OLE)도 시트 표로(캡션 "엑셀 개체: 시트 이름", PPT 는 바깥 개체 저장소 ExOleObjStg 의 Workbook, PPTX·DOCX 는 `embeddings` 폴더의 .xlsx·.xls 통합 문서, 엑셀 개체가 아니거나 못 읽으면 미리보기 그림). 기본 끔(끄면 출력 불변), `layoutTables: "keep"` 에서는 내지 않음 |
 | `chartImages` | `--chart-images` | HWP 5.x·HWPX 차트를 그림(`image_chart_쪽_순번.png`)으로 그려 `images` 와 그 쪽 끝 그림 블록·Markdown 그림 자리로. 쪽은 저장된 문단·표 행의 쪽을 따르고, 조판 쪽 수가 달라 자리를 확인할 수 없는 OLE 차트는 전체 변환이면 문서 끝에 모으고 `pages` 를 주면 뺀다(`SKIPPED_IMAGE` 경고). 값으로 다시 그린 차트는 글꼴·배치가 원본과 다를 수 있음. 문서당 200개·128MB·앞 1,000쪽까지. 문서 조판은 차트를 담은 개체가 있을 때만 worker 스레드에서 실행하고, 시간 상한(30초 + 입력 1MB 마다 10초, 많아야 5분)·메모리 상한(wasm 1.5GB, JS 힙 512MB)·`signal` 취소에 스레드를 끝내 남은 차트 그림만 뺀다(`SKIPPED_IMAGE` 경고, 본문은 그대로). worker 스레드를 만들 수 없는 환경에서는 같은 스레드에서 상한 없이 실행한다. optional peer `@rhwp/core` 와 optional dependency `sharp` 필요(없으면 `SKIPPED_IMAGE` 경고만), `imageFormat` 으로 PNG·WebP, `charts` 와 함께 켜면 값 표도 낸다. `images: false` 면 끈다. 기본 끔(끄면 출력 불변) |
 | `classifyTables` | — | 표를 의미표/레이아웃/불확실로 분류해 `IRTable.classification` 에 |
 | `rowPages` | `--row-pages` | 문서 `blocks` 의 표마다 행별 원본 쪽 범위를 `IRTable.rowPages`(길이 = 행 수, 행마다 `{ start, end, source }`, 쪽은 1부터 양 끝 포함)에 단다(#373). 여러 쪽에 걸친 표의 행 하나를 쪽과 함께 인용할 때 쓴다. 행 글이 쪽 경계에서 갈려 다음 쪽으로 넘어갔으면 `start < end`. `source` 는 근거: `"measured"`(PDF, 쪽 넘김 잇기가 행 조각이 그려진 쪽을 확인), `"layout"`(조판 쪽 HWP·HWPX, 저장 칸 높이·줄 자리로 행을 쪽에 흘려 셈), `"inferred"`(직접 근거가 없어 표 시작 쪽이나 윗행 쪽으로 미룸. 잇기가 행 자리를 맞추지 못한 표, 칸이 모두 윗행 세로 병합에 덮인 행, `PAGE_BOUNDARY_APPROXIMATE` 경고 쪽부터의 HWP·HWPX 표). 블록 `pageNumber` 는 표 시작 쪽 그대로이고, 쪽 넘김 잇기가 뺀 되풀이 머리 행은 행이 아니다(머리 행은 처음 나온 쪽). PDF 와 `pageMode: "layout"` 인 HWP·HWPX 만, 칸 안 중첩 표에는 달지 않는다. `--format chunks`·MCP `parse_chunks`(`row_pages`)는 표 청크 `table.rowPages` 로 낸다. 기본 끔(끄면 출력 불변, 켜도 마크다운·`pages` 는 그대로) |
@@ -191,7 +191,7 @@ npx kordoc fill --template gian -j 값.json -o 기안문.hwpx
 npx kordoc fill templates:간이기안문 -f '제목=…' -o 보고.hwpx     # 위치 인자 표기도 같음
 ```
 
-- 누름틀 이름으로 먼저 채우고 남은 키는 라벨로 찾습니다 — 누름틀이 있는 어떤 HWPX 서식에도 동작.
+- 누름틀 이름으로 먼저 채우고 남은 키는 라벨로 찾습니다 — 누름틀이 있는 어떤 HWPX·HWP 5.x 서식에도, 어느 출력 형식(`--format`)에도 동작.
 - 여러 줄 값은 문단 안 줄바꿈으로 들어가고, 원본 서식은 그대로입니다.
 - API: `extractClickHereFields` → `fillHwpx(buf, 값)`. MCP `fill_form` 은 `template` 파라미터로 같은 서식을 씁니다.
 
@@ -237,7 +237,7 @@ await markdownToHwpx(md, {
 
 ### 레이아웃 보존 렌더
 
-한컴이 HWPX 에 저장한 조판 캐시로 원본 모양을 그대로 그립니다(서버에 한컴 불필요). 캐시가 없는 생성본은 내장 reflow 엔진이 조판합니다. 수식 개체는 저장된 상자 자리에 분수·첨자·근호·행렬 모양으로 그립니다.
+한컴이 HWPX 에 저장한 조판 캐시로 원본 모양을 그대로 그립니다(서버에 한컴 불필요). 캐시가 없는 생성본은 내장 reflow 엔진이 조판합니다. 수식 개체는 저장된 상자 자리에 분수·첨자·근호·행렬 모양으로 그립니다. 차트와 엑셀 같은 OLE 개체는 한글이 문서에 함께 저장한 그림으로 그리고, 그 그림이 없는 차트는 차트 자료로 그립니다.
 
 ```typescript
 import { renderHwpxToSvg, renderDocument, extractRenderedRegions } from "kordoc"
@@ -499,7 +499,7 @@ npx kordoc 문서.pdf --format json --no-images         # 이미지 없이 (--pl
 # 양식 채우기
 npx kordoc fill 신청서.hwpx -f '성명=홍길동,주소=서울' -o 결과.hwpx
 npx kordoc fill 신청서.hwpx -j values.json -o 결과.hwpx
-npx kordoc fill 신청서.hwpx --dry-run                              # 필드 목록만 (누름틀 포함)
+npx kordoc fill 신청서.hwpx --dry-run                              # 필드 목록만 (누름틀과 값이 빈 "성명:" 줄 포함)
 npx kordoc fill 신청서.hwpx -j fields.json --dry-run               # 키·배열 번호별 값이 들어갈 칸(표·행·열), 쓰지 않음
 npx kordoc fill 신청서.hwpx -j 값.json --formats '{"날짜":"yy.mm.dd"}' # 필드별 값 서식
 npx kordoc fill 신청서.hwpx -j 값.json --require-unique            # 한 키가 2곳 이상 매칭되면 거부
@@ -655,7 +655,7 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 | `parse_table` | N번째 표만 |
 | `parse_chunks` | RAG 구조 청크 JSON — 헤딩·개조식 위계 breadcrumb + 표 독립 청크. `row_pages` 를 켜면 표 청크에 행별 원본 쪽 범위 |
 | `compare_documents` | 두 문서 비교 (교차 포맷). 바뀐 블록은 이후 글 아래 `이전:` 글, 표는 바뀐 칸마다 이전 → 이후. 200,000자를 넘으면 같은 블록 줄을 뺀다 |
-| `parse_form` | 양식 필드를 JSON 으로. 200,000자를 넘으면 필드 경계에서 끊고 `next_offset` 을 준다(`field_offset` 으로 이어 받기) |
+| `parse_form` | 양식 필드를 JSON 으로. 누름틀은 `clickHereFields`(이름·안내문·현재 값). 200,000자를 넘으면 필드 경계에서 끊고 `next_offset` 을 준다(`field_offset` 으로 이어 받기) |
 | `fill_form` | 양식에 값 채우기 (HWPX 서식 보존, 서식·유일성 가드, 내장 `template`, 값 JSON 파일 `fields_file` — 값이 대화에 안 남고 응답은 글자 수만). 값이 덮인 키와 넣지 않은 칸의 이유는 응답의 ⚠️ 줄 |
 | `patch_document` | 편집한 Markdown 을 원본 HWPX/HWP 에 서식 보존 반영 |
 | `convert_to_hwpx` | HWP → HWPX 변환 — HWP 5.x 는 서식 그대로(글꼴·문단 모양·표·그림·도형·수식·머리말·각주·차트), HWP 3.x 는 글·표만. 같은 이름 .hwpx 가 이미 있으면 `output_path` 필요 |
@@ -775,10 +775,10 @@ import type {
 | **HWPML 2.x** (XML HWP) | XML DOM | HeadingType 기반 헤딩, 병합 셀, DoS 방어 |
 | **PDF** | hayro (wasm) | 선·클립·무괘선 표, XY-Cut 읽기 순서, 2단 지면, 헤딩, 각주·미주, 수식 글꼴 복원, OCR, 밑줄·링크, 이미지 추출, 텍스트 품질 신호 |
 | **XLSX** (Excel) | ZIP + XML DOM | 공유 문자열, 병합 셀, 다중 시트, 수식 표시, 칸 하이퍼링크와 주소를 문자열로 적은 `HYPERLINK` 수식(→ `[글](주소)`), 날짜 셀 ISO 변환, 대형 시트 스트리밍, `xlsxImages` 면 시트 그림(그리기 파트의 그림 → 시트 표 뒤 도형 글과 놓인 차례대로 그림 블록·`images`, 같은 그림 파트는 한 번만 풀고 같은 이름, 확장자 없는 파트는 바이트로 가림, 스크립트 든 SVG 는 .bin, `imageAlt` 면 그림 설명 xdr:cNvPr descr) |
-| **XLS** (Excel 97~2003) | OLE2 + BIFF8 | Workbook 스트림, SST 공유 문자열, 셀·시트 추출, 칸 하이퍼링크와 주소를 문자열로 적은 `HYPERLINK` 수식(바깥 주소 → XLSX 와 같은 `[글](주소)`), `xlsxImages` 면 시트 그림(MsoDrawingGroup 그림 저장소 + 시트 MsoDrawing 의 그림 도형 → 시트 표·글상자 글 뒤 그리는 차례대로 그림 블록·`images`, PNG·JPEG·EMF·WMF·PICT·TIFF, DIB 는 BMP 로; 풀기·바이트 상한은 PPT 그림과 같음, `imageAlt` 면 도형 속성표의 설명) |
+| **XLS** (Excel 97~2003) | OLE2 + BIFF8 | Workbook 스트림, SST 공유 문자열, 셀·시트 추출, 칸 하이퍼링크와 주소를 문자열로 적은 `HYPERLINK` 수식(바깥 주소 → XLSX 와 같은 `[글](주소)`), `xlsxImages` 면 시트 그림(MsoDrawingGroup 그림 저장소 + 시트 MsoDrawing 의 그림 도형 → 시트 표·글상자 글 뒤 그리는 차례대로 그림 블록·`images`, PNG·JPEG·EMF·WMF·PICT·TIFF, DIB 는 BMP 로; 풀기·바이트 상한은 PPT 그림과 같음, `imageAlt` 면 도형 속성표의 설명), 문서 정보(제목·지은이·키워드·날짜) |
 | **DOCX** (Word) | ZIP + XML DOM | 스타일 헤딩, 번호 매기기(실제 번호 라벨), 각주·미주, 하이퍼링크(각주·미주 안 포함), 옛 양식 필드(체크 상자 → ☒·☐, 목록 상자 → 고른 항목), 이미지 추출 |
 | **ODT** (OpenDocument Text) | ZIP + XML DOM | 문단, 제목(styles.xml 의 text:outline-style 이 번호를 정하면 번호째 "1.1 목적"), 중첩 목록(체크 상자 글머리표는 `☐`·`☑`·`☒` 를 남김), 링크, 위·아래첨자, 병합·반복 표, 메타데이터. 머리글·바닥글(styles.xml 쪽 양식의 style:header·style:footer, 첫 쪽·왼쪽 판 포함)은 DOCX 처럼 본문 앞·뒤에 한 번(쓰는 쪽 양식만, 숨긴 판·쪽 번호 필드·그림은 뺌). 글상자와 사용자 정의 도형의 글은 본문 앵커 순서로 읽고 각주와 미주 본문도 추출. 그림 프레임은 첫 대체 표현의 패키지 안 그림(또는 office:binary-data 로 품은 그림)을 그 자리 그림으로(`images`, PNG·JPEG·GIF·BMP·WMF·EMF·TIFF·SVG·WebP, 확장자 없는 파트는 manifest 형식·바이트로 가림, 스크립트 든 SVG 는 .bin, 패키지 밖·바깥 주소 그림은 읽지 않음, 각주·메모 안 그림은 내지 않음, `imageAlt` 면 프레임의 svg:desc·svg:title), 차트 개체는 `charts` 면 표로, 수식 개체(MathML)는 LaTeX 로(문단 안 인라인 `$…$`, `display="block"` 이고 문단에 다른 글이 없으면 `$$…$$`). 쪽 범위·암호 문서는 지원 범위 밖 |
-| **PPTX** (PowerPoint) | ZIP + XML DOM | 발표 순서(sldIdLst), 슬라이드 = 쪽, 도형은 저장 순서(`pptxOrder: "position"` 이면 화면 위치 순서: 위→아래·왼→오른쪽, 제목 먼저), 구역(섹션) 이름·제목 개체 틀 헤딩, 본문 글머리 목록(2단, 글머리·번호는 도형·레이아웃·마스터 양식에서 물려받음), 병합 표, 발표자 노트(인용), 수식(OMML → LaTeX, 인라인 `$…$`·단락 `$$…$$`), 이미지 추출, 숨긴 슬라이드 제외. 차트·SmartArt 글은 경고만 |
+| **PPTX** (PowerPoint) | ZIP + XML DOM | 발표 순서(sldIdLst), 슬라이드 = 쪽, 도형은 저장 순서(`pptxOrder: "position"` 이면 화면 위치 순서: 위→아래·왼→오른쪽, 제목 먼저), 구역(섹션) 이름·제목 개체 틀 헤딩, 본문 글머리 목록(2단, 글머리·번호는 도형·레이아웃·마스터 양식에서 물려받음), 병합 표, 발표자 노트(인용), 수식(OMML → LaTeX, 인라인 `$…$`·단락 `$$…$$`), 이미지 추출(개체(OLE)는 미리보기 그림, 엑셀 개체는 `charts` 를 켜면 시트 표), 숨긴 슬라이드 제외. 차트·SmartArt 글은 경고만 |
 | **PPT** (PowerPoint 97~2003) | OLE2 + 레코드 ([MS-PPT]) | 편집 기록·persist 표로 살아 있는 레코드만, 슬라이드 = 쪽, 도형은 그리는 순서(`pptxOrder: "position"` 이면 PPTX 와 같은 화면 위치 순서), 제목 개체 틀 헤딩, 글머리 문단은 목록(문단 수준 → 2단 목록, 문단이 정하지 않은 글머리는 글 종류별 주 마스터·문서 기본 양식에서 물려받음), 자동 번호 문단은 번호 목록(PP9 확장의 체계·시작 번호 → `a)`·`(1)`·`①`·`A.` 같은 표지), 그 밖 글상자 문단, 워드아트 글(문단), 위·아래첨자, 엑셀 개체(OLE, `charts` 면 미리보기 그림 대신 시트 표), 글 링크(누르면 바깥 주소를 여는 글 범위 → PPTX 와 같은 `[글](주소)`, 슬라이드로 건너뛰기는 글 그대로), 표(tableProperties 의 fIsTable 이 선 그룹 도형 → 칸 사각형 모서리로 짠 격자, 덮는 칸은 병합, 칸 테두리 선은 버림), 그림 도형은 그리는 차례대로 그림(`images`, Pictures 스트림의 PNG·JPEG·EMF·WMF·PICT·TIFF, DIB 는 BMP 로; QR·빈 그림·형식 바꾸기는 PPTX 와 같음, `imageAlt` 면 도형 속성표의 설명), 발표자 노트(인용), 슬라이드 메모(`memos`, PPTX 옛 메모처럼 붙은 글은 슬라이드 제목), 숨긴 슬라이드 건너뜀, 쪽 번호·날짜·바닥글 개체 틀 버림(글 속 쪽 번호 자리는 슬라이드 번호로), 문서 요약 정보(제목·지은이·날짜). 마스터의 번호 양식·암호 문서는 아직 범위 밖 |
 | **이미지** (PNG/JPG/WebP·TIFF·GIF·BMP·AVIF·HEIC·PCX) | sharp + 내장 OCR (BMP·PCX 는 내장 디코더, HEIC 는 `npm install libheif-js`) | 스크린샷·스캔·팩스·휴대폰 사진 직접 입력, 멀티페이지 TIFF·DCX 는 페이지마다, 래스터 괘선으로 표 복원. JPEG 2000·PSD 등은 형식 이름을 담아 거절 |
 
@@ -787,7 +787,7 @@ import type {
 ## 🔒 보안
 
 - ZIP·압축 폭탄, XXE, 경로 순회, SSRF 를 막습니다 — 자세한 내용은 [SECURITY.md](../SECURITY.md).
-- **보이지 않게 적힌 글 알림**: 흰 바탕의 흰 글자(색 채널마다 248 이상)와 3pt 미만 글자를 본문에 그대로 두고(마크다운 불변) 사실만 알립니다. 그 글이 든 블록에 `invisibleText: [{ text, chars, reason }]` 를 싣고(`text` 앞 80자, `chars` 빈칸 뺀 글자 수, `reason` 은 `"color"`·`"size"`·`"mode"`, 표 칸 안의 글이면 그 표 블록, 문서당 200곳까지), 네 글자 이상인 곳마다 `warnings` 에 `INVISIBLE_TEXT` 를 하나씩 냅니다(20곳까지, 메시지에 `1/3곳`·까닭·글자 수·앞 40자. 더 짧은 곳은 합쳐 20자 이상일 때 한 줄). 사이에 보이는 글이 없으면 한 곳으로 셉니다. 대상은 HWPX·HWP 5.x·DOCX(본문·머리글·바닥글·각주, 실행에 직접 건 색·크기)와 PDF 입니다. PDF 는 3pt 미만 글자와 그리지 않는 글자(글 렌더 모드 3, `"mode"`)만 보고 흰 글자는 보지 않습니다. 스캔 쪽 그림 위에 얹은 OCR 글 층은 숨긴 글이 아니라서 알리지 않습니다. 문단·칸·표·글상자·쪽 배경 가운데 글에 가장 가까운 칠이 흰색이 아니면 보이는 글로 보고 알리지 않습니다. 문서를 AI 에게 읽히는 앱이 사람 눈에 안 보이는 지시문을 가려낼 때 씁니다. kordoc 은 판단하지 않으므로 로고 옆에 흰 글자로 적은 기관 이름처럼 해롭지 않은 글도 알립니다. 묶이지 않고 글 뒤에 놓인 그림·도형, 바탕쪽, HWPX·HWP 형광펜 위의 흰 글자도 알리고(자리를 조판해야 알 수 있습니다), 스타일로 물려받은 DOCX 글자 색은 보지 않습니다. 숨은 설명·DOCX 숨긴 글(`w:vanish`)·PPTX 숨긴 슬라이드는 종전대로 출력에서 빠지고 `HIDDEN_TEXT_FILTERED` 로 알립니다.
+- **보이지 않게 적힌 글 알림**: 흰 바탕의 흰 글자(색 채널마다 248 이상)와 3pt 미만 글자를 본문에 그대로 두고(마크다운 불변) 사실만 알립니다. 그 글이 든 블록에 `invisibleText: [{ text, chars, reason }]` 를 싣고(`text` 앞 80자, `chars` 빈칸 뺀 글자 수, `reason` 은 `"color"`·`"size"`·`"mode"`, 표 칸 안의 글이면 그 표 블록, 문서당 200곳까지), 네 글자 이상인 곳마다 `warnings` 에 `INVISIBLE_TEXT` 를 하나씩 냅니다(20곳까지, 메시지에 `1/3곳`·까닭·글자 수·앞 40자. 더 짧은 곳은 합쳐 20자 이상일 때 한 줄). 사이에 보이는 글이 없으면 한 곳으로 셉니다. 대상은 HWPX·HWP 5.x·DOCX(본문·머리글·바닥글·각주, 실행에 직접 건 색·크기)와 PDF 입니다. PDF 는 3pt 미만 글자, 그리지 않는 글자(글 렌더 모드 3, 다 비치는 글자. `"mode"`), 흰 글자를 봅니다. PDF 에는 칸·문단의 바탕이 따로 없어, 흰 글자 줄을 고르게 나눈 아홉 자리 가운데 넷 이상이 흰색이 아닌 칠(채움·그림·무늬·굵은 선) 위에 있으면 보이는 글로 봅니다. 그림자·윤곽선 제목의 흰 겹, 쪽 밖에 그린 글, 확인란·라디오 단추의 흰 조각은 뺍니다. 스캔 쪽 그림 위에 얹은 OCR 글 층은 숨긴 글이 아니라서 알리지 않습니다. 문단·칸·표·글상자·쪽 배경 가운데 글에 가장 가까운 칠이 흰색이 아니면 보이는 글로 보고 알리지 않습니다. 문서를 AI 에게 읽히는 앱이 사람 눈에 안 보이는 지시문을 가려낼 때 씁니다. kordoc 은 판단하지 않으므로 로고 옆에 흰 글자로 적은 기관 이름처럼 해롭지 않은 글도 알립니다. 묶이지 않고 글 뒤에 놓인 그림·도형, 바탕쪽, HWPX·HWP 형광펜 위의 흰 글자도 알리고(자리를 조판해야 알 수 있습니다), 스타일로 물려받은 DOCX 글자 색은 보지 않습니다. 숨은 설명·DOCX 숨긴 글(`w:vanish`)·PPTX 숨긴 슬라이드는 종전대로 출력에서 빠지고 `HIDDEN_TEXT_FILTERED` 로 알립니다.
 - **폐쇄망**: `KORDOC_OFFLINE=1` 은 모든 외부 통신을 막고, `KORDOC_ROOT=<디렉토리>` 는 MCP 파일 접근을 그 안으로 제한합니다. 오프라인 설치 번들·모델 옮기기는 [docs/offline-deployment.md](offline-deployment.md).
 
 ---

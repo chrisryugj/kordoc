@@ -3,6 +3,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
 import { docx, P, R, REL, WPART } from "./review63k-ooxml-fixtures.js"
+import { budget } from "./time-budget.js"
 
 const GONE = `<w:rPr><w:del w:id="1" w:author="a"/></w:rPr>`
 const NUM = `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr>`
@@ -42,6 +43,6 @@ describe("DOCX 문단 표지를 지운 문단", () => {
   it("지운 문단이 많아도 시간이 문단 수에 비례한다", async () => {
     const t = performance.now()
     assert.deepEqual(await lines(para(GONE, R("가")).repeat(20_000) + P(R("끝"))), ["가".repeat(20_000) + "끝"])
-    assert.ok(performance.now() - t < 5_000)
+    assert.ok(performance.now() - t < budget(5_000))
   })
 })

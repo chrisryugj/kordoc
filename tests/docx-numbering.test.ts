@@ -441,7 +441,7 @@ describe("DOCX bullet levels whose glyph is blank", () => {
     const r = await parse(buf)
     assert.ok(r.success)
     const lines = r.markdown.split("\n").filter(Boolean)
-    assert.deepEqual(lines, ["1. Alpha", "Second paragraph of alpha", "2. Beta", "- Inner", "Empty glyph", "Full-width space"])
+    assert.deepEqual(lines, ["1. Alpha", "Second paragraph of alpha", "2. Beta", "   - Inner", "Empty glyph", "Full-width space"])
     const blocks = r.blocks.filter(b => b.text === "Second paragraph of alpha" || b.text === "Empty glyph")
     assert.deepEqual(blocks.map(b => b.type), ["paragraph", "paragraph"])
   })
@@ -480,20 +480,20 @@ describe("DOCX checkbox bullets (task lists)", () => {
     const buf = await docx(para("Open task", "1") + para("Done task", "2") + para("Sub open", "1", 1) + para("Sub done", "2", 1), numbering)
     const r = await parse(buf)
     assert.ok(r.success)
-    assert.deepEqual(r.markdown.split("\n").filter(Boolean), ["- ☐ Open task", "- ☒ Done task", "- ☐ Sub open", "- ☑ Sub done"])
+    assert.deepEqual(r.markdown.split("\n").filter(Boolean), ["- ☐ Open task", "- ☒ Done task", "  - ☐ Sub open", "  - ☑ Sub done"])
   })
 
   it("reads Wingdings checked boxes (0xFE ☑, 0xFD ☒) and drops other Wingdings bullets as before", async () => {
     const buf = await docx(para("Checked", "3") + para("Crossed", "3", 1) + para("Square bullet", "3", 2), numbering)
     const r = await parse(buf)
     assert.ok(r.success)
-    assert.deepEqual(r.markdown.split("\n").filter(Boolean), ["- ☑ Checked", "- ☒ Crossed", "- Square bullet"])
+    assert.deepEqual(r.markdown.split("\n").filter(Boolean), ["- ☑ Checked", "  - ☒ Crossed", "    - Square bullet"])
   })
 
   it("leaves a non-Wingdings symbol bullet and a plain square bullet alone", async () => {
     const r = await parse(await docx(para("Symbol font", "4") + para("Square", "4", 1), numbering))
     assert.ok(r.success)
-    assert.deepEqual(r.markdown.split("\n").filter(Boolean), ["- Symbol font", "- Square"])
+    assert.deepEqual(r.markdown.split("\n").filter(Boolean), ["- Symbol font", "  - Square"])
   })
 
   it("keeps the box after the cell bullet marker in a table cell", async () => {

@@ -748,9 +748,11 @@ function parseWorksheet(
 
 // ─── 메인 파서 ─────────────────────────────────────────
 
+/** sheetText 는 바깥 문서의 시트 글자·표 칸 예산: 다른 문서에 끼운 통합 문서로 읽을 때 그 남은 양을 함께 쓴다(없으면 통합 문서마다 새 예산) */
 export async function parseXlsxDocument(
   buffer: ArrayBuffer,
   options?: ParseOptions,
+  sheetText?: SheetTextBudget,
 ): Promise<InternalParseResult> {
   // ZIP bomb 사전 검사
   precheckZipSize(buffer, MAX_DECOMPRESS_SIZE)
@@ -815,7 +817,7 @@ export async function parseXlsxDocument(
   // 상한을 넘는 시트는 빠진다는 것을 알린다 (101번째 시트부터 글이 경고 없이 빠졌다)
   const capWarning = sheetCapWarning(sheets.length)
   if (capWarning) warnings.push(capWarning)
-  const textBudget: SheetTextBudget = { left: MAX_SHEET_TEXT }
+  const textBudget: SheetTextBudget = sheetText ?? { left: MAX_SHEET_TEXT }
   const partReads = sheetPartReads()
   // 그림: QR(qrCodes)은 images: false 여도 그림을 읽는다(바이트는 parse() 가 뗀다, DOCX·ODT 와 같다)
   const pictures = new XlsxImages(zip, warnings, options?.images !== false || !!options?.qrCodes)

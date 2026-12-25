@@ -20,11 +20,11 @@ kordoc, yapay zekanın Kore kamu belgelerini okuyup yazmasını sağlar. HWP 3.x
 
 - 📊 **Herkese açık PDF kıyaslamasında 0.965 genel puan**: opendataloader-bench, 200 belge; herkese açık liderlik tablosundaki 12 ayrıştırıcının tamamından yüksek (2026-09-29 kaydı; 4.24.50 sürümünde ölçüldü). [Ölçüm ayrıntıları](docs/benchmarks/opendataloader-bench-en.md#pdf--markdown--opendataloader-bench)
 - 🇰🇷 **%100 Korece belge tablo yapısı eşleşmesi**: 2.424 özgün HWPX belgesindeki **10.344 görünür tablonun** tamamı. [Doğrulama](#doğrulama)
-- 🧩 **Claude eklenti dizininde yayımlandı**: **1.700+ kurulum** (2026-11-14 itibarıyla). Ayrıca resmi MCP Registry'de listelenmektedir.
+- 🧩 **Resmi ChatGPT ve Claude eklenti dizinlerinde yer alıyor**: Claude dizininden **1.700+ kurulum** (2026-11-14 itibarıyla). Ayrıca resmi MCP Registry'de listelenmektedir.
 
 Bu araç size zaman kazandırıyorsa bir GitHub ⭐ başkalarının da bulmasına yardımcı olur.
 
-Videolar (Korece): [herkese açık kıyaslama koşumu](https://youtu.be/9kRbwiTRQLs) (2026-09-27 kesiti, 1 dk 31 sn) · [toplu form doldurma demosu](https://youtu.be/Q13GmgDcIw0)
+Videolar (Korece): [herkese açık kıyaslama koşumu](https://www.youtube.com/watch?v=9kRbwiTRQLs&list=PLRyhBXMKL7q0) (2026-09-27 kesiti, 1 dk 31 sn) · [toplu form doldurma demosu](https://www.youtube.com/watch?v=Q13GmgDcIw0&list=PLRyhBXMKL7q0)
 
 **İçindekiler**: [Kurulum](#kurulum) · [Hızlı başlangıç](#hızlı-başlangıç) · [Özellikler](#özellikler) · [Doğrulama](#doğrulama) · [Son güncellemeler](#son-güncellemeler) · [SSS](#sss) · [Dokümantasyon ve güvenlik](#dokümantasyon-ve-güvenlik)
 
@@ -45,6 +45,7 @@ CLI'yi genel (global) olarak kurmadan çalıştırın: `npx kordoc`. PDF metinle
 | Claude Desktop, Claude Code, Cursor, Codex ve diğerleri | `npx -y kordoc@latest setup` kurulu istemcileri bulur ve MCP sunucusunu kaydeder |
 | VS Code, Cursor | Aşağıdaki düğmeleri kullanın |
 | Claude Code eklentisi | `/plugin marketplace add chrisryugj/kordoc`, ardından `/plugin install kordoc@kordoc` |
+| ChatGPT uygulamaları | [Eklenti dizininde](https://chatgpt.com/plugins) kordoc'u bulup kurun, ardından sohbette `@kordoc` yazın |
 | Claude uygulamaları | Eklenti dizininde kordoc'u bulun ve kurun |
 | Diğer MCP istemcileri | Resmi MCP Registry [`io.github.chrisryugj/kordoc`](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.chrisryugj/kordoc) veya [elle kurulum](docs/usage-en.md) |
 

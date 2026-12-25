@@ -7,7 +7,7 @@
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { maxOf } from "./layout.js"
 import { type WrapMode } from "../hwpx/text-metrics.js"
-import { DEFAULT_CHAR, docColor, hwpFaceToCssStack, type RenderBorderEdge } from "./head-styles.js"
+import { DEFAULT_CHAR, docColor, hwpFaceToCssStack } from "./head-styles.js"
 import { noteAreas, reflowSection } from "./reflow.js"
 import { pageBottomReserve } from "./reflow-tables.js"
 import { formatHeadNumber } from "./para-number.js"
@@ -16,7 +16,7 @@ import { bodyControls, sectionPageNumbers } from "../hwpx/running-stories.js"
 import { endNoteLayout, footNoteStories, hostedNotes, pageStories, type FootNotes, type NoteRule, type PageStory } from "./page-stories.js"
 import { columnLines, globalizeColumnRegions, type ColumnLine } from "./column-regions.js"
 import { absoluteSizes, absoluteTopCache, overrunTopCache, staleTopCache, staleWidthStart, trimTrailingBlankPages } from "./section-prep.js"
-import { atParaTop, floatPlacer, flowSquareStack, flowStackedFloats, linePushedBy, paraVertOffset, spaceAboveLine, squareInStack, squareStackTops, stackedFloatTops, topCaptionPush } from "./object-anchor.js"
+import { atParaTop, floatPlacer, flowSquareStack, flowStackedFloats, linePushedBy, paraVertOffset, spaceAboveLine, squareInStack, squareStackTops, stackedFloatTops, tableCaptionPush } from "./object-anchor.js"
 import { escapeXml, pt, emit, drawPara, drawText, type PageGeom, type Ctx, type PageNumDecl, type PaintJob } from "./svg-content.js"
 import { textParts } from "./text-run.js"
 import { tableContPages, cellFloatSpan } from "./svg-objects.js"
@@ -511,7 +511,7 @@ export function renderSectionToPages(
           }
           // 다시 짠 문단은 다시 짜기가 둔 표 자리 그대로다
           const lead0 = segK === 0 && !localCols && !o.inline ? floatLead.get(o.el) : undefined
-          const pushed = lead0 !== undefined ? segV - lead0 : segV - (omT + h + omB) - topCaptionPush(o, segV, paraTops.get(p))
+          const pushed = lead0 !== undefined ? segV - lead0 : segV - (omT + h + omB) - tableCaptionPush(o, segV, paraTops.get(p))
           // 줄을 아래로 미는 떠 있는 표: 위아래 배치와 옆에 글 들 틈(SIDE_GAP_MIN) 없는 어울림 표(rhwp issue1891 external_bindata_link 한컴 2020
           // PDF 27~30쪽: 온 폭 어울림 표 문단의 글 줄이 표 끝 쪽 표 끝 자리에 저장됐다)
           const wrap0 = o.el.getAttribute("textWrap") ?? "TOP_AND_BOTTOM"
@@ -972,9 +972,9 @@ function drawStacked(ctx: Ctx, page: number, draw: () => void): void {
 /** 단 구분선. (x0, y0) 는 단 영역이 든 본문·바탕쪽 영역의 왼쪽 위(HWPUNIT), 쪽마다 맞쪽 이동은 부르는 쪽이 준다 */
 function drawColumnLines(lines: ColumnLine[], ctx: Ctx, x0: (page: number) => number, y0: number): void {
   for (const { page, x, top, bottom, style } of lines) {
-    const edge: RenderBorderEdge = { type: style.getAttribute("type") ?? "SOLID", widthPt: (Number.parseFloat(style.getAttribute("width") ?? "0.12") || 0.12) * 2.834645, color: docColor(style.getAttribute("color"), "#000000")! }
+    const type = style.getAttribute("type") ?? "SOLID", w = (Number.parseFloat(style.getAttribute("width") ?? "0.12") || 0.12) * 2.834645, color = docColor(style.getAttribute("color"), "#000000")!
     ctx.page = page
-    emit(ctx, lineSvg(x0(page) + x, y0 + top, x0(page) + x, y0 + bottom, edge))
+    emit(ctx, lineSvg(x0(page) + x, y0 + top, x0(page) + x, y0 + bottom, type === "CIRCLE" ? { type, widthPt: 1.52 * w, color, dotStep: 3.64 * w } : { type, widthPt: w, color }))
   }
 }
 

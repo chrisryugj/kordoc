@@ -1,5 +1,5 @@
 /** 표 행 나눔과 하위 목록 조판. 본문 조판 함수는 인자로 받아 중첩 흐름을 이어간다. */
-import { buildPara, collectCells, columnGeom, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellHasText, tableColumns, columnsWidth, OBJ_TAGS, elements, ln, num, cellsByRow, rowGroupEnds, floatSpanX, sideGap, SIDE_GAP_MIN, cellColumns, startsColumnZone, cutPartStarts, type CellModel } from "./para-model.js"
+import { buildPara, cellLineBack, noCellLine, collectCells, columnGeom, findFirst, measureTableHeight, measureTableRowHeights, captionExtra, captionOf, cellContentExtent, cellHasText, tableColumns, columnsWidth, OBJ_TAGS, elements, ln, num, cellsByRow, rowGroupEnds, floatSpanX, sideGap, SIDE_GAP_MIN, cellColumns, startsColumnZone, cutPartStarts, type CellModel } from "./para-model.js"
 import { type RenderStyles, type RenderParaGeom } from "./head-styles.js"
 import { type NumberCounters } from "./para-number.js"
 import { type WrapMode } from "../hwpx/text-metrics.js"
@@ -211,6 +211,7 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
     const mine = ls.slice(spanLineStarts(c, ls, [b.room, ...Array.from({ length: n }, () => contH)])[n])
     return mine.length ? maxOf(mine.map(l => l.bottom)) - mine[0].top + c.marginT + c.marginB - (y - outT - headH) : 0
   }
+  const cutSpan = (c: CellModel): boolean => (began.get(c)?.turns ?? turns) < turns
   /** 글과 그림이 함께 든 칸의 그림이 앵커 줄만 들고 저는 안 든다. 한 쪽에 드는 행이고 칸 저장 높이로 재도 안 들면 행째 다음 쪽이다(그리기 planRows 의 over 와 같다) */
   const picOver = (r: number, h: number, room: number): boolean => {
     const own = cellRows[r].filter((c): c is CellModel & { sub: Element } => c.rs === 1 && !!c.sub)
@@ -232,7 +233,7 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
       // 줄도 그 안에 들어야 한다(갈라 저장한 칸 줄 1만 1천여 개: 고정 아닌 표에서 남은 줄은 바깥 아래 여백 위로 102 이상, 넘어간 줄은 98 이하, 칸 높이 고정
       // 표에서 남은 줄 10 이상, 넘어간 줄 −11 이하. 첫 쪽·이어진 쪽·칸 안 표가 모두 같다). 표가 이 쪽에 다 들면 가르지 않는다
       shares.enter(r, prev)
-      h = shares.height(textLeft)
+      h = shares.height(textLeft, cutSpan)
       let drawn = 0, emptied = false
       const from = new Map<Element, number>(), bases = new Map<Element, number>()
       const over = (): boolean => r >= headRows && !whole() && y + h > cut()
@@ -243,7 +244,7 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
       let start = { room: cut() - y, turns }
       while ((over() || (!emptied && savedPartAhead(cellRows[r], from, reads))) && contH > 0) {
         const room = cut() - y, extra = sp + (r === rows.length - 1 ? sp : 0)
-        if (drawn === 0 && !atTop(r) && (spanOver(r) || picOver(r, h, room))) { turn(r, 1, y + shares.stretch(room)); h = shares.height(textLeft); start = { room: cut() - y, turns }; continue }
+        if (drawn === 0 && !atTop(r) && (spanOver(r) || picOver(r, h, room))) { turn(r, 1, y + shares.stretch(room)); h = shares.height(textLeft, cutSpan); start = { room: cut() - y, turns }; continue }
         // 여러 행 칸만 걸친 행은 쪽 바닥에서 가르고 남은 높이가 다음 쪽 조각이다(그리기 planRows 와 같다)
         if (!cellRows[r].some(c => c.rs === 1)) {
           if (room <= 0) break
@@ -255,14 +256,14 @@ function splitTableRows(tbl: Element, top: number, lim: number, bodyH: number, s
         if (got?.rem === 0) {
           // 칸 글은 다 들고 행 높이만 넘는다. 한 행 칸의 내용이 이 쪽 조각에 안 들고 다음 쪽에는 드는 행이면 행째 다음 쪽,
           // 남은 높이가 1282 이상이면 다음 쪽 맨 위 빈 조각으로 넘기고 작으면 버린다(그리기 planRows 와 같다)
-          if (!emptied && !atTop(r) && h <= contH && cellRows[r].some(c => c.rs === 1 && cellContentExtent(c, undefined, true) + c.marginT + c.marginB > room)) { from.clear(); bases.clear(); turn(r, 1, y + shares.stretch(room)); h = shares.height(textLeft); start = { room: cut() - y, turns }; continue }
+          if (!emptied && !atTop(r) && h <= contH && cellRows[r].some(c => c.rs === 1 && cellContentExtent(c, undefined, true) + c.marginT + c.marginB > room)) { from.clear(); bases.clear(); turn(r, 1, y + shares.stretch(room)); h = shares.height(textLeft, cutSpan); start = { room: cut() - y, turns }; continue }
           if (got.clipped) h = Math.max(got.text, shares.left(drawn))
           if (h - room < ROW_CARRY_MIN) { h = Math.min(h, room); break }
           drawn += room; h -= room; emptied = true; turn(1, 1, y + room)
         } else if (!got) {
           if (atTop(r)) break
           turn(r, 1, y + shares.stretch(room))
-          h = shares.height(textLeft)
+          h = shares.height(textLeft, cutSpan)
           start = { room: cut() - y, turns }
         } else {
           const piece = Math.min(room, Math.max(got.text, shares.left(drawn)))
@@ -315,13 +316,15 @@ function savedPartAhead(cells: CellModel[], from: Map<Element, number>, reads: C
 /** 칸 줄 vertpos 가 되돌아간 곳(한컴이 쪽에서 갈라 저장한 자리)부터 앞 줄 끝(+간격)에 이어 적고 그 줄을 부분 첫 줄로 적어 둔다. 칸 안 다단·단 정의 문단이 든 칸은 그대로 둔다 */
 function unfoldSavedSplit(sub: Element): void {
   if (cellColumns(sub) || elements(sub).some(p => ln(p) === "p" && startsColumnZone(p))) return
-  let prevV = Number.NEGATIVE_INFINITY, prevH = 0, savedEnd = 0, prevEnd = 0, shift = 0
+  let prev = noCellLine, prevEnd = 0, shift = 0
   for (const p of elements(sub)) if (ln(p) === "p") {
     const lsa = findChildByLocalName(p, "linesegarray")
+    let first = true
     for (const sg of lsa ? elements(lsa) : []) if (ln(sg) === "lineseg") {
       const v = num(sg, "vertpos"), hz = num(sg, "horzpos"), gap = num(sg, "vertsize") + num(sg, "spacing")
-      if (v < prevV || (v === prevV && hz <= prevH && savedEnd > v)) { shift = prevEnd - v; savedPartStarts.set(sg, shift); savedPartCells.add(sub) }
-      prevV = v; prevH = hz; savedEnd = v + gap; prevEnd = v + shift + gap
+      if (cellLineBack(v, hz, first, prev)) { shift = prevEnd - v; savedPartStarts.set(sg, shift); savedPartCells.add(sub) }
+      first = false
+      prev = { v, h: hz, right: hz + num(sg, "horzsize"), end: v + gap }; prevEnd = v + shift + gap
       if (shift) sg.setAttribute("vertpos", String(v + shift))
     }
   }

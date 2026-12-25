@@ -3,6 +3,9 @@
  * 줄 캐시가 빠진 본문 문단은 글자처럼 놓은 개체만 든 문단이면 앞 문단 끝에 채운 줄로 읽는다(fillMissingSegs).
  */
 
+import { ownColPr, zoneColumns } from "../render/column-regions.js"
+import { placeColumnZones } from "../hwp-column-zones.js"
+
 export const localName = (el: Element): string => {
   const n = el.nodeName
   const i = n.indexOf(":")
@@ -49,10 +52,10 @@ export function blankSection(root: Element): boolean {
   }))
 }
 
-/** 줄 캐시 없는 본문 문단에 앞 문단 끝으로 채운 줄(fillMissingSegs) */
+/** 줄 캐시 없는 본문 문단에 앞 문단 끝으로 채운 줄(fillMissingSegs)과 쪽 좌표로 옮긴 단 영역 줄(placeZones) */
 const FILLED = new WeakMap<Element, Element[]>()
 
-/** 문단의 linesegarray → lineseg 요소들 (없으면 빈 배열, 채운 문단은 채운 줄) */
+/** 문단의 linesegarray → lineseg 요소들 (없으면 빈 배열, 채우거나 옮긴 문단은 그 줄) */
 export function linesegsOf(p: Element): Element[] {
   const filled = FILLED.get(p)
   if (filled) return filled
@@ -105,4 +108,38 @@ export function fillMissingSegs(paragraphs: Element[], body: number): void {
     FILLED.set(p, [seg])
     end = v + h
   }
+}
+
+/** 단 영역에서 다음 단으로 넘어간 줄: 되돌아갔지만 쪽 나눔이 아니다 */
+const TURNS = new WeakSet<Element>()
+/** 줄을 옮긴 구역의 최상위 문단마다 단 수 */
+const ZONED = new WeakMap<Element, number[]>()
+export const turnsColumn = (seg: Element): boolean => TURNS.has(seg)
+
+/** 구역 중간 단 영역이 있으면 최상위 문단 줄을 쪽 좌표로 옮긴 사본으로 읽게 하고(hwp-column-zones.ts) 문단마다 단 수를 돌려준다. 없으면 null */
+export function placeZones(root: Element, tops: Element[], body: number, bodyW: number, between: number): number[] | null {
+  const done = ZONED.get(root)
+  if (done) return done
+  const own = tops.map(p => { const cp = ownColPr(p); return cp ? zoneColumns(cp, bodyW) : undefined })
+  if (body <= 0 || !own[0] || !own.some((z, i) => i > 0 && z)) return null
+  const segs = tops.map(linesegsOf)
+  const placed = placeColumnZones(own[0], tops.map((p, i) => ({
+    columns: own[i], pageBreak: p.getAttribute("pageBreak") === "1", columnBreak: p.getAttribute("columnBreak") === "1",
+    lines: segs[i].map(s => ({ v: numAttr(s, "vertpos"), h: numAttr(s, "horzpos"), vs: numAttr(s, "vertsize"), hs: numAttr(s, "horzsize") })),
+  })), body, between)
+  if (!placed) return null
+  tops.forEach((p, i) => {
+    if (!segs[i].length) return
+    FILLED.set(p, segs[i].map((s, k) => {
+      const c = s.cloneNode(true) as Element, l = placed[i][k]
+      c.setAttribute("vertpos", String(l.v))
+      c.setAttribute("horzpos", String(l.h))
+      if (l.turn) TURNS.add(c)
+      return c
+    }))
+  })
+  let n = own[0].n
+  const cols = own.map(z => (n = z?.n ?? n))
+  ZONED.set(root, cols)
+  return cols
 }

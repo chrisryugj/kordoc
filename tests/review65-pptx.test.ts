@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse } from "../src/index.js"
 import { NS, REL, pptx, pptxOf, shape, slide } from "./review58-pptx.js"
-import { budget } from "./time-budget.js"
+import { assertGrowth, budget, elapsed } from "./time-budget.js"
 
 async function markdown(file: ArrayBuffer): Promise<string> {
   const r = await parse(file)
@@ -106,10 +106,8 @@ describe("PPTX 글머리 상속 조회", () => {
   it("개체 틀 도형이 많아도 레이아웃 개체 틀 수에 끌려가지 않는다: 2만 × 2만이 2만 × 10 의 네 배 아래", async () => {
     const file = (n: number, m: number) => pptx(slide(ph('idx="z"', body("가")).repeat(n)), layoutRel, layout(ph('type="q"').repeat(m)))
     const small = await file(20_000, 10), large = await file(20_000, 20_000)
-    const time = async (f: ArrayBuffer) => { const t = performance.now(); assert.ok((await parse(f)).success); return performance.now() - t }
-    await time(small) // 데우기
-    const a = await time(small), b = await time(large)
-    assert.ok(b < a * 4 + 300, `레이아웃 10개 ${a.toFixed(0)}ms, 2만 개 ${b.toFixed(0)}ms`)
+    const time = (f: ArrayBuffer) => elapsed(async () => assert.ok((await parse(f)).success))
+    await assertGrowth(time(small), time(large), a => a * 4 + 300)
   })
 
   it("수준(lvl)을 문단마다 다르게 적어도 번호 세기가 제곱으로 늘지 않는다: 수준은 8 까지", async () => {

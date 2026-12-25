@@ -29,7 +29,7 @@ import type { RenderStyles } from "./head-styles.js"
 import { findChildByLocalName } from "../hwpx/parser-shared.js"
 import { cachedParagraphBottom } from "./reflow-cache.js"
 import { geomMemo, ln, elements, num, type WrapZone, reflowPara } from "./reflow-para.js"
-import { carriedOver } from "./page-stories.js"
+import { carriedOver } from "../hwp-end-notes.js"
 import { cachedFloatEnd, endNotesOf, floatPlanEnd, floatRemainder, noneFlows, pendingBand, soloTable, sumOf, topBand, type EndNotes } from "./reflow-float.js"
 export { joinsJamo, hancomLangOf, glyphWidth } from "./reflow-glyph.js"
 

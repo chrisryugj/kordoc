@@ -79,11 +79,12 @@ export function registerDocCommands(program: Command): void {
     .action(async (file: string | undefined, opts, command: Command) => {
       try {
         const {
-          parse, detectFormat, detectZipFormat, fillFormFields, extractFormFields, blocksToMarkdown, markdownToHwpx,
+          parse, detectFormat, detectZipFormat, extractFormFields, blocksToMarkdown, markdownToHwpx,
           hwpxToHwp, fillHwpx, fillWithUniqueGuard, extractClickHereFields, BUILTIN_TEMPLATES, resolveBuiltinTemplate,
           readBuiltinTemplate,
         } = await import("../index.js")
         const { fillPlan } = await import("../form/match.js")
+        const { fillBlocks, listFormFields } = await import("../form/fill-blocks.js")
         // 루트 커맨드의 동명 옵션(-o/--output·--format·--silent)이 서브커맨드 뒤에서도 루트로 흡수되는 commander 동작 보완
         const rootOpts = program.opts()
         opts.output ??= rootOpts.output
@@ -176,7 +177,7 @@ export function registerDocCommands(program: Command): void {
 
         if (!opts.silent) process.stderr.write(`[kordoc] ${inputName} 파싱 중...\n`)
 
-        // HWP 5.x 서식은 서식 그대로 HWPX 로 바꿔 누름틀 목록·원본 서식 채우기에 쓴다 (못 바꾸면 null).
+        // HWP 5.x 서식은 서식 그대로 HWPX 로 바꿔 원본 서식 채우기에 쓴다 (못 바꾸면 null).
         // 변환에서 빠진 내용(읽지 못한 구역 등)은 convertWarnings 에 모아 원본 서식 채우기 경고와 함께 보인다
         const convertWarnings: string[] = []
         const hwpAsHwpx = async (): Promise<ArrayBuffer | null> => {
@@ -199,18 +200,13 @@ export function registerDocCommands(program: Command): void {
             process.stderr.write(`[kordoc] 파싱 실패: ${result.error}\n`)
             process.exit(1)
           }
-          const formInfo = extractFormFields(result.blocks)
           // 누름틀(CLICK_HERE) 필드도 함께 나열 — 표준 서식은 라벨 표 없이 누름틀만 있을 수 있다
-          const hwpxView = detectFormat(arrayBuffer) === "hwpx" ? arrayBuffer : await hwpAsHwpx()
-          const clickHereFields = hwpxView ? await extractClickHereFields(hwpxView) : []
-          if (formInfo.fields.length === 0 && clickHereFields.length === 0) {
+          const form = await listFormFields(arrayBuffer, result.blocks)
+          if (form.fields.length === 0 && !form.clickHereFields) {
             process.stderr.write(`[kordoc] 서식 필드를 찾을 수 없습니다.\n`)
             process.exit(1)
           }
-          process.stdout.write(JSON.stringify(
-            clickHereFields.length > 0 ? { ...formInfo, clickHereFields } : formInfo,
-            null, 2,
-          ) + "\n")
+          process.stdout.write(JSON.stringify(form, null, 2) + "\n")
           return
         }
 
@@ -328,13 +324,11 @@ export function registerDocCommands(program: Command): void {
         }
 
         const formInfo = extractFormFields(result.blocks)
+        const fillResult = await fillBlocks(arrayBuffer, result.blocks, inputs, { requireUnique: opts.requireUnique })
         if (!opts.silent) {
-          process.stderr.write(`[kordoc] 서식 필드 ${formInfo.fields.length}개 감지 (확신도 ${(formInfo.confidence * 100).toFixed(0)}%)\n`)
+          process.stderr.write(`[kordoc] 서식 필드 ${formInfo.fields.length}개 감지 (확신도 ${(formInfo.confidence * 100).toFixed(0)}%)${fillResult.clickHere > 0 ? `, 누름틀 ${fillResult.clickHere}개` : ""}\n`)
         }
 
-        const fillResult = opts.requireUnique
-          ? await fillWithUniqueGuard(inputs, (vals, blocked) => fillFormFields(result.blocks, vals, blocked))
-          : { ...fillFormFields(result.blocks, inputs), rejected: [] as string[] }
         if (opts.dryRun) {
           process.stdout.write(JSON.stringify(fillPlan(inputs, fillResult.filled, fillResult.unmatched, fillResult.rejected), null, 2) + "\n")
           return

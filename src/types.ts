@@ -98,9 +98,10 @@ export interface InvisibleText {
   chars: number
   /**
    * 보이지 않는 까닭
-   * - `"color"`: 글자 색이 흰색 계열(채널마다 248 이상)이고, 글자 음영이 없고, 문단·칸·표·글상자·쪽 배경 가운데 글에 가장 가까운 칠이 없거나 흰색
+   * - `"color"`: 글자 색이 흰색 계열(채널마다 248 이상)이고, 글자 음영이 없고, 문단·칸·표·글상자·쪽 배경 가운데 글에 가장 가까운 칠이 없거나 흰색.
+   *   PDF 는 바탕을 따로 적지 않아 줄마다 고르게 나눈 아홉 자리를 보고, 흰색이 아닌 칠·그림·굵은 선 위에 놓인 자리가 넷 미만인 줄
    * - `"size"`: 글자 크기 3pt 미만 (HWPX·HWP 는 상대 크기까지 곱한 값)
-   * - `"mode"`: PDF 가 그리지 않는 글로 적은 것 (글 렌더 모드 3. 스캔 쪽 그림 위의 OCR 글 층은 뺀다)
+   * - `"mode"`: PDF 가 그리지 않는 글로 적은 것 (글 렌더 모드 3, 다 비치는 글자. 스캔 쪽 그림 위의 OCR 글 층은 뺀다)
    */
   reason: "color" | "size" | "mode"
 }
@@ -477,7 +478,7 @@ export interface ParseOptions {
    *  레이아웃·마스터 자리를 물려받는다. 겹쳐서 자를 수 없거나 위치를 모르는 도형이 있는 슬라이드·그룹 안은 저장 순서. `layoutTables: "keep"` 에서는 저장 순서 */
   pptxOrder?: "xml" | "position"
   /** 차트 값을 표로("차트: 제목 (종류)" 캡션, 항목 열 + 계열 열), SmartArt 를 중첩 목록으로 낸다. HWP·HWPX·DOCX·PPTX·XLSX·ODT(차트 개체의 자체 표).
-   *  HWP·HWPX·PPT 안 엑셀 개체(OLE, BIFF8 통합 문서)도 시트 표로("엑셀 개체: 시트 이름" 캡션).
+   *  HWP·HWPX·PPT·PPTX·DOCX 안 엑셀 개체(OLE, BIFF8 통합 문서)도 시트 표로("엑셀 개체: 시트 이름" 캡션).
    *  기본 false — 끄면 출력 불변(차트는 본문 글이 아니라 별도 파트의 그림 자료다). `layoutTables: "keep"` 에서는 내지 않는다 */
   charts?: boolean
   /** HWP5·HWPX 차트를 쪽 끝의 그림으로 내보낸다. HWPX 기본 차트와 저장 위치가 확인된 HWP5 OLE 차트는 원본의 저장 쪽을 따른다.

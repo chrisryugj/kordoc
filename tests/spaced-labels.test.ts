@@ -6,6 +6,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { joinSpacedLabels } from "../src/spaced-labels.js"
 import { markdownToHwpx, parse } from "../src/index.js"
+import { budget } from "./time-budget.js"
 
 describe("joinSpacedLabels", () => {
   it("줄 머리의 띄어 친 이름표는 쌍점 앞에서만 붙인다", () => {
@@ -72,7 +73,7 @@ describe("joinSpacedLabels", () => {
     assert.equal(joinSpacedLabels("-  ".repeat(40) + "일 시 : 오늘"), "-  ".repeat(40) + "일시 : 오늘")
     const open = "<td ".repeat(60000) + "가 나"
     assert.equal(joinSpacedLabels(open), open)
-    assert.ok(performance.now() - t < 1000)
+    assert.ok(performance.now() - t < budget(1000))
   })
 
   it("코드 울타리 안과 붙일 것이 없는 글은 그대로", () => {

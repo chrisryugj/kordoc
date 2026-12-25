@@ -530,15 +530,20 @@ impl<'a> Device<'a> for Events<'_, 'a> {
         let sig = gs.first().map(|g| { let p = (props.transform * g.transform()).as_coeffs(); (gs.len(), p[4], p[5]) });
         if matches!(mode, DrawMode::Stroke(_)) && sig.is_some() && sig == self.last_fill { self.last_fill = None; return }
         self.last_fill = if matches!(mode, DrawMode::Fill(_)) { sig } else { None };
-        // GLYPH[13]은 보통 0, 보이지 않으면 1이다. 채우기만 하는 사선 글(0 Tr)은 알파에 따라 구분한다.
+        // GLYPH[13]은 보통 0, 보이지 않으면(그리지 않음, 다 비침) 1이다. 채우기만 하는 사선 글(0 Tr)은 알파에 따라 구분한다.
+        // 5 는 채우기만 하는 흰 글자(채널마다 0xf8 이상). 바탕을 칠했는지는 src/pdf/invisible.ts 가 본다. Type3 글자는 제 색으로 그리기도 해서 뺀다.
         let visibility = if m == RUN_INVISIBLE { 1.0 }
-        else if fill_only && plan.first().is_some_and(|p| p.pj[1] != 0.0 && p.pj[0] != 0.0) {
+        else if fill_only {
             let [r, g, b, alpha] = paint_rgba(&props.paint);
+            let slanted = plan.first().is_some_and(|p| p.pj[1] != 0.0 && p.pj[0] != 0.0);
+            let type3 = gs.first().is_some_and(|g| matches!(**g, hayro_interpret::font::Glyph::Type3(_)));
             match alpha as u8 {
-                1..=85 => 2.0,
-                86..=128 => 3.0,
+                0 => 1.0,
+                1..=85 if slanted => 2.0,
+                86..=128 if slanted => 3.0,
                 // 흰 종이에 25% 이하로 검정을 덧칠한 것만큼 밝은 불투명 글자. 순백·패턴은 제외한다.
-                255 if (192.0..255.0).contains(&r.min(g).min(b)) => 4.0,
+                255 if slanted && (192.0..255.0).contains(&r.min(g).min(b)) => 4.0,
+                _ if !type3 && r.min(g).min(b) >= 248.0 => 5.0,
                 _ => 0.0,
             }
         } else { 0.0 };

@@ -11,6 +11,7 @@ import assert from "node:assert/strict"
 import { detectClusterTables, type ClusterItem } from "../src/pdf/cluster-detector.js"
 import { xyCutOrder } from "../src/pdf/xy-cut.js"
 import type { NormItem } from "../src/pdf/text-line.js"
+import { assertGrowth, elapsed } from "./time-budget.js"
 
 const item = (text: string, x: number, y: number, w: number): NormItem =>
   ({ text, x, y, w, h: 10, fontSize: 10, fontName: "F", isHidden: false }) as NormItem
@@ -25,14 +26,11 @@ function formulas(n: number): NormItem[] {
   return out
 }
 
-const time = (f: () => void) => { const t = performance.now(); f(); return performance.now() - t }
-
-test("괘선 없는 표: 한 열 행 사슬을 합친 칸 글을 끝에 한 번만 잇는다 (16배 크기에 시간 48배 미만)", () => {
+test("괘선 없는 표: 한 열 행 사슬을 합친 칸 글을 끝에 한 번만 잇는다 (16배 크기에 시간 48배 미만)", async () => {
   const run = (n: number) => detectClusterTables(formulas(n) as ClusterItem[], 1)
   run(200) // 데우기
-  const small = Math.min(time(() => run(250)), time(() => run(250)), time(() => run(250))), large = time(() => run(4000))
-  // 고치기 전: 500 → 4천 묶음 25.8배(8배 크기)
-  assert.ok(large < small * 48, `250 묶음 ${small.toFixed(0)}ms → 4천 묶음 ${large.toFixed(0)}ms (${(large / small).toFixed(1)}배, 선형이면 16배)`)
+  // 고치기 전: 500 → 4천 묶음 25.8배(8배 크기). 선형이면 16배
+  await assertGrowth(elapsed(() => run(250)), elapsed(() => run(4000)), a => a * 48)
 })
 
 test("괘선 없는 표: 이어지는 행 사슬·항목 표지 행·다른 열 행이 섞여도 칸 글은 행마다 잇던 때와 같다", () => {
@@ -58,15 +56,13 @@ test("괘선 없는 표: 이어지는 행 사슬·항목 표지 행·다른 열 
     ["이어지는 5째 줄 글@3", "", ""], ["5", first, "완료"]]])
 })
 
-test("xy-cut 좁은 세로 틈 두 단 판정이 조각 수에 선형이다 (같은 총량에서 큰 입력 한 번이 작은 입력 8번의 3배 미만)", () => {
+test("xy-cut 좁은 세로 틈 두 단 판정이 조각 수에 선형이다 (같은 총량에서 큰 입력 한 번이 작은 입력 8번의 3배 미만)", async () => {
   // 틈(34pt)이 절단 문턱(40)보다 좁아 두 단 판정(isProseGutter)으로 간다
   const run = (n: number) => xyCutOrder(formulas(n), 40)
   run(300) // 데우기
   // 2천 묶음 한 번은 1ms 안팎이라 흔들림이 비율을 키운다(4.25.77 게시 70배, 4.25.105 게시 25.5배). 같은 총량인 2천 묶음 8번과
   // 1만 6천 묶음 1번을 견준다: 선형이면 비슷하고, 제곱이면 1만 6천 쪽이 8배 든다. 양쪽 모두 가장 빠른 값을 쓴다
   const eight = () => { for (let k = 0; k < 8; k++) run(2000) }
-  const small = Math.min(time(eight), time(eight), time(eight))
-  const large = Math.min(time(() => run(16000)), time(() => run(16000)), time(() => run(16000)))
   // 고치기 전: 1천 → 8천에 56배(같은 총량 기준 7배)
-  assert.ok(large < small * 3, `2천 묶음 8번 ${small.toFixed(0)}ms, 1만 6천 묶음 1번 ${large.toFixed(0)}ms (${(large / small).toFixed(1)}배, 선형이면 1배 안팎)`)
+  await assertGrowth(elapsed(eight), elapsed(() => run(16000)), a => a * 3)
 })

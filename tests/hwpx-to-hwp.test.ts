@@ -68,6 +68,18 @@ test("hwpxToHwp: 머리의 구역 수가 실제보다 적거나 단 정의가 �
   }
 })
 
+test("hwpxToHwp: 배분·평행 다단의 종류를 옮긴다 (모두 일반 다단이 되던 것)", async () => {
+  const src = await markdownToHwpx("왼쪽 글\n\n오른쪽 글", { page: { columns: 2 } }), name = "Contents/section0.xml"
+  const types = async (hwpx: Uint8Array) => [...(await (await JSZip.loadAsync(hwpx)).file(name)!.async("string")).matchAll(/<hp:colPr\b[^>]*\btype="([^"]*)"[^>]*\bcolCount="2"/g)].map(m => m[1])
+  for (const type of ["NEWSPAPER", "BALANCED_NEWSPAPER", "PARALLEL"]) {
+    const zip = await JSZip.loadAsync(src)
+    zip.file(name, (await zip.file(name)!.async("string")).replace(/(<hp:colPr\b[^>]*\btype=")NEWSPAPER/, `$1${type}`))
+    const hwpx = await zip.generateAsync({ type: "uint8array" })
+    assert.deepEqual(await types(hwpx), [type])
+    assert.deepEqual(await types(await hwpToHwpx(await hwpxToHwp(hwpx))), [type])
+  }
+})
+
 test("hwpxToHwp: 암호 문서는 할 일을 알리는 KordocError 로, 읽지 못하는 파일은 같은 스레드에서도 Error 로 끝난다", async () => {
   const zip = await JSZip.loadAsync(await markdownToHwpx("본문"))
   zip.file("META-INF/manifest.xml", '<odf:manifest><odf:file-entry full-path="Contents/section0.xml"><odf:encryption-data/></odf:file-entry></odf:manifest>')

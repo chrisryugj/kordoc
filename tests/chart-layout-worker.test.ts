@@ -14,7 +14,7 @@ import { loadRhwp } from "../src/hwpx/rhwp.js"
 import { loadSharp } from "../src/image/webp.js"
 import { ChartLayoutBatch } from "../src/render/chart-batch.js"
 import { ChartLayoutStopped, chartLayoutTesting, openChartLayout } from "../src/render/chart-layout.js"
-import { budget } from "./time-budget.js"
+import { assertGrowth, budget } from "./time-budget.js"
 
 const dependencies = { skip: !(await loadRhwp()) || !(await loadSharp()) }
 const legacy = readFileSync(new URL("./fixtures/chart-hwp5/legacy-show.hwp", import.meta.url))
@@ -55,14 +55,15 @@ async function maxStall(input: Buffer): Promise<{ gap: number; result: Awaited<R
 test("chart layout does not stall the event loop while rhwp lays out a long document", dependencies, async () => {
   const input = await longOleDocument(6000)
   // 같은 스레드 조판과 견준다. 본문 파싱도 이 스레드에서 돌아 절대 ms 상한은 부하에 따라 흔들린다(게시 시험 343ms)
-  chartLayoutTesting.noWorker = true
-  const same = await maxStall(input)
-  chartLayoutTesting.noWorker = undefined
-  const worker = await maxStall(input)
-  assert.equal(chartPngs(same.result).length, 1)
-  assert.equal(chartPngs(worker.result).length, 1)
+  const stall = (noWorker?: true) => async (): Promise<number> => {
+    chartLayoutTesting.noWorker = noWorker
+    const { gap, result } = await maxStall(input)
+    chartLayoutTesting.noWorker = undefined
+    assert.equal(chartPngs(result).length, 1)
+    return gap
+  }
   // 고치기 전(같은 스레드): 문서 조판 한 번에 1초 넘게 타이머가 돌지 못했다. worker 는 조판 시간이 빠진다
-  assert.ok(worker.gap < same.gap / 2, `이벤트 루프 최대 지연 worker ${Math.round(worker.gap)}ms, 같은 스레드 ${Math.round(same.gap)}ms`)
+  await assertGrowth(stall(true), stall(), same => same / 2)
 })
 
 test("an endless layout stops at the time limit and the body is still parsed", dependencies, async () => {

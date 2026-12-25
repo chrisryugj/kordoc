@@ -666,6 +666,14 @@ export function pairValueCells(rows: string[][]): Set<number> {
   return evidence ? new Set(Array.from({ length: n / 2 }, (_, k) => 2 * k + 1)) : new Set()
 }
 
+/** 채운 짝 표인가: 값 칸(pairs)이 절반 넘게 찼다. 그런 표의 둘째 줄부터는 칸이 모두 이름표 꼴인 줄("발언자 | 김가온 | 의견 | 찬성")도 값이 짧은 한글일
+ *  뿐이라 isAllLabelRow 로 빼지 않는다(줄째 빠졌다). 빈 서식 가운데의 그런 줄("구 분 | 위원장 | 위 원 | 간 사")은 머리 줄이고, 첫 줄은 열
+ *  머리("교육 종류 | 교육 대상 | 교육 시간 | 이수 시기")와 구분할 수 없어 둘 다 종전대로 뺀다 */
+export function isFilledPairs(rows: string[][], pairs: Set<number>): boolean {
+  const values = rows.flatMap(row => row.filter((_, i) => pairs.has(i)))
+  return values.filter(v => v.trim()).length * 2 > values.length
+}
+
 /** 입력 값 하나를 채울 글로. 숫자·참거짓은 글로 바꾼다: 종전엔 30 을 주면 칸이 있어도 "매칭 실패" 로 보고했다.
  *  null 등은 무엇을 고치면 되는지 알리는 오류로: 종전엔 "문서 처리 중 오류" 만 났다 */
 function fillScalar(label: string, v: unknown): string {

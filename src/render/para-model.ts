@@ -52,7 +52,7 @@ export interface ParaChar { ch: string; prId: string | null; tab?: boolean; tabW
 /** 렌더 대상 개체 태그 — 이 외(도형류)는 경고 후 생략 */
 /** 양식 컨트롤 — 글자처럼 취급하면 그 크기로 줄을 차지한다(한컴 저장본: 체크 상자 높이 1984 줄 = 1984, 기준선 85%) */
 export const FORM_TAGS = new Set(["checkBtn", "radioBtn", "btn", "comboBox", "listBox", "edit", "scrollBar"])
-export const OBJ_TAGS = new Set(["tbl", "pic", "container", "equation", "rect", "ellipse", "polygon", "curv", "curve", "line", "connectLine", "arc", "ole", "textart", ...FORM_TAGS])
+export const OBJ_TAGS = new Set(["tbl", "pic", "container", "equation", "rect", "ellipse", "polygon", "curv", "curve", "line", "connectLine", "arc", "ole", "chart", "textart", ...FORM_TAGS])
 
 /** omL/omR: 글자처럼 취급하는 개체(TAC)의 outMargin 좌/우(HWPUNIT) — 한글은 TAC 개체를 "outMargin 포함
  * 폭의 문자"로 배치한다: 가로 전진폭 = om좌 + 개체 폭 + om우, 개체 자체는 pen + om좌
@@ -486,6 +486,20 @@ export function cellColumns(sub: Element | null): { n: number; gap: number } | n
   return n > 1 ? { n, gap: num(cp, "sameGap") } : null
 }
 
+/** 칸의 앞 줄: 저장 위(vertpos)·왼쪽(horzpos)·오른쪽 끝, 저장 좌표로 줄이 끝나는 자리(높이 + 간격) */
+export interface PrevCellLine { v: number; h: number; right: number; end: number }
+export const noCellLine: PrevCellLine = { v: Number.NEGATIVE_INFINITY, h: 0, right: 0, end: 0 }
+
+/**
+ * 칸 줄이 앞 줄에서 되돌아갔나(다음 쪽에 이어진 줄). vertpos 가 줄었거나, 자리를 차지한 앞 줄과 같은 vertpos 에 다시 놓였다: 첫 줄(vertpos 0)만 앞 쪽에
+ * 남긴 칸은 다음 줄도 0 이다. 앞 줄이 그 자리에서 끝났으면(간격 음수로 겹친 빈 문단) 아니다. 같은 vertpos 에서 앞 줄보다 오른쪽이면 어울림 개체 양옆의 줄 조각이지만,
+ * 문단 첫 줄(first)이 앞 줄 가로 범위 안에서 시작하면 나란히 놓일 수 없어 이어진 줄이다. 본문 쪽 판정과 같다(rhwp task2287 교육과정 지도 한컴 2022 PDF 37·38쪽:
+ * 왼쪽 여백 없는 첫 문단이 0, 들여 쓴 둘째 문단도 0. 같은 쪽 줄로 읽어 두 줄을 한자리에 겹쳐 그렸다)
+ */
+export function cellLineBack(v: number, h: number, first: boolean, prev: PrevCellLine): boolean {
+  return v < prev.v || (v === prev.v && (h <= prev.h || (first && h < prev.right)) && prev.end > v)
+}
+
 /**
  * 셀 콘텐츠 세로 범위: 줄(vp+th) + 인라인 개체(중첩표·treatAsChar) + PARA 앵커 개체(anchor+h) 최대값.
  * ownCut: 쪽 바닥에서 제 행이 갈리는 안쪽 표(나눔 CELL·TABLE)는 뺀다. 이때 memo 는 주지 않는다
@@ -497,8 +511,7 @@ export function cellContentExtent(cell: CellModel, memo?: ExtentMemo, ownCut = f
   const cols = cellColumns(cell.sub)
   let ext = 0
   // 한컴이 칸을 쪽에서 갈라 저장했으면 줄 vertpos 가 다음 쪽 기준 0 으로 되돌아간다 — 되돌아가는 곳마다 앞 줄 끝(+간격)에 이어 잰다
-  // (같은 vertpos 가 같거나 왼쪽에서 다시 오는 곳도 — table-pages cellLineBoxes 와 같은 판정)
-  let shift = 0, prevV = Number.NEGATIVE_INFINITY, prevH = 0, prevEnd = 0
+  let shift = 0, prev = noCellLine, prevEnd = 0
   /** 앞 문단들의 떠 있는 개체 바닥 */
   let floatEnd = 0
   for (const p of elements(cell.sub)) {
@@ -508,12 +521,11 @@ export function cellContentExtent(cell: CellModel, memo?: ExtentMemo, ownCut = f
     let firstShift = shift
     const lineTops: number[] = []
     m.segs.forEach((s, k) => {
-      if ((s.vertpos < prevV || (s.vertpos === prevV && s.horzpos <= prevH && prevEnd - shift > s.vertpos)) && !cols) shift = prevEnd - s.vertpos
+      if (cellLineBack(s.vertpos, s.horzpos, k === 0, prev) && !cols) shift = prevEnd - s.vertpos
       if (k === 0) firstShift = shift
       lineTops.push(s.vertpos + shift)
-      prevV = s.vertpos
-      prevH = s.horzpos
-      prevEnd = s.vertpos + shift + s.textheight + (s.spacing ?? 0)
+      prev = { v: s.vertpos, h: s.horzpos, right: s.horzpos + s.horzsize, end: s.vertpos + s.textheight + (s.spacing ?? 0) }
+      prevEnd = prev.end + shift
       ext = Math.max(ext, s.vertpos + s.textheight + shift)
     })
     const baseV = (m.segs[0]?.vertpos ?? 0) + firstShift

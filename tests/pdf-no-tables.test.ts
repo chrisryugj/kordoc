@@ -407,7 +407,11 @@ describe("PDF 텍스트 워터마크와 표 읽기 순서 (OCR 끔)", () => {
       [mark + numbers, dark + numbers], [mark.replace("0.84 g", "1 g") + prose, dark + prose],
       [mark.replace("0.84 g", "0.4 0.9 1 rg") + prose, dark + prose],
       [mark.replace("0.84 g", "0.99 g /Dark gs") + prose, dark + prose]]) {
-      assert.deepEqual((await read(stream, form)).blocks, (await read(plain, form)).blocks)
+      const white = /(?:^|\s)(?:1|0\.99) g\b/.test(stream)
+      const { blocks } = await read(stream, form)
+      // 흰 종이 위의 흰 글자는 자리만 그대로고 "보이지 않는 글" 표시가 붙는다
+      assert.equal(blocks.some(b => b.invisibleText?.some(t => t.reason === "color")), white, stream.slice(0, 80))
+      assert.deepEqual(blocks.map(({ invisibleText: _, ...b }) => b), (await read(plain, form)).blocks)
     }
     const linked = (label: string) => parsePdfDocument(buildSyntheticPdf(label + prose, "", "", linkedPage(url, "220 325 390 505")), { ocr: false })
     assert.deepEqual((await linked(mark)).blocks, (await linked(dark)).blocks)

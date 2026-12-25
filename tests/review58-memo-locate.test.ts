@@ -8,6 +8,7 @@ import { parse } from "../src/index.js"
 import { locateMemoBlocks } from "../src/memo-notes.js"
 import type { IRBlock, MemoNote } from "../src/types.js"
 import { AC, P188, REL18, pptx, shape, slide } from "./review58-pptx.js"
+import { assertGrowth, cpuMs } from "./time-budget.js"
 
 /** 도형 하나에 문단 n 개, 새 메모 n 개가 txMk 로 뒤 문단부터 하나씩 */
 async function reversedAnchors(n: number): Promise<ArrayBuffer> {
@@ -23,18 +24,18 @@ async function reversedAnchors(n: number): Promise<ArrayBuffer> {
 test("메모가 뒤 문단부터 붙어도 블록 찾기가 메모 수에 비례(4배 크기에 시간 8배 아래)", async () => {
   const time = async (n: number) => {
     const buf = await reversedAnchors(n)
-    const t = performance.now()
-    const r = await parse(buf)
-    const ms = performance.now() - t
-    assert.ok(r.success && r.memos?.length === n)
-    // 메모 k 는 뒤에서 k 번째 문단 블록
-    assert.equal(r.memos![0].blockIndex, n - 1)
-    assert.equal(r.memos![n - 1].blockIndex, 0)
-    return ms
+    return async () => {
+      const t = cpuMs()
+      const r = await parse(buf)
+      const ms = cpuMs() - t
+      assert.ok(r.success && r.memos?.length === n)
+      // 메모 k 는 뒤에서 k 번째 문단 블록
+      assert.equal(r.memos![0].blockIndex, n - 1)
+      assert.equal(r.memos![n - 1].blockIndex, 0)
+      return ms
+    }
   }
-  await time(500) // 데우기
-  const small = await time(2000), large = await time(8000)
-  assert.ok(large < small * 8, `메모·문단 2,000개 ${small.toFixed(0)}ms → 8,000개 ${large.toFixed(0)}ms (${(large / small).toFixed(1)}배, 선형이면 4배)`)
+  await assertGrowth(await time(2000), await time(8000), a => a * 8) // 선형이면 4배
 })
 
 const p = (text: string): IRBlock => ({ type: "paragraph", text })

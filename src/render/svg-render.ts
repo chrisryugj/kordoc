@@ -41,6 +41,8 @@ import { decryptHwpxInPlace, isEncryptedManifest, lockedHwpxError } from "../hwp
 import { pt, ptNum, MAX_COPY_CHARS, MAX_SVG_CHARS, spendSvg, warnOnce, type Ctx, type RenderImage, type SvgDef } from "./svg-content.js"
 import { brushImageRefs, collectRefs, pickDefs, type PaintHost } from "./fill-paint.js"
 import { drawTable, drawPic, drawPicFrame } from "./svg-objects.js"
+import { CHART_ELEMENT } from "../hwpx/chart-parts.js"
+import { ChartPictures } from "./chart-objects.js"
 import { renderSectionToPages, pageFieldsIn, type RenderedSection } from "./svg-section.js"
 import { newWmfBudget } from "./wmf-svg.js"
 import type { RenderProbe } from "./page-probe.js"
@@ -347,6 +349,12 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
   }
   if (lookups > MAX_NAME_LOOKUPS) warnings.push(`이미지 ${refs.size}종 중 ${refs.size - lookups + MAX_NAME_LOOKUPS}종만 로딩: 이름으로 찾는 개수 한도 초과분 생략`)
 
+  const charts = new ChartPictures(images, wmf, warnings, async name => {
+    const xml = exists.has(name) ? stripDtd(await src.text(name)) : ""
+    return xml.length <= MAX_DECOMPRESS_SIZE ? xml : undefined
+  })
+  if (masterXmls.some(xml => CHART_ELEMENT.test(xml))) for (const root of masterPages.values()) await charts.prepare(root)
+
   // 구역 XML → DOM. 조판 캐시 없는 구역은 reflow 옵션이 없으면 생략
   const roots: SectionRoot[] = []
   let noCacheSkipped = false
@@ -367,6 +375,7 @@ async function renderHwpxParts(src: HwpxPartReader, options?: RenderSvgOptions):
     const whole = doc.documentElement as unknown as Element
     if (!whole) { warnings.push(`구역 ${si} XML 파싱 실패 — 생략`); continue }
     options?.probe?.section(secFiles[si], whole)
+    if (CHART_ELEMENT.test(secXml)) await charts.prepare(whole)
     if (legacyXml) for (const lsa of Array.from(whole.getElementsByTagName("*") as unknown as Element[]).filter(e => ln(e) === "linesegarray")) lsa.parentNode?.removeChild(lsa)
     // 앞 구역 끝까지 변경 추적으로 지워 첫 문단이 앞 문단에 합쳐진 구역은 앞 구역에서 이어진다(용지·여백도 앞 구역 것). 같은 내용 HWP 는 한컴이 합친
     // 최종본을 앞 구역 용지로 저장한다(rhwp issue7587 track_change_deleted_sections)

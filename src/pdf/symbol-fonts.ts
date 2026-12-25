@@ -28,6 +28,9 @@ export function symbolFontTable(fontName: string | undefined): readonly string[]
   return undefined
 }
 
+/** Windows 양식 개체(선택 상자·라디오 단추)의 테두리와 표시를 조각 글리프로 그리는 글꼴 */
+export const isFormShapeFont = (fontName: string | undefined): boolean => /marlett/i.test(fontName ?? "")
+
 /** 한 문자열을 심볼 코드표로 되돌린다 — 표 밖 코드(제어·공백)는 그대로 */
 export function remapSymbolText(text: string, table: readonly string[]): string {
   let out = ""
@@ -58,13 +61,14 @@ export function remapSymbolFontItems(items: NormItem[], resolveFontName: (loaded
   for (const it of items) {
     if (!it.fontName || !it.text) continue
     // Windows 양식 선택 상자(Marlett) — 상자 테두리 조각 g·f·e·d·c 를 같은 자리에 겹쳐 찍고 체크는 b (한컴 PDF 양식 개체,
-    // form-002 "gfedc 원천기술형"). 테두리 첫 조각을 ☐ 로 두고 나머지는 지우며, 같은 자리의 b 는 그 상자를 ☑ 로 바꾼다
-    if (!marlett.has(it.fontName)) marlett.set(it.fontName, /marlett/i.test(resolveFontName(it.fontName) ?? ""))
+    // form-002 "gfedc 원천기술형"). 테두리 첫 조각을 ☐ 로 두고 나머지는 지우며, 같은 자리의 b 는 그 상자를 ☑ 로 바꾼다.
+    // 라디오 단추는 조각 n·m·l·k·j 와 고른 표시 i(마일리지 신청서 "nmlkji 수신동의")이고, HWP·HWPX 처럼 ○·● 로 낸다
+    if (!marlett.has(it.fontName)) marlett.set(it.fontName, isFormShapeFont(resolveFontName(it.fontName)))
     if (marlett.get(it.fontName)) {
-      const t = it.text.trim()
-      if (t === "g") { it.text = "☐"; box = it; changed++ }
-      else if (/^[c-f]$/.test(t)) { drop.add(it); changed++ }
-      else if (t === "b" && box && Math.abs(box.x - it.x) <= 1 && Math.abs(box.y - it.y) <= 1) { box.text = "☑"; drop.add(it); changed++ }
+      const t = it.text.trim(), same = box && Math.abs(box.x - it.x) <= 1 && Math.abs(box.y - it.y) <= 1
+      if (t === "g" || t === "n") { it.text = t === "g" ? "☐" : "○"; box = it; changed++ }
+      else if (/^[c-fj-m]$/.test(t)) { drop.add(it); changed++ }
+      else if (same && (t === "b" && box!.text === "☐" || t === "i" && box!.text === "○")) { box!.text = t === "b" ? "☑" : "●"; drop.add(it); changed++ }
       continue
     }
     let table = cache.get(it.fontName)
