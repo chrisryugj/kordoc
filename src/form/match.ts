@@ -29,6 +29,9 @@ function parseYMD(v: string): { y: string; yy: string; m: string; d: string } | 
     y = yp.length >= 3 ? yp : String(yn <= 29 ? 2000 + yn : 1900 + yn)
     m = mp.padStart(2, "0")
     day = dp.padStart(2, "0")
+  } else if (parts.length === 2 && parts[0].length === 4 && parts[1].length === 2) {
+    // 연월(2009.03·2009년 03월)은 일이 없어 원형을 둔다. 종전엔 200903 을 20년 9월 3일로 읽어 2020.09 를 적었다
+    return null
   } else {
     const d = v.replace(/\D/g, "")
     if (d.length >= 8) { y = d.slice(0, 4); m = d.slice(4, 6); day = d.slice(6, 8) }
@@ -64,8 +67,10 @@ function maskDigits(v: string, pattern: string): string {
 }
 
 function fmtPhone(v: string, style: string): string {
-  const d = v.replace(/\D/g, "")
-  if (d.length < 9) return v
+  // 국제 표기(+82 10-…·82)2-…·+82 (0)10-…)는 국내 번호로 읽는다. 종전엔 82 를 지역번호로 끊어 821-01234-5678 이 됐다
+  const d = v.replace(/\D/g, "").replace(/^820?(?=(?:2\d{7,8}|[13-9]\d{8,9})$)/, "0")
+  // 국내 번호는 82 로 시작하지 않는다: 남은 것(+82 1588-1234)은 끊을 자리를 몰라 원형
+  if (d.length < 9 || d.startsWith("82")) return v
   // 서울(02)은 2자리 지역번호, 그 외(휴대폰 010·지역 0XX)는 3자리
   const areaLen = d.startsWith("02") ? 2 : 3
   const a = d.slice(0, areaLen), b = d.slice(areaLen, -4), c = d.slice(-4)

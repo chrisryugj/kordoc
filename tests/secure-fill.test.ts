@@ -142,6 +142,53 @@ describe("formatFillValue — 서식 엣지 회귀 (sfill-3~6)", () => {
     assert.equal(formatFillValue("01012345678", "mask"), "01012345678") // 스타일 없는 mask
     assert.equal(formatFillValue("홍길동", "digits"), "홍길동") // 숫자 없는 digits
   })
+  it("구분자로 나뉜 연월은 원형 (6자리 YYMMDD 로 읽지 않는다)", () => {
+    // 종전엔 "2009.03" 의 숫자 200903 을 20년 9월 3일로 읽어 2020.09 를 적었다
+    for (const v of ["2009.03", "2009-03", "2012/10", "2009년 03월"]) {
+      for (const f of ["date:yyyy.mm", "yyyy년 m월", "date:yyyy-mm-dd"]) assert.equal(formatFillValue(v, f), v)
+    }
+    for (let y = 1950; y <= 2030; y++) {
+      for (let m = 1; m <= 12; m++) {
+        const v = `${y}.${String(m).padStart(2, "0")}`
+        assert.equal(formatFillValue(v, "date:yyyy.mm"), v)
+      }
+    }
+    // 구분자 없는 6자리와 다른 자리에서 끊은 6·8자리는 종전대로 연월일
+    assert.equal(formatFillValue("200903", "date:yyyy-mm-dd"), "2020-09-03")
+    assert.equal(formatFillValue("90-0315", "date:yyyy-mm-dd"), "1990-03-15")
+    assert.equal(formatFillValue("2009-0315", "date:yyyy-mm-dd"), "2009-03-15")
+  })
+  it("국제 표기(+82) 전화는 국내 번호로 읽는다", () => {
+    // 종전엔 82 를 지역번호로 끊어 "821-01234-5678" 이 됐다
+    for (const v of ["+82 10-1234-5678", "+82-10-1234-5678", "82)10-1234-5678", "821012345678", "+82 (0)10-1234-5678"]) {
+      assert.equal(formatFillValue(v, "phone:hyphen"), "010-1234-5678")
+      assert.equal(formatFillValue(v, "phone:digits"), "01012345678")
+      assert.equal(formatFillValue(v, "phone:intl"), "+82-10-1234-5678")
+    }
+    assert.equal(formatFillValue("82-2-123-4567", "phone:hyphen"), "02-123-4567")
+    assert.equal(formatFillValue("+82 31-123-4567", "phone:dot"), "031.123.4567")
+    // 국내 번호 꼴이 아니면 원형
+    assert.equal(formatFillValue("+82 1588-1234", "phone:hyphen"), "+82 1588-1234")
+  })
+  it("intl 출력값을 다시 넣어도 같다", () => {
+    for (const v of ["01012345678", "0111234567", "0212345678", "021234567", "0311234567", "07012345678", "0801234567"]) {
+      for (const f of ["phone:intl", "phone:intl-paren"]) {
+        const once = formatFillValue(v, f)
+        assert.equal(formatFillValue(once, f), once)
+        assert.equal(formatFillValue(once, "phone:hyphen"), formatFillValue(v, "phone:hyphen"))
+      }
+    }
+  })
+  it("서식을 준 연월·국제 전화를 HWPX 칸에 바르게 적는다", async () => {
+    const form = toAB(await markdownToHwpx("| 졸업연월 |  | 전화번호 |  |\n|---|---|---|---|\n"))
+    const r = await fillHwpx(form, {
+      "졸업연월": { value: "2009.03", format: "date:yyyy.mm" },
+      "전화번호": { value: "+82 10-1234-5678", format: "phone:hyphen" },
+    })
+    const back = await parse(r.buffer)
+    assert.ok(back.success)
+    assert.ok(back.markdown.includes("| 졸업연월 | 2009.03 | 전화번호 | 010-1234-5678 |"))
+  })
 })
 
 describe("fillWithUniqueGuard — hwpx 경로 & 접두사 오염 (sfill-1/2)", () => {
