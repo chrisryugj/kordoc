@@ -16,10 +16,11 @@
 import type { HwpRecord } from "./record.js"
 import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER } from "./record.js"
 import { normalizeCtrlId } from "./body-ctrl.js"
-import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, endsPageAt, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
+import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, endsPageAt, flowTableRows, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowSeg, type ReflowTable } from "../hwp-page-reflow.js"
 import { CTRL_ID_COLD, CTRL_ID_GSO, CTRL_ID_SECD, CTRL_ID_TBL, OBJECT_CTRLS, overrunTopCache, staleTopCache } from "./page-stale.js"
-import { placeZones } from "./page-zones.js"
+import { coldColumns, placeZones } from "./page-zones.js"
+import { endNotesPage } from "./page-end-notes.js"
 import { ctrlCharPos, findCellEnd, findDirectTable, hwp5FlowTable, plainAnchorTable, plainPara, recordText, tablePushesText } from "./page-flow-table.js"
 
 /** 이 값 이상에서 시작하는 역행은 페이지 상단 리셋이 아니다 (신호 4 판별, HWPUNIT) */
@@ -54,16 +55,15 @@ export interface Hwp5SectionPageDetect {
 }
 
 /**
- * 지역 좌표 다단 구역의 단 수(아니면 0): 최상위 단 정의(CTRL_HEADER "cold", 속성 u16@4 bit 2~9 단 수, 간격 u16@6)가 하나뿐인 다단 구역에서
- * 최상위 줄 horzpos 가 모두 단 폭보다 작으면 되돌림마다 다음 단이다(hwpx/page-boundary.ts localColumns 와 같다)
+ * 지역 좌표 다단 구역의 단 수(아니면 0): 최상위 단 정의(CTRL_HEADER "cold")가 하나뿐인 다단 구역에서
+ * 최상위 줄 horzpos 가 모두 첫 단 폭보다 작으면 되돌림마다 다음 단이다(hwpx/page-boundary.ts localColumns 와 같다)
  */
 function localColumns(records: HwpRecord[], bodyW: number): number {
   const defs = records.filter(r => r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 8 && normalizeCtrlId(r.data.readUInt32LE(0)) === CTRL_ID_COLD)
   if (defs.length !== 1 || bodyW <= 0) return 0
-  const n = (defs[0].data.readUInt16LE(4) >>> 2) & 0xff
+  const { n, w } = coldColumns(defs[0].data, bodyW)
   if (n < 2) return 0
-  const colW = (bodyW - defs[0].data.readUInt16LE(6) * (n - 1)) / n
-  for (const r of records) if (r.tagId === TAG_PARA_LINE_SEG && r.level === 1) for (let off = 0; off + 36 <= r.data.length; off += 36) if (r.data.readInt32LE(off + 24) >= colW) return 0
+  for (const r of records) if (r.tagId === TAG_PARA_LINE_SEG && r.level === 1) for (let off = 0; off + 36 <= r.data.length; off += 36) if (r.data.readInt32LE(off + 24) >= w) return 0
   return n
 }
 
@@ -322,6 +322,8 @@ function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id
     return ft
   }
   const pageAtPara: number[] = []
+  /** 최상위 문단마다 끝난 쪽 */
+  const endPages: number[] = []
   const splitParagraphs: Hwp5SectionPageDetect["splitParagraphs"] = new Map()
   // 단 정의(CTRL_HEADER "cold", 속성 u16@4 bit 2~9 단 수)가 둘 이상이면 다단 구역 (render/hwp5-scene.ts 와 같은 해석)
   let multiCol = records.some(r => r.tagId === TAG_CTRL_HEADER && r.level === 1 && r.data.length >= 6
@@ -540,11 +542,11 @@ function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id
             prevObjLine = inlineObj
             continue
           }
-          // HWPX 쪽 다단 예외(colCount>1일 때 h 우측 점프 배제)는 여기선 미적용 —
-          // pairs 10쌍에서 HWPX와 결과 동일 검증. 다단 HWP5에서 어긋나면 그쪽 규칙 이식
+          // 다단에서 되돌아간 줄이 앞 줄보다 오른쪽이면 옆 단이다(hwpx/page-boundary.ts 와 같다). 단마다 가로 0 부터 저장된 구역(localCols)은 가로 자리로 단을
+          // 가릴 수 없고, cur 가 단 번호라 들여 쓴 첫 줄이어도 다음 단으로 넘긴다
           // 쪽 아래 절반의 같은 vertpos 는 새 쪽이 아니다(hwpx/page-boundary.ts 와 같은 규칙). 문단 첫 줄은 앞 줄이 자리를 차지했을 때만 본다(같은 규칙)
           // 단 영역에서 다음 단으로 넘어간 줄(placeZones)은 쪽 나눔이 아니다
-          const brk = !zones?.turns.get(k)?.has(off) && !(paraFirst && lead && v === prevV && body > 0 && prevSegEnd + vs <= body) && ((v < prevV && !(paraFirst && blankPara && body > 0 && v >= body / 2 && prevV - v < MIDPAGE_V)) || (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) && prevSegEnd > v : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
+          const brk = !zones?.turns.get(k)?.has(off) && !(multiCol && !localCols && v < prevV && h > prevH) && !(paraFirst && lead && v === prevV && body > 0 && prevSegEnd + vs <= body) && ((v < prevV && !(paraFirst && blankPara && body > 0 && v >= body / 2 && prevV - v < MIDPAGE_V)) || (v === prevV && h <= prevH && (paraFirst ? !(body > 0 && v >= body / 2) && prevSegEnd > v : inlineObj && v === 0 && prevSegEnd > 0 && vs > 0))
             // 글자처럼 놓은 개체만 든 한 줄 문단이 아래 여백까지도 넘치면 다음 쪽 맨 위(hwpx/page-boundary.ts 와 같다)
             || (paraFirst && overflow && !overflowAhead && v >= prevV)
             // 앞 개체 줄과 절반 넘게 겹쳐 저장된 개체 줄은 다음 쪽(hwpx/page-boundary.ts 와 같다)
@@ -644,6 +646,7 @@ function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id
       placed.flows.forEach((f, n) => { if (f) applyLineMarks(list[n].ft!, f.flow, f.base, rowPages, cellPages) })
       if (hadSegs) parasWithSegs++
       pageAtPara.push(placed.page)
+      endPages.push(rf.page)
       first = false
       i = j
       continue
@@ -845,6 +848,7 @@ function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id
       cur += intraAdd
       suppressMidReset = true
     }
+    endPages.push(cur)
     i = j
   }
   // 구역 끝까지 쪽을 넘기지 않았어도 미룬 표는 다음 쪽을 차지한다
@@ -855,9 +859,10 @@ function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id
     floatEnd = Math.max(floatEnd, rf.floatEnd)
     if (rf.unmeasuredFrom !== undefined) cacheGapFrom ??= rf.unmeasuredFrom
   }
+  const endCol = localCols ? cur % localCols : undefined
   if (localCols) {
     const pg = (d: number): number => Math.floor(d / localCols)
-    pageAtPara.forEach((d, n) => { pageAtPara[n] = pg(d) })
+    for (const pages of [pageAtPara, endPages]) pages.forEach((d, n) => { pages[n] = pg(d) })
     for (const s of splitParagraphs.values()) for (const b of s.breaks) b.page = pg(b.page)
     for (const [k, d] of ctrlPages) ctrlPages.set(k, pg(d))
     for (const m of [rowPages, rowEnds]) for (const [k, ds] of m) m.set(k, ds.map(pg))
@@ -868,6 +873,12 @@ function detectPass(source: HwpRecord[], reflowFrom: Set<number>, charSize?: (id
     cur = pg(cur)
     floatEnd = pg(floatEnd)
   }
+  floatEnd = Math.max(floatEnd, endNotesPage(records, endPages, { page: cur, col: endCol, y: rf?.y }, body, bodyW, (k, top) => {
+    let ce = k + 1
+    while (ce < records.length && records[ce].level > records[k].level) ce++
+    const ft = flowTable(k, ce)
+    return (ft && flowTableRows(ft, top, body, slack)?.pages) ?? 0
+  }))
   return {
     pageAtPara,
     splitParagraphs,

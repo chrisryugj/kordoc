@@ -1,5 +1,5 @@
 /**
- * 구역 중간 단 영역(다단 설정 나누기)의 줄 자리와 쪽 (HWP·HWPX 파서, 렌더).
+ * 다단 구역의 쪽과, 구역 중간 단 영역(다단 설정 나누기)의 줄 자리 (HWP·HWPX 파서, 렌더).
  *
  * - 영역 줄은 영역 위부터 0 으로 다시 적힌다: 되돌아갈 때마다 쪽으로 세면 단마다 쪽이 늘었다(rhwp treatise sample 한컴 2020 PDF 7쪽이 파서 15쪽)
  * - 영역 위 = 앞 줄 바닥 + 구역 정의의 단 사이 간격(rhwp shortcut 간격 2000, wide_paper_table_two_columns 간격 1134)
@@ -8,10 +8,9 @@
 
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import JSZip from "jszip"
-import { parse, hwpxToHwp } from "../src/index.js"
 import { renderHwpxPages } from "../src/render/svg-render.js"
 import { placeColumnZones, type ZoneColumns, type ZoneParagraph } from "../src/hwp-column-zones.js"
+import { cols, longTable, p, pack, readBoth, sectionPr, unequalCols } from "./helpers/line-cache-doc.js"
 
 const columns = (n: number, balanced = false): ZoneColumns => ({ n, w: 20000, balanced, left: c => c * 21000 })
 const line = (v: number, h = 0): ZoneParagraph["lines"][number] => ({ v, h, vs: 1000, hs: 20000 })
@@ -49,41 +48,30 @@ describe("placeColumnZones", () => {
   })
 })
 
-const NS = `xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph" xmlns:hc="http://www.hancom.co.kr/hwpml/2011/core"`
-
-async function pack(sectionBody: string): Promise<Buffer> {
-  const zip = new JSZip()
-  zip.file("mimetype", "application/hwp+zip")
-  zip.file("META-INF/container.xml", `<?xml version="1.0" encoding="UTF-8"?><ocf:container xmlns:ocf="urn:oasis:names:tc:opendocument:xmlns:container"><ocf:rootfiles><ocf:rootfile full-path="Contents/content.hpf" media-type="application/hwpml-package+xml"/></ocf:rootfiles></ocf:container>`)
-  zip.file("Contents/content.hpf", `<?xml version="1.0" encoding="UTF-8"?><opf:package xmlns:opf="http://www.idpf.org/2007/opf/" version=""><opf:manifest><opf:item id="header" href="Contents/header.xml" media-type="application/xml"/><opf:item id="section0" href="Contents/section0.xml" media-type="application/xml"/></opf:manifest><opf:spine><opf:itemref idref="section0"/></opf:spine></opf:package>`)
-  zip.file("Contents/header.xml", `<?xml version="1.0" encoding="UTF-8"?><hh:head ${NS} version="1.4" secCnt="1"><hh:refList><hh:fontfaces itemCnt="1"><hh:fontface lang="HANGUL" fontCnt="1"><hh:font id="0" face="함초롬바탕" type="TTF" isEmbedded="0"/></hh:fontface></hh:fontfaces><hh:charProperties itemCnt="1"><hh:charPr id="0" height="1000" textColor="#000000" shadeColor="none" useFontSpace="0" useKerning="0" symMark="NONE" borderFillIDRef="1"><hh:fontRef hangul="0" latin="0" hanja="0" japanese="0" other="0" symbol="0" user="0"/></hh:charPr></hh:charProperties><hh:paraProperties itemCnt="1"><hh:paraPr id="0"><hh:align horizontal="LEFT" vertical="BASELINE"/></hh:paraPr></hh:paraProperties></hh:refList></hh:head>`)
-  zip.file("Contents/section0.xml", `<?xml version="1.0" encoding="UTF-8"?><hs:sec ${NS}>${sectionBody}</hs:sec>`)
-  return zip.generateAsync({ type: "nodebuffer" })
-}
-
-const BETWEEN = 2000
-const cols = (n: number, type = "NEWSPAPER") => `<hp:ctrl><hp:colPr id="" type="${type}" layout="LEFT" colCount="${n}" sameSz="1" sameGap="${n > 1 ? 1000 : 0}"/></hp:ctrl>`
-// 본문 42520 × 65764
-const secPr = `<hp:secPr textDirection="HORIZONTAL" spaceColumns="${BETWEEN}" tabStop="8000" outlineShapeIDRef="1" memoShapeIDRef="0" textVerticalWidthHead="0" masterPageCnt="0"><hp:pagePr landscape="WIDELY" width="59528" height="84188" gutterType="LEFT_ONLY"><hp:margin header="4252" footer="4252" gutter="0" left="8504" right="8504" top="5668" bottom="4252"/></hp:pagePr></hp:secPr>${cols(1)}`
-/** 줄 하나 문단: 자리 v, 폭 w */
-const p = (t: string, v: number, o: { pre?: string; brk?: "page" | "column"; w?: number } = {}) =>
-  `<hp:p paraPrIDRef="0" styleIDRef="0" pageBreak="${o.brk === "page" ? 1 : 0}" columnBreak="${o.brk === "column" ? 1 : 0}" merged="0"><hp:run charPrIDRef="0">${o.pre ?? ""}<hp:t>${t}</hp:t></hp:run><hp:linesegarray><hp:lineseg textpos="0" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="${o.w ?? 42520}" flags="393216"/></hp:linesegarray></hp:p>`
-const half = { w: 20760 }
-
-/** 높이 2000 인 행 40개(80000)의 떠 있는 표 */
-const longTable = (w: number): string => {
-  const rows = Array.from({ length: 40 }, (_, r) => `<hp:tr><hp:tc name="" header="0" hasMargin="0" protect="0" editable="0" dirty="0" borderFillIDRef="1"><hp:subList id="" textDirection="HORIZONTAL" lineWrap="BREAK" vertAlign="TOP" linkListIDRef="0" linkListNextIDRef="0" textWidth="0" textHeight="0" hasTextRef="0" hasNumRef="0">${p("칸", 0, { w: w - 300 })}</hp:subList><hp:cellAddr colAddr="0" rowAddr="${r}"/><hp:cellSpan colSpan="1" rowSpan="1"/><hp:cellSz width="${w}" height="2000"/><hp:cellMargin left="141" right="141" top="141" bottom="141"/></hp:tc></hp:tr>`).join("")
-  return `<hp:tbl id="7" zOrder="0" numberingType="TABLE" textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="0" dropcapstyle="None" pageBreak="CELL" repeatHeader="0" rowCnt="40" colCnt="1" cellSpacing="0" borderFillIDRef="1" noAdjust="0"><hp:sz width="${w}" widthRelTo="ABSOLUTE" height="80000" heightRelTo="ABSOLUTE" protect="0"/><hp:pos treatAsChar="0" affectLSpacing="0" flowWithText="1" allowOverlap="0" holdAnchorAndSO="0" vertRelTo="PARA" horzRelTo="PARA" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/><hp:outMargin left="0" right="0" top="0" bottom="0"/><hp:inMargin left="141" right="141" top="141" bottom="141"/>${rows}</hp:tbl>`
-}
-
+const secPr = sectionPr(2000), half = { w: 20760 }
 /** 글 있는 문단마다 쪽 (HWPX 와, 그것을 옮긴 HWP) */
-async function pagesOf(body: string): Promise<{ hwpx: number[]; hwp: number[] }> {
-  const hwpx = await pack(body)
-  const of = async (buf: Buffer): Promise<number[]> => { const r = await parse(buf); assert.ok(r.success); return r.success ? r.blocks.filter(b => b.text).map(b => b.pageNumber ?? 0) : [] }
-  return { hwpx: await of(hwpx), hwp: await of(Buffer.from(await hwpxToHwp(hwpx))) }
-}
+const pagesOf = (body: string): Promise<{ hwpx: number[]; hwp: number[] }> => readBoth(body, r => r.blocks.filter(b => b.text).map(b => b.pageNumber ?? 0))
 const same = (pages: number[]): { hwpx: number[]; hwp: number[] } => ({ hwpx: pages, hwp: pages })
 const yOf = (svg: string, ch: string): number => Number(new RegExp(`<text[^>]*\\by="([\\d.]+)"[^>]*>[^<]*${ch}`).exec(svg)?.[1] ?? Number.NaN)
+
+describe("처음부터 2단인 구역의 쪽", () => {
+  const two = secPr.replace(cols(1), cols(2)), at = (t: string, v: number, h: number): string => p(t, v, half).replace('horzpos="0"', `horzpos="${h}"`)
+
+  it("되돌아간 줄이 앞 줄보다 오른쪽이면 옆 단이고, 왼쪽으로 돌아가면 새 쪽이다", async () => {
+    const body = p("가", 0, { pre: two, ...half }) + at("나", 1600, 0) + at("다", 0, 21760) + at("라", 1600, 21760) + at("마", 0, 0) + at("바", 1600, 0) + at("사", 0, 21760)
+    assert.deepEqual(await pagesOf(body), same([1, 1, 1, 1, 2, 2, 2]))
+  })
+
+  it("단마다 가로 0 부터 저장된 구역은 다음 단 첫 줄을 들여 써도 단이 넘어간다", async () => {
+    const body = p("가", 0, { pre: two, ...half }) + at("나", 1600, 0) + at("다", 0, 1000) + at("라", 1600, 0) + at("마", 0, 1000) + at("바", 1600, 0)
+    assert.deepEqual(await pagesOf(body), same([1, 1, 1, 1, 2, 2]))
+  })
+
+  it("너비가 다른 단은 첫 단 폭(10000)으로 쪽 좌표인지 정한다: 오른쪽 단을 비운 쪽 다음도 새 쪽이다", async () => {
+    const body = p("가", 0, { pre: secPr.replace(cols(1), unequalCols), w: 10000 }) + at("나", 1600, 0) + at("다", 0, 11000) + at("라", 0, 0) + at("마", 1600, 0) + at("바", 0, 0)
+    assert.deepEqual(await pagesOf(body), same([1, 1, 1, 2, 2, 3]))
+  })
+})
 
 describe("구역 중간 단 영역이 있는 문서의 쪽", () => {
   it("제목 1단 뒤 2단 영역: 단이 바뀔 때마다 쪽이 늘지 않고, 마지막 단 다음에서 되돌아가면 새 쪽이다", async () => {

@@ -23,13 +23,14 @@
  * 별도 프리패스를 유지한다 — 신호 1 규칙을 고치면 양쪽을 함께 검토할 것.
  */
 
-import { buildPara, hasControl } from "../render/para-model.js"
+import { buildPara, columnGeom, hasControl } from "../render/para-model.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
-import { applyLineMarks, bandBreaks, cacheMissesTable, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
+import { applyLineMarks, bandBreaks, cacheMissesTable, flowTableRows, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot } from "../hwp-table-page.js"
 import { PageReflow, type ReflowTable } from "../hwp-page-reflow.js"
 import { hwpxTrailBreak } from "../page-trail-break.js"
 import { childElements, fillMissingSegs, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText, placeZones, turnsColumn } from "./page-dom.js"
 import { simulateWrap } from "./text-metrics.js"
+import { endNotesPage } from "./page-end-notes.js"
 import { anchorAloneOnNextPage, hwpxFlowTable, int32, plainPara, tablePushesText, type CharSize } from "./page-flow-table.js"
 import { cellParaPages, hasInlineObject, inlineObjectSlots, resetTail, tableIntraBreaks, tableIntraCells, tailSpills } from "./page-cells.js"
 
@@ -169,19 +170,18 @@ function savedChartPages(
 }
 
 /**
- * 지역 좌표 다단 구역의 단 수(아니면 0): 최상위 단 정의가 하나뿐인 다단 구역에서 줄 horzpos 가 모두 단 폭보다 작으면 줄 좌표가 단 기준이다.
+ * 지역 좌표 다단 구역의 단 수(아니면 0): 최상위 단 정의가 하나뿐인 다단 구역에서 줄 horzpos 가 모두 첫 단 폭보다 작으면 줄 좌표가 단 기준이다.
  * 그러면 오른쪽 단도 horzpos 0 이라 되돌림마다 다음 단, 마지막 단 다음이 새 쪽이다(렌더러 svg-section.ts localCols 와 같은 규칙. 2025 행정업무운영
  * 편람 별표·별지 2단 구역: 단마다 쪽으로 세어 한컴 PDF 15쪽을 26쪽으로 셌다)
  */
 function localColumns(root: Element, colPr: Element | null, bodyW: number): number {
-  const n = colPr ? numAttr(colPr, "colCount") : 1
+  const { n, w } = columnGeom(colPr, bodyW)
   if (n < 2 || bodyW <= 0) return 0
   const top = childElements(root).filter(p => localName(p) === "p")
   const defs = top.flatMap(p => childElements(p).filter(r => localName(r) === "run").flatMap(r => childElements(r).filter(c => localName(c) === "ctrl")
     .flatMap(c => childElements(c).filter(e => localName(e) === "colPr"))))
   if (defs.length !== 1 || defs[0] !== colPr) return 0
-  const colW = (bodyW - numAttr(colPr!, "sameGap") * (n - 1)) / n
-  return top.every(p => linesegsOf(p).every(s => numAttr(s, "horzpos") < colW)) ? n : 0
+  return top.every(p => linesegsOf(p).every(s => numAttr(s, "horzpos") < w)) ? n : 0
 }
 
 /**
@@ -261,6 +261,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
   /** 마지막 글 있는 문단의 마지막 줄 바닥과 그 쪽 */
   let textLine: { page: number; y: number } | undefined
 
+  /** 최상위 문단마다 끝난 쪽 */
+  const endPages: number[] = []
   const paraPage = new Map<Element, number>()
   const splitChartPages = new Map<Element, Map<Element, number>>()
   let uncertainFrom: number | undefined, cacheGapFrom: number | undefined, unsizedFrom: number | undefined
@@ -384,7 +386,8 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
       const brk = turnsColumn(s) || (paraFirst && lead && v === prevV && body > 0 && prevSegEnd + vs <= body) ? false : v < prevV
         // 쪽 아래 절반에서 줄 하나 폭(MIDPAGE_V)도 안 되게 되돌아간 빈 문단(개체 없음)은 새 쪽이 아니다(편람 바닥 빈 문단 55174 뒤 54674, 한컴 PDF
         // 같은 쪽). 크게 되돌아간 빈 문단은 앞 쪽에서 넘어온 표 꼬리 아래일 수 있어 새 쪽이다(rhwp hwp_table_test 한컴 PDF 3쪽: 62125 뒤 39759)
-        ? (!multiCol || h <= prevH) && !(paraFirst && blankPara && body > 0 && v >= body / 2 && prevV - v < MIDPAGE_V)
+        // 다단에서 되돌아간 줄이 앞 줄보다 오른쪽이면 옆 단이다. 단마다 가로 0 부터 저장된 구역(localCols)은 cur 가 단 번호라 들여 쓴 첫 줄도 다음 단이다
+        ? (!multiCol || localCols > 0 || h <= prevH) && !(paraFirst && blankPara && body > 0 && v >= body / 2 && prevV - v < MIDPAGE_V)
         // 쪽 아래 절반의 같은 vertpos 는 새 쪽이 아니다: 쪽 바닥 아래에 남긴 빈 문단들이 한 자리에 겹쳐 저장된다(렌더러 쪽 프리패스와 같은 규칙)
         // 글자처럼 놓은 개체가 있는 문단은 둘째 줄부터도 앞 줄이 자리를 차지했고(prevSegEnd > 0) 새 줄이 쪽 맨 위(v === 0)에서 다시 시작하면
         // 다음 쪽이다(쪽급 개체 줄 둘). 개체 없는 글 문단의 0, 0 줄은 쪽 나눔이 아니다(paraBacks)
@@ -508,6 +511,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
       placed.rows.forEach((rows, n) => { if (rows) rowPages.set(tbls[n], rows) })
       placed.flows.forEach((f, n) => { if (f) applyLineMarks(list[n].ft!, f.flow, f.base, rowPages, cellPages) })
       paraPage.set(p, placed.page)
+      endPages[ord] = rf.page
       first = false
       continue
     }
@@ -741,6 +745,7 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
       pending = undefined
       suppressMidReset = false
     }
+    endPages[ord] = cur
   }
   // 넘친 빈 문단으로 넘긴 끝 쪽은 마지막 내용 쪽의 줄 끝에 빈 줄을 이어도 본문 안에 들거나 그 쪽 글 줄이 이미 넘쳤으면 없는 쪽이다(렌더 section-prep.ts
   // trimTrailingBlankPages 의 쪽 나누기 아닌 갈래와 같다: 앞 줄과 떨어져 본문 밖에 저장된 끝 빈 문단. 각주 영역은 보지 않는다)
@@ -752,8 +757,10 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     floatEnd = Math.max(floatEnd, rf.floatEnd)
     if (rf.unmeasuredFrom !== undefined) cacheGapFrom ??= rf.unmeasuredFrom
   }
+  const endCol = localCols ? cur % localCols : undefined
   if (localCols) {
     const pg = (d: number): number => Math.floor(d / localCols)
+    endPages.forEach((d, n) => { endPages[n] = pg(d) })
     for (const m of [paraPage, ctrlPages, ...splitChartPages.values()] as Map<Element, number>[]) for (const [k, d] of m) m.set(k, pg(d))
     for (const m of [rowPages, rowEnds]) for (const [k, ds] of m) m.set(k, ds.map(pg))
     for (const [k, list] of cellPages) cellPages.set(k, list.map(c => ({ ...c, page: pg(c.page) })))
@@ -763,6 +770,10 @@ function detectPass(root: Element, reflowFrom: Set<number>, charSize: CharSize |
     cur = pg(cur)
     floatEnd = pg(floatEnd)
   }
+  floatEnd = Math.max(floatEnd, endNotesPage(section, tops, endPages, { page: cur, col: endCol, y: rf?.y }, body, bodyW, (t, top) => {
+    const ft = hwpxFlowTable(t, 0, charSize)
+    return (ft && flowTableRows(ft, top, body, slack)?.pages) ?? 0
+  }))
 
   return {
     paraPage,
