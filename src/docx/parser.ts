@@ -380,9 +380,10 @@ export async function parseDocxDocument(
       }
     } else if (localName === "p") {
       const block = parseParagraph(el, styles, numbering, footnotes, rels)
-      if (block) blocks.push(block)
+      if (block?.text) blocks.push(block)
       // 문단 내 이미지를 문서 순서대로 본문에 삽입 (저장만 되고 링크 누락되던 버그 수정)
       if (imageMap.size > 0) emitParagraphImages(el, imageMap, linkedImages, blocks, pageOf, withAlt)
+      if (block && !block.text) blocks.push(block) // 그림에 단 각주는 그림 뒤에
       if (graphicParts.size > 0) emitParagraphGraphics(el, graphicParts, blocks)
       // 텍스트박스(도형 안 글) 문단 — 앵커 문단 뒤에 별도 블록으로
       for (const tp of collectTextboxParagraphs(el)) {
