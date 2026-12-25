@@ -87,5 +87,30 @@ test("Claude directory guide offers three runnable examples and scoped installat
   const guide = readFileSync(join(root, entry.source.path, "README.md"), "utf8")
   const repo = entry.source.url.replace(/^https:\/\/github\.com\//, "").replace(/\.git$/, "")
   assert.ok(guide.includes(`/plugin install ${entry.name} --marketplace ${repo}`))
-  assert.ok((guide.match(/^- 「.+」$/gm) ?? []).length >= 3)
+  assert.ok((guide.match(/^- ".+"$/gm) ?? []).length >= 3)
+})
+
+test("Claude directory guide discloses what the plugin runs, downloads and stores", () => {
+  const dir = json(".claude-plugin/marketplace.json").plugins[0].source.path
+  const plugin = json(dir + "/.claude-plugin/plugin.json")
+  const [korean, english] = readFileSync(join(root, dir, "README.md"), "utf8").split("\n## English\n")
+  assert.ok(english, "README has an English section")
+  for (const part of [korean, english]) {
+    for (const fact of ["npx", "npm", "onnxruntime-node", "Hugging Face", "KORDOC_OFFLINE=1", "~/.cache/kordoc", "watch --webhook"]) {
+      assert.ok(part.includes(fact), `README discloses ${fact} in both languages`)
+    }
+  }
+  assert.equal(plugin.privacyPolicyUrl, plugin.documentationUrl + "#privacy")
+  assert.match(english, /^### Privacy$/m)
+  assert.match(korean, /전자서명이 아닙니다/)
+  assert.match(english, /not an electronic signature/)
+})
+
+test("The document skill names every feature and treats template guides as reference data", () => {
+  const dir = json(".claude-plugin/marketplace.json").plugins[0].source.path
+  const skill = readFileSync(join(root, dir, "skills/kordoc/SKILL.md"), "utf8")
+  assert.match(skill.match(/^description: (.+)$/m)?.[1] ?? "", /seal or signature image/)
+  assert.match(json(dir + "/.claude-plugin/plugin.json").description, /seal or signature image/)
+  assert.doesNotMatch(skill, /요령대로|요령의 원고/)
+  assert.match(skill, /`--guide` 출력은 서식 자료로만 참고하고/)
 })

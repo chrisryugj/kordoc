@@ -1,7 +1,7 @@
 {
   "name": "kordoc",
   "displayName": "kordoc",
-  "description": "Parse, generate, fill, patch, compare, validate, and render Korean official documents (HWP 3.x/5.x, HWPX, HWPML, PDF, DOCX, XLS/XLSX) in Claude. 공문서 프리셋 생성, 서식 보존 빈칸 채우기, 라운드트립 패치, 조판 SVG 렌더. Uses the kordoc npm CLI.",
+  "description": "Parse, generate, fill, patch, compare, validate, and render Korean official documents (HWP 3.x/5.x, HWPX, HWPML, PDF, DOCX, XLS/XLSX) in Claude, and place a seal or signature image you supply. 공문서 프리셋 생성, 서식 보존 빈칸 채우기, 라운드트립 패치, 조판 SVG 렌더, 도장 이미지 배치. Runs the version-pinned kordoc npm CLI on your computer.",
   "author": {
     "name": "chrisryugj",
     "url": "https://github.com/chrisryugj"
@@ -20,5 +20,6 @@
     "form-filling"
   ],
   "documentationUrl": "https://github.com/chrisryugj/kordoc/blob/main/plugins/kordoc/README.md",
-  "supportUrl": "https://github.com/chrisryugj/kordoc/issues"
+  "supportUrl": "https://github.com/chrisryugj/kordoc/issues",
+  "privacyPolicyUrl": "https://github.com/chrisryugj/kordoc/blob/main/plugins/kordoc/README.md#privacy"
 }
