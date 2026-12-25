@@ -20,7 +20,7 @@
 
 - 📊 **PDF 공개 벤치 종합 0.966**: opendataloader-bench 200문서, 공개 리더보드(2026-09-29 기록) 12개 파서보다 높은 점수(4.26.11 측정). [측정 조건](docs/benchmarks/opendataloader-bench.md#pdf--markdown--opendataloader-bench)
 - 🇰🇷 **한국 공문서 표 구조 100%**: 원본 HWPX 2,424문서의 보이는 표 **10,344개 전부 구조 일치**. [검증 결과](#검증-결과)
-- 🧩 **Claude 플러그인 디렉터리 게시**: 설치 **1,700건 이상**(2026. 11. 14. 집계). 공식 MCP 레지스트리에도 등록돼 있습니다.
+- 🧩 **ChatGPT·Claude 공식 플러그인 디렉터리 등재**: ChatGPT에서는 플러그인 메뉴에서 kordoc을 설치해 씁니다([사용법](#chatgpt-공식-플러그인)). Claude 디렉터리의 설치는 **1,700건 이상**입니다(2026. 11. 14. 집계). 공식 MCP 레지스트리에도 등록돼 있습니다.
 
 쓸모 있었다면 GitHub ⭐ 하나 눌러주세요. 다른 사람이 이 도구를 찾는 데 도움이 됩니다.
 
@@ -45,12 +45,30 @@ CLI는 설치 없이 `npx kordoc`으로 실행합니다. PDF 글은 패키지에
 | 별도 MCP 설치 | [클라이언트별 설정 안내](docs/usage.md) |
 | VS Code·Cursor | 아래 단추로 등록합니다 |
 | Agent skills 마켓플레이스 | [아래](#agent-skills) · `.agents/plugins` 지원 에이전트, Codex, Claude Code |
+| ChatGPT 앱 | [플러그인 디렉터리](https://chatgpt.com/plugins)에서 kordoc을 찾아 설치합니다 ([사용법](#chatgpt-공식-플러그인)) |
 | Claude 앱 | 플러그인 디렉터리에서 kordoc을 찾아 설치합니다 |
 | 그 밖의 MCP 클라이언트 | 공식 MCP 레지스트리 [`io.github.chrisryugj/kordoc`](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.chrisryugj/kordoc) 또는 [수동 등록](docs/usage.md) |
 
 [![VS Code에 설치](https://img.shields.io/badge/VS_Code-kordoc_설치-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=kordoc&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22kordoc%22%2C%22mcp%22%5D%7D) [![Cursor에 설치](https://img.shields.io/badge/Cursor-kordoc_설치-000000?style=flat-square&logo=cursor&logoColor=white)](https://cursor.com/en/install-mcp?name=kordoc&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImtvcmRvYyIsIm1jcCJdfQ%3D%3D)
 
 클라이언트를 다시 시작하면 파싱·비교·생성·검수·렌더 등 **23개 도구**를 씁니다. 등록이 안 되면 [수동 MCP 등록과 설치 문제 해결](docs/usage.md)을 보세요.
+
+### ChatGPT 공식 플러그인
+
+ChatGPT 플러그인 디렉터리에 **kordoc**으로 등재돼 있습니다. 명령어를 몰라도 파일을 첨부하고 말로 요청하면 됩니다.
+
+1. ChatGPT 왼쪽 메뉴에서 **플러그인**을 엽니다(웹·데스크톱·모바일). 주소는 [chatgpt.com/plugins](https://chatgpt.com/plugins)입니다.
+2. **kordoc**을 검색해 선택하고 **플러그인 설치**를 누릅니다.
+3. 대화에 파일을 첨부하고 `@kordoc`을 입력해 고른 뒤 할 일을 적습니다. 입력창의 **+**나 **플러그인**에서 골라도 됩니다.
+
+| 하고 싶은 일 | 요청 예시 |
+| --- | --- |
+| 한글 파일 읽기 | `@kordoc 이 HWP 파일을 Markdown으로 바꿔줘` |
+| 공문서 만들기 | `@kordoc 이 초안으로 보고서 양식 HWPX 만들어줘` |
+| 서식 채우기 | `@kordoc 이 신청서 서식의 빈칸을 채워줘. 신청인은 홍길동, 신청일은 2026. 12. 25.` |
+| 문구 고치기 | `@kordoc 이 문서의 "접수 마감"을 "신청 마감"으로 바꿔줘. 서식은 그대로 두고` |
+
+플러그인은 ChatGPT의 코드 실행 환경에서 kordoc CLI를 실행합니다(Node.js 20 이상, 처음에 npm 내려받기 필요). 문서는 그 환경에서 처리하며 개발자에게 전송하지 않습니다. 설치 단추는 요금제·지역·회사 계정 설정에 따라 보이지 않을 수 있습니다([OpenAI 도움말](https://help.openai.com/ko-kr/articles/20001256-plugins-in-chatgpt)).
 
 ### Agent skills
 
@@ -163,8 +181,8 @@ await writeFile("보고서.hwpx", Buffer.from(hwpx))
 **Q. HWP·HWPX 파일을 Markdown으로 바꾸려면?**
 `npx kordoc 문서.hwp -o 문서.md`를 실행합니다. 한컴오피스 없이 파일을 직접 읽으며, 여러 파일은 `npx kordoc *.hwpx -d ./output`으로 함께 바꿉니다.
 
-**Q. Claude·Cursor 같은 AI가 한글 문서를 읽게 하려면?**
-Claude에서는 [KorDoc 스킬](plugins/kordoc/README.md)을 사용하세요. Cursor에서는 위의 설치 단추로 등록하세요.
+**Q. ChatGPT·Claude·Cursor 같은 AI가 한글 문서를 읽게 하려면?**
+ChatGPT에서는 플러그인 디렉터리에서 [kordoc을 설치](#chatgpt-공식-플러그인)하세요. Claude에서는 [KorDoc 스킬](plugins/kordoc/README.md)을 사용하세요. Cursor에서는 위의 설치 단추로 등록하세요.
 
 **Q. 인터넷이 막힌 폐쇄망에서도 되나요?**
 됩니다. `KORDOC_OFFLINE=1`이 외부 통신을 모두 막고, OCR도 API 키 없이 로컬 CPU에서 돕니다. [폐쇄망 설치](docs/offline-deployment.md)

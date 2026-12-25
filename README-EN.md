@@ -22,7 +22,7 @@ kordoc lets AI read and write Korean government documents. It converts HWP 3.x/5
 
 - 📊 **0.966 overall on the public PDF benchmark**: opendataloader-bench, 200 documents, higher than the 12 parsers on the public leaderboard (as recorded on 2026-09-29; measured on 4.26.11). [Measurement details](docs/benchmarks/opendataloader-bench-en.md#pdf--markdown--opendataloader-bench)
 - 🇰🇷 **100% Korean document table structure match**: all **10,344 visible tables** from 2,424 original HWPX documents. [Validation](#validation)
-- 🧩 **Published in the Claude plugin directory**: **1,700+ installs** (as of 2026-11-14). Also listed on the official MCP Registry.
+- 🧩 **Listed in the official ChatGPT and Claude plugin directories**: in ChatGPT, install kordoc from the Plugins menu ([how to use it](#chatgpt-plugin)). **1,700+ installs** from the Claude directory (as of 2026-11-14). Also listed on the official MCP Registry.
 
 If this saves you time, a GitHub ⭐ helps others find it.
 
@@ -47,12 +47,30 @@ Run the CLI without installing it globally: `npx kordoc`. PDF text is read by a 
 | Standalone MCP installation | [Client setup guide](docs/usage-en.md) |
 | VS Code, Cursor | Use the buttons below |
 | Agent skills marketplace | [Below](#agent-skills) — agents that read `.agents/plugins`, plus Codex and Claude Code |
+| ChatGPT apps | Find kordoc in the [plugin directory](https://chatgpt.com/plugins) and install it ([how to use it](#chatgpt-plugin)) |
 | Claude apps | Find kordoc in the plugin directory and install it |
 | Other MCP clients | Official MCP Registry [`io.github.chrisryugj/kordoc`](https://registry.modelcontextprotocol.io/v0/servers?search=io.github.chrisryugj/kordoc) or [manual setup](docs/usage-en.md) |
 
 [![Install in VS Code](https://img.shields.io/badge/VS_Code-Install_kordoc-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=kordoc&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22kordoc%22%2C%22mcp%22%5D%7D) [![Install in Cursor](https://img.shields.io/badge/Cursor-Install_kordoc-000000?style=flat-square&logo=cursor&logoColor=white)](https://cursor.com/en/install-mcp?name=kordoc&config=eyJjb21tYW5kIjoibnB4IiwiYXJncyI6WyIteSIsImtvcmRvYyIsIm1jcCJdfQ%3D%3D)
 
 Restart the client to use **23 tools** for parsing, comparison, generation, review, rendering and more. If registration fails, see [manual MCP setup and installation troubleshooting](docs/usage-en.md).
+
+### ChatGPT plugin
+
+kordoc is listed in the ChatGPT plugin directory. Attach a file and ask in plain language; no commands are needed.
+
+1. Open **Plugins** in the ChatGPT sidebar (web, desktop or mobile), or go to [chatgpt.com/plugins](https://chatgpt.com/plugins).
+2. Search for **kordoc**, select it and choose **Install plugin**.
+3. Attach a file, type `@kordoc`, pick the plugin and say what you need. You can also pick it from **+** or **Plugins** in the message box.
+
+| Task | Example request |
+| --- | --- |
+| Read a Korean file | `@kordoc Convert this HWP file to Markdown` |
+| Write an official document | `@kordoc Turn this draft into an HWPX report` |
+| Fill in a form | `@kordoc Fill in the blanks of this application form. Applicant: Hong Gildong, date: 2026-12-25` |
+| Change wording | `@kordoc Replace "접수 마감" with "신청 마감" in this document and keep the formatting` |
+
+The plugin runs the kordoc CLI in ChatGPT's code environment (Node.js 20+; the first run downloads the package from npm). Documents are processed there and are not sent to the developer. Whether you can install it depends on your plan, region and workspace settings ([OpenAI help](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)).
 
 ### Agent skills
 
@@ -164,8 +182,8 @@ See the [changelog](CHANGELOG.md) for earlier releases and details.
 **How do I convert an HWP or HWPX file to Markdown?**
 Run `npx kordoc document.hwp -o document.md`. It reads the file directly, without Hancom Office. Convert many files at once with `npx kordoc *.hwpx -d ./output`.
 
-**How do I let Claude, Cursor or another AI agent read Korean documents?**
-Use the [KorDoc skill](plugins/kordoc/README.md) in Claude. For Cursor, use the install button above.
+**How do I let ChatGPT, Claude, Cursor or another AI agent read Korean documents?**
+In ChatGPT, [install kordoc](#chatgpt-plugin) from the plugin directory. Use the [KorDoc skill](plugins/kordoc/README.md) in Claude. For Cursor, use the install button above.
 
 **Does it work on an air-gapped network?**
 Yes. `KORDOC_OFFLINE=1` blocks all outbound traffic, and OCR runs on the local CPU with no API key. [Offline deployment](docs/offline-deployment-en.md)
