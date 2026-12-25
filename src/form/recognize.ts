@@ -1,7 +1,7 @@
 /** 양식(서식) 필드 인식 — 테이블 기반 label-value 패턴 매칭 */
 
 import type { IRBlock, IRCell, IRTable, FormField, FormResult } from "../types.js"
-import { scanInlineSegments, normalizeLabel, isAllLabelRow, isKeywordLabel, labelBase, pairValueCells, inCellSlot } from "./match.js"
+import { scanInlineSegments, normalizeLabel, isAllLabelRow, isFilledPairs, isKeywordLabel, labelBase, pairValueCells, inCellSlot } from "./match.js"
 import { processChartMap } from "./process-chart.js"
 
 /** 한국 공문서 필드 라벨 키워드 */
@@ -392,7 +392,7 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
   // 전략 1: 인접셀 label-value (2열 이상 테이블): 열 머리 행은 아래 칸이 값 (채우기와 같은 방향)
   if (table.cols >= 2) {
     // 이름표·값·이름표·값 꼴 표("부서명 | 총무과 | 담당자 | 김가온")는 둘씩 끊어 읽는다: 값 열 칸은 이름표가 아니다 (pairValueCells)
-    const pairValues = pairValueCells(gridTexts(table, covered))
+    const grid = gridTexts(table, covered), pairValues = pairValueCells(grid), filledPairs = isFilledPairs(grid, pairValues)
     /** 채우기의 열 머리 표 판정(filler isHeaderDataTable·filler-hwpx skipRows)과 같다: 첫 행이 모두 이름표, 둘째 행 첫 칸이 이름표가 아님 */
     const second = table.cells[1]?.find((cell, c) => cell && !covered[1][c])
     const headerData = table.rows >= 2 && !!second && (!isLabelCell(second.text) || isDatePlaceholder(second.text))
@@ -438,7 +438,7 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
       // 칸이 모두 이름표인 행("구 분 | 위원장 | 위 원 | 간 사")의 옆 칸은 다음 머리다. 채우기도 그 칸에 쓰지 않는다(isAllLabelRow).
       // 종전엔 dry-run 이 "총무과장 = 서울물연구원장" 같은 짝을 내 채우기 결과와 어긋났다
       // 여러 행에 걸친 행 머리가 있는 행("성명(2행) | 김철수 | 연락처", 다시 채운 서식)은 짝 판정이 갈려 종전대로 본다
-      if ((anchors[0]?.rowSpan ?? 1) === 1 && isAllLabelRow(anchors.map(x => x?.text ?? ""), false)) continue
+      if (!(filledPairs && r > 0) && (anchors[0]?.rowSpan ?? 1) === 1 && isAllLabelRow(anchors.map(x => x?.text ?? ""), false)) continue
       // 칸 셋 이상이 모두 이름표인 목록 머리 행: 아래 끝 칸 규칙(이름 뒤가 값 자리)을 쓰지 않는다
       const listHead = anchors.length > 2 && isAllLabelRow(anchors.map(x => x?.text ?? ""), false)
       for (let c = 0; c < table.cols - 1; c++) {

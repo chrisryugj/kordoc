@@ -5,7 +5,7 @@ import { isLabelCell, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, colum
 import { processChartMap } from "./process-chart.js"
 import { cellTextBlocks, setBlockText, writeCellBlocks } from "./ir-text.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
-import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, inCellSlot, isAllLabelRow, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite, type ValueSlot } from "./match.js"
+import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite, type ValueSlot } from "./match.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 
@@ -267,7 +267,7 @@ function fillTable(
     return t.length > 0 && t.length <= 20 && isLabelCell(t)
   }) ?? false)
   // 이름표·값·이름표·값 꼴 표의 값 열 칸은 이름표가 아니다 (pairValueCells, 인식과 같은 규칙)
-  const pairValues = pairValueCells(gridTexts(table, coveredGrid(table)))
+  const grid = gridTexts(table, coveredGrid(table)), pairValues = pairValueCells(grid), filledPairs = isFilledPairs(grid, pairValues)
   for (let r = skipHeaderRow ? 1 : 0; r < table.rows; r++) {
     if (heads.has(r) || tops.has(r) || process.has(r)) continue
     const anchors = (table.cells[r] ?? []).filter((cell, c) => cell && !covered.has(`${r},${c}`))
@@ -276,7 +276,7 @@ function fillTable(
       fillInCellLabels(anchors, r, table, tableIndex, values, matchedLabels, writeCell, blockedLabels, kept)
       continue
     }
-    if (isAllLabelRow(anchors.map(cell => cell.text), (anchors[0]?.rowSpan ?? 1) > 1)) continue
+    if (!(filledPairs && r > 0) && isAllLabelRow(anchors.map(cell => cell.text), (anchors[0]?.rowSpan ?? 1) > 1)) continue
     for (let c = 0; c < table.cols; c++) {
       if (covered.has(`${r},${c}`) || pairValues.has(c)) continue
       const labelCell = table.cells[r]?.[c]
