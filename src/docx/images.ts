@@ -10,10 +10,12 @@ import { readZipEntry } from "../hwpx/parser-shared.js"
 import { parseChartXml, readsAsXml, smartArtBlocks } from "../shared/chart-xml.js"
 import { budgetedChartBlocks } from "../shared/chart-budget.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
+import { excelObjectBlocks, isExcelObject, type ExcelObjects } from "../shared/excel-object.js"
 import { pushCapped } from "../shared/warning-cap.js"
+import { isHiddenRun } from "./inline.js"
 import { blipEmbedId, effectiveChildElements, findElements, getAttr, getChildElements, isRemoved, matchesLocal } from "./xml.js"
 
-/** 그림이 아닌 미디어·OLE 임베드 — 파서가 어느 때도 풀지 않는다(ZIP 상한에서 늘 뺀다) */
+/** 그림이 아닌 미디어·OLE 임베드 — 파서가 그림·XML 로 풀지 않는다(ZIP 상한에서 늘 뺀다). 엑셀 개체는 제 상한(excel-object.ts) 안에서만 푼다 */
 export const NEVER_READ_RE = /^word\/(?:embeddings\/.*|media\/.+\.(?:mp4|m4v|mov|avi|wmv|mpe?g|mkv|webm|mp3|wav|m4a|wma|aac|ogg|flac|mid|bin))$/i
 /** 그림·개체 파트: images:false 면 풀지 않으니 ZIP 상한에서도 뺀다 (#108) */
 export const MEDIA_PART_RE = /^word\/(?:media|embeddings)\//
@@ -131,7 +133,7 @@ export async function buildImageMap(
 function collectParagraphBlips(node: Element, out: Element[] = [], depth = 0): Element[] {
   if (depth > 40) return out
   for (const el of effectiveChildElements(node)) {
-    if (matchesLocal(el, "txbxContent") || matchesLocal(el, "Fallback")) continue
+    if (matchesLocal(el, "txbxContent") || matchesLocal(el, "Fallback") || SHOWN_AS_TABLE.has(el)) continue
     if (matchesLocal(el, "blip") || matchesLocal(el, "imagedata")) out.push(el)
     else collectParagraphBlips(el, out, depth + 1)
   }
@@ -145,7 +147,7 @@ function collectNonFallbackImagedata(node: Element, out: Element[] = [], depth =
   for (let i = 0; i < children.length; i++) {
     if (children[i].nodeType !== 1) continue
     const el = children[i] as Element
-    if (matchesLocal(el, "Fallback") || isRemoved(el)) continue
+    if (matchesLocal(el, "Fallback") || isRemoved(el) || SHOWN_AS_TABLE.has(el)) continue
     if (matchesLocal(el, "imagedata")) out.push(el)
     else collectNonFallbackImagedata(el, out, depth + 1)
   }
@@ -226,17 +228,41 @@ export async function loadGraphicParts(zip: JSZip, rels: Map<string, string>, wa
   return out
 }
 
+/** 시트 표로 내는 엑셀 개체(w:object): 미리보기 그림은 내지 않는다(PPT·PPTX 와 같다) */
+const SHOWN_AS_TABLE = new WeakSet<Element>()
+
+/**
+ * 본문에 끼운 엑셀 개체(ECMA-376 1부 §17.3.3.19 w:object 의 o:OLEObject r:id → word/embeddings 의 통합 문서)를 읽어 관계 id → 시트 표를 parts 에 더한다.
+ * 숨긴 글(w:vanish) 안 개체·바깥 파일 링크(Type="Link")·엑셀이 아닌 개체·못 읽은 개체는 넣지 않아 종전처럼 미리보기 그림이 나온다. 그림 표(buildImageMap)보다 먼저 부른다
+ */
+export async function loadExcelObjects(doc: Document, excel: ExcelObjects, rels: Map<string, string>, parts: Map<string, IRBlock[]>, warnings: ParseWarning[]): Promise<void> {
+  for (const object of findElements(doc, "object")) {
+    const ole = getChildElements(object, "OLEObject")[0]
+    const id = ole && getAttr(ole, "id"), target = id ? rels.get(id) : undefined
+    if (!id || !target || /^link$/i.test(getAttr(ole, "Type") ?? "") || !isExcelObject(getAttr(ole, "ProgID"), target)) continue
+    const run = object.parentNode as Element | null
+    if (run && matchesLocal(run, "r") && isHiddenRun(run)) continue
+    if (!parts.has(id)) {
+      const path = normalizePartPath(target.startsWith("/") ? target : `word/${target}`)
+      const sheets = await excelObjectBlocks(excel, path, warnings, "DOCX")
+      if (!sheets.length) continue
+      parts.set(id, sheets.map(b => ({ ...b, pageNumber: undefined }))) // 개체 안 쪽 번호는 시트 순번이다
+    }
+    SHOWN_AS_TABLE.add(object)
+  }
+}
+
 function brokenGraphicPart(warnings: ParseWarning[] | undefined, path: string, reason: string): void {
   warnings?.push({ code: "PARTIAL_PARSE", message: `DOCX 차트·SmartArt 파트를 읽지 못해 건너뜁니다(${path}): ${reason}` })
 }
 
-/** 문단 안 a:graphicData 의 차트(c:chart r:id)·SmartArt(dgm:relIds r:dm)를 문서 순서대로. mc:Fallback 사본은 건너뛴다 */
+/** 문단 안 a:graphicData 의 차트(c:chart r:id)·SmartArt(dgm:relIds r:dm)와 엑셀 개체(o:OLEObject r:id)를 문서 순서대로. mc:Fallback 사본은 건너뛴다 */
 export function emitParagraphGraphics(p: Element, parts: Map<string, IRBlock[]>, out: IRBlock[], depth = 0): void {
   if (depth > 40) return
   for (const el of effectiveChildElements(p)) {
     if (matchesLocal(el, "Fallback") || matchesLocal(el, "txbxContent")) continue
-    if (matchesLocal(el, "chart") || matchesLocal(el, "relIds")) {
-      const id = getAttr(el, matchesLocal(el, "chart") ? "id" : "dm")
+    if (matchesLocal(el, "chart") || matchesLocal(el, "relIds") || (matchesLocal(el, "OLEObject") && SHOWN_AS_TABLE.has(el.parentNode as Element))) {
+      const id = getAttr(el, matchesLocal(el, "relIds") ? "dm" : "id")
       const blocks = id ? parts.get(id) : undefined
       // 펼침 인자로 넘기지 않는다: SmartArt 노드 20만 개면 블록 20만 개라 호출 스택이 넘쳐 문서 전체가 실패했다
       if (blocks) for (const b of blocks) out.push({ ...b })

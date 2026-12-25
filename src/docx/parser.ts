@@ -20,13 +20,14 @@ import { collectDocxInvisible, docxGrounds, INVISIBLE_RUN_HINT, type DocxGrounds
 import { blockTextLength, spendText, textBudget, xmlTextLength } from "../text-budget.js"
 import { parsePageRange } from "../page-range.js"
 import { depthCutWarning } from "../shared/xml.js"
+import { excelObjects } from "../shared/excel-object.js"
 import { openOoxml } from "../shared/ooxml-package.js"
 import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, joinDeletedParagraphs, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
 import { formFieldValue, HIDDEN_RUN_RE, markStyleHidden, parseFootnotes } from "./inline.js"
 import { collectTextboxParagraphs, endSection, nestBulletItems, parseParagraph, parseTable } from "./blocks.js"
 import {
-  MEDIA_PART_RE, NEVER_READ_RE, buildImageMap, emitParagraphGraphics, emitParagraphImages, imageAltOf, loadGraphicParts, xmlPartFile,
+  MEDIA_PART_RE, NEVER_READ_RE, buildImageMap, emitParagraphGraphics, emitParagraphImages, imageAltOf, loadExcelObjects, loadGraphicParts, xmlPartFile,
 } from "./images.js"
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 */
@@ -310,6 +311,16 @@ export async function parseDocxDocument(
     throw new KordocError("DOCX 본문(w:body)을 찾을 수 없습니다")
   }
 
+  // 차트·SmartArt·엑셀 개체 관계 id → 표·목록 블록 (본문 문단의 a:graphicData·w:object 가 가리킨다)
+  // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다 — 표 서수가 원본 표와 어긋난다
+  // 문서 표 칸 예산 하나: 본문·머리글·바닥글·각주 표와 차트 표가 함께 쓴다(HWP·HWPX 와 같은 claimTableCells)
+  const tableBudget = newTableCellBudget()
+  let graphicParts = new Map<string, IRBlock[]>()
+  if (options?.charts && options.layoutTables !== "keep") {
+    graphicParts = await loadGraphicParts(zip, rels, warnings, tableBudget)
+    await loadExcelObjects(doc, excelObjects(zip, tableBudget), rels, graphicParts, warnings)
+  }
+
   // 6. 이미지 맵 — 본문 워크에서 문단 위치에 맞춰 인라인 방출하려면 먼저 구성
   const { imageMap, images } = await buildImageMap(zip, rels, doc, warnings, readImages)
   const linkedImages = new Set<string>()
@@ -326,20 +337,14 @@ export async function parseDocxDocument(
   const pageBreaks = topLevel.map(el => countRenderedPageBreaks(el))
   const breakCount = pageBreaks.reduce((n, b) => n + b.leading + b.trailing, 0)
   const rendered = breakCount > 0 && breakCount + 1 === await readSavedPageCount(zip)
-  // 차트·SmartArt 관계 id → 표·목록 블록 (본문 문단의 a:graphicData 가 가리킨다)
-  // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다 — 표 서수가 원본 표와 어긋난다
-  // 문서 표 칸 예산 하나: 본문·머리글·바닥글·각주 표와 차트 표가 함께 쓴다(HWP·HWPX 와 같은 claimTableCells)
-  const tableBudget = newTableCellBudget()
-  const graphicParts = options?.charts && options.layoutTables !== "keep" ? await loadGraphicParts(zip, rels, warnings, tableBudget) : new Map<string, IRBlock[]>()
   // 본문 글자 예산: 글을 문자열로 다루기 전에 원문 글 조각과 각주·미주·차트 참조(참조마다 그 글을 다시 낸다), 속성에 든 양식 필드 값으로 잰다
   const text = textBudget("DOCX")
   const refLength = (el: Element): number => {
     if (matchesLocal(el, "footnoteReference")) return footnotes.get(getAttr(el, "id") ?? "")?.length ?? 0
     if (matchesLocal(el, "endnoteReference")) return footnotes.get(`e:${getAttr(el, "id") ?? ""}`)?.length ?? 0
     if (matchesLocal(el, "fldChar")) return formFieldValue(el).length
-    const chart = matchesLocal(el, "chart")
-    if (!chart && !matchesLocal(el, "relIds")) return 0
-    return (graphicParts.get(getAttr(el, chart ? "id" : "dm") ?? "") ?? []).reduce((n, b) => n + blockTextLength(b), 0)
+    const key = matchesLocal(el, "chart") || matchesLocal(el, "OLEObject") ? "id" : matchesLocal(el, "relIds") ? "dm" : ""
+    return key ? (graphicParts.get(getAttr(el, key) ?? "") ?? []).reduce((n, b) => n + blockTextLength(b), 0) : 0
   }
   const countText = (root: Node): void => spendText(text, xmlTextLength(root, refLength))
   countText(bodyEl)
