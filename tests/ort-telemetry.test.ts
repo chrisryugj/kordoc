@@ -67,6 +67,17 @@ describe("OCR runtime telemetry suppression before optional native imports", () 
     assert.equal(result.status, 0, String(result.stderr))
   })
   for (const original of [undefined, "0"]) {
+    it(`disables telemetry from ${original ?? "unset"} when only the worker pool is opened`, () => {
+      const result = child(`
+        import assert from "node:assert/strict";
+        const {ortPool} = await import(${JSON.stringify(new URL("../src/ocr/ort-pool.ts", import.meta.url).href)});
+        assert.equal(process.env.ORT_DISABLE_TELEMETRY, ${JSON.stringify(original) ?? "undefined"});
+        const pool = ortPool();
+        assert.equal(process.env.ORT_DISABLE_TELEMETRY, "1");
+        pool?.close();
+      `, original)
+      assert.equal(result.status, 0, String(result.stderr))
+    })
     it(`preserves ${original ?? "unset"} environment when merely importing both engines`, () => {
       const result = child(`
         import assert from "node:assert/strict";

@@ -20,7 +20,7 @@ import { REC_HEIGHT, detInput, fillRecInput } from "./crop.js"
 import { type Steps, topSteps } from "./engine-decode.js"
 import { DET_MEAN, DET_STD } from "./engine-params.js"
 import { MLX_SRC } from "./mlx-worker.js"
-import { mlxPython, NO_SPINNING, ocrPageTimeoutMs, ortProvidersSetting, ortThreads } from "./runtime-env.js"
+import { disableOrtTelemetry, mlxPython, NO_SPINNING, ocrPageTimeoutMs, ortProvidersSetting, ortThreads } from "./runtime-env.js"
 
 /** 모델 하나 — source 는 캐시 파일 경로 또는 SHA-256 을 대조한 바이트, key 가 같으면 같은 모델이다. softmax: 출력이 확률이다 */
 export interface ModelRef { key: string; source: string | Uint8Array; softmax: boolean }
@@ -354,6 +354,7 @@ let pool: OrtPool | null | undefined
 /** 프로세스에서 함께 쓰는 풀. EP 를 `cpu` 로 지정하면 GPU 없이 돌고, 다른 EP 를 지정하면 null 이라 부르는 쪽이 제 세션으로 읽는다 */
 export function ortPool(): OrtPool | null {
   if (pool !== undefined) return pool
+  disableOrtTelemetry() // 엔진 없이 풀만 연 프로세스에서는 통계 스레드가 살아 있어, 프로세스가 끝날 때 이미 풀린 잠금을 써서 죽었다
   const eps = ortProvidersSetting()?.toLowerCase()
   const gpu = !eps && process.platform === "darwin" && process.arch === "arm64" && basename(process.execPath) === "node"
   try {
