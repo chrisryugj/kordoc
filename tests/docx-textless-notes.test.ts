@@ -23,6 +23,8 @@ describe("DOCX 글 없는 문단의 각주", () => {
   it("본문: 각주만 든 빈 문단으로, 그림에 단 각주는 그림 뒤", async () => {
     assert.deepEqual((await blocks(P(FN(1)) + P(R("본문")))).map(b => [b.type, b.text, b.footnoteText]), [["paragraph", "", "출처 1"], ["paragraph", "본문", undefined]])
     assert.deepEqual((await blocks(P(PIC + FN(1)))).map(b => [b.type, b.footnoteText]), [["image", undefined], ["paragraph", "출처 1"]])
+    const box = `<w:r><w:pict><v:shape xmlns:v="urn:schemas-microsoft-com:vml"><v:textbox><w:txbxContent>${P(PIC + FN(2))}</w:txbxContent></v:textbox></v:shape></w:pict></w:r>`
+    assert.deepEqual((await blocks(P(R("앞") + box))).map(b => [b.type, b.footnoteText]), [["paragraph", undefined], ["image", undefined], ["paragraph", "출처 2"]])
   })
 
   it("표 칸: 칸 글 뒤 (주: …), 그림 칸은 그림 줄 뒤", async () => {

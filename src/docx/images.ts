@@ -256,11 +256,12 @@ function brokenGraphicPart(warnings: ParseWarning[] | undefined, path: string, r
   warnings?.push({ code: "PARTIAL_PARSE", message: `DOCX 차트·SmartArt 파트를 읽지 못해 건너뜁니다(${path}): ${reason}` })
 }
 
-/** 문단 안 a:graphicData 의 차트(c:chart r:id)·SmartArt(dgm:relIds r:dm)와 엑셀 개체(o:OLEObject r:id)를 문서 순서대로. mc:Fallback 사본은 건너뛴다 */
-export function emitParagraphGraphics(p: Element, parts: Map<string, IRBlock[]>, out: IRBlock[], depth = 0): void {
+/** 문단 안 a:graphicData 의 차트(c:chart r:id)·SmartArt(dgm:relIds r:dm)와 엑셀 개체(o:OLEObject r:id)를 문서 순서대로. mc:Fallback 사본은 건너뛴다.
+ *  글상자(w:txbxContent) 안은 boxes 를 켰을 때만: 본문 글상자는 부른 쪽이 문단마다 따로 보고, 표 칸 안 글상자는 표와 함께 본다 */
+export function emitParagraphGraphics(p: Element, parts: Map<string, IRBlock[]>, out: IRBlock[], boxes = false, depth = 0): void {
   if (depth > 40) return
   for (const el of effectiveChildElements(p)) {
-    if (matchesLocal(el, "Fallback") || matchesLocal(el, "txbxContent")) continue
+    if (matchesLocal(el, "Fallback") || (!boxes && matchesLocal(el, "txbxContent"))) continue
     if (matchesLocal(el, "chart") || matchesLocal(el, "relIds") || (matchesLocal(el, "OLEObject") && SHOWN_AS_TABLE.has(el.parentNode as Element))) {
       const id = getAttr(el, matchesLocal(el, "relIds") ? "dm" : "id")
       const blocks = id ? parts.get(id) : undefined
@@ -268,6 +269,6 @@ export function emitParagraphGraphics(p: Element, parts: Map<string, IRBlock[]>,
       if (blocks) for (const b of blocks) out.push({ ...b })
       continue
     }
-    emitParagraphGraphics(el, parts, out, depth + 1)
+    emitParagraphGraphics(el, parts, out, boxes, depth + 1)
   }
 }

@@ -60,6 +60,17 @@ describe("DOCX 엑셀 개체", () => {
     assert.equal(r.blocks[0].table!.cells[0][0].text, "칸 글")
   })
 
+  it("표 칸 안 글상자에 든 개체도 그 표 바로 뒤에 낸다(그림도 표도 없이 빠지지 않는다)", async () => {
+    const box = (inner: string) => `<w:p><w:r><w:pict><v:shape id="b1"><v:textbox><w:txbxContent>${inner}</w:txbxContent></v:textbox></v:shape></w:pict></w:r></w:p>`
+    const cell = `<w:tbl><w:tr><w:tc>${text("칸 글")}${box(text("상자 글") + object())}</w:tc><w:tc>${text("옆 칸")}</w:tc></w:tr></w:tbl>`
+    const on = await read(cell + text("뒤 글"), "book1.xlsx", await BOOK)
+    assert.deepEqual(on.blocks.map(b => b.table?.caption ?? b.type), ["table", "엑셀 개체: 예산", "엑셀 개체: 비고", "paragraph"])
+    assert.equal(on.blocks[0].table!.cells[0][0].text, "칸 글\n상자 글")
+    // 본문 글상자는 글상자 글 자리에 한 번만
+    const body = await read(box(text("상자 글") + object()) + text("뒤 글"), "book1.xlsx", await BOOK)
+    assert.deepEqual(body.blocks.map(b => b.table?.caption ?? b.text), ["상자 글", "엑셀 개체: 예산", "엑셀 개체: 비고", "뒤 글"])
+  })
+
   it("엑셀이 아닌 개체·바깥 파일 링크·깨진 통합 문서는 미리보기 그림", async () => {
     assert.deepEqual((await read(object("Equation.DSMT4"), "oleObject1.bin", await BOOK)).blocks.map(b => b.type), ["image"])
     assert.deepEqual((await read(object("Excel.Sheet.12", "Link"), "book1.xlsx", await BOOK)).blocks.map(b => b.type), ["image"])

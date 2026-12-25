@@ -379,23 +379,19 @@ export async function parseDocxDocument(
         if (block) { block.pageNumber = page + offset; blocks.push(block) } // 펼쳐 복사하면 목록 수준 표(WeakMap)에서 이 블록이 빠진다
       }
     } else if (localName === "p") {
-      const block = parseParagraph(el, styles, numbering, footnotes, rels)
-      if (block?.text) blocks.push(block)
-      // 문단 내 이미지를 문서 순서대로 본문에 삽입 (저장만 되고 링크 누락되던 버그 수정)
-      if (imageMap.size > 0) emitParagraphImages(el, imageMap, linkedImages, blocks, pageOf, withAlt)
-      if (block && !block.text) blocks.push(block) // 그림에 단 각주는 그림 뒤에
-      if (graphicParts.size > 0) emitParagraphGraphics(el, graphicParts, blocks)
-      // 텍스트박스(도형 안 글) 문단 — 앵커 문단 뒤에 별도 블록으로
-      for (const tp of collectTextboxParagraphs(el)) {
-        const tb = parseParagraph(tp, styles, numbering, footnotes, rels)
-        if (tb) blocks.push(tb)
-        if (imageMap.size > 0) emitParagraphImages(tp, imageMap, linkedImages, blocks, pageOf, withAlt)
-        if (graphicParts.size > 0) emitParagraphGraphics(tp, graphicParts, blocks)
+      // 텍스트박스(도형 안 글) 문단은 앵커 문단 뒤에 별도 블록으로
+      for (const p of [el].concat(collectTextboxParagraphs(el))) {
+        const block = parseParagraph(p, styles, numbering, footnotes, rels)
+        if (block?.text) blocks.push(block)
+        // 문단 내 이미지를 문서 순서대로 본문에 삽입 (저장만 되고 링크 누락되던 버그 수정)
+        if (imageMap.size > 0) emitParagraphImages(p, imageMap, linkedImages, blocks, pageOf, withAlt)
+        if (block && !block.text) blocks.push(block) // 그림에 단 각주는 그림 뒤에
+        if (graphicParts.size > 0) emitParagraphGraphics(p, graphicParts, blocks)
       }
     } else if (localName === "tbl") {
       for (const b of parseTable(el, styles, numbering, footnotes, rels, options?.keepTrailingEmptyCols, tableBudget, cellImages)) blocks.push(b)
-      // 표 칸 안 차트·SmartArt — 칸 글은 평문이라 표 바로 뒤에 낸다
-      if (graphicParts.size > 0) emitParagraphGraphics(el, graphicParts, blocks)
+      // 표 칸 안(칸 안 글상자까지) 차트·SmartArt·엑셀 개체 — 칸 글은 평문이라 표 바로 뒤에 낸다
+      if (graphicParts.size > 0) emitParagraphGraphics(el, graphicParts, blocks, true)
     } else if (localName === "altChunk") {
       // 다른 형식 덩이(HTML·RTF·다른 문서를 그대로 넣은 것)는 읽지 않는다: 그 글이 경고 없이 빠졌다 → 알린다
       const target = rels.get(getAttr(el, "id") ?? "")
