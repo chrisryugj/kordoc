@@ -40,7 +40,7 @@ import { selectionContextPages, marginContextBlocks } from "./selection-context.
 import { restoreImageBullets } from "./image-bullets.js"
 import { restoreVectorBullets } from "./vector-bullets.js"
 import { detectRightArrowRegions } from "./flow-boxes.js"
-import { remapSymbolFontItems, remapSymbolText, symbolFontTable } from "./symbol-fonts.js"
+import { isFormShapeFont, remapSymbolFontItems, remapSymbolText, symbolFontTable } from "./symbol-fonts.js"
 import { wrapEquationRuns } from "./equation-runs.js"
 import { remapControlGlyphs, restoreControlSpaces, restoreNamedGlyphs, restoreUnmappedCidSpaces, type CidFontInfo } from "./glyph-names.js"
 import { occludedTextItems } from "./occluded-text.js"
@@ -302,7 +302,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         if (page.emptyContent) emptyPages.push(i)
         if (page.offPage && !page.items.length) offPagePages.push(i)
         if (page.aborted) warnings.push({ page: i, message: `페이지 ${i} 내용 스트림이 읽을 수 없는 피연산자·연산자에서 끝나 뒷부분을 읽지 않았습니다`, code: "PARTIAL_PARSE" })
-        if (page.faint) notePdfInvisible(invisible, page, i)
+        if (page.faint) notePdfInvisible(invisible, page, i, n => isFormShapeFont(fontObj(n)?.name))
         if (page.decodeLimits) bombPages.add(i)
         if (page.decodeLimits) warnings.push({ page: i, message: `페이지 ${i}: 스트림 ${page.decodeLimits}개가 풀면 ${MAX_CONTENT_BYTES / 1048576}MB 를 넘어 읽지 않았습니다 (압축 폭탄 의심)`, code: "PARTIAL_PARSE" })
         if (page.clippedGlyphTexts) warnings.push({ page: i, message: `페이지 ${i}: 글리프 ${page.clippedGlyphTexts}개의 유니코드 매김(ToUnicode)이 ${MAX_GLYPH_TEXT}자를 넘어 앞 ${MAX_GLYPH_TEXT}자만 읽었습니다`, code: "PARTIAL_PARSE" })

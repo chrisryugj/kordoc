@@ -9,6 +9,7 @@ import { transformedRect } from "./image-regions.js"
 import { bidi } from "./bidi.js"
 import type { HayroDoc } from "./hayro.js"
 import type { PdfTextItem } from "./text-line.js"
+import type { InvisibleReason } from "../invisible-text.js"
 import { pdfString } from "./hayro-meta.js"
 import { uprightTurn, turnedTransform, type PageTurn } from "./page-rotation.js"
 
@@ -81,17 +82,18 @@ export interface HayroTextPage extends PageText {
   aborted: boolean
   /** 이 쪽에서 처음 푼 스트림 가운데 풀린 크기 상한을 넘어 읽지 않은 것의 수 */
   decodeLimits: number
-  /** 그리지 않는 글자나 3pt 미만 글자가 있다 (pdf/invisible.ts 가 이런 쪽만 본다) */
+  /** 그리지 않는 글자나 3pt 미만 글자, 흰 글자가 있다 (pdf/invisible.ts 가 이런 쪽만 본다) */
   faint: boolean
 }
 
 /** 글자 크기(글자 행렬의 세로 벡터)의 제곱: 한컴 PDF 의 3pt 글자는 2.98pt 로 나와 2.95pt 와 견준다. 0.5pt 아래 글자는 text-line.ts 가 출력에서 뺀다 */
 const TINY_MAX = (2.95 / UNITS_PER_EM) ** 2, TINY_MIN = (0.5 / UNITS_PER_EM) ** 2
-/** 글자 사건 하나가 보이지 않는 까닭: 그리지 않음(글 렌더 모드 3), 3pt 미만 */
-export function glyphInvisibility(ev: ArrayLike<number>, i: number): "mode" | "size" | undefined {
+/** 글자 사건 하나가 보이지 않는 까닭: 그리지 않음(글 렌더 모드 3, 다 비치는 글자), 3pt 미만, 흰 글자(바탕을 칠했으면 보인다: pdf/invisible.ts) */
+export function glyphInvisibility(ev: ArrayLike<number>, i: number): InvisibleReason | undefined {
   if (ev[i + 13] === 1) return "mode"
   const size = ev[i + 5]! ** 2 + ev[i + 6]! ** 2
-  return size < TINY_MAX && size >= TINY_MIN ? "size" : undefined
+  if (size < TINY_MAX && size >= TINY_MIN) return "size"
+  return ev[i + 13] === 5 ? "color" : undefined
 }
 
 export interface HayroFontInfo { name: string; subtype: string; composite: boolean; differences: Array<[number, string]>; toUnicode: Array<[number, string]> }
@@ -303,7 +305,7 @@ function loneScanLabel(mark: PdfTextItem & LabelRange, items: PdfTextItem[], vie
 
 /** 곡선은 양 끝점과 제어점이 이루는 볼록 껍질을 벗어나지 않는다. 경로를 펼치지 않고
  * 모든 점이 문구와 떨어져 있는 쪽의 채움만 통과시킨다. */
-function fillBounds(ev: ArrayLike<number>, at: number, ctm: number[]) {
+export function fillBounds(ev: ArrayLike<number>, at: number, ctm: number[]) {
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity
   let k = at + 1
   for (let j = 0; j < ev[at]; j++) {

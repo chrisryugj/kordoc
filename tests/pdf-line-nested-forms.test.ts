@@ -47,6 +47,16 @@ describe("양식 선택 상자", () => {
     assert.deepEqual(items.map(i => i.text), ["☐", " ", "원천기술형", "☑", "혁신제품형"])
   })
 
+  it("PDF Marlett 라디오 단추 글리프(n m l k j [i])는 ○ / ● 한 글자로, 선택 상자의 표시와 섞지 않는다", () => {
+    const item = (text: string, x: number): NormItem => ({ text, x, y: 700, w: 8, h: 8, fontSize: 8, fontName: "g_d0_f9" } as NormItem)
+    const items = [..."nmlkji".split("").map(c => item(c, 155)), item(" 수신동의", 166), ..."nmlkj".split("").map(c => item(c, 236)), item(" 수신거부", 250),
+      ..."gfedc".split("").map(c => item(c, 300)), item("i", 300), item("i", 340)]
+    const names = new Map(items.map(it => [it, it.text.trim().length === 1 ? "Marlett" : "Batang"]))
+    for (const it of items) it.fontName = names.get(it)!
+    remapSymbolFontItems(items, n => n)
+    assert.deepEqual(items.map(i => i.text), ["●", " 수신동의", "○", " 수신거부", "☐", "i", "i"])
+  })
+
   it("HWPX hp:checkBtn 은 상자 기호와 캡션을 낸다 — 캡션은 개체 폭이 좁으면(상자만 인쇄) 뺀다", async () => {
     const btn = (caption: string, value: string, width: number) =>
       `<hp:run charPrIDRef="0"><hp:checkBtn caption="${caption}" value="${value}" name="CheckBox1"><hp:formCharPr charPrIDRef="0"/>` +
