@@ -134,6 +134,8 @@ if (result.success) {
 import { compare } from "kordoc"
 
 const diff = await compare(구버전Buffer, 신버전Buffer)   // HWP ↔ HWPX 교차 비교 가능
+// 차트·SmartArt·끼운 엑셀 개체의 값과 그림의 바이트도 견준다(형식이 같을 때만. PDF 그림은 뺀다).
+// 빼려면 { charts: false, xlsxImages: false, images: false }
 // diff.stats → { added: 3, removed: 1, modified: 5, unchanged: 42 }
 // diff.diffs → BlockDiff[] (표는 셀 단위 diff 포함)
 ```
@@ -654,7 +656,7 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 | `parse_pages` | 특정 쪽 범위만. 조판 캐시 없는 HWP·HWPX 도 줄을 다시 짜서 센 쪽으로(`reflow_pages=false` 면 섹션 근사) |
 | `parse_table` | N번째 표만 |
 | `parse_chunks` | RAG 구조 청크 JSON — 헤딩·개조식 위계 breadcrumb + 표 독립 청크. `row_pages` 를 켜면 표 청크에 행별 원본 쪽 범위 |
-| `compare_documents` | 두 문서 비교 (교차 포맷). 바뀐 블록은 이후 글 아래 `이전:` 글, 표는 바뀐 칸마다 이전 → 이후. 200,000자를 넘으면 같은 블록 줄을 뺀다 |
+| `compare_documents` | 두 문서 비교 (교차 포맷). 바뀐 블록은 이후 글 아래 `이전:` 글, 표는 바뀐 칸마다 이전 → 이후(차트 값도 표로). 200,000자를 넘으면 같은 블록 줄을 뺀다 |
 | `parse_form` | 양식 필드를 JSON 으로. 누름틀은 `clickHereFields`(이름·안내문·현재 값). 200,000자를 넘으면 필드 경계에서 끊고 `next_offset` 을 준다(`field_offset` 으로 이어 받기) |
 | `fill_form` | 양식에 값 채우기 (HWPX 서식 보존, 서식·유일성 가드, 내장 `template`, 값 JSON 파일 `fields_file` — 값이 대화에 안 남고 응답은 글자 수만). 값이 덮인 키와 넣지 않은 칸의 이유는 응답의 ⚠️ 줄 |
 | `patch_document` | 편집한 Markdown 을 원본 HWPX/HWP 에 서식 보존 반영 |

@@ -198,6 +198,13 @@ export async function detectZipFormat(buffer: ArrayBuffer): Promise<ZipFormat> {
   return format === "unsupported-odf" || format === "unsupported-ooxml" ? "unknown" : format
 }
 
+/** 바이트로 본 문서 형식: detectFormat 이 "hwpx"·"hwp" 로 묶는 ZIP·OLE2 를 내부 구조로 나눈다 (PPTX·XLS 를 hwpx·hwp 로 오인하지 않게) */
+export async function detectPreciseFormat(buffer: ArrayBuffer): Promise<FileType> {
+  const format = detectFormat(buffer)
+  const inner = format === "hwpx" ? await detectZipFormat(buffer) : format === "hwp" ? detectOle2Format(buffer) : "unknown"
+  return inner === "unknown" ? format : inner
+}
+
 export async function inspectZipFormat(buffer: ArrayBuffer): Promise<ZipInspection> {
   try {
     if (readsInnerZip(buffer)) throw new Error("끝이 잘린 ZIP")

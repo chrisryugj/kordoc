@@ -134,6 +134,8 @@ if (result.success) {
 import { compare } from "kordoc"
 
 const diff = await compare(oldBuffer, newBuffer)   // cross-format HWP ↔ HWPX works
+// Also compares chart, SmartArt and embedded Excel values and picture bytes, only when both files have the same format (PDF pictures are left out).
+// Leave them out with { charts: false, xlsxImages: false, images: false }
 // diff.stats → { added: 3, removed: 1, modified: 5, unchanged: 42 }
 // diff.diffs → BlockDiff[] (tables include cell-level diffs)
 ```
@@ -661,7 +663,7 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 | `parse_pages` | a page range only. HWP/HWPX without a typesetting cache use pages counted by re-flowing the lines (`reflow_pages=false` keeps the section approximation) |
 | `parse_table` | the Nth table only |
 | `parse_chunks` | RAG structure chunks — heading/outline breadcrumbs + standalone table chunks. With `row_pages`, table chunks carry per-row source page ranges |
-| `compare_documents` | compare two documents (cross-format). A changed block shows the new text with the old text below it, a changed table lists each cell as old → new. Above 200,000 characters the unchanged blocks are left out |
+| `compare_documents` | compare two documents (cross-format). A changed block shows the new text with the old text below it, a changed table lists each cell as old → new (chart values are shown as a table). Above 200,000 characters the unchanged blocks are left out |
 | `parse_form` | form fields as JSON. Click-here fields are in `clickHereFields` (name, guide text, current value). Past 200,000 characters the reply stops at a field boundary and gives `next_offset` (pass it as `field_offset` to continue) |
 | `fill_form` | fill a form (HWPX format-preserving, format/uniqueness guards, built-in `template`, values from a JSON `fields_file` — values stay out of the conversation and the reply shows only their lengths). ⚠️ lines in the reply name keys whose value was overwritten and fields left unfilled, with the reason |
 | `patch_document` | apply edited Markdown back into the original HWPX/HWP, format preserved |

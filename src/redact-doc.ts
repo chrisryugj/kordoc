@@ -21,7 +21,7 @@
 
 // 본문 마크다운만 쓴다: 쪽별 마크다운은 짓지 않는다 (markdown 은 parse 와 같다)
 import { parseWithoutPages as parse } from "./parse.js"
-import { detectFormat, detectZipFormat, detectOle2Format } from "./detect.js"
+import { detectPreciseFormat } from "./detect.js"
 import { redactMarkdown, normalizeForDetect, mdMarkerRanges, DEFAULT_REDACT_RULES, type RedactHit, type RedactOptions, type RedactRule } from "./redact.js"
 import { sharedPiiModel, type PiiModel, type PiiModelOptions } from "./redact-model.js"
 import { literalsFromMarkdown, addLiterals, type Literal, type ScrubCtx, type RedactFileHit } from "./redact-scrub.js"
@@ -88,14 +88,6 @@ function withModelRules(rules: readonly RedactRule[], on: boolean): readonly Red
   return out
 }
 
-/** 세분화 포맷 판정 — ZIP·OLE 내부 구조까지 (PPTX·XLS 를 hwpx·hwp 로 오인하지 않게) */
-async function preciseFormat(buffer: ArrayBuffer): Promise<string> {
-  let format: string = detectFormat(buffer)
-  if (format === "hwpx") { const z = await detectZipFormat(buffer); if (z !== "unknown") format = z }
-  else if (format === "hwp") { const o = detectOle2Format(buffer); if (o !== "unknown") format = o }
-  return format
-}
-
 /**
  * 문서 한 건을 마스킹한다. HWPX/HWP 는 원본 서식 그대로 같은 길이 글자 치환한 파일 바이트를,
  * 그 외 포맷은 마스킹된 마크다운만 돌려준다 (원본 파일은 수정하지 않음 — warnings 에 명시).
@@ -106,7 +98,7 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
   const model = await resolveModel(options?.model)
   const rules = withModelRules(options?.rules ?? DEFAULT_REDACT_RULES, !!model)
   const maskChar = options?.maskChar ?? "●"
-  const format = await preciseFormat(buffer)
+  const format = await detectPreciseFormat(buffer)
 
   const parsed = await parse(buffer, { reflowPages: false, ...(options?.filePath ? { filePath: options.filePath } : {}) })
   // KordocError 라야 MCP·CLI 가 까닭(암호 HWP·HWP3 안내 등)을 그대로 보인다(일반 Error 는 "문서 처리 중 오류" 로 뭉개졌다)

@@ -1,11 +1,13 @@
 /** 문서 비교 엔진 — IR 레벨 블록 비교로 신구대조표 생성 */
 
+import { createHash } from "node:crypto"
 import { parse } from "../index.js"
+import { detectPreciseFormat } from "../detect.js"
 import { blocksToMarkdown, flattenStructuredListItems } from "../table/builder.js"
 import { normalize, normalizedSimilarity, similarity, similarityCost, textProfile, similarityUpperBound, type TextProfile } from "./text-diff.js"
 import { alignSequences } from "./align.js"
 import { KordocError } from "../utils.js"
-import type { IRBlock, IRTable, IRCell, DiffResult, BlockDiff, CellDiff, DiffChangeType, ParseOptions } from "../types.js"
+import type { IRBlock, IRTable, IRCell, DiffResult, BlockDiff, CellDiff, DiffChangeType, ExtractedImage, FileType, ParseOptions } from "../types.js"
 
 /** 유사도 임계값 — 이 이상이면 modified, 미만이면 removed+added */
 const SIMILARITY_THRESHOLD = 0.4
@@ -15,33 +17,47 @@ const SIMILARITY_THRESHOLD = 0.4
  */
 const SIMILARITY_BUDGET = 200_000_000
 
+/** 읽지 못한 곳이 없는 알림: 본문 여러 곳이 가리키는 차트·엑셀 개체 하나의 표를 처음 자리에 이미 냈다. 이것으로는 비교를 멈추지 않는다 */
+const SHOWN_ONCE_RE = /개체 표는 처음 자리에만 냈습니다$/
+
 /**
  * 두 문서를 비교하여 블록 단위 diff 생성.
  * 크로스 포맷 지원 — HWP vs HWPX 비교 가능 (IR 레벨).
+ * 두 문서 형식이 같으면 본문 밖 자료(차트·SmartArt·끼운 엑셀 개체, 시트 그림)도 견준다: parse 기본값은 이것을 내지 않아
+ * 차트 값만 바뀐 문서를 모두 같다고 냈다. 형식이 다르면 차트를 읽는 정도가 달라(PDF 는 읽지 않고, HWP 와 HWPX 는 같은 차트의 종류를
+ * 다르게 읽기도 한다) 가짜 바뀜이 나므로 뺀다. `charts: false`·`xlsxImages: false`·`images: false` 를 주면 따른다
  */
 export async function compare(
   bufferA: ArrayBuffer,
   bufferB: ArrayBuffer,
   options?: ParseOptions
 ): Promise<DiffResult> {
-  const [resultA, resultB] = await Promise.all([
-    // 비교는 쪽 정보를 쓰지 않는다: 줄 캐시 없는 문서를 다시 짜 그리지 않는다(reflowPages 를 주면 따른다)
-    parse(bufferA, { reflowPages: false, ...options }),
-    parse(bufferB, { reflowPages: false, ...options }),
-  ])
+  const sameFormat = await detectPreciseFormat(bufferA) === await detectPreciseFormat(bufferB)
+  // 비교는 쪽 정보를 쓰지 않는다: 줄 캐시 없는 문서를 다시 짜 그리지 않는다(reflowPages 를 주면 따른다)
+  const parseOptions: ParseOptions = { reflowPages: false, charts: sameFormat, xlsxImages: sameFormat, ...options }
+  const [resultA, resultB] = await Promise.all([parse(bufferA, parseOptions), parse(bufferB, parseOptions)])
 
   // KordocError 라야 MCP·CLI 가 까닭(암호 문서 안내 등)을 그대로 보인다(일반 Error 는 "문서 처리 중 오류" 로 뭉개졌다)
   if (!resultA.success) throw new KordocError(`문서A 파싱 실패: ${resultA.error}`)
   if (!resultB.success) throw new KordocError(`문서B 파싱 실패: ${resultB.error}`)
   // 비교 결과에는 읽지 못한 곳을 표시할 수 없다. 빠진 부분만 다른 문서를 같다고 판정하지 않는다.
   for (const [side, result] of [["A", resultA], ["B", resultB]] as const) {
-    const partial = result.warnings?.find(w => w.code === "PARTIAL_PARSE" || w.code === "TRUNCATED_TABLE" || w.code === "UNSUPPORTED_ELEMENT" || w.code === "NEEDS_OCR" || w.code === "OCR_FAILED")
+    const partial = result.warnings?.find(w => (w.code === "PARTIAL_PARSE" && !SHOWN_ONCE_RE.test(w.message)) || w.code === "TRUNCATED_TABLE" || w.code === "UNSUPPORTED_ELEMENT" || w.code === "NEEDS_OCR" || w.code === "OCR_FAILED")
     if (partial) throw new KordocError(`문서${side}의 일부를 읽지 못해 전체 비교를 중단했습니다. ${partial.message}`)
   }
 
   // 강조·인용·그림 설명은 형식마다 읽는 정도가 달라(PDF 는 굵게를 다르게 읽고 인용·그림 설명이 없다) 형식이 같을 때만 견준다
-  return diffBlocks(resultA.blocks, resultB.blocks, { markup: resultA.fileType === resultB.fileType })
+  const sameType = resultA.fileType === resultB.fileType
+  return diffBlocks(resultA.blocks, resultB.blocks, {
+    markup: sameType,
+    captions: sameType || (isHangul(resultA.fileType) && isHangul(resultB.fileType)),
+    // 형식을 바꾸면 그림을 다시 인코딩하기도 하고, PDF 는 만든 프로그램마다 같은 그림을 다르게 압축한다
+    images: sameType && resultA.fileType !== "pdf" ? [resultA.images ?? [], resultB.images ?? []] : undefined,
+  })
 }
+
+/** 표 캡션을 같은 모양으로 읽는 두 형식 */
+const isHangul = (type: FileType): boolean => type === "hwp" || type === "hwpx"
 
 /** diffBlocks 옵션 */
 export interface DiffBlocksOptions {
@@ -50,6 +66,13 @@ export interface DiffBlocksOptions {
    * 형식이 다른 두 문서(HWP ↔ PDF 등)는 형식마다 이 값을 읽는 정도가 달라 가짜 바뀜이 나므로 끈다(compare 는 형식이 다르면 끈다)
    */
   markup?: boolean
+  /** 표 캡션(차트 표는 제목과 종류)만 바뀐 표도 바뀜으로 본다 (기본 켬). compare 는 캡션을 다르게 읽는 형식끼리(HWPX ↔ PDF 등)면 끈다 */
+  captions?: boolean
+  /**
+   * 두 문서의 그림([이전, 이후], parse 결과의 `images`). 주면 그림을 이름이 아니라 바이트로 견준다: 이름은 문서 안 차례 번호라
+   * 같은 자리의 그림을 바꿔도 같고, 앞에 그림이 하나 끼면 뒤 그림이 모두 다르다. 빼면 이름으로 견준다
+   */
+  images?: readonly [before: readonly ExtractedImage[], after: readonly ExtractedImage[]]
 }
 
 /**
@@ -57,9 +80,10 @@ export interface DiffBlocksOptions {
  * 기준점 사이 블록만 유사도로 짝짓는다. unchanged 는 글이 같은 짝뿐이고, 나머지 짝은 modified 와 실제 유사도
  */
 export function diffBlocks(blocksA: IRBlock[], blocksB: IRBlock[], options?: DiffBlocksOptions): DiffResult {
-  const markup = options?.markup ?? true
-  const prep = (b: IRBlock) => prepareBlock(b, markup)
-  const left = blocksA.map(prep), right = blocksB.map(prep)
+  const sideOf = (images: readonly ExtractedImage[] | undefined): KeyRules =>
+    ({ markup: options?.markup ?? true, captions: options?.captions ?? true, pictures: pictureIds(images) })
+  const rulesA = sideOf(options?.images?.[0]), rulesB = sideOf(options?.images?.[1])
+  const left = blocksA.map(b => prepareBlock(b, rulesA)), right = blocksB.map(b => prepareBlock(b, rulesB))
   const ids = new Map<string, number>()
   const idOf = ({ key }: ComparisonBlock): number => {
     let id = ids.get(key)
@@ -99,7 +123,7 @@ export function diffBlocks(blocksA: IRBlock[], blocksB: IRBlock[], options?: Dif
       // 글이 다른데 값이 1 인 짝(표 칸 경계만 옮김·목록 들여쓰기만 바뀜)은 1 로 적지 않는다
       const diff: BlockDiff = { type: "modified", before: a, after: b, similarity: sim < 1 ? sim : 0.99 }
       if (a.type === "table" && b.type === "table" && a.table && b.table && cellDiffsFit(a.table, b.table)) {
-        diff.cellDiffs = diffTableCells(a.table, b.table, budget)
+        diff.cellDiffs = diffTableCells(a.table, b.table, budget, rulesA, rulesB)
       }
       diffs.push(diff)
       stats.modified++
@@ -112,12 +136,42 @@ export function diffBlocks(blocksA: IRBlock[], blocksB: IRBlock[], options?: Dif
   return { stats, diffs }
 }
 
+/** 같은 블록 판정에 무엇을 넣는가 (문서 한쪽) */
+interface KeyRules {
+  markup: boolean
+  captions: boolean
+  /** 그림 이름 → 바이트 해시. 바이트를 모르는 그림은 없다(이름으로 견준다) */
+  pictures: ReadonlyMap<string, string>
+}
+
+function pictureIds(images: readonly ExtractedImage[] | undefined): Map<string, string> {
+  return new Map((images ?? []).map(img => [img.filename, createHash("sha256").update(img.data).digest("hex")]))
+}
+
+/** 글에 든 그림 참조 "![설명](이름)"(표 칸·목록·각주 글)의 이름을 바이트 해시로 바꾼 견줌용 글. "![" 부터 찾으면 "]" 없는 긴 글에서 제곱으로 느리다 */
+function withPictureIds(text: string, pictures: KeyRules["pictures"]): string {
+  if (!pictures.size || !text.includes("![")) return text
+  return text.replace(/\]\(([^()\s]+)\)/g, (whole, name: string) => {
+    const id = pictures.get(name)
+    return id === undefined ? whole : `](${id})`
+  })
+}
+
+/** 표 칸의 견줌용 글. ODT 는 칸 그림의 참조를 칸 글에 넣지 않고 칸 블록에만 두므로 그 바이트 해시도 잇는다 */
+function cellSeen(cell: IRCell, pictures: KeyRules["pictures"]): string {
+  let s = withPictureIds(cell.text ?? "", pictures)
+  if (pictures.size) for (const b of cell.blocks ?? []) if (b.type === "image" && pictures.has(b.text ?? "")) s += `\u0009${pictures.get(b.text ?? "")}`
+  return s
+}
+
 /**
- * 비교용 블록. key 는 정렬 기준점용 같은 글 판정(종류 + 정규화 글, 구조 목록은 마크다운, 표는 차원과 칸마다 정규화 글·병합 크기·칸 안 표,
- * 그리고 마크다운에 보이는 각주 글·헤딩 단계·링크 주소·목록 종류·하위 항목과 각주 속 블록, markup 이면 강조 span·인용·그림 설명),
+ * 비교용 블록. key 는 정렬 기준점용 같은 글 판정(종류 + 정규화 글, 구조 목록은 마크다운, 표는 차원과 칸마다 정규화 글·병합 크기·칸 안 표와
+ * 캡션, 그림은 바이트를 알면 그 해시, 그리고 마크다운에 보이는 각주 글·헤딩 단계·링크 주소·목록 종류·하위 항목과 각주 속 블록, markup 이면 강조 span·인용·그림 설명),
  * norm 은 유사도를 잴 정규화 글(표는 칸 글 이음, 각주 글과 하위 항목·각주 속 블록 글을 뒤에 이음), dims 는 표 칸 수
  */
-function prepareBlock(block: IRBlock, markup: boolean): ComparisonBlock {
+function prepareBlock(block: IRBlock, rules: KeyRules): ComparisonBlock {
+  const { markup, captions, pictures } = rules
+  const seen = (s: string): string => normalize(withPictureIds(s, pictures))
   const structuredList = block.type === "list" && block.listMarker !== undefined
   const text = structuredList && !block.text?.trim() ? listBodyText(block) : block.text
   const listMarkdown = structuredList ? blocksToMarkdown([block]) : undefined
@@ -128,18 +182,18 @@ function prepareBlock(block: IRBlock, markup: boolean): ComparisonBlock {
   const span = (cell: IRCell | undefined): string => cell && ((cell.colSpan ?? 1) !== 1 || (cell.rowSpan ?? 1) !== 1) ? `\u0004${cell.colSpan ?? 1},${cell.rowSpan ?? 1}` : ""
   const inner = (cell: IRCell | undefined): string => {
     let s = ""
-    for (const b of cell?.blocks ?? []) s += b.type === "table" ? `\u0005${prepareBlock(b, markup).key}` : markup ? markupKey(b) : ""
+    for (const b of cell?.blocks ?? []) s += b.type === "table" ? `\u0005${prepareBlock(b, rules).key}` : markup ? markupKey(b) : ""
     return s
   }
-  const content = listMarkdown !== undefined ? `L${listMarkdown}`
-    : table && text === undefined ? `T${table.rows}x${table.cols}\u0000${table.cells.map(row => row.map(cell => normalize(cell?.text ?? "") + span(cell) + inner(cell)).join("\u0000")).join("\u0001")}`
-    : `P${own}`
+  const content = listMarkdown !== undefined ? `L${withPictureIds(listMarkdown, pictures)}`
+    : table && text === undefined ? `T${table.rows}x${table.cols}\u0000${table.cells.map(row => row.map(cell => (cell ? normalize(cellSeen(cell, pictures)) : "") + span(cell) + inner(cell)).join("\u0000")).join("\u0001")}${captions && table.caption ? `\u0008${seen(table.caption)}` : ""}`
+    : `P${block.type === "image" && pictures.get(text ?? "") || seen(text ?? "")}`
   // 구조 목록 마크다운은 각주·하위 항목을 이미 담는다. 그 밖엔 글 key 에 없던 것을 따로 더한다
   // (종전엔 각주·헤딩 단계·링크·목록 종류·부호 없는 목록 하위 항목만 바뀐 블록을 unchanged 로 냈다)
-  const nested = listMarkdown === undefined ? [...block.children ?? [], ...block.footnoteBlocks ?? []].map(b => prepareBlock(b, markup)) : []
+  const nested = listMarkdown === undefined ? [...block.children ?? [], ...block.footnoteBlocks ?? []].map(b => prepareBlock(b, rules)) : []
   const note = listMarkdown === undefined ? normalize(block.footnoteText ?? "") : ""
   const attrs = listMarkdown === undefined
-    ? `\u0002${block.type === "heading" ? block.level ?? "" : ""}\u0002${block.href ?? ""}\u0002${block.type === "list" ? block.listType ?? "" : ""}\u0002${note}\u0002${nested.map(n => n.key).join("\u0003")}${markup ? markupKey(block) : ""}`
+    ? `\u0002${block.type === "heading" ? block.level ?? "" : ""}\u0002${block.href ?? ""}\u0002${block.type === "list" ? block.listType ?? "" : ""}\u0002${seen(block.footnoteText ?? "")}\u0002${nested.map(n => n.key).join("\u0003")}${markup ? markupKey(block) : ""}`
     : ""
   const norm = [own, note, ...nested.map(n => n.norm)].filter(Boolean).join(" ")
   return {
@@ -240,36 +294,42 @@ function cellDiffsFit(a: IRTable, b: IRTable): boolean {
   return (a.rows + b.rows) * Math.max(a.cols, b.cols) <= Math.max(256, 2 * (cells(a) + cells(b)))
 }
 
+/** 표 한 행의 칸: 보이는 글과 견줌용 글. 칸이 없으면 undefined */
+type Row = Array<{ text: string; seen: string } | undefined>
+
 /**
  * 표 칸 diff: 행 글이 같은 행을 기준점으로 행부터 맞추고(넣은·뺀 행은 added·removed 행), 짝지은 행끼리 열 자리대로 칸을 견준다.
  * 기준점 사이 행은 행 글 유사도로 짝짓는다. 종전엔 같은 자리 행끼리 견줘 가운데 행 하나를 넣으면 뒤 행이 모두 modified 였다
  */
-function diffTableCells(a: IRTable, b: IRTable, budget: { left: number }): CellDiff[][] {
+function diffTableCells(a: IRTable, b: IRTable, budget: { left: number }, rulesA: KeyRules, rulesB: KeyRules): CellDiff[][] {
   const maxCols = Math.max(a.cols, b.cols)
   // 선언 rows/cols보다 실제 cells가 짧은 비정합(ragged) 입력 방어
-  const rowsOf = (t: IRTable) => Array.from({ length: t.rows }, (_, r) => Array.from({ length: t.cols }, (_, c) => t.cells[r]?.[c]?.text))
-  const rowsA = rowsOf(a), rowsB = rowsOf(b)
+  const rowsOf = (t: IRTable, { pictures }: KeyRules): Row[] => Array.from({ length: t.rows }, (_, r) => Array.from({ length: t.cols }, (_, c) => {
+    const cell = t.cells[r]?.[c]
+    return cell?.text === undefined ? undefined : { text: cell.text, seen: cellSeen(cell, pictures) }
+  }))
+  const rowsA = rowsOf(a, rulesA), rowsB = rowsOf(b, rulesB)
   const ids = new Map<string, number>()
-  const idOf = (row: Array<string | undefined>): number => {
-    const key = row.map(text => text === undefined ? "\u0001" : normalize(text)).join("\u0000")
+  const idOf = (row: Row): number => {
+    const key = row.map(cell => cell === undefined ? "\u0001" : normalize(cell.seen)).join("\u0000")
     let id = ids.get(key)
     if (id === undefined) ids.set(key, (id = ids.size))
     return id
   }
-  const item = (row: Array<string | undefined>) => ({ norm: normalize(row.map(text => text ?? "").join(" ")) })
+  const item = (row: Row) => ({ norm: normalize(row.map(cell => cell?.text ?? "").join(" ")) })
   const scorer = pairScorer(rowsA.map(item), rowsB.map(item), budget)
 
   const result: CellDiff[][] = []
-  const emit = (rowA?: Array<string | undefined>, rowB?: Array<string | undefined>) => {
+  const emit = (rowA?: Row, rowB?: Row) => {
     const row: CellDiff[] = []
     for (let c = 0; c < maxCols; c++) {
       const cellA = rowA?.[c], cellB = rowB?.[c]
       let type: DiffChangeType
       if (cellA === undefined) type = "added"
       else if (cellB === undefined) type = "removed"
-      else if (cellA === cellB) type = "unchanged"
+      else if (cellA.seen === cellB.seen) type = "unchanged"
       else type = "modified"
-      row.push({ type, before: cellA, after: cellB })
+      row.push({ type, before: cellA?.text, after: cellB?.text })
     }
     result.push(row)
   }

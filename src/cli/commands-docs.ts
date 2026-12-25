@@ -12,7 +12,7 @@ import { assertOutputExt, createOutputGuard } from "./output-path.js"
 import { unlinkSavedImages, writeResult } from "../shared/write-result.js"
 import { commandError } from "./command-error.js"
 import { assertNotLockedHwpx } from "../hwpx/crypto.js"
-import { cellChangeLines, changedExcerpts } from "../diff/excerpt.js"
+import { cellChangeLines, changedExcerpts, SAME_TEXT_NOTE } from "../diff/excerpt.js"
 
 /** fill 이 받는 {라벨: 값} JSON. 종전엔 틀린 JSON 이 "문서 처리 중 오류" 로만 끝났고, 배열은 한 칸도 못 채운 문서를 만들고 성공으로 끝났다 */
 function jsonObject(text: string, what: string, hint = '{"성명":"홍길동"} 꼴로 적으세요'): Record<string, string> {
@@ -643,11 +643,13 @@ export function registerDocCommands(program: Command): void {
           for (const d of diffs) {
             if (d.type === "unchanged") continue
             const mark = d.type === "added" ? "+" : d.type === "removed" ? "-" : "~"
-            const text = (blk?: { text?: string; table?: unknown }) => (blk?.text ?? (blk?.table ? "[표]" : "")).replace(/\s+/g, " ")
+            const text = (blk?: { text?: string; table?: { caption?: string } }) => (blk?.text ?? (blk?.table ? `[표] ${blk.table.caption ?? ""}`.trimEnd() : "")).replace(/\s+/g, " ")
             if (d.type === "modified") {
               // 앞 160자만 보이면 긴 문단의 뒤쪽 변경이 보이지 않고, 표는 어느 칸이 바뀌었는지 알 수 없었다
               const [before, after] = changedExcerpts(text(d.before), text(d.after), 160)
-              process.stdout.write(`~ ${before}\n  → ${after}\n${(d.cellDiffs ? cellChangeLines(d.cellDiffs) : []).map(line => `  ${line}\n`).join("")}`)
+              const cells = d.cellDiffs ? cellChangeLines(d.cellDiffs) : []
+              const notes = before === after && !cells.length ? [SAME_TEXT_NOTE] : cells
+              process.stdout.write(`~ ${before}\n  → ${after}\n${notes.map(line => `  ${line}\n`).join("")}`)
             } else process.stdout.write(`${mark} ${text(d.after ?? d.before).slice(0, 160)}\n`)
           }
         }
