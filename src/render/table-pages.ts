@@ -622,7 +622,7 @@ function planRows(tbl: Element, cells: CellModel[], rowH: number[], ty: number, 
   /** 이 행에서 시작하는 칸(여러 행 칸도) 가운데 첫 줄이 이 쪽에 안 드는 칸이 있다. 그러면 행째 다음 쪽이다(rhwp issue7182 rowbreak_cell_picture_only_paragraph
    *  한컴 2020 PDF 3·4쪽: 그림 행과 함께 시작하는 두 행 병합 칸의 한 줄이 남은 713 에 안 들어 4쪽 맨 위) */
   const startsOver = (r: number): boolean => byRow[r].some(c => { const b = cellLineBoxes(c, BODY_H)[0]; return !!b && c.marginT + b.bottom + c.marginB > cutBottom - y })
-  const heightOf = (r: number): number => cellSplit ? shares.height(spanTextLeft) : rowH[r]
+  const heightOf = (r: number): number => cellSplit ? shares.height(spanTextLeft, c => out[c.ra][0].page < page) : rowH[r]
   let h = 0
   for (let r = 0; r < nRows; r++) {
     shares.enter(r, r > 0 ? drawn(out[r - 1]) : 0)

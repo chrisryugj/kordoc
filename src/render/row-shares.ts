@@ -47,9 +47,11 @@ export interface RowShares {
    * 갈린 행의 남은 높이를 버렸으면 그만큼 자란다(rhwp issue5679 10857 한컴 2020 PDF 8·9쪽: 여섯 행 병합 칸 21904 가 8쪽 바닥에서 281 늘고 9쪽 끝 행은
    * 3289 가 아니라 3001. rhwp task2146 21761835 한컴 2020 PDF 1·2쪽: 1쪽 바닥에서 836 을 버린 뒤 병합 칸이 끝나는 280 행이 1116, 일곱 행 병합 칸 50353 의 끝 행
    * 7002 가 10367). 병합 칸 글이 쪽에서 갈렸으면 이 쪽 글(textLeft)이 다 들어야 한다(18095317 한컴 PDF 9쪽: 두 행 병합 칸 28줄 가운데 27줄이 이 쪽, 끝 행 26833 이
-   * 26878). 남은 높이가 없어도 칸 위아래 여백만큼은 선다(rhwp issue10187 pps 한컴 2024 PDF 36·37쪽: 한 행 칸 없이 병합 칸만 끝나는 565 행이 37쪽 맨 위에 288)
+   * 26878). 행 높이 합이 그대로여도 앞 쪽에서 시작한(cut) 병합 칸의 글은 이 쪽에 다 들어야 한다(rhwp task2287 교육과정 지도 한컴 2022 PDF 49·50쪽: 두 행 병합 칸
+   * 세 줄 가운데 두 줄이 50쪽. 남은 저장 높이 1450 만 세워 둘째 줄이 다음 행 글과 겹쳤다). 남은 높이가 없어도 칸 위아래 여백만큼은 선다(rhwp issue10187 pps
+   * 한컴 2024 PDF 36·37쪽: 한 행 칸 없이 병합 칸만 끝나는 565 행이 37쪽 맨 위에 288)
    */
-  height(textLeft: (c: CellModel) => number): number
+  height(textLeft: (c: CellModel) => number, cut: (c: CellModel) => boolean): number
 }
 
 export function rowShares(cells: CellModel[], byRow: CellModel[][], rowH: number[]): RowShares {
@@ -78,9 +80,9 @@ export function rowShares(cells: CellModel[], byRow: CellModel[][], rowH: number
       above[r] += grow
       return grow
     },
-    height(textLeft) {
+    height(textLeft, cut) {
       const spanned = ending()
-      if (!spanned.some(c => Math.abs(used(c) - rowY[r] + rowY[c.ra]) > 1)) return rowH[r]
+      if (!spanned.some(c => Math.abs(used(c) - rowY[r] + rowY[c.ra]) > 1)) return maxOf(spanned.filter(cut).map(textLeft), rowH[r])
       return Math.max(
         maxOf(byRow[r].filter(c => c.rs === 1).map(c => Math.max(c.h, cellContentExtent(c) + c.marginT + c.marginB)), 0),
         maxOf(spanned.map(c => Math.max(c.marginT + c.marginB, c.h - used(c), textLeft(c))), 0),
