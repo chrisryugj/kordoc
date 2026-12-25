@@ -460,7 +460,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
         if (r.tagId !== TAG_CTRL_HEADER || r.level !== 1 || r.data.length < 36 || normalizeCtrlId(r.data.readUInt32LE(0)) !== CTRL_ID_GSO) continue
         const a = r.data.readUInt32LE(4)
         if ((a & 1) !== 0 || ((a >>> 3) & 3) !== 2 || ((a >>> 5) & 7) !== 0 || (a & 0x2000) === 0 || ((a >>> 21) & 7) !== 1) continue
-        const o = { vertOffset: r.data.readInt32LE(8), height: r.data.readUInt32LE(20), outTop: r.data.readUInt16LE(32), outBottom: r.data.readUInt16LE(34) }
+        const o = { vertOffset: r.data.readInt32LE(8), height: r.data.readUInt32LE(20), outTop: r.data.readInt16LE(32), outBottom: r.data.readInt16LE(34) }
         spillObjs.push({ k, ...o })
         // 캡션 있는 개체(바로 아래 수준 LIST_HEADER)는 뺀다(page-flow-table.ts 칸 개체와 같다)
         if (records[k + 1]?.tagId !== TAG_LIST_HEADER) overObjs.push(o)
@@ -500,7 +500,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
       for (let k = i + 1; k < j; k++) {
         const c = records[k].data
         if (records[k].tagId === TAG_CTRL_HEADER && records[k].level === 1 && c.length >= 36 && OBJECT_CTRLS.has(normalizeCtrlId(c.readUInt32LE(0))) && (c.readUInt32LE(4) & 1) === 1)
-          h = Math.max(h, c.readUInt32LE(20) + c.readUInt16LE(32) + c.readUInt16LE(34))
+          h = Math.max(h, c.readUInt32LE(20) + c.readInt16LE(32) + c.readInt16LE(34))
       }
       const explicit = records[i].data.length >= 12 && (records[i].data.readUInt8(11) & 0x04) !== 0
       const data = Buffer.alloc(36)
@@ -630,7 +630,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
         ks.push(k)
         const ft = flowTable(k, ce)
         markZeroShift(ft, strictBreaks, zeroBreaks, body, slack)
-        list.push({ ft, pushes: tablePushesText(c, bodyW), declared: c.readUInt32LE(20), outTop: c.readUInt16LE(32), outBottom: c.readUInt16LE(34), vertOffset: Math.max(0, c.readInt32LE(8)) })
+        list.push({ ft, pushes: tablePushesText(c, bodyW), declared: c.readUInt32LE(20), outTop: c.readInt16LE(32), outBottom: c.readInt16LE(34), vertOffset: Math.max(0, c.readInt32LE(8)) })
       }
       const placed = rf.place({ segs: segList, hasText, tables: list }, plainPara(records, j))
       unsizedFrom ??= rf.unsizedFrom
@@ -753,7 +753,7 @@ function detectPass(records: HwpRecord[], reflowFrom: Set<number>, charSize?: (i
         // 넘으면 빈 꼬리 조각 한 쪽 더(한컴 2020 PDF: 4쪽에 걸친 설명문·동의서 표가 5쪽 맨 위에 빈 조각, 뒤 빈 문단도 그 쪽. 넘는 몫 1682. 남는 자리가
         // 327·395 인 별표·행 나눔 표는 그 쪽에서 끝난다. rhwp issue9833 농업 직업교육 보고서 한컴 PDF 194쪽: 넘는 몫이 484 인 네 쪽 1×1 표도 그 쪽에서
         // 끝나고 뒤 "2) 전남생명과학고" 는 195쪽)
-        const outs = r.data.length >= 36 ? r.data.readUInt16LE(32) + r.data.readUInt16LE(34) : 0
+        const outs = r.data.length >= 36 ? r.data.readInt16LE(32) + r.data.readInt16LE(34) : 0
         // 끝 쪽 칸 뒤 문단의 중첩 표가 저장 높이보다 자라 본문 바닥을 넘어도 한 쪽 더(grownTailSpills, hwpx/page-boundary.ts 와 같다)
         const spill = breaks > 0 && (!flow || (flow.rolled && flow.pages <= breaks)) && body - (tailBase + outs) >= 1000 && tail + outs > body + 1000 ? 1
           : breaks > 0 && ft && flow && flow.pages <= breaks && grownTailSpills(ft, body) ? 1 : 0
