@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.26.14] - 2026-12-25
+
+PDF 에 흰 글자로 숨긴 글을 알린다. 4.26.11 부터 HWPX·HWP·DOCX 에서 하던 알림을 PDF 의 흰 글자에도 적용했다. 두 판을 같은 PDF 2,111건으로 비교했다.
+
+| 흰 종이의 흰 글자(PDF 2,111건) | 4.26.13 | 4.26.14 |
+| --- | --- | --- |
+| 찾은 문서 | 0 | 126 |
+| 네 글자 이상이라 경고를 낸 문서 | 0 | 26 |
+
+### Changed
+
+- `parse`(PDF): 흰 종이에 흰 글자로 적은 글이 든 블록에 `invisibleText`(`reason: "color"`)를 싣고, 네 글자 이상이면 `INVISIBLE_TEXT` 경고를 낸다. 글은 빼지 않고 마크다운도 그대로다. 색을 칠한 칸이나 그림, 굵은 선 위의 흰 글자와 그림자·윤곽선 제목, 쪽 밖에 그린 글은 알리지 않는다. HWP·HWPX 원본이 있는 PDF 로 대조하면 PDF 에서만 알린 곳은 없다. 2,111건을 읽는 CPU 시간은 667.7초에서 669.8초가 됐다
+- `parse`(PPTX): 슬라이드에 끼운 Word·Excel·수식 개체의 미리보기 그림을 그 자리에 낸다. 종전에는 경고만 나왔다. 개체가 든 문서는 그림 블록과 `images` 항목이 늘어난다 (#447, @billy-baek)
+- `parse`(DOCX): 숨긴 글(`w:vanish`)에 단 각주를 내지 않는다. 종전에는 같은 문단에 보이는 글이 있으면 나왔다 (#450, @billy-baek)
+
+### Added
+
+- `charts` 옵션: PPTX·DOCX 에 끼운 엑셀 개체를 시트 표로 낸다. HWP·PPT 와 같은 꼴(캡션 "엑셀 개체: 시트 이름")이고 미리보기 그림은 내지 않는다. DOCX 표 칸과 칸 안 글상자에 든 개체는 그 표 바로 뒤에 나온다. 엑셀이 아닌 개체, 바깥 파일 링크, 읽지 못하는 통합 문서는 종전처럼 그림으로 나온다 (#448, #449, @billy-baek)
+- `parse`(XLS): 제목·지은이·키워드·설명과 만들고 저장한 날짜를 `metadata` 에 싣는다. 말뭉치의 XLS 20건 가운데 14건에서 새로 나왔고, 나머지 6건은 파일에 그 정보가 없다 (#451, @billy-baek)
+
+### Fixed
+
+- `parse`(DOCX): 그림만 든 문단이나 표 칸, 표 칸 안 글상자에 단 각주와 미주가 경고 없이 빠지던 것 (#450, @billy-baek)
+- `parse`(PDF): 한글에서 저장한 PDF 의 라디오 단추가 `nmlkji 신문` 처럼 글꼴 기호로 나오던 것. HWP 와 같이 고른 단추는 `●`, 고르지 않은 단추는 `○` 로 낸다
+- 양식 칸 목록과 채우기(`extractFormFields`·`fill`, MCP `parse_form`·`fill_form`): 값을 채운 `이름표 | 값 | 이름표 | 값` 표에서 `발언자 | 김가온 | 의견 | 찬성` 처럼 값이 짧은 한글인 줄이 목록에 없고, 값을 줘도 채워지지 않던 것
+
 ## [4.26.13] - 2026-12-25
 
 HWP·HWPX 의 쪽을 한컴에서 저장한 PDF 와 비교했다. 4.26.12 와 이번 판을 같은 도구로 확인했고, 제 쪽에 있는 낱말이 줄어든 문서는 없다.
