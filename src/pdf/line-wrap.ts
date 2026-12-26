@@ -18,6 +18,7 @@
  */
 
 import type { BoundingBox, IRBlock } from "../types.js"
+import { markContinuedList } from "../table/markdown.js"
 import { WRAP_DICT_PACKED } from "./wrap-dict-data.js"
 
 /** 줄 글에서 판정에 방해되는 마크업 — 밑줄·취소선 표시 (page-blocks 가 아이템 글에 감싼 것) */
@@ -710,25 +711,44 @@ function footnoteBetween(a: IRBlock, f: IRBlock, b: IRBlock, next: string, lex?:
 /**
  * 쪽별 사영용 블록 — 쪽 넘김 잇기로 이은 문단을 이음 자리에서 다시 쪽마다 가른다 (#136). 쪽 본문이 통째로 한 문단 블록이면 잇기가 뒤 쪽
  * 글 전체를 앞 쪽으로 가져가 그 쪽 항목이 비거나 빠졌다. 문서 블록·마크다운은 이은 그대로 두고 새 배열만 낸다. 이음 뒤 단계(각주 넣기 등)가
- * 앞 글을 바꿔 경계를 못 찾으면 거기서부터는 가르지 않는다
+ * 앞 글을 바꿔 경계를 못 찾으면 거기서부터는 가르지 않는다.
+ * 부모와 다른 쪽의 하위 블록은 그 자리부터 부모(가른 뒤 쪽 조각) 뒤로 꺼내 쪽마다 "이어진 목록" 하나로 묶는다. 쪽 끝 목록 항목 아래로 다음 쪽
+ * 항목이 중첩되면(목록 감지는 쪽을 가리지 않는다) 다음 쪽 글이 부모가 있는 앞 쪽에 실렸다. 이어진 목록은 하위 항목을 문서 마크다운과 같은 꼴로 낸다
  */
 export function splitPageBreakWraps(blocks: IRBlock[]): IRBlock[] {
   return blocks.flatMap(b => {
-    const text = b.text
-    if (!b.bbox || !text) return [b]
-    const out: IRBlock[] = []
-    let from = 0, cur = b, joiner = ""
-    for (let j = PAGE_BREAK_JOINS.get(b.bbox); j; j = j.next) {
-      if (!text.startsWith(joiner + j.own, from)) break
-      from += joiner.length
-      out.push({ ...cur, text: text.slice(from, from += j.own.length) })
-      joiner = j.joiner
-      cur = j.tail
+    const kids = b.children ?? []
+    const cut = b.pageNumber === undefined ? -1 : kids.findIndex(c => c.pageNumber !== undefined && c.pageNumber !== b.pageNumber)
+    if (cut < 0) return splitPageBreakWrap(b)
+    const out = splitPageBreakWrap({ ...b, children: kids.slice(0, cut) })
+    let run: IRBlock | undefined
+    for (const c of kids.slice(cut)) {
+      if (!run || (c.pageNumber !== undefined && c.pageNumber !== run.pageNumber)) {
+        run = { type: "list", listType: b.listType, text: b.text, pageNumber: c.pageNumber, children: [] }
+        markContinuedList(run)
+        out.push(run)
+      }
+      run.children!.push(c)
     }
-    if (!out.length) return [b]
-    out.push({ ...cur, text: text.slice(from + joiner.length) })
     return out
   })
+}
+
+function splitPageBreakWrap(b: IRBlock): IRBlock[] {
+  const text = b.text
+  if (!b.bbox || !text) return [b]
+  const out: IRBlock[] = []
+  let from = 0, cur = b, joiner = ""
+  for (let j = PAGE_BREAK_JOINS.get(b.bbox); j; j = j.next) {
+    if (!text.startsWith(joiner + j.own, from)) break
+    from += joiner.length
+    out.push({ ...cur, text: text.slice(from, from += j.own.length) })
+    joiner = j.joiner
+    cur = j.tail
+  }
+  if (!out.length) return [b]
+  out.push({ ...cur, text: text.slice(from + joiner.length) })
+  return out
 }
 
 /** 본문 줄 기하 — 꺾임 판정 입력 (y 는 기준선, PDF 좌표라 아래 줄이 작다) */
