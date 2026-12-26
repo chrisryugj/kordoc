@@ -29,6 +29,13 @@ describe("글 조각 클립은 표가 아니다", () => {
     assert.ok(blocks.some(b => b.text === "배경 및 필요성"), JSON.stringify(blocks.map(b => b.text)))
   })
 
+  it("글꼴이 다른 글머리표의 클립이 0.5pt 짧아 얇은 빈 행이 생겨도 한 줄 글 (고흥 2026 계획서 \"￭ 군민과의 …\")", () => {
+    const line = [["￭", 75, 9], ["군민과의", 88, 56], ["약속인", 151, 42], ["공약사업", 200, 56]] as const
+    const blocks = extractPageBlocksWithLines([...line.map(([t, x, w]) => item(t, x, 701, w)), item("마무리할 수 있도록 살펴본다", 88, 681, 180)], 1,
+      clipOps(line.map(([t, x], k) => ({ x1: x, y1: 697.2, x2: line[k + 1]?.[1] ?? 256, y2: t === "￭" ? 714.2 : 714.7 }))), 612, 859)
+    assert.ok(!blocks.some(b => b.type === "table"), JSON.stringify(blocks.map(b => b.table?.cells.map(r => r.map(c => c.text)) ?? b.text)))
+  })
+
   it("칸 안 여백을 둔 한 행 클립 표는 그대로 표 (한컴 칸 클립)", () => {
     const blocks = extractPageBlocksWithLines(
       [item("구분", 115, 717, 20, 10), item("내용", 175, 717, 20, 10), item("비고", 235, 717, 20, 10)], 1,
@@ -37,5 +44,21 @@ describe("글 조각 클립은 표가 아니다", () => {
     const table = blocks.find(b => b.type === "table")?.table
     assert.ok(table, JSON.stringify(blocks.map(b => b.type)))
     assert.deepEqual(table.cells[0].map(c => c.text), ["구분", "내용", "비고"])
+  })
+
+  it("두 행 클립 표는 얇은 행이 있어도 표다", () => {
+    const xs = [110, 170, 230, 290], ys = [740, 718, 717.2, 695]
+    const rects = [0, 2].flatMap(r => [0, 1, 2].map(c => ({ x1: xs[c], y1: ys[r + 1], x2: xs[c + 1], y2: ys[r] })))
+    const cells = [["구분", "내용", "비고"], ["하나", "둘", "셋"]].flatMap((row, r) => row.map((t, c) => item(t, xs[c] + 5, r ? 702 : 725, 20, 10)))
+    const table = extractPageBlocksWithLines(cells, 1, clipOps(rects), 612, 859).find(b => b.type === "table")?.table
+    assert.deepEqual(table?.cells.map(r => r.map(c => c.text)).filter(r => r.some(t => t)), [["구분", "내용", "비고"], ["하나", "둘", "셋"]])
+  })
+
+  it("한 줄 높이 칸이 위아래로 이어진 클립은 표다 (시험지 답지)", () => {
+    const xs = [70, 90, 300], ys = [759, 743, 727]
+    const rects = [0, 1].flatMap(r => [0, 1].map(c => ({ x1: xs[c], y1: ys[r + 1], x2: xs[c + 1], y2: ys[r] })))
+    const cells = [["①", "앞의 설명은 맞다"], ["②", "뒤의 설명은 맞다"]].flatMap((row, r) => row.map((t, c) => item(t, xs[c] + 0.5, ys[r + 1] + 3, c ? 90 : 11, 11)))
+    const table = extractPageBlocksWithLines(cells, 1, clipOps(rects), 612, 859).find(b => b.type === "table")?.table
+    assert.deepEqual(table?.cells.map(r => r.map(c => c.text)), [["①", "앞의 설명은 맞다"], ["②", "뒤의 설명은 맞다"]])
   })
 })

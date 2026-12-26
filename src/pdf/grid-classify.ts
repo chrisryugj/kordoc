@@ -35,14 +35,18 @@ function verticalCoverageAt(verticals: LineSegment[], x: number, yMin: number, y
   return total + (e - s)
 }
 
+/** 글 조각 클립의 높이 차이로 생기는 빈 행의 높이 상한 (pt) */
+const TEXT_RUN_SLIVER = 1
+
 /** 글 조각마다 깐 클립은 칸이 아니다 — ezPDF Builder·MS Print To PDF 는 글 조각을 그 시작에서 다음 조각 시작까지 한 글줄 높이로 클립해,
  *  맞댄 클립들이 한 행 표가 됐다(고흥 2026 계획서 라벨 "배경 및 필요성" 이 "필요성" 문단 + "| 배경 | 및 |" 표로 찢긴 곳 749, hwpspec
  *  "DocHistory : | 스토리지" 187, 평가 보고서 표 머리 "’22 | 년"). 한 행 클립 격자의 칸마다 글이 칸 왼변에서 곧바로 시작하고(한컴 칸 클립은
- *  안 여백만큼 떨어진다) 행 높이가 글자 크기의 1.6배 이하일 때 */
+ *  안 여백만큼 떨어진다) 행 높이가 글자 크기의 1.6배 이하일 때. 글꼴이 다른 조각(글머리표 "￭")은 클립이 0.5pt 짧아 얇은 빈 행이 하나 더 생긴다 */
 export function isTextRunClipStrip(grid: TableGrid, items: NormItem[]): boolean {
-  if (!grid.cells || grid.rowYs.length !== 2 || grid.cells.length < 2) return false
-  const h = grid.rowYs[0] - grid.rowYs[1]
-  return grid.cells.every(cell => {
+  const cells = grid.cells?.filter(c => c.bbox.y2 - c.bbox.y1 > TEXT_RUN_SLIVER)
+  if (!cells || cells.length < 2) return false
+  const h = grid.rowYs[0] - grid.rowYs[grid.rowYs.length - 1]
+  return cells.every(cell => {
     const b = cell.bbox
     const inside = items.filter(it => it.x + it.w / 2 > b.x1 && it.x + it.w / 2 < b.x2 && it.y + it.h / 2 > b.y1 && it.y + it.h / 2 < b.y2)
     return inside.length > 0 && Math.abs(minOf(inside.map(it => it.x)) - b.x1) <= 0.5 && h <= 1.6 * maxOf(inside.map(it => it.fontSize))
