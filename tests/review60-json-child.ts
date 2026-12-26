@@ -15,8 +15,8 @@ try {
   } else {
     let text = ""
     const ok = await convertFiles([path], { format: "json", silent: true, ...(output ? { output } : {}) }, t => { text += t })
-    const head = ok && output ? {} : (JSON.parse(text) as { success?: boolean; code?: string })
-    out = { success: ok, code: head.code }
+    const head = ok && output ? {} : (JSON.parse(text) as { success?: boolean; code?: string; error?: string })
+    out = { success: ok, code: head.code, error: head.error }
   }
 } catch (e) {
   out = { success: false, error: `${(e as Error).name}: ${(e as Error).message}`.slice(0, 300) }

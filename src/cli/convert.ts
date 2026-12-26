@@ -217,7 +217,10 @@ async function convertSequentially(
           output = serializeJson(Boolean(opts.imageRefs) && savesImageFiles)
         } catch (err) {
           // 한계 초과 — 이미지를 어차피 파일로 저장하는 실행이면 참조 모드로 자동 강등한다.
-          // 저장 위치가 없으면(stdout) 구제할 방법이 없으므로 실패 JSON 계약으로 넘긴다.
+          // 저장 위치가 없으면(stdout) 구제할 방법이 없으므로 할 일을 적어 실패 JSON 계약으로 넘긴다.
+          if (!savesImageFiles && result.images?.length && classifyError(err) === "OUTPUT_TOO_LARGE") {
+            throw new KordocError("그림까지 JSON 하나에 담기에는 결과가 너무 큽니다. -d 폴더 를 주면 그림은 파일로 저장하고 JSON 에는 경로만 넣습니다")
+          }
           if (!savesImageFiles || !result.images?.length) throw err
           output = serializeJson(true)
           refsNote = `  ⚠️ 이미지 base64 인라인이 직렬화 한계를 넘어 파일 참조로 대체했습니다 (${result.images.length}개 → images/${docStem}/)\n`

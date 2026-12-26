@@ -31,6 +31,8 @@ test("CLI --format json: 그림 하나를 130 개체가 가리키는 문서가 R
     assert.equal(cli.killed, undefined, `RSS 상한에 걸렸다: ${JSON.stringify(cli)}`)
     assert.equal(cli.out?.success, false)
     assert.equal(cli.out?.code, "OUTPUT_TOO_LARGE")
+    // "문서 처리 중 오류" 만으로는 -d 를 주면 된다는 것을 알 수 없었다
+    assert.match(String(cli.out?.error), /-d 폴더/)
     // 종전엔 한계(5억 자)까지 이어 붙여 parse 만 할 때의 몇 배였다
     const ratio = (cli.out!.maxRssMB as number) / (base.out!.maxRssMB as number)
     assert.ok(ratio < 1.5, `CLI 최고 RSS ${cli.out!.maxRssMB}MB / parse ${base.out!.maxRssMB}MB = ${ratio.toFixed(2)}`)
