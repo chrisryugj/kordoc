@@ -61,6 +61,11 @@ describe("번호가 바로 아랫줄로 이어지는 목록 줄은 제목이 아
     const page = [head(titles[0], 100), head(titles[1], 170), head(titles[2], 190), head(titles[3], 210)]
     assert.deepEqual(kept(page), titles)
   })
+  it("붙어 이어진 번호 뒤에서 벌어진 번호가 이어져도 함께 둔다", () => {
+    const titles = ["1. 신청 개요", "2. 신청 사유", "3. 처리 결과", "4. 확인"]
+    const page = [head(titles[0], 100), head(titles[1], 120), head(titles[2], 140), head(titles[3], 210)]
+    assert.deepEqual(kept(page), titles)
+  })
   it("아래로 내려가며 왼끝이 크게 다른 번호는 그림 속 이름표다", () => {
     const labels = [head("① 접수", 100), head("② 검토", 120, 300)]
     assert.equal(kept(labels).length, 2)

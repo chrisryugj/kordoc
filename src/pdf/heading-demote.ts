@@ -93,7 +93,7 @@ function listLines(page: IRBlock[]): IRBlock[] {
     const follows = !!head && head.kind === kind && head.first === last + 1
     const drop = prev && box ? prev.y - (box.y + box.height) : Infinity // 음수면 옆 칸이나 다음 단
     const near = drop < 0 || drop <= size * (ITEM_KINDS.includes(kind) ? 2.5 : 3.5) && Math.abs(box!.x - prev!.x) <= size * 3
-    if (!follows || !near) { close(); run = []; kind = head?.kind ?? ""; first = head?.first ?? 0; last = first; scattered = follows }
+    if (!follows || !near) { if (!follows) close(); run = []; kind = head?.kind ?? ""; first = head?.first ?? 0; last = first; scattered = follows }
     if (head) { run.push(b); last = head.last }
   }
   close()
