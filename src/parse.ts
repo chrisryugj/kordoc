@@ -60,16 +60,31 @@ export async function parseWithoutPages(input: string | ArrayBuffer | Buffer, op
   return parseWith(input, options, false)
 }
 
+function requestOptions(options: ParseOptions, inputPath?: string): ParseOptions {
+  const { pages, onProgress, filePath, ...rest } = options
+  const opts: ParseOptions = {
+    ...rest,
+    filePath: filePath || inputPath,
+    pages: Array.isArray(pages) ? [...pages] : pages,
+    onProgress: onProgress?.bind(options),
+  }
+  // 클래스 getter는 비공개 필드를 읽을 수 있도록 원래 객체에서 호출한다.
+  for (let source = options; source && source !== Object.prototype; source = Object.getPrototypeOf(source)) {
+    for (const key of Object.getOwnPropertyNames(source)) {
+      if (key in opts) continue
+      Object.defineProperty(opts, key, { get: () => Reflect.get(options, key) })
+    }
+  }
+  return opts
+}
+
 async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOptions | undefined, withPages: boolean): Promise<ParseResult> {
   // 취소 신호: 읽기 전, 파서 안 쪽·구역·시트 사이(abortable), 파서가 끝난 뒤에 본다
   options?.signal?.throwIfAborted()
-  let buffer: ArrayBuffer
-  // 파일 경로 입력 시 filePath를 options에 자동 설정 (DRM COM fallback에 필요)
-  const opts = typeof input === "string" && !options?.filePath
-    ? { ...options, filePath: input }
-    : options
+  const opts = requestOptions(options ?? {}, typeof input === "string" ? input : undefined)
   const optionError = rejectedOptions(opts)
   if (optionError) return { success: false, fileType: "unknown", error: optionError }
+  let buffer: ArrayBuffer
   if (typeof input === "string") {
     try {
       // 일반 파일만, 500MB 상한(CLI·MCP·워커와 같은 공용 함수). /dev/zero·FIFO 를 끝없이 읽었다
@@ -107,13 +122,11 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
     else if ((result.fileType === "hwp" || result.fileType === "hwpx") && (result.metadata?.pageMode === "layout" || result.metadata?.pageMode === "reflow")) attachRowPages(result.blocks, "layout", result.warnings)
   }
   let out = result
-  let selectedPages: ReadonlySet<number> | undefined
-  // 문서 쪽과 겹치지 않는 쪽 범위("abc"·"99") — 빈 결과를 조용히 성공으로 내던 것을 경고로 알린다
-  if (result.success && opts?.pages && result.pageCount) {
-    selectedPages = parsePageRange(opts.pages, result.pageCount)
-    if (selectedPages.size === 0) {
-      out = { ...result, warnings: [...(result.warnings ?? []), { code: "PARTIAL_PARSE", message: `요청한 쪽 범위(${opts.pages})가 문서 쪽(1~${result.pageCount})과 겹치지 않습니다` }] }
-    }
+  const selectedPages = result.success && opts.pages && result.pageCount
+    ? parsePageRange(opts.pages, result.pageCount)
+    : undefined
+  if (result.success && selectedPages?.size === 0) {
+    out = { ...result, warnings: [...(result.warnings ?? []), { code: "PARTIAL_PARSE", message: `요청한 쪽 범위(${opts.pages})가 문서 쪽(1~${result.pageCount})과 겹치지 않습니다` }] }
   }
   if (withPages && out.success && !out.pages) {
     const hwpPageMode = format === "hwp" || format === "hwpx" ? out.metadata?.pageMode : undefined
@@ -296,7 +309,12 @@ function blocksMarkdown(blocks: IRBlock[], options: ParseOptions | undefined, im
 }
 
 /** 쪽별 마크다운(#68): HWP·HWPX 조판 쪽에서는 표를 행이 놓인 쪽마다 갈라 싣는다(#369). */
-function projectPages(blocks: IRBlock[], options: ParseOptions | undefined, hwpPageMode: DocumentMetadata["pageMode"], selectedPages?: ReadonlySet<number>) {
+function projectPages(
+  blocks: IRBlock[],
+  options: ParseOptions | undefined,
+  hwpPageMode: DocumentMetadata["pageMode"],
+  selectedPages?: ReadonlySet<number>,
+) {
   const paged = hwpPageMode === "layout" || hwpPageMode === "reflow" ? splitRowPagedTables(blocks) : blocks
   return blocksToPages(paged, bs => blocksToMarkdown(bs, { tableFormat: options?.tableFormat }), selectedPages)
 }
