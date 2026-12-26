@@ -610,6 +610,24 @@ function parseListLabel(text: string): ListLabel | null {
 /** '붙임' 패턴 (ODL ATTACHMENTS_PATTERN) — 공문서 첨부 표기 */
 const ATTACHMENT_RE = /^붙\s*임\s*(\d+[.:]?)?\s/
 
+
+/** 조문 머리에 붙은 ① ("제5조(목적) ① …", "제5조의2 ① …") */
+const ARTICLE_FIRST_CLAUSE = /^제\s?\d+\s?조(?:의\s?\d+)?\s*(?:\((?:[^()]|\([^()]*\))*\))?\s*①/
+
+/** 원문자 n 번으로 쓰는 글자들(②·❷·➁·➋·⓶): 정답 표시처럼 다른 글자로 적은 번호도 그 번호로 본다 */
+const circledMarks = (ord: number): string[] => (ord <= 10 ? [0x2460, 0x2776, 0x2780, 0x278a, 0x24f5] : [0x2460]).map(c => String.fromCharCode(c + ord - 1))
+
+/** idx 앞쪽에서 원문자 ord 번이 든 가장 가까운 블록의 인덱스. 체인 간격(20블록) 안에서만 찾고 제목을 넘지 않는다. 없으면 -1 */
+function nearestCircled(blocks: IRBlock[], idx: number, ord: number): number {
+  const marks = circledMarks(ord)
+  for (let i = idx - 1; i >= 0 && idx - i <= 20; i--) {
+    const b = blocks[i]
+    if (b.type === "heading") return -1
+    if (b.text && marks.some(m => b.text!.includes(m))) return i
+  }
+  return -1
+}
+
 /**
  * 라벨 시퀀스 검증 기반 한국어 리스트 감지.
  *
@@ -636,6 +654,8 @@ export function detectKoreanListBlocks(blocks: IRBlock[]): void {
   // ── 2단계: family별 시퀀스 체인 검증 ──
   // 체인: 같은 family + ord가 +1씩 증가 + 블록 간격 ≤ 20 (사이에 하위 항목/본문 허용)
   const validated = new Set<number>()
+  // 조문 머리에 붙은 ① ("제5조(…) ① …") 에서 이어지는 ②·③…: 사이의 호("1. …")에 딸린 항목이 아니라 ① 과 같은 단계의 항이다
+  const clauses = new Set<number>()
   const byFamily = new Map<string, Labeled[]>()
   for (const l of labeled) {
     const arr = byFamily.get(l.label.family) || []
@@ -648,9 +668,13 @@ export function detectKoreanListBlocks(blocks: IRBlock[]): void {
       const prev = chain[chain.length - 1]
       if (prev && item.label.ord === prev.label.ord + 1 && item.idx - prev.idx <= 20) {
         chain.push(item)
+        // 앞 번호가 든 가장 가까운 블록이 바로 그 항일 때만 잇는다 ("② … 1. 다음 중 옳은 것은? ① … ② …" 뒤의 ③ 은 그 문항의 선지다)
+        if (clauses.has(prev.idx) && nearestCircled(blocks, item.idx, prev.label.ord) === prev.idx) clauses.add(item.idx)
       } else {
         if (chain.length >= 2) for (const c of chain) validated.add(c.idx)
         chain = [item]
+        // ② 앞쪽에서 가장 가까운 ① 이 조문 머리에 있을 때만 항이다. 목록 항목 글에 있거나("1. 다음 중 옳은 것은? ① …") 없으면 종전대로 앞 항목의 하위다
+        if (item.label.family === "circled" && item.label.ord === 2 && ARTICLE_FIRST_CLAUSE.test(blocks[nearestCircled(blocks, item.idx, 1)]?.text?.trim() ?? "")) clauses.add(item.idx)
       }
     }
     if (chain.length >= 2) for (const c of chain) validated.add(c.idx)
@@ -710,7 +734,7 @@ export function detectKoreanListBlocks(blocks: IRBlock[]): void {
       blocks[i] = listBlock
       lastTopLevelList = listBlock
       lastDepth = 0
-    } else if (lastTopLevelList && i === prevListIdx + 1 && depth > lastDepth) {
+    } else if (lastTopLevelList && i === prevListIdx + 1 && depth > lastDepth && !clauses.has(i)) {
       // 하위 항목 → 직전 상위 항목의 children으로 (마크다운 들여쓰기)
       // 연속성 조건(i === prevListIdx + 1): 사이에 본문이 끼면 끌어올리지 않는다
       if (!lastTopLevelList.children) lastTopLevelList.children = []
