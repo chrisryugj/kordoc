@@ -645,7 +645,7 @@ export function scriptRunFits(run: ReadonlyArray<{ fontSize?: number }>, h: { fo
 }
 
 export function isAttachedScripts(line: ReadonlyArray<{ text: string; x: number; w: number; fontSize?: number }>, host: ReadonlyArray<{ x: number; w: number; fontSize: number }>): boolean {
-  if (line.length <= 1 || line.length > 16) return false
+  if (!line.length || line.length > 16) return false
   const short = (i: { text: string }) => { const n = i.text.trim().length; return n > 0 && n <= 8 }
   const prefixBefore = (i: { text: string; x: number; w: number }, smaller?: ReadonlyArray<{ fontSize?: number }>) => PREFIX_SCRIPT.test(i.text.trim()) &&
     host.some(h => {
@@ -657,6 +657,18 @@ export function isAttachedScripts(line: ReadonlyArray<{ text: string; x: number;
     const after = i.x - (h.x + h.w)
     return i.text.trim().length <= 3 && after <= h.fontSize * 0.35 && after >= -h.fontSize * 0.25
   }))
+  // 본문 줄의 빈자리에 맞게 올려 적은 덩어리: 왼쪽 글자 바로 뒤에서 시작해 다음 글자 앞에서 끝난다. 날짜와 금액은 세 글자를 넘는다
+  // (업무계획 "승인’26년上 ⇨ 보상’27년上", "1,641백만원국476, 군1,165)", "안양83m, 회계64m"). 줄 끝의 덩어리는 왼쪽만 본다.
+  // 옆 글자의 0.4배보다 작은 글은 첨자가 아니라 큰 장 번호 옆의 제목이다(교통통계 연보 간지 "Ⅰ" 61pt 와 "2024 국가교통통계(국내)" 16pt)
+  const fills = (run: ReadonlyArray<{ text: string; x: number; w: number; fontSize?: number }>) => {
+    const text = run.map(i => i.text.trim()).join("")
+    if (text.length > 16 || !(PREFIX_SCRIPT.test(text) || /^\d[\d,.]*(?:[mk]?m|km|ha|k?g|t|[kM]W)$/.test(text))) return false
+    const left = run[0].x, right = run[run.length - 1].x + run[run.length - 1].w
+    return host.some(h => left - (h.x + h.w) <= h.fontSize * 0.35 && left - (h.x + h.w) >= -h.fontSize * 0.25 && scriptRunFits(run, h) &&
+      run.every(i => (i.fontSize ?? 0) >= h.fontSize * 0.4)) &&
+      !host.some(h => h.x > left && h.x < right - h.fontSize * 0.25) &&
+      (host.every(h => h.x < left) || host.some(h => h.x > left && h.x - right <= h.fontSize * 0.6))
+  }
   // 아이템 여럿으로 찍힌 위첨자 덩어리("2023.7|월|~|12|월" — 사이 0.7em 안)는 덩어리 끝만 다음 글자 앞에 붙는다. 끝이 붙었으면 덩어리째 첨자다
   // (새마을금고 보도자료 "【금고합병 현황】 ²⁰²³·⁷월 ~ ¹²월5개 → ²⁰²⁴년12개" — 이름표 줄이 따로 남아 값 줄과 열처럼 맞물려 문단까지 표가 됐다)
   const sorted = [...line].sort((a, b) => a.x - b.x)
@@ -667,7 +679,8 @@ export function isAttachedScripts(line: ReadonlyArray<{ text: string; x: number;
     const run = sorted.slice(start, k + 1)
     // 덩어리는 붙는 글자보다 작고 고른 크기여야 한다(scriptRunFits)
     const runOk = run.length > 1 && run.every(i => short(i) && PREFIX_SCRIPT.test(i.text.trim())) && prefixBefore(run[run.length - 1], run)
-    for (const i of run) if (runOk || attached(i)) ok++
+    const filled = !runOk && fills(run)
+    for (const i of run) if (runOk || filled || attached(i)) ok++
     start = k + 1
   }
   return ok === line.length

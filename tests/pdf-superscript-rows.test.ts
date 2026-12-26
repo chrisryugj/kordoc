@@ -56,6 +56,32 @@ describe("첨자 행", () => {
       ["* ①디스플레이, ②항공, ③물류, ④유통, ⑤조선, ⑥자동차, ⑦가전, ⑧화학, ⑨병원, ⑩호텔"])
   })
 
+  it("본문 줄의 빈자리에 맞게 올려 적은 날짜와 수는 세 글자를 넘어도 그 자리에 든다", () => {
+    // 업무계획(군 계획서) 169·419·686쪽: 단계마다의 시기, 금액의 국비·군비, 제방의 길이만 모은 줄이 본문 줄 위에 따로 나왔다
+    const text = (...rows: Row[]) => extractPageBlocksFallback(items(...rows), 1).map(b => b.text?.replace(/<\/?sup>/g, ""))
+    const steps: Row = [319, 15, [["❍", 72, 15], ["산업단지계획 승인", 94, 124], ["⇨", 257, 15], ["보상", 279, 30], ["⇨", 348, 15], ["착공", 370, 30], ["⇨", 438, 15], ["준공", 460, 30]]]
+    assert.deepEqual(text([326, 10, [["’26년上", 218, 32], ["’27년上", 308, 33], ["’27년下", 399, 32], ["’30년", 489, 23]]], steps),
+      ["❍ 산업단지계획 승인’26년上 ⇨ 보상’27년上 ⇨ 착공’27년下 ⇨ 준공’30년"])
+    const money: Row = [507, 14, [["-", 85, 8], ["벽지노선(62개노선, 1,641백만원", 100, 161], [")/비수익노선(46개노선, 3,200백만원", 311, 180], [")", 541, 5]]]
+    assert.deepEqual(text([513, 9, [["국476, 군1,165", 260, 51], ["도391, 군2,809", 490, 51]]], money),
+      ["- 벽지노선(62개노선, 1,641백만원국476, 군1,165)/비수익노선(46개노선, 3,200백만원도391, 군2,809)"])
+    assert.deepEqual(text([455, 9, [["83m", 191, 17], ["64m", 246, 17], ["133m", 301, 22], ["248m", 374, 22]]],
+      [449, 14, [["- 제방정비(안양", 92, 100], [", 회계", 208, 38], [", 왕주", 263, 38], [", 월포하", 323, 51], [")", 396, 5]]]),
+      ["- 제방정비(안양83m, 회계64m, 왕주133m, 월포하248m)"])
+  })
+
+  it("빈자리보다 넓거나 옆 글자와 떨어진 조각, 수식의 위끝은 본문 줄에 넣지 않는다", () => {
+    const host = items([319, 15, [["승인", 94, 40], ["⇨", 173, 15], ["보상", 195, 30]]])
+    const at = (text: string, x: number, w: number, fontSize = 10) => items([326, fontSize, [[text, x, w]]])
+    assert.equal(isAttachedScripts(at("’26년 상반기 중", 134, 36), host), true)
+    assert.equal(isAttachedScripts(at("’26년 상반기 중", 134, 60), host), false) // 다음 글자를 덮는다
+    assert.equal(isAttachedScripts(at("’26년 상반기 중", 142, 28), host), false) // 앞 글자와 떨어졌다
+    assert.equal(isAttachedScripts(at("’26년 상반기 중", 134, 36, 14), host), false) // 글자 크기가 비슷하다
+    // 큰 장 번호 옆의 제목(교통통계 연보 간지)
+    assert.equal(isAttachedScripts(items([594, 16, [["2024 국가교통통계(국내)", 109, 170]]]), items([566, 61, [["Ⅰ", 67, 44]]])), false)
+    assert.equal(isAttachedScripts(at("n=1,…,k+1", 134, 36), host), false)
+  })
+
   it("위아래로 쌓인 OCR 한글 낱말은 첨자로 붙이지 않고, 각주 표지·분수·덧말은 종전대로 본문 줄에 든다", () => {
     const ocr = (text: string, x: number, y: number, w: number, h: number): NormItem => ({ text, x, y, w, h, fontSize: Math.round(h / 0.9), fontName: "ocr", isHidden: false })
     const lines = (a: NormItem, b: NormItem) => mergeSuperscriptLines([[a], [b]]).length
