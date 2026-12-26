@@ -6,8 +6,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { poll, start, submitJob, testOptions, upload } from "./review62-serve-helpers.ts"
+import { budget } from "./time-budget.ts"
 
-const limits = ["--workers", "1", "--max-retained-jobs", "1", "--sync-timeout-ms", "500", "--job-ttl-ms", "600000"]
+// 바로 받는 요청도 이 시간 안에 끝나야 한다: 느린 CI 실행기에서는 500ms 를 넘겼다
+const limits = ["--workers", "1", "--max-retained-jobs", "1", "--sync-timeout-ms", String(budget(500)), "--job-ttl-ms", "600000"]
 
 async function expectCapacity(response: Response) {
   assert.equal(response.status, 503)
