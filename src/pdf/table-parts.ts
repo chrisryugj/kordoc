@@ -142,7 +142,7 @@ function hasBoxTitle(t: IRTable): boolean {
   return !!body && body[0].colSpan === t.cols && !!body[0].text.trim()
 }
 
-/** 쪽 번호 상자의 띠 — 쪽 아래 이 비율 안에 통째로 든 표 (block-detect 머리말·꼬리말 띠 ZONE_RATIO 와 같다) */
+/** 쪽 번호 상자의 띠 — 쪽 아래 이 비율 안에 통째로 든 표 (header-footer 머리말·꼬리말 띠 ZONE_RATIO 와 같다) */
 const PAGE_NUMBER_BOX_BAND = 0.12
 
 /**
