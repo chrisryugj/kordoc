@@ -372,7 +372,7 @@ export interface ParseOptions {
   htmlCellLinks?: boolean
   /** `"gfm"`: 모든 표를 HTML 없이 GFM 파이프 표로 — 세로 병합 칸은 덮인 행마다 같은 값, 가로 병합 칸은 시작 칸에만 값, 셀 안 표는 부모 표 뒤 독립 표로 꺼내고
    *  부모·자식 관계를 `<!-- <table id="t2" parent_id="t1" /> -->` 표지로 남긴다(RAG 색인용). 모든 칸이 머리 칸(`IRCell.isHeader`)인 행이 맨 위부터 두 줄 이상이면
-   *  표 윗줄 표지에 `header_rows="2"` 처럼 그 수를 적는다(GFM 머리는 한 줄뿐이다). `htmlTables: true` 와 함께 쓸 수 없다(`htmlTables: false` 는 된다). 기본: 병합·중첩 표는 HTML */
+   *  표 윗줄 표지에 `header_rows="2"` 처럼 그 수를 적는다(GFM 머리는 한 줄뿐이다. 모든 행이 머리 칸인 표에는 적지 않는다). `htmlTables: true` 와 함께 쓸 수 없다(`htmlTables: false` 는 된다). 기본: 병합·중첩 표는 HTML */
   tableFormat?: "gfm"
   /** 표 오른쪽 끝의 빈 열(서식 문서의 입력란) 보존 (#47).
    *  기본 false: 마크다운 가독성을 위해 후행 빈 열을 트림.

@@ -105,7 +105,7 @@ export function registerParseTools(mcp: McpServer): void {
       html_tables: z.boolean().optional()
         .describe("모든 표를 HTML 로 — 파이프 표도 HTML 표로, 태그마다 한 줄씩 들여써 냄 (기본 off, CLI --html-tables 대응)"),
       table_format: z.enum(["gfm"]).optional()
-        .describe("\"gfm\": 모든 표를 HTML 없이 GFM 파이프 표로 — 셀 안 표는 부모 뒤 독립 표로 꺼내고 관계를 <!-- <table id parent_id /> --> 표지로 남김 (RAG 색인용, html_tables 와 함께 못 씀, CLI --table-format 대응)"),
+        .describe("\"gfm\": 모든 표를 HTML 없이 GFM 파이프 표로 — 셀 안 표는 부모 뒤 독립 표로 꺼내고 관계를 <!-- <table id parent_id /> --> 표지로 남김, 머리 행이 두 줄 이상이면 표지의 header_rows 가 그 수 (RAG 색인용, html_tables 와 함께 못 씀, CLI --table-format 대응)"),
       script_tags: z.boolean().optional()
         .describe("위·아래첨자를 <sup>·<sub> 로 표기(\"10⁴ m²\" 가 \"104 m2\" 로 펴지지 않게). 기본: HWPX·HWP·DOCX 켬, PDF 는 떼면 옆의 수가 바뀌는 첨자만(논문·수식 PDF 는 true 권장), false 면 모두 평문. CLI --script-tags / --no-script-tags 대응"),
       plain: z.boolean().optional()

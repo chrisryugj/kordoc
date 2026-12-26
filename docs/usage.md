@@ -100,7 +100,7 @@ if (result.success) {
 | `joinSpacedLabels` | — | 폭을 맞추려고 한 글자씩 띄어 친 이름표를 Markdown 에서 붙임(`성 명` → `성명`, `○ 사 업 비 : 3억원` → `○ 사업비 : 3억원`). 붙이는 자리는 둘: 표 칸(칸 안 줄) 전부가 한 글자씩 띄운 한글 2~6자, 줄 머리(글머리표·번호 뒤)의 그런 무리 바로 뒤가 쌍점. 문장 속 한 글자 낱말(`할 수`·`일 때`)과 기입 빈칸(`년 월 일`·`제 호`)은 그대로. 기본 꺼짐(원문 빈칸 그대로), 모든 형식 같은 규칙, `blocks` IR 은 그대로 |
 | `htmlTables` | `--html-tables` | 모든 표를 HTML 로, 태그마다 한 줄씩 들여써서(첫 행 `<th>`) |
 | `htmlCellLinks` | `--html-cell-links` | HTML 표 셀의 `[텍스트](URL)`·URL 을 `<a href>` 로(뷰어에서 클릭). 기본 꺼짐 — LLM·RAG 에는 주소를 두 번 싣는 표기 |
-| `tableFormat` | `--table-format gfm` | `"gfm"`: 모든 표를 HTML 없이 GFM 파이프 표로(세로 병합 칸은 덮인 행마다 같은 값, 가로 병합 칸은 시작 칸에만 값). 셀 안 표는 부모 표 뒤 독립 표로 꺼내고 관계를 `<!-- <table id="t2" parent_id="t1" /> -->` 표지로 남김(RAG 색인용, `htmlTables: true` 와 함께 못 씀). 모든 칸이 머리 칸인 행이 맨 위부터 두 줄 이상이면 표 윗줄 표지에 `header_rows="2"` 처럼 그 수를 적음. 다른 값은 `success: false` 로 거절 |
+| `tableFormat` | `--table-format gfm` | `"gfm"`: 모든 표를 HTML 없이 GFM 파이프 표로(세로 병합 칸은 덮인 행마다 같은 값, 가로 병합 칸은 시작 칸에만 값). 셀 안 표는 부모 표 뒤 독립 표로 꺼내고 관계를 `<!-- <table id="t2" parent_id="t1" /> -->` 표지로 남김(RAG 색인용, `htmlTables: true` 와 함께 못 씀). 모든 칸이 머리 칸인 행이 맨 위부터 두 줄 이상이면 표 윗줄 표지에 `header_rows="2"` 처럼 그 수를 적음(모든 행이 머리 칸인 표는 제외). 다른 값은 `success: false` 로 거절 |
 | `password` | `--password` | 열기 암호 문서(HWPX·HWP3·HWP5, 한컴 DRM 은 해당 없음) |
 | `tables` | `--no-tables` | `false` 면 PDF 표 감지 끔(테두리 상자가 표로 잡혀 순서가 뒤집히는 2단 시험지 등) |
 | `removeHeaderFooter` | `--no-header-footer` | PDF 머리글/바닥글 제거(기본 켬, 3쪽 이상) |

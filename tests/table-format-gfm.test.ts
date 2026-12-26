@@ -298,9 +298,10 @@ describe("tableFormat gfm — 머리 행 표지", () => {
     }
   })
 
-  it("그려진 행이 모두 머리 행이어도 그 수를 적는다 (쪽 조각은 머리 행뿐일 수 있다)", () => {
+  it("모든 행이 머리 칸이면 적지 않는다 (표 전체를 제목 칸으로 지정한 문서)", () => {
     const md = blocksToMarkdown([tableBlock(tbl([[h("구분"), h("값")], [h("단위"), h("원")]]))], GFM)
-    assert.deepEqual(headerMarkers(md), [["t1", undefined, 2]])
+    assert.deepEqual(headerMarkers(md), [])
+    assert.match(md, /^\| 구분 \| 값 \|$/m)
   })
 
   it("중첩 표 → 루트·자식 표지에 속성으로 붙는다", () => {

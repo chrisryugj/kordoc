@@ -553,7 +553,8 @@ function tableToGfm(table: IRTable, parentId?: string): string {
 /**
  * 표 맨 위부터 이어진 머리 행 수 — 행의 모든 자리가 머리 칸(`IRCell.isHeader`)이거나 머리 칸이 걸친 자리인 행만 센다.
  * 머리 칸과 보통 칸이 섞인 행(행 이름 열), 머리 칸이 위에서 걸쳐 내려왔을 뿐인 행은 세지 않는다 — 본문 행을 머리 행이라 알리지 않게.
- * 쪽마다 되풀이할 행을 세는 headerRowCount(hwp-table-page)와 쓰임이 다르다: 거기는 걸친 칸을 자를 수 없어 그런 행까지 넣는다
+ * 쪽마다 되풀이할 행을 세는 headerRowCount(hwp-table-page)와 쓰임이 다르다: 거기는 걸친 칸을 자를 수 없어 그런 행까지 넣는다.
+ * 모든 행이 머리 칸이면 둘 다 0 이다: 표 전체를 제목 칸으로 지정한 문서(31행 업무 위임표)라 머리와 본문이 나뉘지 않는다
  */
 function leadingHeaderRows(table: IRTable): number {
   const { cells, rows, cols } = table
@@ -569,7 +570,7 @@ function leadingHeaderRows(table: IRTable): number {
       c += span - 1
     }
   }
-  return rows
+  return 0
 }
 
 /** gfm 셀 글 — 셀 안 표는 표지로 바꾸고 nested 에 모은다(셀 안 순서). 구분선은 뺀다. 표지와 글 사이는 공백, 문단 사이는 <br>.
