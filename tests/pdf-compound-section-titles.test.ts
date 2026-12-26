@@ -29,8 +29,9 @@ describe("머리 띠의 복합 절 번호 제목", () => {
   it("끝점 없는 제목과 세 성분 식별자도 보존한다", () => {
     for (const shape of ["단원 1-", "단원 1-2-"]) assert.deepEqual(removed([1, 2, 3].map(n => shape + n)), [])
   })
-  it("같은 복합 절 제목이 되풀이되면 기존 머리말 규칙을 따른다", () => {
-    assert.deepEqual(removed(Array(3).fill("Chapter 1-1.")), [0, 1, 2])
+  it("같은 복합 절 제목이 되풀이되면 머리말 규칙을 따른다", () => {
+    // 30쪽 가운데 3쪽이고 본문에 없는 제목이라 첫 쪽에는 남는다 (pdf-section-lines.test.ts)
+    assert.deepEqual(removed(Array(3).fill("Chapter 1-1.")), [1, 2])
     assert.deepEqual(removed(["Chapter 1-1.", "Chapter 1-1.", "Chapter 1-2.", "Chapter 1-2."]), [0, 1, 2, 3])
   })
   it("실제 반복 머리말 문구는 계속 제거한다", () => {
