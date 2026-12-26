@@ -199,17 +199,20 @@ function splitAtFieldMarks(r: Element): Array<{ mark?: Element; children: Elemen
  * 필드 코드 instr 문자열에서 HYPERLINK URL 추출.
  * ` HYPERLINK "http://..." `, ` HYPERLINK "http://..." \l "anchor" `,
  * ` HYPERLINK \l "bookmark" ` (문서 내부 앵커) 모두 처리. HYPERLINK 필드가
- * 아니면 null.
+ * 아니면 null. 따옴표는 인수에 공백이 있을 때만 꼭 있어야 한다(ECMA-376 1부 §17.16.1,
+ * §17.16.5.25 의 예 `HYPERLINK http://www.example.com/`).
  */
 function fieldUrlFromInstr(instr: string): string | null {
-  if (!/HYPERLINK\b/i.test(instr)) return null
-  const urlM = instr.match(/HYPERLINK\s+"([^"]*)"/i)
-  const anchorM = instr.match(/\\l\s+"([^"]*)"/i)
-  if (urlM && urlM[1]) {
-    return anchorM && anchorM[1] ? `${urlM[1]}#${anchorM[1]}` : urlM[1]
-  }
-  if (anchorM && anchorM[1]) return `#${anchorM[1]}`
-  return null
+  const words = instr.match(/"[^"]*"|\S+/g) ?? []
+  const field = words.findIndex(w => /^HYPERLINK$/i.test(w))
+  if (field < 0) return null
+  // 스위치(\o)나 닫히지 않은 따옴표가 오면 인수가 없는 것이다
+  const argument = (word = ""): string => /^"[^"]*"$/.test(word) ? word.slice(1, -1) : /^["\\]/.test(word) ? "" : word
+  const url = argument(words[field + 1])
+  const toAnchor = words.findIndex(w => /^\\l$/i.test(w))
+  const anchor = toAnchor < 0 ? "" : argument(words[toAnchor + 1])
+  if (url) return anchor ? `${url}#${anchor}` : url
+  return anchor ? `#${anchor}` : null
 }
 
 /** 쪽 번호 필드(PAGE·NUMPAGES·SECTIONPAGES) — 표시값은 마지막으로 그린 쪽의 캐시("2"·"－ii－")라 내지 않는다
