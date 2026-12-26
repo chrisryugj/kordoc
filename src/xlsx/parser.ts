@@ -897,14 +897,16 @@ export async function parseXlsxDocument(
     const sheet = sheets[i]
     options?.onProgress?.(i + 1, processedSheets)
 
-    // 시트 파일 경로 결정
-    let sheetPath = relsMap.get(sheet.rId)
-    if (sheetPath) {
-      // 상대 경로 → 절대 경로
-      if (!sheetPath.startsWith("xl/") && !sheetPath.startsWith("/")) {
-        sheetPath = `xl/${sheetPath}`
-      } else if (sheetPath.startsWith("/")) {
-        sheetPath = sheetPath.slice(1)
+    // 시트 파일 경로 결정("./"·".." 정규화 + "xl/" 중복 접두어 하위 호환)
+    const rawTarget = relsMap.get(sheet.rId)
+    let sheetPath: string
+    if (rawTarget) {
+      const normalized = resolvePart("xl/workbook.xml", rawTarget)
+      if (!zip.file(normalized) && rawTarget.startsWith("xl/")) {
+        const legacy = resolvePart("", rawTarget)
+        sheetPath = zip.file(legacy) ? legacy : normalized
+      } else {
+        sheetPath = normalized
       }
     } else {
       sheetPath = `xl/worksheets/sheet${i + 1}.xml`
