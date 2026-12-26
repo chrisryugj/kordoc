@@ -143,10 +143,11 @@ export function removeHeaderFooterBlocks(
       }
     }
 
-    // 쪽마다의 단위 줄. 왼쪽 회계 이름이 같은 블록에 들기도 따로 떨어지기도 해서 단위 글만 비교한다
-    const unitAt = new Set(top && !tables ? entries.flatMap(e => {
-      const unit = e.blockIdx < own ? UNIT_NOTE.exec(e.text) : null
-      return unit ? [`${e.page} ${unit[0]}`] : []
+    // 쪽마다의 단위 줄. 왼쪽 회계 이름이 같은 블록에 들기도 따로 떨어지기도 해서 단위 글만 비교한다. 표 첫 쪽의 단위 줄은 제목 아래라
+    // 머리 띠 밖에 있기도 해서 띠와 상관없이 모은다(띠 안에서만 찾으면 둘째 쪽의 줄이 남아 쪽을 넘는 표가 나뉜다)
+    const unitAt = new Set(top && !tables ? blocks.slice(0, own).flatMap(b => {
+      const unit = b.pageNumber && b.type !== "table" ? UNIT_NOTE.exec(b.text?.trim() ?? "") : null
+      return unit ? [`${b.pageNumber} ${unit[0]}`] : []
     }) : [])
 
     // 제거 대상: 텍스트 반복 패턴 매칭.

@@ -43,6 +43,14 @@ describe("쪽 가운데에 그은 단 구분선", () => {
     assert.equal(found([...columns, at(200, 400, 200)]), null)
   })
 
+  it("선 끝 밖에도 두 단의 글이 석 줄 넘게 있으면 본문 가운데의 짧은 선이다", () => {
+    const above = (ys: number[]) => ys.flatMap(y => [at(60, y), at(320, y)])
+    assert.equal(found([...columns, ...above([770, 790, 810])]), null)
+    assert.ok(found([...columns, ...above([770, 790])]))
+    // 한쪽 단 위에만 있는 글은 머리글이다
+    assert.ok(found([...columns, at(60, 770), at(60, 790), at(60, 810)]))
+  })
+
   it("한쪽에 글이 둘뿐이면 아니다", () => {
     assert.equal(found(columns.slice(1)), null)
     assert.equal(found(columns.slice(0, 5)), null)
@@ -83,6 +91,15 @@ describe("구분선이 있는 시험지 쪽의 읽는 순서", () => {
   it("줄 높이가 같은 두 단을 표로 묶지 않는다", () => {
     const got = texts([22, 23].flatMap((n, k) => question(n, 50, 740 - k * 160)).concat([24, 25].flatMap((n, k) => question(n, 310, 740 - k * 160))), [320, 300, 200, 60])
     assert.deepEqual(got.filter(t => t.includes("답지") || t.includes("윗글")), [22, 23, 24, 25].flatMap(answered), JSON.stringify(got))
+  })
+
+  it("구분선이 단보다 짧으면 선 밖의 문항을 머리글로 묶지 않는다", () => {
+    const paths = [[[OPS.moveTo, OPS.lineTo], [298, 80, 298, 560]]]
+    const got = extractPageBlocksWithLines([...question(1, 50, 740), ...question(2, 50, 500), ...question(3, 310, 740), ...question(4, 310, 500)], 1, {
+      fnArray: paths.flatMap(() => [OPS.constructPath, OPS.stroke]), argsArray: paths.flatMap(p => [p, []]),
+    }, W, H).map(b => b.text ?? "").join("\n")
+    // 선 위의 1번과 3번을 머리글로 묶으면 3번의 답지가 2번 문항보다 먼저 나온다
+    assert.ok(got.indexOf("2. 윗글과 맞는 것은?") < got.indexOf("① 3번 답지"), got)
   })
 
   it("상자가 있는 쪽에서도 선 위의 머리글을 먼저, 선 아래의 꼬리글을 맨 뒤에 읽는다", () => {

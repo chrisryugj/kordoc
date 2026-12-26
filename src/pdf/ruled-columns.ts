@@ -41,6 +41,13 @@ export function drawnColumnDivider(horizontals: LineSegment[], verticals: LineSe
     if (v.x < pageWidth * 0.4 || v.x > pageWidth * 0.6 || v.top - v.bottom < pageHeight * 0.5) continue
     if (spans.some(o => Math.abs(o.x - v.x) > 5 && Math.abs(o.top - v.top) <= 5 && Math.abs(o.bottom - v.bottom) <= 5)) continue
     if (horizontals.some(h => Math.min(h.x1, h.x2) < v.x - 5 && Math.max(h.x1, h.x2) > v.x + 5 && h.y1 > v.bottom + 5 && h.y1 < v.top - 5)) continue
+    // 선 끝 밖에도 양쪽 단의 글이 석 줄 넘게 있으면 본문 가운데의 짧은 선이다. 그 글을 머리글·꼬리글로 읽으면 두 단이 섞인다
+    const beyond = (end: (mid: number) => boolean) => {
+      const out = boxes.filter(b => end(b.y + b.h / 2))
+      const rows = (side: (b: ColRect) => boolean) => new Set(out.filter(side).map(b => Math.round(b.y / 3))).size
+      return Math.min(rows(b => b.x + b.w <= v.x + 2), rows(b => b.x >= v.x - 2))
+    }
+    if (beyond(mid => mid > v.top) >= 3 || beyond(mid => mid < v.bottom) >= 3) continue
     const body = boxes.filter(b => b.y + b.h / 2 <= v.top && b.y + b.h / 2 >= v.bottom)
     const left = body.filter(b => b.x + b.w <= v.x + 2).length, right = body.filter(b => b.x >= v.x - 2).length
     if (left >= 3 && right >= 3 && left + right >= body.length) return v

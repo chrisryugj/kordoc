@@ -125,6 +125,7 @@ describe("PDF table cells and roles", () => {
     assert.equal(texts([item("참고", 110, 520, 20), item("점검표(예시)", 205, 520, 80)]), null)
     // 대괄호로 적은 단위 줄
     assert.equal(texts([item("일반회계", 105, 520, 40), item("총괄", 205, 520, 20), item("[단위 : 천원, %]", 310, 520, 80)]), null)
+    assert.equal(texts([item("일반회계", 105, 520, 40), item("총괄", 205, 520, 20), item("〔단위 : 천원, %〕", 310, 520, 80)]), null)
     // 줄 이름 열이 빈 머리행과 좁은 열의 머리행은 그대로 표에 든다
     assert.deepEqual(texts([item("2025년", 230, 520, 40), item("2026년", 330, 520, 40)]), ["", "2025년", "2026년"])
     assert.deepEqual(texts([item("순", 170, 520, 10), item("일자", 202, 520, 20), item("비고", 340, 520, 20)]), ["순", "일자", "비고"])

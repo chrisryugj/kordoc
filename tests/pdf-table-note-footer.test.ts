@@ -40,6 +40,9 @@ it("한 표가 쪽마다 다시 찍은 단위 줄은 첫 쪽에만 남긴다", (
   assert.deepEqual(removeHeaderFooterBlocks([line(1, "[단위 : 천원, %]"), ...blocks.slice(1, 3), line(4, texts[0])], hs, []), [1, 2, 3])
   // 고른 쪽만 읽으면 고른 쪽 가운데 첫 쪽에 남긴다(앞쪽은 반복 판정에만 쓴다)
   assert.deepEqual(removeHeaderFooterBlocks(blocks.slice(1, 3), hs, [], undefined, false, [blocks[0]]), [1])
+  // 첫 쪽의 단위 줄이 제목 아래(머리 띠 밖)에 있어도 이어진 쪽 맨 위의 같은 줄은 모두 지운다
+  const unit = (page: number, y: number): IRBlock => ({ type: "paragraph", text: "[단위 : 천원, %]", pageNumber: page, bbox: { page, x: 57, y, width: 482, height: 9 } })
+  assert.deepEqual(removeHeaderFooterBlocks([unit(1, 600), unit(2, 775), unit(3, 775), unit(4, 775)], hs, []), [1, 2, 3])
 })
 it("드문드문 되풀이되는 절 제목(서식마다 첫 쪽)은 러닝 헤더가 아니다", () => {
   // 규제영향분석서: "Ⅰ. 규제의 필요성" 이 156쪽 중 10쪽(약 15쪽 간격) 머리 띠에 — 원본 서식의 제목이다

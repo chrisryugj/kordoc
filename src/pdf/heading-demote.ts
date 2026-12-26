@@ -41,8 +41,8 @@ function isRunningHead(block: IRBlock, page: IRBlock[], pageHeight: number | und
 }
 
 const LETTERS = "가나다라마바사아자차카타파하"
-/** 차례 줄. 탭이나 점선 뒤 쪽 번호로 끝난다 */
-const CONTENTS_LINE = /(?:\t|[.·…‥․∙⋯]{3,})\s*\d{1,4}$/
+/** 차례 줄. 탭이나 점선 뒤 쪽 번호로 끝난다. 점선은 첫 점에서만 본다: 점마다 다시 보면 쪽 번호 없는 긴 점선에서 점 수의 제곱만큼 걸린다 */
+const CONTENTS_LINE = /(?:\t|(?<![.·…‥․∙⋯])[.·…‥․∙⋯]{3,})\s*\d{1,4}$/
 
 /** 줄 머리 번호의 꼴("1."·"가)"·"①")과 차례. 한 줄에 이어 적은 선지("① 5 ② 6")는 마지막 번호까지 본다 */
 function numberHead(text: string): { kind: string; first: number; last: number } | null {

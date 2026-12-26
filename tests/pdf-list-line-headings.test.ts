@@ -2,6 +2,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { demoteNonHeadingRoles } from "../src/pdf/heading-demote.js"
 import type { IRBlock } from "../src/types.js"
+import { budget } from "./time-budget.js"
 
 /** 12pt 제목 줄. y 는 글자 위끝에서 아래로 잰 자리 */
 const head = (text: string, top: number, x = 90, size = 12, face = "Title"): IRBlock => ({
@@ -80,6 +81,14 @@ describe("차례 줄은 제목이 아니다", () => {
   it("탭이나 점선 뒤 쪽 번호로 끝나는 서로 다른 줄 셋", () => {
     assert.deepEqual(kept(lines(["추진 배경\t3", "추진 방향\t5", "기대 효과\t12"], 60)), [])
     assert.deepEqual(kept(lines(["추진 배경 ····· 3", "추진 방향 ····· 5", "기대 효과 ····· 12"], 60)), [])
+  })
+  it("점만 길게 이어지고 쪽 번호가 없는 줄도 바로 끝난다", () => {
+    // 점마다 다시 끝까지 가서 점 수의 제곱만큼 걸렸다
+    const dots = head("·".repeat(60000) + "끝", 100)
+    const t = performance.now()
+    const rest = kept([dots, ...lines(["추진 배경\t3", "추진 방향\t5", "기대 효과\t12"], 60).map(b => ({ ...b, bbox: { ...b.bbox!, y: b.bbox!.y - 200 } }))])
+    assert.deepEqual(rest.filter(t => /\d$/.test(t ?? "")), [])
+    assert.ok(performance.now() - t < budget(500), `${(performance.now() - t).toFixed(0)}ms`)
   })
   it("같은 이름이 반복된 줄과 둘뿐인 줄은 둔다", () => {
     assert.equal(kept(lines(["Parameters\t1", "Parameters\t2", "Parameters\t1"], 60)).length, 3)
