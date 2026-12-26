@@ -503,7 +503,7 @@ npx kordoc fill 신청서.hwpx -f '성명=홍길동,주소=서울' -o 결과.hwp
 npx kordoc fill 신청서.hwpx -j values.json -o 결과.hwpx
 npx kordoc fill 신청서.hwpx --dry-run                              # 필드 목록만 (누름틀과 값이 빈 "성명:" 줄 포함)
 npx kordoc fill 신청서.hwpx -j fields.json --dry-run               # 키·배열 번호별 값이 들어갈 칸(표·행·열), 쓰지 않음
-npx kordoc fill 신청서.hwpx -j 값.json --formats '{"날짜":"yy.mm.dd"}' # 필드별 값 서식
+npx kordoc fill 신청서.hwpx -j 값.json --formats '{"날짜":"yy.mm.dd"}' # 필드별 값 서식 (요일은 ddd, 값에 적힌 시각은 hh:mm: "yyyy. m. d.(ddd) hh:mm")
 npx kordoc fill 신청서.hwpx -j 값.json --require-unique            # 한 키가 2곳 이상 매칭되면 거부
 npx kordoc fill 신청서.hwpx -j 값.json --mask                      # stdout 에 채운 값 대신 안내만
 npx kordoc fill --template gian -j 값.json -o 기안문.hwpx           # 내장 표준 기안문 (--list-templates)

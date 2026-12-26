@@ -491,7 +491,7 @@ npx kordoc fill form.hwpx -f '성명=홍길동,주소=서울' -o filled.hwpx
 npx kordoc fill form.hwpx -j values.json -o filled.hwpx
 npx kordoc fill form.hwpx --dry-run                                 # list fields only (incl. click-here and blank "Name:" lines)
 npx kordoc fill form.hwpx -j fields.json --dry-run                  # cell (table, row, col) per key and array index, writes nothing
-npx kordoc fill form.hwpx -j values.json --formats '{"날짜":"yy.mm.dd"}' # per-field value format
+npx kordoc fill form.hwpx -j values.json --formats '{"날짜":"yy.mm.dd"}' # per-field value format (ddd = Korean weekday, hh:mm = the time in the value: "yyyy. m. d.(ddd) hh:mm")
 npx kordoc fill form.hwpx -j values.json --require-unique           # refuse if one key matches 2+ spots
 npx kordoc fill form.hwpx -j values.json --mask                     # don't echo filled values to stdout
 npx kordoc fill --template gian -j values.json -o draft.hwpx        # built-in draft template (--list-templates)

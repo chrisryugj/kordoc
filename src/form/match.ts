@@ -56,23 +56,52 @@ function parseYMD(v: string): { y: string; yy: string; m: string; d: string } | 
 
 const DATE_TOKEN_RUN = /^(?:yyyy|yy|mm|dd|m|d)+$/i
 const DATE_TOKEN = /yyyy|yy|mm|dd|m|d/gi
+/** 서식의 시각 자리: hh:mm·h시 m분·hhmmss. 앞이 날짜 토큰이나 T 여도 시각이다(yyyymmddhhmm·ddThh:mm) */
+const CLOCK_SLOT = /(?<=^|[^a-z]|dT?)hh?(?::?mm?(?::?ss?)?|\s*시(?:\s*mm?\s*분)?)(?![a-z])/gi
 
+/** 값에 적힌 시각 [시, 분, 초]. 시각이 없거나 둘(14:00~16:00)이면 null */
+function parseClock(v: string): [number, number, number] | null {
+  const tail = TIME_TAIL.exec(v)?.[0] ?? ""
+  const found = STAMP.test(v) ? v.replace(/\D/g, "").slice(8).match(/../g) : /[~∼～]/.test(tail) ? null : tail.match(/\d+/g)
+  if (!found || (tail.match(new RegExp(CLOCK, "g")) ?? []).length > 1) return null
+  const [h, m = 0, s = 0] = found.map(Number)
+  const hour = h < 12 && /오후|\bpm\b/i.test(v) ? h + 12 : h === 12 && /오전|\bam\b/i.test(v) ? 0 : h
+  return hour <= 24 && m < 60 && s < 60 ? [hour, m, s] : null
+}
+
+/**
+ * 날짜 서식: yyyy·yy·mm·m·dd·d, 요일 ddd·aaa(금)·dddd·aaaa(금요일), 시각 hh:mm·h시 m분·hhmm.
+ * 영문자 덩어리 전체가 토큰일 때만 바꾼다: yyyymmdd 는 토큰이고 recommended·added 는 낱말이다. 값에 시각이 없는데 서식에 있거나, 모르는
+ * 토큰(mmm)이 들었거나, 토큰이 하나도 없으면 값을 그대로 돌려준다. 서식 글자(hh·mmm)가 칸에 적히면 안 된다
+ */
 function fmtDate(v: string, style: string): string {
   const p = parseYMD(v)
   if (!p) return v
-  const tokens: Record<string, string> = {
-    yyyy: p.y,
-    yy: p.yy,
-    mm: p.m,
-    dd: p.d,
-    m: String(+p.m),
-    d: String(+p.d),
-  }
-  // 영문자 덩어리 전체가 날짜 토큰(yyyy/yy/mm/dd/m/d)만으로 이뤄진 경우에만 치환해
-  // "yyyymmdd" 같은 붙임 서식은 유지하고 "recommended"·"amended" 같은 영문 리터럴 오염을 막는다.
-  return (style || "yyyy-mm-dd").replace(/[a-z]+/gi, run =>
-    DATE_TOKEN_RUN.test(run) ? run.replace(DATE_TOKEN, tok => tokens[tok.toLowerCase()]!) : run
-  )
+  const tokens: Record<string, string> = { yyyy: p.y, yy: p.yy, mm: p.m, dd: p.d, m: String(+p.m), d: String(+p.d) }
+  const date = new Date(Date.UTC(+p.y, +p.m - 1, +p.d))
+  let clock = parseClock(v), filled = false, unknown = false
+  const out = (style || "yyyy-mm-dd")
+    .replace(CLOCK_SLOT, slot => {
+      if (!clock) { unknown = true; return slot }
+      const [h, m, s] = clock
+      filled = true
+      clock = null // 시각 자리가 둘이면(hh:mm ~ hh:mm) 값 하나로 채우지 못한다
+      const pad = (n: number) => (tok: string) => String(n).padStart(tok.length, "0")
+      return slot.replace(/hh?/i, pad(h)).replace(/mm?/i, pad(m)).replace(/ss?/i, pad(s))
+    })
+    .replace(/[a-z]+?(?=T\d)|[a-z]+/gi, run => {
+      if (/^(?:d{3,4}|a{3,4})$/i.test(run)) {
+        filled = true
+        if (date.getUTCDate() !== +p.d) unknown = true // 2월 30일에는 요일이 없다
+        return "일월화수목금토"[date.getUTCDay()] + (run.length === 4 ? "요일" : "")
+      }
+      if (/^h+$/i.test(run)) unknown = true // 분 없이 적은 hh
+      if (!DATE_TOKEN_RUN.test(run)) return run
+      filled = true
+      if (/m{3}/i.test(run)) unknown = true
+      return run.replace(DATE_TOKEN, tok => tokens[tok.toLowerCase()]!)
+    })
+  return filled && !unknown ? out : v
 }
 
 /** 숫자 마스크 — `#` 하나가 값의 다음 숫자 하나를 소비, 리터럴은 통과 */
@@ -136,9 +165,7 @@ export function formatFillValue(value: string, format?: string): string {
   if (kind === "lower") return value.toLowerCase()
   if (kind === "nospace") return value.replace(/\s+/g, "")
   if (format.includes("#")) return maskDigits(value, format)
-  if ((format.match(/[a-z]+/gi) ?? []).some(run => DATE_TOKEN_RUN.test(run) && /(?:yyyy|yy|mm|dd)/i.test(run))) {
-    return fmtDate(value, format)
-  }
+  if (/yy|mm|dd/i.test(format)) return fmtDate(value, format)
   return value
 }
 
