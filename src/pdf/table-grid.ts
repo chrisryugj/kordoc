@@ -412,30 +412,47 @@ export function dropShadingClipGrids(clipGrids: TableGrid[], lineGrids: TableGri
 }
 
 /**
- * 선 표 조각 클립 격자 버리기 — 한컴 PDF 가 글이 칸을 채우는 몇 칸에만 클립을 걸면(여수 업무계획 정원표 "합계" 행 6~9급 네 칸) 그 칸들이
- * 작은 클립 표가 되어 먼저 글을 가져가고, 괘선으로 온전한 선 표는 그 칸이 빈 채 남고 값은 따로 1×4 표로 나갔다. 클립 격자의 행·열 경계가
- * 모두 품는 선 격자의 괘선 자리이고 안쪽 칸 경계마다 세로 괘선이 그어졌으며, 선 표 안 클립 격자를 다 합쳐도 선 표 면적의 절반 이하이면
- * (선 표 대부분에 클립이 없음) 선 표의 칸이지 따로 선 표가 아니다 — 선 표가 맡는다
+ * 선 표 조각 클립 격자 버리기. 한컴 PDF 는 선 표의 몇 칸에만 클립을 걸기도 한다. 그 칸들이 작은 클립 표가 되어 먼저 글을 가져가면 선 표는 그
+ * 칸이 빈 채 남고(여수 업무계획 정원표 "합계" 행 6~9급 네 칸), 클립이 절반 넘게 덮으면 선 표가 버려져 클립 없는 머리 줄과 첫 열이 표 밖 글이
+ * 된다(같은 문서 27쪽 예산표). 클립 격자의 행·열 경계가 선 표의 괘선 자리이고 칸 경계마다 세로 괘선이 있으면 선 표의 칸이다. 선 표 안 클립 격자를
+ * 다 합쳐도 절반 이하이거나, 클립 밖 글이 모두 안쪽 세로 괘선이 지나는 행에 있으면 선 표에 맡긴다
  */
-export function dropRuledFragmentClipGrids(clipGrids: TableGrid[], lineGrids: TableGrid[], verticals: LineSegment[], pageWidth: number, pageHeight: number): TableGrid[] {
+export function dropRuledFragmentClipGrids(clipGrids: TableGrid[], lineGrids: TableGrid[], verticals: LineSegment[], pageWidth: number, pageHeight: number, textPoints: ReadonlyArray<{ x: number; y: number }> = []): TableGrid[] {
   // 쪽 테두리 틀이 이어 붙인 선 격자(쪽을 거의 다 덮음)는 표가 아니다 — 그 안 클립 표들은 진짜 표다(hwp3 쪽 테두리 안 표)
   lineGrids = lineGrids.filter(l => l.bbox.x2 - l.bbox.x1 < pageWidth * 0.85 || l.bbox.y2 - l.bbox.y1 < pageHeight * 0.85)
   if (clipGrids.length === 0 || lineGrids.length === 0) return clipGrids
+  type Box = TableGrid["bbox"]
   const near = (a: number, b: number) => Math.abs(a - b) <= SHADE_CLIP_TOL
-  const area = (b: TableGrid["bbox"]) => Math.max(0, b.x2 - b.x1) * Math.max(0, b.y2 - b.y1)
-  const inter = (a: TableGrid["bbox"], b: TableGrid["bbox"]) => area({ x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1), x2: Math.min(a.x2, b.x2), y2: Math.min(a.y2, b.y2) })
+  const area = (b: Box) => Math.max(0, b.x2 - b.x1) * Math.max(0, b.y2 - b.y1)
+  const inter = (a: Box, b: Box) => area({ x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1), x2: Math.min(a.x2, b.x2), y2: Math.min(a.y2, b.y2) })
+  const inside = (b: Box, l: Box) => b.y1 >= l.y1 - SHADE_CLIP_TOL && b.y2 <= l.y2 + SHADE_CLIP_TOL
+  const holds = (b: Box, p: { x: number; y: number }) => p.x > b.x1 && p.x < b.x2 && p.y > b.y1 && p.y < b.y2
+  const clipped = (o: TableGrid) => o.cells?.filter(cell => !cell.filler) ?? []
+  /** 클립 격자의 행·열 경계가 선 표의 괘선 자리이고 칸 경계마다 세로 괘선이 있다. 표 바로 위아래의 단위 줄은 한 칸짜리 행으로 같은 격자에 든다 */
+  const fits = (c: TableGrid, l: TableGrid) => {
+    const cells = clipped(c)
+    return !c.clipParent && cells.some(cell => inside(cell.bbox, l.bbox))
+      && c.colXs.every(x => l.colXs.some(lx => near(lx, x)))
+      && c.rowYs.every(y => y > l.bbox.y2 + SHADE_CLIP_TOL || y < l.bbox.y1 - SHADE_CLIP_TOL || l.rowYs.some(ly => near(ly, y)))
+      && cells.every(({ bbox: b }) => inside(b, l.bbox)
+        ? b.x2 >= c.bbox.x2 - SHADE_CLIP_TOL || verticals.some(v => Math.abs(v.x1 - b.x2) <= SHADE_CLIP_TOL * 2
+          && Math.min(v.y2, b.y2) - Math.max(v.y1, b.y1) >= (b.y2 - b.y1) * 0.75)
+        : inter(b, l.bbox) <= 0 && near(b.x1, c.bbox.x1) && near(b.x2, c.bbox.x2))
+  }
+  // 클립 밖 글이 모두 안쪽 세로 괘선이 지나는 행에 있으면 그 글도 이 표의 칸 글이다. 위아래 표 사이의 제목·각주 줄에는 안쪽 세로 괘선이 없다
+  const cells = clipGrids.flatMap(clipped)
+  const torn = lineGrids.filter(l => {
+    // 클립 격자 하나가 선 표의 경계를 다 가지면 클립 없는 칸 글도 그 격자의 빈 칸에 든다. 선 표는 몸통에 없는 세로 괘선 자리에서 칸을 합친다
+    const whole = (c: TableGrid) => l.colXs.every(x => c.colXs.some(cx => near(cx, x))) && l.rowYs.every(y => c.rowYs.some(cy => near(cy, y)))
+    if (!clipGrids.every(c => inter(c.bbox, l.bbox) <= 0 || fits(c, l) && !whole(c))) return false
+    const outside = textPoints.filter(p => holds(l.bbox, p) && !cells.some(cell => holds(cell.bbox, p)))
+    const inner = verticals.filter(v => l.colXs.slice(1, -1).some(x => Math.abs(x - v.x1) <= SHADE_CLIP_TOL * 2))
+    return outside.length > 0 && outside.every(p => inner.some(v => Math.min(v.y1, v.y2) < p.y && Math.max(v.y1, v.y2) > p.y))
+  })
   return clipGrids.filter(c => {
-    if (!c.cells?.length || c.clipParent || c.cells.some(cell => cell.filler) || c.cells.length < 2) return true
-    const ruled = c.cells.every(cell => cell.bbox.x2 >= c.bbox.x2 - SHADE_CLIP_TOL || verticals.some(v =>
-      Math.abs(v.x1 - cell.bbox.x2) <= SHADE_CLIP_TOL * 2
-      && Math.min(v.y2, cell.bbox.y2) - Math.max(v.y1, cell.bbox.y1) >= (cell.bbox.y2 - cell.bbox.y1) * 0.75))
-    if (!ruled) return true
-    const hit = lineGrids.find(l =>
-      c.bbox.x1 >= l.bbox.x1 - SHADE_CLIP_TOL && c.bbox.x2 <= l.bbox.x2 + SHADE_CLIP_TOL
-      && c.bbox.y1 >= l.bbox.y1 - SHADE_CLIP_TOL && c.bbox.y2 <= l.bbox.y2 + SHADE_CLIP_TOL
-      && c.colXs.every(x => l.colXs.some(lx => near(lx, x))) && c.rowYs.every(y => l.rowYs.some(ly => near(ly, y)))
-      && clipGrids.reduce((sum, o) => sum + inter(o.bbox, l.bbox), 0) <= area(l.bbox) * SHADE_CLIP_MAX_AREA)
-    return !hit
+    const own = clipped(c).length
+    return !lineGrids.some(l => fits(c, l) && (torn.includes(l) || own >= 2 && own === c.cells!.length && inside(c.bbox, l.bbox)
+      && clipGrids.reduce((sum, o) => sum + inter(o.bbox, l.bbox), 0) <= area(l.bbox) * SHADE_CLIP_MAX_AREA))
   })
 }
 

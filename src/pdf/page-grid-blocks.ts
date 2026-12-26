@@ -44,11 +44,12 @@ import { leftFirst, splitUnderBoxes } from "./box-order.js"
 
 /**
  * 쪽 틀 판정용 선 — 틀 안에 따로 잡힌 작은 격자(문항 안 <보기>·조건 상자)의 선은 뺀다. 상자 선이 틀 격자를 잘게 쪼개 큰 본문 칸이
- * 사라지면 틀이 표로 서서 두 단 본문이 칸마다 섞였다(3-09월 교육 통합 시험지 2쪽 "문10）…문13）" 9×5 표)
+ * 사라지면 틀이 표로 서서 두 단 본문이 칸마다 섞였다(3-09월 교육 통합 시험지 2쪽 "문10）…문13）" 9×5 표). 테두리 안을 거의 채운 표의
+ * 선도 뺀다. 넣고 보면 쪽 테두리가 제목 행과 빈 열이 붙은 표가 됐다. 90% 를 넘으면 두 줄로 그은 쪽 테두리다
  */
 function outsideInnerBoxes(grid: TableGrid, grids: TableGrid[], horizontals: LineSegment[], verticals: LineSegment[]): [LineSegment[], LineSegment[]] {
   const g = grid.bbox, area = (b: TableGrid["bbox"]) => (b.x2 - b.x1) * (b.y2 - b.y1)
-  const boxes = grids.map(o => o.bbox).filter(b => b !== g && b.x1 >= g.x1 - 2 && b.x2 <= g.x2 + 2 && b.y1 >= g.y1 - 2 && b.y2 <= g.y2 + 2 && area(b) < area(g) * 0.5)
+  const boxes = grids.map(o => o.bbox).filter(b => b !== g && b.x1 >= g.x1 - 2 && b.x2 <= g.x2 + 2 && b.y1 >= g.y1 - 2 && b.y2 <= g.y2 + 2 && area(b) < area(g) * 0.9)
   if (!boxes.length) return [horizontals, verticals]
   const outside = (l: LineSegment) => !boxes.some(b => Math.min(l.x1, l.x2) >= b.x1 - 2 && Math.max(l.x1, l.x2) <= b.x2 + 2 &&
     Math.min(l.y1, l.y2) >= b.y1 - 2 && Math.max(l.y1, l.y2) <= b.y2 + 2)
