@@ -154,6 +154,22 @@ describe("XLSX 파서", () => {
     assert.ok(result.markdown.includes("다"))
   })
 
+  it("첫째와 셋째 시트를 고르면 pages에 두 시트만 원래 번호로 담는다", async () => {
+    const buffer = await createXlsx({
+      sheets: [
+        { name: "1월", rows: [["사과"]] },
+        { name: "2월", rows: [["배"]] },
+        { name: "3월", rows: [["포도"]] },
+      ],
+    })
+    const result = await parse(buffer, { pages: "1,3" })
+    assert.ok(result.success && result.pages)
+    assert.equal(result.pageCount, 3)
+    assert.deepEqual(result.pages.map(p => p.pageNumber), [1, 3])
+    assert.match(result.pages[0].markdown, /사과/)
+    assert.match(result.pages[1].markdown, /포도/)
+  })
+
   it("병합 셀 처리", async () => {
     const buffer = await createXlsx({
       sheets: [{ name: "Sheet1", rows: [["병합됨", "", "C"], ["D", "E", "F"]] }],

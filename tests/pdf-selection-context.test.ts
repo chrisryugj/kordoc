@@ -50,6 +50,17 @@ it("짧은 금액과 표식이 있는 쪽은 그대로 두고 이웃한 스캔�
   assert.deepEqual(r.pageQuality?.map(q => [q.textChars, !!q.ocrApplied]), [[7, false], [0, true]])
 })
 
+it("PDF에서 선택한 빈 쪽은 남기고 건너뛴 쪽은 제외한다", async () => {
+  const bytes = pdf([line("Cover", 580), line("Opening text.", 580), "", line("Skipped text.", 580), line("Closing text.", 580)])
+  const result = await parse(bytes, { pages: [2, 3, 5], ocr: false, images: false })
+  assert.ok(result.success && result.pages)
+  assert.equal(result.pageCount, 5)
+  assert.deepEqual(result.pages.map(p => p.pageNumber), [2, 3, 5])
+  assert.match(result.pages[0].markdown, /Opening text/)
+  assert.equal(result.pages[1].markdown, "")
+  assert.match(result.pages[2].markdown, /Closing text/)
+})
+
 describe("PDF selected-page running header context", () => {
   it("removes repeated margins from a single selected page", async () => {
     const result = await parsePdfDocument(fixture(), { pages: "3", ocr: false, images: false })
