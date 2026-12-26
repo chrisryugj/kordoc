@@ -136,7 +136,7 @@ async function readRels(zip: JSZip, part: string, warnings?: ParseWarning[]): Pr
   const dir = slash >= 0 ? part.slice(0, slash) : ""
   const file = zip.file(`${dir ? dir + "/" : ""}_rels/${part.slice(slash + 1)}.rels`)
   if (!file) return { rels, links }
-  const doc = parseXml(await readZipEntry(file, "text"), warnings, file.name)
+  const doc = parseXml(await readZipEntry(file, "xml"), warnings, file.name)
   for (const rel of childrenByLocalName(doc.documentElement, "Relationship")) {
     const id = getAttr(rel, "Id")
     const target = getAttr(rel, "Target")
@@ -162,7 +162,7 @@ async function slideParts(zip: JSZip, warnings: ParseWarning[]): Promise<{ parts
   let sectionById = new Map<string, number>()
   const presFile = zip.file("ppt/presentation.xml")
   if (presFile) {
-    const pres = parseXml(await readZipEntry(presFile, "text"), warnings, "ppt/presentation.xml")
+    const pres = parseXml(await readZipEntry(presFile, "xml"), warnings, "ppt/presentation.xml")
     const { rels } = await readRels(zip, "ppt/presentation.xml", warnings)
     const list = findChildByLocalName(pres.documentElement, "sldIdLst")
     // OPC 파트 이름은 대소문자를 가리지 않는다: 관계에는 slide1.xml, ZIP 에는 Slide1.xml 로 적은 파일이 빈 결과로 나왔다
@@ -549,7 +549,7 @@ async function graphicDataBlocks(data: Element, uri: string, ctx: SlideContext):
   }
   let blocks: IRBlock[] = []
   try {
-    const xml = await readZipEntry(file, "text")
+    const xml = await readZipEntry(file, "xml")
     if (isDiagram) blocks = smartArtBlocks(xml, ctx.page)
     else {
       const chart = parseChartXml(xml, ctx.warnings)
@@ -637,7 +637,7 @@ async function inheritedPlaceholders(
     let hit = cache.get(part)
     if (!hit) {
       const file = xmlPart(zip, part, warnings)
-      const root = file ? parseXml(await readZipEntry(file, "text"), warnings, part).documentElement : null
+      const root = file ? parseXml(await readZipEntry(file, "xml"), warnings, part).documentElement : null
       hit = {
         entries: placeholderEntries(root),
         rels: file ? (await readRels(zip, part, warnings)).rels : new Map(),
@@ -918,7 +918,7 @@ async function notesText(zip: JSZip, rels: Map<string, Rel>, warnings: ParseWarn
     return ""
   }
   readNotes.set(file.name, page)
-  const tree = findPath(parseXml(await readZipEntry(file, "text"), warnings, file.name).documentElement, "cSld", "spTree")
+  const tree = findPath(parseXml(await readZipEntry(file, "xml"), warnings, file.name).documentElement, "cSld", "spTree")
   if (tree) spendText(text, xmlTextLength(tree))
   const paras: Para[] = []
   for (const sp of tree ? childrenByLocalName(tree, "sp") : []) {
@@ -984,7 +984,7 @@ export async function parsePptxDocument(
       continue
     }
     readSlides.set(part, page)
-    const root = parseXml(await readZipEntry(zip.file(part)!, "text"), warnings, part).documentElement
+    const root = parseXml(await readZipEntry(zip.file(part)!, "xml"), warnings, part).documentElement
     // 숨긴 슬라이드는 쪽 번호를 유지하고 글만 뺀다. XML boolean은 0과 false 모두 허용한다.
     const show = root.getAttribute("show")?.trim()
     if (show === "0" || show === "false") {
@@ -1019,7 +1019,7 @@ export async function parsePptxDocument(
         const docs: Document[] = []
         for (const rel of commentRels) {
           const file = xmlPart(zip, rel.target, warnings)
-          if (file) docs.push(parseXml(await readZipEntry(file, "text"), warnings, rel.target))
+          if (file) docs.push(parseXml(await readZipEntry(file, "xml"), warnings, rel.target))
         }
         const found = slideComments(docs, root, authors)
         // 블록 순번은 이 슬라이드 블록 안에서: 못 찾으면 슬라이드 첫 블록. 메모 수·글 상한은 문서 하나로 센다
@@ -1040,7 +1040,7 @@ export async function parsePptxDocument(
   const coreFile = zip.file("docProps/core.xml")
   if (coreFile) {
     try {
-      const coreDoc = parseXml(await readZipEntry(coreFile, "text"), warnings, "docProps/core.xml")
+      const coreDoc = parseXml(await readZipEntry(coreFile, "xml"), warnings, "docProps/core.xml")
       const getFirst = (tag: string) => {
         const els = coreDoc.getElementsByTagName(tag)
         return els.length > 0 ? (els[0].textContent ?? "").trim() || undefined : undefined
@@ -1084,7 +1084,7 @@ async function readCommentAuthors(zip: JSZip, warnings: ParseWarning[]): Promise
   for (const rel of rels.values()) {
     if (!REL_COMMENT_AUTHORS.some(t => rel.type.endsWith(t))) continue
     const file = xmlPart(zip, rel.target, warnings)
-    if (file) docs.push(parseXml(await readZipEntry(file, "text"), warnings, rel.target))
+    if (file) docs.push(parseXml(await readZipEntry(file, "xml"), warnings, rel.target))
   }
   return commentAuthors(docs)
 }

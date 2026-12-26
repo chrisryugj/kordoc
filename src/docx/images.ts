@@ -214,7 +214,7 @@ export async function loadGraphicParts(zip: JSZip, rels: Map<string, string>, wa
     const file = xmlPartFile(zip, path, warnings)
     if (!file) continue
     try {
-      const xml = await readZipEntry(file, "text")
+      const xml = await readZipEntry(file, "xml")
       let blocks: IRBlock[] | undefined
       if (isDiagram) { const b = smartArtBlocks(xml); if (b.length) blocks = b }
       else { const c = parseChartXml(xml, warnings); if (c) blocks = budgetedChartBlocks(c, budget) }

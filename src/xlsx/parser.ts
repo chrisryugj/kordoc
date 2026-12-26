@@ -805,7 +805,7 @@ async function tablePaints(zip: JSZip, sheetPath: string): Promise<SheetMerge[]>
   const out: SheetMerge[] = []
   for (const part of parts) {
     const file = zip.file(part)
-    if (file) out.push(...tablePaint(parseXml(await readZipEntry(file, "text")).documentElement))
+    if (file) out.push(...tablePaint(parseXml(await readZipEntry(file, "xml")).documentElement))
   }
   return out
 }
@@ -832,11 +832,11 @@ export async function parseXlsxDocument(
 
   // 1. 공유 문자열 로드
   const ssFile = zip.file("xl/sharedStrings.xml")
-  let stringsXml = ssFile ? await readZipEntry(ssFile, "text") : ""
+  let stringsXml = ssFile ? await readZipEntry(ssFile, "xml") : ""
   const sharedStrings = stringsXml ? parseSharedStrings(stringsXml, warnings) : []
 
   // 2. 시트 목록 로드
-  const { sheets, date1904 } = parseWorkbook(await readZipEntry(workbookFile, "text"), warnings)
+  const { sheets, date1904 } = parseWorkbook(await readZipEntry(workbookFile, "xml"), warnings)
   if (sheets.length === 0) {
     throw new KordocError("XLSX 파일에 시트가 없습니다")
   }
@@ -849,7 +849,7 @@ export async function parseXlsxDocument(
   const stylesFile = zip.file("xl/styles.xml")
   if (stylesFile) {
     try {
-      dateXfs = parseStyleDateXfs(await readZipEntry(stylesFile, "text"), warnings, digitXfs, options?.xlsxPercent ? percentXfs : undefined, hiding)
+      dateXfs = parseStyleDateXfs(await readZipEntry(stylesFile, "xml"), warnings, digitXfs, options?.xlsxPercent ? percentXfs : undefined, hiding)
     } catch {
       // 날짜 판정 실패해도 파싱은 계속 — 대신 날짜 셀이 시리얼 숫자로 노출됨을 경고로 남긴다
       warnings.push({
@@ -866,7 +866,7 @@ export async function parseXlsxDocument(
   let relsMap = new Map<string, string>()
   const relsFile = zip.file("xl/_rels/workbook.xml.rels")
   if (relsFile) {
-    relsMap = parseRels(await readZipEntry(relsFile, "text"), warnings)
+    relsMap = parseRels(await readZipEntry(relsFile, "xml"), warnings)
   }
 
   // 4. 페이지 필터
@@ -930,7 +930,7 @@ export async function parseXlsxDocument(
     readParts.set(sheetFile.name, sheet.name)
 
     try {
-      const sheetXml = await readZipEntry(sheetFile, "text")
+      const sheetXml = await readZipEntry(sheetFile, "xml")
       const hides = sheetHides(sheet.hidden)
       const { rows, merges, maxCol, links, lost } = parseWorksheet(sheetXml, sharedStrings, dateXfs, date1904, warnings, sheetPath, digitXfs, percentXfs, hiding, hides)
       if (lost) warnings.push({ page: i + 1, message: `시트 "${sheet.name}": 공유 문자열에 없는 번호를 가리키는 칸 ${lost}개의 글을 읽지 못했습니다`, code: "PARTIAL_PARSE" })
@@ -1000,7 +1000,7 @@ export async function parseXlsxDocument(
   const coreFile = zip.file("docProps/core.xml")
   if (coreFile) {
     try {
-      const coreXml = await readZipEntry(coreFile, "text")
+      const coreXml = await readZipEntry(coreFile, "xml")
       const doc = parseXml(coreXml, warnings, "docProps/core.xml")
       const getFirst = (tag: string) => {
         const els = doc.getElementsByTagName(tag)

@@ -58,7 +58,7 @@ async function readTargets(zip: JSZip, part: string): Promise<Array<{ type: stri
   const file = zip.file(relsPath(part))
   if (!file) return []
   try {
-    const doc = new DOMParser().parseFromString(stripDtd(await readZipEntry(file, "text")), "text/xml")
+    const doc = new DOMParser().parseFromString(stripDtd(await readZipEntry(file, "xml")), "text/xml")
     return childrenByLocalName(doc.documentElement, "Relationship").flatMap(rel => {
       const raw = rel.getAttribute("Target") ?? ""
       if (!raw || rel.getAttribute("TargetMode") === "External") return []

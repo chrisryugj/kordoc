@@ -54,7 +54,7 @@ const guid = (el: Element, name: string): string => (el.getAttribute(name) ?? ""
 
 /** 메모 파트 하나. 고쳐 읽은 곳(중간에 잘린 파트 등)은 다른 파트처럼 MALFORMED_XML 로 알리고, 전혀 읽지 못하면 던진다 */
 const readPart = async (file: JSZip.JSZipObject, path: string, warnings: ParseWarning[] | undefined): Promise<Document> =>
-  new DOMParser(warnInto(warnings, `XLSX ${path}`)).parseFromString(stripDtd(await readZipEntry(file, "text")), "text/xml")
+  new DOMParser(warnInto(warnings, `XLSX ${path}`)).parseFromString(stripDtd(await readZipEntry(file, "xml")), "text/xml")
 
 /** 스레드 댓글 작성자: 통합 문서 관계 .../person 파트의 person@id → displayName ([MS-XLSX] 2.6.203). 읽지 못하면 빈 표(댓글 글은 낸다) */
 async function readPersons(zip: JSZip, warnings: ParseWarning[] | undefined): Promise<Map<string, string>> {

@@ -43,7 +43,7 @@ export async function readXml(zip: JSZip, path: string, warnings?: ParseWarning[
   const file = zip.file(path)
   if (!file) return undefined
   try {
-    const source = await readZipEntry(file, "text")
+    const source = await readZipEntry(file, "xml")
     let malformed = false
     const doc = new DOMParser({ onError: level => { malformed ||= level !== "warning" } })
       .parseFromString(stripDtd(source), "text/xml")

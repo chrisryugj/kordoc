@@ -109,7 +109,7 @@ async function readSavedPageCount(zip: JSZip): Promise<number | undefined> {
   const file = zip.file("docProps/app.xml")
   if (!file) return undefined
   try {
-    const text = parseXml(await readZipEntry(file, "text")).getElementsByTagNameNS("*", "Pages")[0]?.textContent?.trim()
+    const text = parseXml(await readZipEntry(file, "xml")).getElementsByTagNameNS("*", "Pages")[0]?.textContent?.trim()
     return text && /^\d+$/.test(text) ? Number(text) : undefined
   } catch {
     return undefined
@@ -123,7 +123,7 @@ async function readGlossaryPlaceholders(zip: JSZip, rels: Map<string, string>, w
   const target = [...rels.values()].find(t => /(?:^|\/)glossary\/[^/]+\.xml$/i.test(t))
   const path = !target ? "word/glossary/document.xml" : target.startsWith("/") ? target.slice(1) : `word/${target}`
   const file = xmlPartFile(zip, path, warnings)
-  return file ? glossaryPlaceholderText(parseXml(await readZipEntry(file, "text"), warnings, path)) : new Map()
+  return file ? glossaryPlaceholderText(parseXml(await readZipEntry(file, "xml"), warnings, path)) : new Map()
 }
 
 /** 본문 밖 파트(머리글·바닥글·각주·미주)의 관계 표. 관계 id 는 파트마다 따로라 본문 관계로는 찾을 수 없다.
@@ -132,7 +132,7 @@ async function readPartRels(zip: JSZip, path: string, warnings: ParseWarning[]):
   const file = zip.file(path.replace(/([^/]+)$/, "_rels/$1.rels"))
   if (!file) return new Map()
   try {
-    return parseRels(await readZipEntry(file, "text"), warnings, file.name)
+    return parseRels(await readZipEntry(file, "xml"), warnings, file.name)
   } catch (err) {
     warnings.push({ code: "PARTIAL_PARSE", message: `DOCX 관계(${file.name}) 읽기 실패, 링크 주소 생략: ${err instanceof Error ? err.message : String(err)}` })
     return new Map()
@@ -172,7 +172,7 @@ async function parseHeaderFooterBlocks(
     seenParts.add(path)
     if (!file || seenParts.has(file)) continue // 이름만 다른 같은 파트("0/../header1.xml")
     seenParts.add(file)
-    const xml = await readZipEntry(file, "text")
+    const xml = await readZipEntry(file, "xml")
     const partDoc = parseXml(xml, warnings, path)
     // Word 머리글 서식("[여기에 입력]")도 채우지 않은 콘텐츠 컨트롤 안내문이다
     await prepare(partDoc, xml)
@@ -225,7 +225,7 @@ export async function parseDocxDocument(
   let rels = new Map<string, string>()
   const relsFile = zip.file("word/_rels/document.xml.rels")
   if (relsFile) {
-    rels = parseRels(await readZipEntry(relsFile, "text"), warnings, "word/_rels/document.xml.rels")
+    rels = parseRels(await readZipEntry(relsFile, "xml"), warnings, "word/_rels/document.xml.rels")
   }
 
   // 2. 스타일 로드
@@ -233,7 +233,7 @@ export async function parseDocxDocument(
   const stylesFile = zip.file("word/styles.xml")
   if (stylesFile) {
     try {
-      styles = parseStyles(await readZipEntry(stylesFile, "text"), warnings)
+      styles = parseStyles(await readZipEntry(stylesFile, "xml"), warnings)
     } catch (err) {
       warnings.push({
         code: "PARTIAL_PARSE",
@@ -247,7 +247,7 @@ export async function parseDocxDocument(
   const numFile = zip.file("word/numbering.xml")
   if (numFile) {
     try {
-      numbering = parseNumbering(await readZipEntry(numFile, "text"), warnings)
+      numbering = parseNumbering(await readZipEntry(numFile, "xml"), warnings)
     } catch (err) {
       warnings.push({
         code: "PARTIAL_PARSE",
@@ -262,7 +262,7 @@ export async function parseDocxDocument(
   const fnFile = zip.file("word/footnotes.xml")
   if (fnFile) {
     try {
-      footnotes = parseFootnotes(await readZipEntry(fnFile, "text"), warnings, "footnote", await readPartRels(zip, fnFile.name, warnings))
+      footnotes = parseFootnotes(await readZipEntry(fnFile, "xml"), warnings, "footnote", await readPartRels(zip, fnFile.name, warnings))
     } catch (err) {
       warnings.push({
         code: "PARTIAL_PARSE",
@@ -272,7 +272,7 @@ export async function parseDocxDocument(
   }
   if (enFile) {
     try {
-      const endnotes = parseFootnotes(await readZipEntry(enFile, "text"), warnings, "endnote", await readPartRels(zip, enFile.name, warnings))
+      const endnotes = parseFootnotes(await readZipEntry(enFile, "xml"), warnings, "endnote", await readPartRels(zip, enFile.name, warnings))
       for (const [k, v] of endnotes) footnotes.set(k, v)
     } catch (err) {
       warnings.push({ code: "PARTIAL_PARSE", message: `DOCX 미주(endnotes.xml) 읽기 실패, 미주 생략: ${err instanceof Error ? err.message : String(err)}` })
@@ -280,7 +280,7 @@ export async function parseDocxDocument(
   }
 
   // 5. 본문 파싱
-  const docXml = await readZipEntry(docFile, "text")
+  const docXml = await readZipEntry(docFile, "xml")
   const doc = parseXml(docXml, warnings, "word/document.xml")
   if (markStyleHidden(doc, docXml, styles) || HIDDEN_RUN_RE.test(docXml)) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "DOCX 숨긴 글(w:vanish) 출력 제외" })
   // 채우지 않은 콘텐츠 컨트롤 안내문(본문·머리글·바닥글). 컨트롤마다 안내문 글은 글로서리 문서에서 한 번만 읽는다
@@ -292,7 +292,7 @@ export async function parseDocxDocument(
   const invisible = invisibleLog()
   let grounds: DocxGrounds | undefined
   const noteInvisibleRuns = async (part: Document): Promise<void> => {
-    grounds ??= docxGrounds(doc, stylesFile ? await readZipEntry(stylesFile, "text").then(xml => parseXml(xml)).catch(() => undefined) : undefined)
+    grounds ??= docxGrounds(doc, stylesFile ? await readZipEntry(stylesFile, "xml").then(xml => parseXml(xml)).catch(() => undefined) : undefined)
     collectDocxInvisible(part, grounds, invisible)
   }
   const prepare = async (part: Document, xml: string): Promise<void> => {
@@ -303,7 +303,7 @@ export async function parseDocxDocument(
   }
   await prepare(doc, docXml)
   for (const file of [fnFile, enFile]) {
-    const xml = file ? await readZipEntry(file, "text").catch(() => "") : ""
+    const xml = file ? await readZipEntry(file, "xml").catch(() => "") : ""
     if (INVISIBLE_RUN_HINT.test(xml)) await noteInvisibleRuns(parseXml(xml))
   }
   const body = findElements(doc, "body")
@@ -471,7 +471,7 @@ export async function parseDocxDocument(
   const coreFile = zip.file("docProps/core.xml")
   if (coreFile) {
     try {
-      const coreXml = await readZipEntry(coreFile, "text")
+      const coreXml = await readZipEntry(coreFile, "xml")
       const coreDoc = parseXml(coreXml, warnings, "docProps/core.xml")
       const getFirst = (tag: string) => {
         const els = coreDoc.getElementsByTagName(tag)
@@ -508,7 +508,7 @@ export async function parseDocxDocument(
   const commentsFile = zip.file("word/comments.xml")
   if (commentsFile) {
     try {
-      memos = locateMemoBlocks(blocks, docxComments(parseXml(await readZipEntry(commentsFile, "text"), warnings, "word/comments.xml"), bodyEl), warnings)
+      memos = locateMemoBlocks(blocks, docxComments(parseXml(await readZipEntry(commentsFile, "xml"), warnings, "word/comments.xml"), bodyEl), warnings)
     } catch (err) {
       warnings.push({ code: "PARTIAL_PARSE", message: `DOCX 메모(comments.xml) 읽기 실패: ${err instanceof Error ? err.message : String(err)}` })
     }
