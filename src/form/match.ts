@@ -54,16 +54,25 @@ function parseYMD(v: string): { y: string; yy: string; m: string; d: string } | 
   return { y, yy: y.slice(2), m, d: day }
 }
 
+const DATE_TOKEN_RUN = /^(?:yyyy|yy|mm|dd|m|d)+$/i
+const DATE_TOKEN = /yyyy|yy|mm|dd|m|d/gi
+
 function fmtDate(v: string, style: string): string {
   const p = parseYMD(v)
   if (!p) return v
-  // 토큰 치환(대소문자 무시 — yyyy-MM-dd 혼용 수용, 긴 것 우선). 단독 m/d(선행 0
-  // 제거)는 영문 리터럴(예: "amended")을 오염시키지 않게 영문자에 비인접일 때만 치환.
-  return (style || "yyyy-mm-dd")
-    .replace(/yyyy/gi, p.y).replace(/yy/gi, p.yy)
-    .replace(/mm/gi, p.m).replace(/dd/gi, p.d)
-    .replace(/(?<![a-z])m(?![a-z])/gi, String(+p.m))
-    .replace(/(?<![a-z])d(?![a-z])/gi, String(+p.d))
+  const tokens: Record<string, string> = {
+    yyyy: p.y,
+    yy: p.yy,
+    mm: p.m,
+    dd: p.d,
+    m: String(+p.m),
+    d: String(+p.d),
+  }
+  // 영문자 덩어리 전체가 날짜 토큰(yyyy/yy/mm/dd/m/d)만으로 이뤄진 경우에만 치환해
+  // "yyyymmdd" 같은 붙임 서식은 유지하고 "recommended"·"amended" 같은 영문 리터럴 오염을 막는다.
+  return (style || "yyyy-mm-dd").replace(/[a-z]+/gi, run =>
+    DATE_TOKEN_RUN.test(run) ? run.replace(DATE_TOKEN, tok => tokens[tok.toLowerCase()]!) : run
+  )
 }
 
 /** 숫자 마스크 — `#` 하나가 값의 다음 숫자 하나를 소비, 리터럴은 통과 */
@@ -127,7 +136,9 @@ export function formatFillValue(value: string, format?: string): string {
   if (kind === "lower") return value.toLowerCase()
   if (kind === "nospace") return value.replace(/\s+/g, "")
   if (format.includes("#")) return maskDigits(value, format)
-  if (/(yyyy|yy|mm|dd)/.test(format)) return fmtDate(value, format)
+  if ((format.match(/[a-z]+/gi) ?? []).some(run => DATE_TOKEN_RUN.test(run) && /(?:yyyy|yy|mm|dd)/i.test(run))) {
+    return fmtDate(value, format)
+  }
   return value
 }
 
