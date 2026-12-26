@@ -37,6 +37,38 @@ const SECTION_SHARE = 0.2
 /** 연락처 줄("체육과 담당자 ○○○(☏1234)") */
 const CONTACT = /[☏☎]/
 
+/** 표의 주석 줄. 번호만 있는 줄은 앞 번호의 주석 아래에서만 본다 */
+const TABLE_NOTE = /^(?:주\s*(?:\d+\s*[).:]|[:：])|(?:자료|출처)\s*[:：]|\*\s+\S|※|1\))/
+const NOTE_NUMBER = /^(?:주\s*)?(\d{1,2})\s*\)/
+
+/**
+ * 표 바로 아래의 출처·주석. 반복되어도 표 내용이다. CropBox를 원점으로 옮기면 같은 주석이 하단 12% 띠에 들어올 수 있어, 영역/반복만으로 지우면
+ * 본문을 잃는다. 명시적 표지와 표 폭 안 + 한 줄 높이 이내의 간격을 함께 요구해 떨어진 running footer는 종전대로 둔다.
+ * "주1) …" 아래의 "2) …"·"3) …" 처럼 표의 주석 바로 아래에서 번호가 이어진 줄도 같다(가계동향조사 부표 13쪽이 "2) …" 를 잃었다)
+ */
+function tableNotes(blocks: IRBlock[]): Set<IRBlock> {
+  const tables = new Map<number, NonNullable<IRBlock["bbox"]>[]>(), notes = new Map<number, { box: NonNullable<IRBlock["bbox"]>; n: number }[]>(), out = new Set<IRBlock>()
+  const lines: { block: IRBlock; box: NonNullable<IRBlock["bbox"]>; text: string; n: number }[] = []
+  for (const block of blocks) {
+    const box = block.bbox
+    if (!box) continue
+    if (block.type === "table") tables.set(box.page, [...(tables.get(box.page) ?? []), box])
+    const text = (block.type === "table" ? block.table?.cells.flat().map(c => c.text.trim()).filter(Boolean).join(" ") : block.text?.trim()) ?? ""
+    const n = +(NOTE_NUMBER.exec(text)?.[1] ?? 0)
+    if (n || TABLE_NOTE.test(text)) lines.push({ block, box, text, n })
+  }
+  const under = (box: { y: number; height: number }, top: { y: number }): boolean => top.y - (box.y + box.height) >= 0 && top.y - (box.y + box.height) <= box.height
+  for (const { block, box, text, n } of lines.sort((a, b) => b.box.y - a.box.y)) {
+    const above = notes.get(box.page) ?? []
+    if ((TABLE_NOTE.test(text) && (tables.get(box.page) ?? []).some(t => t !== box && under(box, t) && box.x >= t.x - 2 && box.x + box.width <= t.x + t.width + 2))
+      || above.some(o => n > 1 && o.n === n - 1 && under(box, o.box) && Math.abs(o.box.x - box.x) <= box.height * 2)) {
+      out.add(block)
+      notes.set(box.page, [...above, { box, n }])
+    }
+  }
+  return out
+}
+
 const squeeze = (s: string): string => s.replace(/<\/?(?:u|sup|sub)>|\s/g, "")
 /** 블록과 표 칸의 줄. 공백과 글자 서식 태그는 뺀다 */
 function lineSet(blocks: IRBlock[]): Set<string> {
@@ -103,7 +135,7 @@ export function removeHeaderFooterBlocks(
 
   const removeSet = new Set<number>()
   const banded = new Set([...topEntries, ...bottomEntries].map(e => e.blockIdx))
-  let bodyLines: Set<string> | undefined
+  let bodyLines: Set<string> | undefined, noted: Set<IRBlock> | undefined
 
   for (const entries of [topEntries, bottomEntries]) {
     if (entries.length === 0) continue
@@ -200,17 +232,7 @@ export function removeHeaderFooterBlocks(
       if (noteMark && notes?.get(e.page)?.marks.some(m => m.mark === noteMark)) continue
       const cand = blocks[e.blockIdx]
       const cb = cand.bbox!
-      // 표 바로 아래의 출처·주석은 반복되어도 표 내용이다. CropBox를 원점으로 옮기면 같은 주석이
-      // 하단 12% 띠에 들어올 수 있어, 영역/반복만으로 지우면 본문을 잃는다. 명시적 표지와
-      // 표 폭 안 + 한 줄 높이 이내의 간격을 함께 요구해 떨어진 running footer는 종전대로 둔다.
-      const tableNote = /^(?:주\s*(?:\d+\s*[).:]|[:：])|(?:자료|출처)\s*[:：]|\*\s+\S)/.test(e.text.replace(/ \| /g, " "))
-        && blocks.some(o => {
-          if (o.type !== "table" || !o.bbox || o.bbox.page !== cb.page) return false
-          const gap = o.bbox.y - (cb.y + cb.height)
-          return gap >= 0 && gap <= cb.height
-            && cb.x >= o.bbox.x - 2 && cb.x + cb.width <= o.bbox.x + o.bbox.width + 2
-        })
-      if (tableNote) continue
+      if ((noted ??= tableNotes(blocks)).has(cand)) continue
       // 표 위 단위 줄도 표 내용이다(가계동향조사 표 8개가 "(단위: %)" 를 잃었다). 한 표가 여러 쪽에 걸쳐 쪽마다 다시 찍은 줄, 곧 앞쪽에도 같은
       // 줄이 있고 위에 그 쪽 표의 제목이 없는 줄만 지운다. 첫 쪽에는 남는다(예산서는 회계마다 천원·백만원으로 다르다)
       const unit = top && !tables ? UNIT_NOTE.exec(e.text)?.[0] : undefined

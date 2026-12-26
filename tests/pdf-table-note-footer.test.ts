@@ -15,6 +15,21 @@ it("반복 표 바로 아래 주석은 footer 영역에 들어가도 보존한�
     assert.deepEqual(removeHeaderFooterBlocks(repeated(label), heights, []), [])
   }
 })
+it("표 주석 아래에 번호로 이어진 주석도 쪽마다 남긴다", () => {
+  // 가계동향조사 부표: 쪽마다 "주1) …" 아래에 같은 "2) …"·"3) …" 이 있다. 주1) 만 남고 둘은 바닥글로 지워졌다
+  const line = (page: number, text: string, y: number, x = 56): IRBlock => ({ type: "paragraph", text, pageNumber: page, bbox: { page, x, y, width: 250, height: 9 } })
+  const page = (p: number, first = "주1) 2019a: 소득부문", y2 = 72): IRBlock[] => [
+    { type: "table", pageNumber: p, bbox: { page: p, x: 46, y: 95, width: 501, height: 645 } },
+    line(p, first, 84, 47), line(p, "2) 비농림어가 대상", y2), line(p, "3) 연간 단위로 조사", y2 - 12),
+  ]
+  const run = (make: (p: number) => IRBlock[]) => removeHeaderFooterBlocks([1, 2, 3, 4].flatMap(make), new Map([1, 2, 3, 4].map(p => [p, 842] as [number, number])), [])
+  assert.deepEqual(run(p => page(p)), [])
+  assert.deepEqual(run(p => page(p, "1) 소득부문")), [])
+  assert.deepEqual(run(p => page(p, "※ p는 잠정치임").slice(0, 2)), [])
+  // 앞 번호의 주석이 바로 위에 없으면 표의 주석이 아니다
+  assert.deepEqual(run(p => page(p, "본문 끝 줄")).filter(i => i % 4 > 1).length, 8)
+  assert.deepEqual(run(p => page(p, "주1) 2019a: 소득부문", 40)).filter(i => i % 4 > 1).length, 8)
+})
 it("표와 떨어진 주석 모양 footer는 종전처럼 제거한다", () => {
   assert.deepEqual(removeHeaderFooterBlocks(repeated("자료: 통계청", 40), heights, []), [1, 3, 5])
 })
