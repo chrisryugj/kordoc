@@ -4,7 +4,7 @@ import { ListCounter, checkboxBullet } from "./numbering.js"
 import type { CellContext, IRBlock } from "../types.js"
 import { buildTable, refusedTableParagraphs, type TableCellBudget } from "../table/builder.js"
 import type { NumberingInfo, StyleInfo } from "./parts.js"
-import { collectInline } from "./inline.js"
+import { collectInline, isOn } from "./inline.js"
 import { emitParagraphImages } from "./images.js"
 import { effectiveChildElements, getAttr, getChildElements, matchesLocal } from "./xml.js"
 
@@ -186,6 +186,8 @@ export function parseTable(
   if (trElements.length === 0) return []
 
   const rawRows: RawDocxCell[][] = []
+  /** 머리 행 반복(w:trPr/w:tblHeader)으로 표시한 행 — rawRows 와 같은 차례. Word 는 첫 행부터 이어진 행만 되풀이한다 */
+  const headerRows: boolean[] = []
   const gone: Array<[number, number]> = []
   let anyDeleted = false
   for (const tr of trElements) {
@@ -235,6 +237,7 @@ export function parseTable(
       col += colSpan
     }
     rawRows.push(row)
+    headerRows.push(headerRows.at(-1) !== false && isOn(trPrEls[0], "tblHeader"))
   }
   if (anyDeleted) dropDeletedColumns(rawRows, gone)
 
@@ -281,6 +284,14 @@ export function parseTable(
   const table = buildTable(cellRows, { keepAnchoredEmptyCols: keepEmptyCols, budget })
   if (budget && budget.refused > refused) return refusedTableParagraphs(cellRows)
   if (table.rows === 0 || table.cols === 0) return []
+  // Word 가 쪽마다 되풀이하는 머리 행의 칸은 머리 칸이다(HWPX tc header 와 같은 뜻)
+  rawRows.forEach((row, r) => {
+    if (!headerRows[r]) return
+    for (const cell of row) {
+      const target = cell.vMerge === "continue" ? undefined : table.cells[r]?.[cell.col]
+      if (target) target.isHeader = true
+    }
+  })
   // 그림 설명은 칸 글(평문)에 실으면 기울임 표지가 글자가 된다: 설명 있는 그림이 든 칸만 칸 blocks(문단·그림 블록)로 그린다(HWPX 칸과 같은 꼴)
   if (images?.withAlt) {
     rawRows.forEach((row, r) => {

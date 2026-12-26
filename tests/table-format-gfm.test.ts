@@ -2,6 +2,7 @@
 
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import JSZip from "jszip"
 import MarkdownIt from "markdown-it"
 import { parse, markdownToHwpx, blocksToChunks, blocksToPages } from "../src/index.js"
 import { blocksToMarkdown } from "../src/table/builder.js"
@@ -226,6 +227,139 @@ describe("tableFormat gfm — 옵션", () => {
     const blocks = oneLevel()
     blocksToMarkdown(blocks)
     assert.equal(blocks[0].table!.markdownId, undefined) // 기본 렌더는 IR 도 건드리지 않는다
+  })
+})
+
+describe("tableFormat gfm — 머리 행 표지", () => {
+  /** 원본이 머리 칸으로 표시한 칸 */
+  const h = (text: string, extra?: Partial<IRCell>): IRCell => c(text, { isHeader: true, ...extra })
+  const headerMarkers = (md: string) =>
+    [...md.matchAll(/<!-- <table id="(t\d+)"(?: parent_id="(t\d+)")? header_rows="(\d+)" \/> -->/g)].map(m => [m[1], m[2], Number(m[3])])
+
+  it("머리 칸이 두 행에 표시된 표 → 표 윗줄에 머리 행 수", () => {
+    const md = blocksToMarkdown([tableBlock(tbl([
+      [h("구분"), h("2024년")],
+      [h("단위"), h("억 원")],
+      [c("가"), c("1")],
+    ]))], GFM)
+    assert.equal(md, [
+      '<!-- <table id="t1" header_rows="2" /> -->',
+      "| 구분 | 2024년 |",
+      "| --- | --- |",
+      "| 단위 | 억 원 |",
+      "| 가 | 1 |",
+    ].join("\n"))
+  })
+
+  it("병합된 머리 행 → 머리 칸이 걸친 자리는 그 머리 칸을 따른다", () => {
+    const md = blocksToMarkdown([tableBlock(tbl([
+      [h("구분", { rowSpan: 2 }), h("2024년", { colSpan: 2 }), c("")],
+      [c(""), h("매출"), h("이익")],
+      [c("가"), c("1"), c("2")],
+    ]))], GFM)
+    assert.equal(md, [
+      '<!-- <table id="t1" header_rows="2" /> -->',
+      "| 구분 | 2024년 |  |",
+      "| --- | --- | --- |",
+      "| 구분 | 매출 | 이익 |",
+      "| 가 | 1 | 2 |",
+    ].join("\n"))
+  })
+
+  it("머리 칸이 걸쳐 내려왔을 뿐인 행은 머리 행이 아니다", () => {
+    // 첫 행에만 표시됐다: 둘째 행은 '구분'이 걸쳤을 뿐 제 칸은 보통 칸이다 (본문 행일 수 있다)
+    const md = blocksToMarkdown([tableBlock(tbl([
+      [h("구분", { rowSpan: 2 }), h("2024년", { colSpan: 2 }), c("")],
+      [c(""), c("매출"), c("이익")],
+      [c("가"), c("1"), c("2")],
+    ]))], GFM)
+    assert.equal(md, "| 구분 | 2024년 |  |\n| --- | --- | --- |\n| 구분 | 매출 | 이익 |\n| 가 | 1 | 2 |")
+  })
+
+  it("머리 행의 칸이 본문 행까지 걸쳐도 표시된 행까지만 센다", () => {
+    const md = blocksToMarkdown([tableBlock(tbl([
+      [h("구분"), h("값")],
+      [h("단위", { rowSpan: 2 }), h("원")],
+      [c(""), c("1")],
+      [c("나"), c("2")],
+    ]))], GFM)
+    assert.equal(md.split("\n")[0], '<!-- <table id="t1" header_rows="2" /> -->')
+  })
+
+  it("머리 칸과 보통 칸이 섞인 행(행 이름 열)은 머리 행이 아니다", () => {
+    const md = blocksToMarkdown([tableBlock(tbl([[h("가"), c("1")], [h("나"), c("2")], [h("다"), c("3")]]))], GFM)
+    assert.equal(md, "| 가 | 1 |\n| --- | --- |\n| 나 | 2 |\n| 다 | 3 |")
+  })
+
+  it("머리 행이 한 줄이거나 표시가 없으면 표지를 달지 않는다", () => {
+    for (const first of [h, c]) {
+      const md = blocksToMarkdown([tableBlock(tbl([[first("구분"), first("값")], [c("가"), c("1")], [c("나"), c("2")]]))], GFM)
+      assert.equal(md, "| 구분 | 값 |\n| --- | --- |\n| 가 | 1 |\n| 나 | 2 |")
+    }
+  })
+
+  it("그려진 행이 모두 머리 행이어도 그 수를 적는다 (쪽 조각은 머리 행뿐일 수 있다)", () => {
+    const md = blocksToMarkdown([tableBlock(tbl([[h("구분"), h("값")], [h("단위"), h("원")]]))], GFM)
+    assert.deepEqual(headerMarkers(md), [["t1", undefined, 2]])
+  })
+
+  it("중첩 표 → 루트·자식 표지에 속성으로 붙는다", () => {
+    const child = tbl([[h("항목"), h("금액")], [h("단위"), h("원")], [c("인건비"), c("100")]])
+    const md = blocksToMarkdown([tableBlock(tbl([
+      [h("구분"), h("내용")],
+      [h("번호"), h("설명")],
+      [c("예산"), nestCell("총액", child)],
+    ]))], GFM)
+    assert.deepEqual(headerMarkers(md), [["t1", undefined, 2], ["t2", "t1", 2]])
+    assert.deepEqual(cellMarkers(md), [["t1", "t2"]])
+  })
+
+  it("파이프 표에서 빠진 머리 행은 세지 않는다", () => {
+    // 둘째 행은 글 없는 세로 병합 칸에 통째로 덮여 그려지지 않는다 → 그려진 머리 행은 두 줄
+    const md = blocksToMarkdown([tableBlock(tbl([
+      [h("", { rowSpan: 2 }), h("", { rowSpan: 2 })],
+      [c(""), c("")],
+      [h("구분"), h("값")],
+      [c("가"), c("1")],
+    ]))], GFM)
+    assert.equal(md, [
+      '<!-- <table id="t1" header_rows="2" /> -->',
+      "|  |  |",
+      "| --- | --- |",
+      "| 구분 | 값 |",
+      "| 가 | 1 |",
+    ].join("\n"))
+  })
+
+  it("1열 표는 머리 행이 두 줄이어도 종전처럼 줄로 푼다 — 파이프 표로 그려질 때만 표지", () => {
+    const rows = [[h("구분")], [h("단위")], [c("가")]]
+    assert.equal(blocksToMarkdown([tableBlock(tbl(rows))], GFM), "구분\n단위\n가")
+    const md = blocksToMarkdown([tableBlock({ ...tbl(rows), renderAsTable: true })], GFM)
+    assert.equal(md, '<!-- <table id="t1" header_rows="2" /> -->\n| 구분 |\n| --- |\n| 단위 |\n| 가 |')
+  })
+
+  it("옵션이 없으면 표지를 달지 않는다", () => {
+    const md = blocksToMarkdown([tableBlock(tbl([[h("구분"), h("값")], [h("단위"), h("원")], [c("가"), c("1")]]))])
+    assert.equal(md, "| 구분 | 값 |\n| --- | --- |\n| 단위 | 원 |\n| 가 | 1 |")
+  })
+
+  it("HWPX 머리 칸 → parse 결과와 쪽별 Markdown 에 같은 표지", async () => {
+    const hwpx = await markdownToHwpx('<table><tr><th rowspan="2">구분</th><th colspan="2">2024년</th></tr>' +
+      "<tr><th>매출</th><th>이익</th></tr><tr><td>가</td><td>1</td><td>2</td></tr></table>")
+    // 생성기는 첫 행만 머리 칸으로 쓴다: 둘째 행은 '구분'이 걸쳤을 뿐이라 표지가 없다
+    const firstOnly = await parse(hwpx, GFM)
+    assert.ok(firstOnly.success)
+    assert.deepEqual(headerMarkers(firstOnly.markdown), [])
+    // 둘째 행 칸도 머리 칸으로 표시한 문서
+    const zip = await JSZip.loadAsync(hwpx), section = "Contents/section0.xml"
+    const rows = (await zip.file(section)!.async("string")).split(/(?=<hp:tr\b)/)
+    rows[2] = rows[2].replaceAll('header="0"', 'header="1"')
+    zip.file(section, rows.join(""))
+    const res = await parse(await zip.generateAsync({ type: "nodebuffer" }), GFM)
+    assert.ok(res.success)
+    assert.ok(res.markdown.includes('<!-- <table id="t1" header_rows="2" /> -->\n| 구분 | 2024년 |  |'), res.markdown)
+    assert.ok(res.pages?.length)
+    for (const p of res.pages) assert.deepEqual(headerMarkers(p.markdown), [["t1", undefined, 2]])
   })
 })
 

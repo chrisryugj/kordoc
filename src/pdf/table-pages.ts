@@ -10,10 +10,12 @@ import { maxOf, minOf } from "./large-arrays.js"
 
 // 문서 표에서 뺀 반복 머리 행만 쪽별 출력에 돌려놓는다 (#370). 뒤 쪽부터 잇기 때문에
 // 뒤 조각에는 그다음 쪽들의 머리 행이 이미 있을 수 있다. 쪽마다 실제로 빠진 행을 보관한다 (PAGE_HEADERS).
-export function rememberPageHeaders(table: IRTable, prev: IRBlock, curr: IRBlock, count: number): void {
+export function rememberPageHeaders(table: IRTable, prev: IRBlock, curr: IRBlock, count: number, at = 0): void {
   const page = curr.pageNumber, t = curr.table
   // 열 수가 달라도(합집합 격자) 남긴다 — 돌려놓을 때 문서 머리 행에서 같은 글의 행을 찾는다 (pageHeaderRows)
   if (!t || !page || page === prev.pageNumber) return
+  // 쪽마다 되풀이된 행은 머리 행이다 — 이은 표에 남은 그 행(앞 조각에서 맞춘 at 행부터 count 행)의 칸을 머리 칸으로 표시한다
+  for (const row of table.cells.slice(at, at + count)) for (const cell of row) cell.isHeader = true
   const later = PAGE_HEADERS.get(t)
   if (!count && !later) return
   const headers = new Map(later)

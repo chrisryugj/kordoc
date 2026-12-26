@@ -90,6 +90,64 @@ describe("쪽별 사영에서 이은 표 가르기", () => {
     assert.deepEqual(blocksToPages(splitPageTables(blocks)), original)
   })
 
+  it("쪽마다 되풀이된 머리 행의 칸은 머리 칸이다 — 문서 표와 쪽별 표 모두", () => {
+    // 첫 행 셋째 칸은 글 없는 칸이다 — 되풀이된 행의 칸이면 글이 없어도 머리 칸이다
+    const blocks = [1, 2, 3].map(page => tableBlock(grid(4, 3, [
+      [0, 0, "항목", 1, 2], [0, 1, "한도"], [1, 1, "일반"], [1, 2, "특별"],
+      [2, 0, "사업 " + page], [2, 1, "10"], [2, 2, "20"], [3, 0, "운송 " + page], [3, 1, "1"], [3, 2, "2"],
+    ]), page))
+    mergeCrossPageTables(blocks)
+    assert.equal(blocks.length, 1)
+    const headerRows = (t: IRTable): boolean[] => t.cells.map(row => row.some(cell => cell.isHeader))
+    assert.deepEqual(headerRows(blocks[0].table!), [true, true, false, false, false, false, false, false])
+    const gfm = { tableFormat: "gfm" } as const
+    const marker = '<!-- <table id="t1" header_rows="2" /> -->\n| 항목 | 한도 |  |'
+    assert.ok(blocksToMarkdown(blocks, gfm).startsWith(marker))
+    const pages = splitPageTables(blocks)
+    assert.deepEqual(pages.map(b => headerRows(b.table!)), [1, 2, 3].map(() => [true, true, false, false]))
+    for (const page of blocksToPages(pages, bs => blocksToMarkdown(bs, gfm))!) assert.ok(page.markdown.startsWith(marker), page.markdown)
+  })
+
+  it("제목 행 아래에서 되풀이된 머리 행 — 그 행의 칸만 머리 칸이고 표 맨 위가 아니라 표지는 없다", () => {
+    const first = grid(3, 2, [[0, 0, "지원 내역", 2], [1, 0, "항목"], [1, 1, "금액"], [2, 0, "장비"], [2, 1, "10"]])
+    const next = grid(2, 2, [[0, 0, "항목"], [0, 1, "금액"], [1, 0, "시험"], [1, 1, "20"]])
+    const blocks = [first, next].map((t, i) => {
+      TABLE_COLXS.set(t, [50, 250, 500])
+      CLIP_TABLES.add(t)
+      return tableBlock(t, i + 1)
+    })
+    mergeCrossPageTables(blocks)
+    assert.equal(blocks.length, 1)
+    assert.deepEqual(blocks[0].table!.cells.map(row => row.some(cell => cell.isHeader)), [false, true, false, false])
+    assert.ok(!blocksToMarkdown(blocks, { tableFormat: "gfm" }).includes("header_rows"))
+  })
+
+  it("머리 행과 글이 같은 행이 그 위에 있어도 되풀이된 자리의 행을 표시한다", () => {
+    // 첫 행은 머리 행과 글이 같지만 칸 자리가 다르다 — 뒤 쪽에서 되풀이된 것은 둘째 행이다
+    const first = grid(3, 3, [[0, 1, "항목"], [0, 2, "금액"], [1, 0, "항목"], [1, 1, "금액"], [2, 0, "장비"], [2, 1, "10"]])
+    const next = grid(2, 3, [[0, 0, "항목"], [0, 1, "금액"], [1, 0, "시험"], [1, 1, "20"]])
+    const blocks = [first, next].map((t, i) => {
+      TABLE_COLXS.set(t, [50, 200, 350, 500])
+      CLIP_TABLES.add(t)
+      return tableBlock(t, i + 1)
+    })
+    mergeCrossPageTables(blocks)
+    assert.equal(blocks.length, 1)
+    assert.deepEqual(blocks[0].table!.cells.map(row => row.some(cell => cell.isHeader)), [false, true, false, false])
+  })
+
+  it("머리 행이 되풀이되지 않은 쪽 넘김 표에는 머리 칸이 없다", () => {
+    const blocks = [1, 2].map(page => {
+      const t = grid(2, 2, [[0, 0, "장비 " + page], [0, 1, "10"], [1, 0, "운송 " + page], [1, 1, "5"]])
+      TABLE_COLXS.set(t, [50, 250, 500])
+      CLIP_TABLES.add(t)
+      return tableBlock(t, page)
+    })
+    mergeCrossPageTables(blocks)
+    assert.equal(blocks.length, 1)
+    assert.ok(blocks[0].table!.cells.every(row => row.every(cell => !cell.isHeader)))
+  })
+
   it("돌려놓은 머리 행은 문서 머리 행과 같은 정리를 거친 모양이다 (후행 빈 열 자르기·라틴 줄 잇기)", () => {
     // 셋째 열은 모든 쪽에서 비어 잘리고, "Unit⏎price" 는 문서 머리 행에서 한 줄로 이어진다
     const blocks = [10, 11].map(page => {

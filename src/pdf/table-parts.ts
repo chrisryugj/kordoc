@@ -259,7 +259,7 @@ export function mergeCrossPageTables(blocks: IRBlock[], pageHeights?: Map<number
           CELL_LINES.set(part.table.cells[last][c], U.concat(D.map(l => ({ ...l, l: l.l + dx, r: l.r + dx }))))
         }
         TABLE_COLXS.set(part.table, part.colXs)
-        rememberPageHeaders(part.table, prev, curr, part.headerRows)
+        rememberPageHeaders(part.table, prev, curr, part.headerRows, part.headerAt)
         placeJoined(blocks, i, j, part.table)
         continue
       }
