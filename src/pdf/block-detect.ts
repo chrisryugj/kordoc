@@ -650,6 +650,7 @@ export function detectKoreanListBlocks(blocks: IRBlock[]): void {
   // familyStack: 현재 리스트 run에서 등장한 family 순서 (얕은 → 깊은)
   let familyStack: string[] = []
   let lastTopLevelList: IRBlock | null = null
+  let lastDepth = 0
   // 직전에 리스트로 변환된 블록 인덱스 — 중첩(children 끌어올림)은 직전 블록이
   // 같은 리스트 run일 때만 허용 (사이에 낀 본문을 건너뛰면 블록 순서가 재배열됨)
   let prevListIdx = -2
@@ -698,16 +699,18 @@ export function detectKoreanListBlocks(blocks: IRBlock[]): void {
     if (depth === 0 || notIndented) {
       blocks[i] = listBlock
       lastTopLevelList = listBlock
-    } else if (lastTopLevelList && i === prevListIdx + 1) {
+      lastDepth = 0
+    } else if (lastTopLevelList && i === prevListIdx + 1 && depth > lastDepth) {
       // 하위 항목 → 직전 상위 항목의 children으로 (마크다운 들여쓰기)
       // 연속성 조건(i === prevListIdx + 1): 사이에 본문이 끼면 끌어올리지 않는다
       if (!lastTopLevelList.children) lastTopLevelList.children = []
       lastTopLevelList.children.push(listBlock)
       toRemove.add(i)
     } else {
-      // 상위 항목 없이 시작됐거나 본문으로 연속성이 끊긴 하위 family — 평면 리스트로
+      // 상위 항목 없이 시작됐거나 본문으로 연속성이 끊긴 하위 family, 그렇게 나온 항목의 형제는 평면 리스트로
       blocks[i] = listBlock
       lastTopLevelList = listBlock
+      lastDepth = depth
     }
     prevListIdx = i
   }

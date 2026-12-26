@@ -379,6 +379,13 @@ describe("결함 8 — 사이 본문을 건너뛴 리스트 중첩 순서 재배
     assert.equal(blocks[3].type, "list")
   })
 
+  it("본문 뒤에서 이어진 같은 단계 항목은 앞 항목 밑으로 들어가지 않는다 (기록관리 안내서 FAQ 의 ②·③)", () => {
+    const blocks = ["가. 이관 대상", "① 폐지 기관", "설명이 이어지는 본문", "② 사무를 넘겨받은 기관", "③ 상급 기관", "1) 세부 절차", "2) 확인 절차", "나. 이관 시기"].map(para)
+    detectKoreanListBlocks(blocks)
+    assert.deepEqual(blocks.map(b => [b.text, (b.children ?? []).map(c => c.text)]), [["가. 이관 대상", ["① 폐지 기관"]], ["설명이 이어지는 본문", []],
+      ["② 사무를 넘겨받은 기관", []], ["③ 상급 기관", ["1) 세부 절차", "2) 확인 절차"]], ["나. 이관 시기", []]])
+  })
+
   it("인접한 하위 항목 중첩은 기존과 동일하게 동작", () => {
     const blocks: IRBlock[] = [para("1. 추진 배경"), para("가. 현황"), para("나. 문제점"), para("2. 추진 계획")]
     detectKoreanListBlocks(blocks)
