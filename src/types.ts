@@ -352,8 +352,8 @@ export interface ParseOptions {
   removeHeaderFooter?: boolean
   /**
    * 위·아래첨자를 인라인 HTML `<sup>`·`<sub>` 로 표기 — 평문으로 펴면 "10⁴ m²" 가 "104 m2", "x_i" 가 "xi" 로 값이 바뀐다.
-   * 기본: HWPX·HWP·DOCX 켬(글자 모양에 적힌 첨자), PDF 끔(글자 크기·기준선으로 추정 — 논문·수식 문서는 true 권장.
-   * 공개 벤치 ODL 정답이 첨자를 평문으로 적어 기본값을 두지 않는다). false 면 모든 형식에서 평문. OCR 로 읽은 글은 늘 평문
+   * 기본: HWPX·HWP·DOCX 켬(글자 모양에 적힌 첨자), PDF 는 떼면 옆의 수가 다른 값이 되는 첨자만(글자 크기·기준선으로 추정한다.
+   * "국비 1,172⁵⁰%" → "1,17250%", "10⁻³" → "10-3". 논문·수식 문서는 true 권장). false 면 모든 형식에서 평문. OCR 로 읽은 글은 늘 평문
    */
   scriptTags?: boolean
   /** 평문 Markdown — 그림 자리 표시·링크 URL·밑줄(`<u>`)·굵게(`**`) 표기를 빼고 글만 (제목·목록·표 구조는 유지).

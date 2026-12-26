@@ -569,8 +569,9 @@ export async function parsePdf(buffer: ArrayBuffer, options?: ParseOptions): Pro
   }
   try {
     const { markdown, blocks, metadata, outline, warnings, isImageBased, pageQuality, qualitySummary, images, pages, ocrLines, pageImages } = await parsePdfDocument(buffer, options)
-    // 첨자 표기 — PDF 는 기하 추정이라 기본 끔(scriptTags: true 로 켠다)
-    return scriptsOff({ success: true, fileType: "pdf", markdown, blocks, metadata, outline, warnings, isImageBased, pageQuality, qualitySummary, images, pages, pageCount: metadata?.pageCount, ...(ocrLines ? { ocrLines } : {}), ...(pageImages ? { pageImages } : {}) }, options?.scriptTags !== true)
+    // 첨자 표기: PDF 는 기하 추정이라 기본 끔(scriptTags: true 로 켠다). 끈 채로도 걷으면 옆의 수가 다른 값이 되는 첨자는 남긴다
+    const parsed: ParseSuccess = { success: true, fileType: "pdf", markdown, blocks, metadata, outline, warnings, isImageBased, pageQuality, qualitySummary, images, pages, pageCount: metadata?.pageCount, ...(ocrLines ? { ocrLines } : {}), ...(pageImages ? { pageImages } : {}) }
+    return options?.scriptTags === true ? parsed : stripScriptTags(parsed, options?.scriptTags === undefined)
   } catch (err) {
     const isImageBased = err instanceof Error && "isImageBased" in err ? true : undefined
     return { success: false, fileType: "pdf", error: sanitizeError(err), code: classifyError(err), isImageBased }

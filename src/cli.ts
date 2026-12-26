@@ -85,7 +85,7 @@ program
   .option("--reflow-pages", "조판 캐시가 없어 쪽을 세지 못한 HWP·HWPX 구역을 렌더러로 줄을 다시 짜서 쪽을 센다 (pageMode reflow, 다시 짠 쪽부터 PAGE_BOUNDARY_APPROXIMATE 경고). 기본 켬, 글 40만 자나 문단·표 칸 50,000개를 넘는 문서는 이 옵션을 줄 때만 다시 짠다")
   .option("--no-reflow-pages", "줄을 다시 짜지 않고 그런 구역의 쪽을 섹션 단위로 근사 (pageMode section, 종전 기본)")
   .option("--keep-layout-tables", "테두리가 안 보이는 틀 표도 원본 표 구조 그대로 (기본: 보이는 대로 — 틀은 글, 칸으로 조립한 분수는 수식). patch 로 되돌릴 편집본은 이 옵션으로 뽑는다")
-  .option("--script-tags", "위·아래첨자를 <sup>·<sub> 로 표기 — PDF 는 기본 끔(논문·수식 PDF 에 권장), HWPX·HWP·DOCX 는 기본 켬")
+  .option("--script-tags", "위·아래첨자를 <sup>·<sub> 로 표기. 기본: HWPX·HWP·DOCX 는 켬, PDF 는 떼면 옆의 수가 바뀌는 첨자만(논문·수식 PDF 에 권장)")
   .option("--no-script-tags", "첨자 표기 끄기 — 모든 형식에서 평문(\"104 m2\")")
   .option("--plain", "평문 Markdown — 그림 자리 표시·링크 URL·밑줄/굵게 표기를 빼고 글만 (제목·목록·표 구조는 유지, 색인·RAG 용)")
   .option("--no-images", "이미지 바이트를 추출·출력하지 않음: 글자만 필요할 때 (그림 자리 표시는 남김, PDF 는 PNG 인코딩을 건너뜀)")

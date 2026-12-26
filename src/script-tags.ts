@@ -68,13 +68,29 @@ export function plainScripts(md: string): string {
 
 /** 파서가 넣은 첨자 표지 — 이스케이프된 \< 는 원문 글자 (escapeLiteralTags) */
 const TAG_RE = /(?<!\\)<\/?su[bp]>/g
+/**
+ * 걷으면 이웃한 수의 값이 달라지는 첨자: 숫자 바로 뒤의 숫자("국비 1,172<sup>50%</sup>" → "1,17250%", "10<sup>4</sup>" → "104")와
+ * 음수 지수("10<sup>-3</sup>" → "10-3"), 숫자 바로 앞에서 숫자로 끝난 첨자("(<sup>’27</sup>1,889억원)" → "(’271,889억원)")
+ */
+const NUMBER_SCRIPT = /(?<=\d)<(su[bp])>(?=[-−–]?\d)[^<\n]*<\/\1>|(?<!\\)<(su[bp])>[^<\n]*\d<\/\2>(?=\d)/g
 
 /**
  * 첨자 표기를 끈 결과(`scriptTags: false`, PDF·이미지 기본) — 마크다운·쪽별 마크다운·개요(outline)·IR 글(문단·span·각주·목록·표 칸·캡션)에서
- * 태그만 걷는다. 파이프라인은 그대로 돌고 끝에서 걷으므로 글자 순서는 첨자 판정 전과 같다
+ * 태그만 걷는다. 파이프라인은 그대로 돌고 끝에서 걷으므로 글자 순서는 첨자 판정 전과 같다. keepNumbers 면 걷었을 때 수의 값이 달라지는
+ * 첨자(NUMBER_SCRIPT)만 남긴다(PDF 기본)
  */
-export function stripScriptTags<T extends { markdown?: string; blocks?: IRBlock[]; pages?: Array<{ markdown: string }>; outline?: Array<{ text: string }> }>(r: T): T {
-  const s = (t: string) => (t.includes("<su") ? t.replace(TAG_RE, "") : t)
+export function stripScriptTags<T extends { markdown?: string; blocks?: IRBlock[]; pages?: Array<{ markdown: string }>; outline?: Array<{ text: string }> }>(r: T, keepNumbers = false): T {
+  const plain = (t: string) => t.replace(TAG_RE, "")
+  const s = (t: string) => {
+    if (!t.includes("<su")) return t
+    if (!keepNumbers) return plain(t)
+    let out = "", from = 0
+    for (const m of t.matchAll(NUMBER_SCRIPT)) {
+      out += plain(t.slice(from, m.index)) + m[0]
+      from = m.index + m[0].length
+    }
+    return out + plain(t.slice(from))
+  }
   const walk = (bs: IRBlock[] | undefined): void => {
     for (const b of bs ?? []) {
       if (b.text) b.text = s(b.text)

@@ -17,6 +17,7 @@ import { splitTwoColumnProse } from "../src/pdf/page-regions.js"
 import { toPlainMarkdown } from "../src/plain-markdown.js"
 import type { NormItem } from "../src/pdf/text-line.js"
 import { normalizeLabel } from "../src/form/match.js"
+import { FONT, HELLO, ab, build, page, stream } from "./review63-pdf-helpers.js"
 
 describe("첨자 태그 공용", () => {
   it("wrapScript — 공백은 태그 밖, 공백뿐이면 그대로", () => {
@@ -115,6 +116,18 @@ describe("scriptTags 끔 — 태그만 걷는다", () => {
     assert.equal(r.pages![0].markdown, "m2")
     assert.ok(!JSON.stringify(r.blocks).includes("<su"))
   })
+
+  it("PDF 기본: 걷으면 이웃한 수의 값이 달라지는 첨자만 남긴다 (지자체 업무계획의 재원 비율 \"국비 1,172⁵⁰%\")", () => {
+    const keep = (markdown: string) => stripScriptTags({ markdown }, true).markdown
+    assert.equal(keep("(국비 1,172<sup>50%</sup>, 군비 1,172<sup>50%</sup>)"), "(국비 1,172<sup>50%</sup>, 군비 1,172<sup>50%</sup>)")
+    assert.equal(keep("10<sup>4</sup> m<sup>2</sup>, H<sub>2</sub>O, x<sup>n</sup>"), "10<sup>4</sup> m2, H2O, xn")
+    assert.equal(keep("제3조<sup>1)</sup> 25<sup>※</sup> 3<sub>10</sub>"), "제3조1) 25※ 3<sub>10</sub>")
+    // 음수 지수(계량법 시행령 별표 "10⁻³ m")와, 수 앞에 작게 올려 적은 연도(재정운용전략협의회 안건 "(’²⁷1,889억원)")
+    assert.equal(keep("1 G ≙ 10<sup>-4</sup> T, 5<sup>a-1</sup>"), "1 G ≙ 10<sup>-4</sup> T, 5a-1")
+    assert.equal(keep("구축(<sup>’27</sup>1,889억원), 목표(<sup>’27</sup> 118개), log<sub>2</sub>8"), "구축(<sup>’27</sup>1,889억원), 목표(’27 118개), log<sub>2</sub>8")
+    // 원문 글자 "<sup>" 는 표지가 아니다
+    assert.equal(keep("5\\<sup>2\\</sup>"), "5\\<sup>2\\</sup>")
+  })
 })
 
 describe("PDF — 기준선·크기로 첨자 판정", () => {
@@ -123,6 +136,19 @@ describe("PDF — 기준선·크기로 첨자 판정", () => {
   it("왼쪽 글자에 붙은 작은 조각 — 뜨면 위, 가라앉으면 아래", () => {
     const line = [it0("10", 0, 100), it0("4", 10, 104, 7, 3.5), it0("m", 16, 100), it0("H", 30, 100), it0("2", 35, 98, 7, 3.5), it0("O", 38.5, 100)]
     assert.deepEqual(scriptKindsOfLine(line), [null, "sup", null, null, "sub", null])
+  })
+
+  it("왼쪽 글자와 떨어졌어도 바로 뒤가 숫자인 작은 숫자는 위첨자다 (보도자료 \"→ ’²⁷1.5만명\")", () => {
+    const line = [it0("0.4만명", 0, 100), it0("→", 40, 100), it0("’27", 50, 106, 7), it0("1.5", 61, 100), it0("만명", 76, 100)]
+    assert.deepEqual(scriptKindsOfLine(line), [null, null, "sup", null, null])
+    assert.equal(tagScripts("0.4만명 → ’271.5만명", [line]), "0.4만명 → <sup>’27</sup>1.5만명")
+    // 줄 머리, 그리고 숫자에 붙지 않거나 뜨지 않은 것
+    assert.deepEqual(scriptKindsOfLine([it0("4", 0, 102, 8, 4), it0("95.5", 4, 100)]), ["sup", null])
+    assert.deepEqual(scriptKindsOfLine([it0("4", 0, 102, 8, 4), it0("95.5", 9, 100)]), [null, null])
+    assert.deepEqual(scriptKindsOfLine([it0("4", 0, 98, 8, 4), it0("95.5", 4, 100)]), [null, null])
+    // 숫자가 아닌 표지와, 뒤에 본문 숫자가 없는 작은 숫자 둘
+    assert.deepEqual(scriptKindsOfLine([it0("*", 0, 102, 8, 4), it0("95.5", 4, 100)]), [null, null])
+    assert.deepEqual(scriptKindsOfLine([it0("매출", 0, 100), it0("3", 40, 106, 7), it0("4", 43.5, 106, 7)]), [null, null, null])
   })
 
   it("떨어져 선 작은 조각(줄 머리 각주 번호·표 칸 사이)은 첨자가 아니다", () => {
@@ -134,6 +160,23 @@ describe("PDF — 기준선·크기로 첨자 판정", () => {
     const line = [it0("10", 0, 100), it0("4", 10, 104, 7, 3.5), it0(" m", 14, 100)]
     assert.equal(tagScripts("104 m", [line]), "10<sup>4</sup> m")
     assert.equal(tagScripts("10-4 m", [line]), "10-4 m")
+    // "\" 뒤에 붙은 닫는 태그는 원문 글자 표기라 걷히지 않는다
+    assert.equal(tagScripts("10\\ m", [[it0("10", 0, 100), it0("\\", 10, 104, 7, 3.5), it0("m", 16, 100)]]), "10\\ m")
+  })
+
+  it("scriptTags 를 주지 않으면 수의 값이 달라지는 첨자만, true 면 모두, false 면 하나도 남기지 않는다", async () => {
+    const up = (text: string) => `/F1 7 Tf 4 Ts (${text}) Tj 0 Ts /F1 12 Tf `
+    const line = `BT /F1 12 Tf 72 700 Td (Share 1,172) Tj ${up("50%")}(, floor 30 m) Tj ${up("2")}ET\n`
+    const pdf = ab(build(["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", page(), stream(Buffer.from(HELLO + line)), FONT]))
+    const read = async (scriptTags?: boolean) => {
+      const r = await parse(pdf.slice(0), { ocr: false, scriptTags })
+      assert.ok(r.success)
+      assert.deepEqual(r.blocks.map(b => b.text).join("\n\n"), r.markdown.trim())
+      return r.markdown.split("\n").find(l => l.startsWith("Share"))
+    }
+    assert.equal(await read(), "Share 1,172<sup>50%</sup>, floor 30 m2")
+    assert.equal(await read(true), "Share 1,172<sup>50%</sup>, floor 30 m<sup>2</sup>")
+    assert.equal(await read(false), "Share 1,17250%, floor 30 m2")
   })
 
   it("2단 지면 저자 줄 — 떠 있는 소속 표시(∗†)가 단 경계에서 갈리지 않고 이름 줄에 붙는다 (ODL 185)", () => {
