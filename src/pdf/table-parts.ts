@@ -15,6 +15,7 @@
 
 import type { IRBlock, IRCell, IRTable } from "../types.js"
 import { CELL_LINES, CLIP_TABLES, EMPTY_PARTS, IMAGE_CELLS, TABLE_COLXS, TABLE_ROWYS, TABLE_TAIL } from "./table-meta.js"
+import { joinRuledParts } from "./ruled-join.js"
 import { CONTACT_HEAD, CONTACT_ROLE } from "./contact-table.js"
 import { SHARED_TAIL, markJoinedPages, rememberPageHeaders } from "./table-pages.js"
 import type { WrapLexicon } from "./line-wrap.js"
@@ -209,6 +210,11 @@ export function mergeCrossPageTables(blocks: IRBlock[], pageHeights?: Map<number
     // 이어짐을 가로막지 않게 (빈 조각의 뒤쪽 이음은 이미 앞선 차례에 시도했다)
     if (EMPTY_PARTS.has(curr.table)) { blocks.splice(j, 1); i++; continue }
     if (joined === null) continue
+    const ruled = joinRuledParts(prev, curr, pageHeights, lex)
+    if (ruled) {
+      placeJoined(blocks, i, j, ruled)
+      continue
+    }
     if (prev.table.cols !== curr.table.cols || prev.table.renderAsTable !== curr.table.renderAsTable || EMPTY_PARTS.has(prev.table)) continue
 
     // 좌우 경계 근접 검증 (폭 대비 비율)
@@ -362,7 +368,7 @@ function mergeColumnFlow(blocks: IRBlock[], pageHeights?: Map<number, number>, l
 function filledToFooter(prev: IRBlock, curr: IRBlock, boxes: IRBlock[]): boolean {
   const tops = boxes.filter(b => b.bbox && b.pageNumber === prev.pageNumber && b.bbox.y + b.bbox.height <= prev.bbox!.y + 1).map(b => b.bbox!.y + b.bbox!.height)
   const ys = TABLE_ROWYS.get(curr.table!)
-  if (!tops.length || !ys || ys.length < 2) return false
+  if (!tops.length || !ys || ys.length < 2 || !CLIP_TABLES.has(curr.table!)) return false
   const first = Math.min(Math.max(0, repeatedHeaderRows(prev.table!, curr.table!)), ys.length - 2)
   return prev.bbox!.y - Math.max(...tops) < ys[first] - ys[first + 1]
 }

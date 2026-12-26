@@ -421,7 +421,7 @@ export function extractBlocksWithGrids(
     if (grid.cells) { CLIP_TABLES.add(irTable); recordRowRules(irTable, grid.cells, grid.bbox, rawRules) }
     TABLE_COLXS.set(irTable, grid.colXs)
     if (grid.cells) recordFrameTitle(irTable, tableItems, pageNum)
-    if (grid.cells && finalRows === numRows) TABLE_ROWYS.set(irTable, grid.rowYs)
+    if (finalRows === numRows) TABLE_ROWYS.set(irTable, grid.rowYs)
     if (grid.continues) CONT_PARTS.set(irTable, grid.continues)
 
     // 빈 테이블(모든 셀이 빈 문자열) 스킵

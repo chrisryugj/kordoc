@@ -12,7 +12,7 @@ export const CLIP_TABLES = new WeakSet<IRTable>()
 export const FRAME_TITLE_BLOCKS = new WeakMap<IRTable, IRBlock>()
 /** 표의 열 경계 x (그리드 좌표, 오름차순) */
 export const TABLE_COLXS = new WeakMap<IRTable, number[]>()
-/** 클립 표 첫 조각(첫 쪽)의 행 경계 y (위→아래 내림차순) — 쪽 넘김으로 밀려난 첫 행 묶음의 높이를 잰다 (table-parts) */
+/** 표 첫 조각(첫 쪽)의 행 경계 y (위→아래 내림차순): 쪽 넘김으로 밀려난 첫 행 묶음의 높이(클립 표, table-parts)와 글 없는 띠의 높이(선 표, ruled-join)를 잰다 */
 export const TABLE_ROWYS = new WeakMap<IRTable, number[]>()
 /** 마지막 행 칸이 다음 쪽으로 넘어가 그 조각(CONT_PARTS)을 붙인 표 — 표가 실제로 끝나는 쪽과 그 쪽 조각의 밑변·높이
  *  (cell-continuation 이 기록, 쪽 넘김 잇기가 표 끝 자리로 본다) */
