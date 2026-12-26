@@ -91,8 +91,9 @@ export async function buildImageMap(
 
     // 그림이 아닌 미디어·OLE 파트(NEVER_READ_RE)는 ZIP 상한에서 빼고 세므로 풀지 않는다: 그림 관계가 .bin 을 가리키면
     // 90MB 짜리 셋(합계 270MB)을 상한(100MB) 밖에서 풀었다
-    if (NEVER_READ_RE.test(imgPath)) {
-      pushCapped(warnings, "DOCX 그림", "그림이 아닌 파트라 읽지 않음", { code: "SKIPPED_IMAGE", message: `그림이 아닌 파트라 읽지 않음: ${imgPath}` })
+    const normalizedImgPath = normalizePartPath(imgPath)
+    if (NEVER_READ_RE.test(normalizedImgPath) || NEVER_READ_RE.test(imgFile.name)) {
+      pushCapped(warnings, "DOCX 그림", "그림이 아닌 파트라 읽지 않음", { code: "SKIPPED_IMAGE", message: `그림이 아닌 파트라 읽지 않음: ${normalizedImgPath}` })
       continue
     }
 
