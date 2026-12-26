@@ -9,6 +9,7 @@
 import type { IRBlock } from "../types.js"
 import { TOC_BLOCKS } from "./table-roles.js"
 import { maxOf, minOf } from "./large-arrays.js"
+import { mapPuaText } from "../shared/pua.js"
 
 const PAGE_NUMBER = /^(?:\d{1,4}|[ivxlc]{1,7})$/i
 const CAPTION = /^(?:Table|Figure|Fig\.?)\s*\d+(?:\.\d+)*\s*[.:]/i
@@ -18,6 +19,20 @@ const DISPLAY_MATH = /=|[√∑∏∫∂∇≤≥≈≠∈∀∃]/
 
 /** 서술어와 마침표로 끝난 문장("…작성한다."·"…바랍니다.") */
 const SENTENCE = /[가-힣](?:다|(?<!개)요|오|[함음됨임])\.\s*[)」』”"]?$/
+
+/**
+ * 제목 아래 단계의 항목 부호. "□ 추진계획" 아래의 "ㅇ 사업비 : …"·"- …"·"* …" 줄은 글씨가 굵거나 표 글보다 커도 제목이 아니다.
+ * 이름을 가린 "○○시"와 앞뒤에 줄표를 둔 "- 목 차 -" 는 항목이 아니다
+ */
+const LOWER_ITEM = /^(?:ㅇ(?!ㅇ)|○(?!\s*○)|[◦❍•·∙․▪※→⇒☞*]|[-–―━](?!.*[-–―━]$))/
+
+/** 글자 수가 가장 많은 글자 크기. 그 크기의 글자가 min 자보다 적으면 0 (표지처럼 큰 글자 몇 줄뿐인 쪽은 본문 크기를 알 수 없다) */
+function bodySize(blocks: IRBlock[], min = 0): number {
+  const chars = new Map<number, number>()
+  for (const b of blocks) if (b.type !== "table" && b.text && b.style?.fontSize) chars.set(b.style.fontSize, (chars.get(b.style.fontSize) ?? 0) + b.text.length)
+  const [size, count] = [...chars].sort((a, b) => b[1] - a[1])[0] ?? [0, 0]
+  return count >= min ? size : 0
+}
 
 /** A running head sits in the outer band of the page with nothing beyond it and
  * spreads its parts to the page edges (tab-separated), usually with a page number. */
@@ -154,6 +169,7 @@ export function demoteNonHeadingRoles(blocks: IRBlock[], pageHeights: Map<number
     finish()
   }
   const listed = new Set([...byPage.values()].flatMap(listLines))
+  const docSize = bodySize(blocks), pageSizes = new Map([...byPage].map(([n, page]) => [n, bodySize(page, 300)]))
   for (let i = 0; i + 1 < blocks.length; i++) {
     const prose = blocks[i], reference = blocks[i + 1]
     const a = prose.bbox, b = reference.bbox, size = prose.style?.fontSize ?? 0
@@ -180,6 +196,8 @@ export function demoteNonHeadingRoles(blocks: IRBlock[], pageHeights: Map<number
     // 본문과 서체·크기가 같은 문장은 짧아도 제목이 아니고, 60자가 넘는 문장은 다른 서체나 조금 큰 글자(문서 가운데 값보다 커서 올라온 것)여도 본문이다
     const proseStyle = !!body && (body === `${block.style?.fontName}:${fsz}` ? text.length > 60 || SENTENCE.test(text)
       : text.length > 60 && SENTENCE.test(text) && fsz <= Number(body.split(":")[1]) * 1.35)
+    // 항목 부호로 시작해도 본문보다 훨씬 큰 줄은 제목이다(사전의 표제어 "• 家給人足(가급인족)" 은 10pt 본문에 13pt)
+    const lowerItem = LOWER_ITEM.test(mapPuaText(text)) && fsz <= Math.max(docSize, pageSizes.get(block.pageNumber ?? 0) ?? 0) * 1.25
     // A bare section number is the first part of the title that follows it.
     const next = blocks[i + 1]
     // 제목 가운데 위에 더 큰 글자로 따로 선 장 번호("2" ⏎ "The Lost Homeland")는 따로 선 제목이다(ODL 021)
@@ -257,7 +275,7 @@ export function demoteNonHeadingRoles(blocks: IRBlock[], pageHeights: Map<number
         Math.abs(o.bbox.x - box.x) <= size * 0.25 &&
         Math.min(o.bbox.y + o.bbox.height, box.y + box.height) - Math.max(o.bbox.y, box.y) >= o.bbox.height * 0.2) &&
       prev!.bbox!.y > box.y && next!.bbox!.y < box.y
-    if (listed.has(block) || numberedProse.has(block) || citedProse.has(block) || ocrFragment || crowdedOcr || tocEntry || proseStyle || kicker || byline || tiny || !/\p{L}/u.test(text) && !chapterNumber || /^[a-z]/.test(text) || CAPTION.test(text) || EQUATION_NUMBER.test(block.text) || DISPLAY_MATH.test(text) ||
+    if (listed.has(block) || lowerItem || numberedProse.has(block) || citedProse.has(block) || ocrFragment || crowdedOcr || tocEntry || proseStyle || kicker || byline || tiny || !/\p{L}/u.test(text) && !chapterNumber || /^[a-z]/.test(text) || CAPTION.test(text) || EQUATION_NUMBER.test(block.text) || DISPLAY_MATH.test(text) ||
         // 닫는 괄호가 여는 괄호보다 많으면 앞 줄에서 이어진 문장 조각이다 ("Fact-checking) and is used …") — "1)"·"가)" 앞머리 번호는 빼고 센다
         unbalancedClose(text.replace(/^\s*[\dA-Za-z가-힣ⅰ-ⅹ]{1,3}\)\s*/, "")) ||
         isRunningHead(block, page, pageHeights.get(block.pageNumber ?? 0))) {

@@ -124,3 +124,25 @@ describe("본문 글씨로 적은 문장은 제목이 아니다", () => {
     assert.deepEqual(kept([few, line("세부 내용은 다음과 같다.")]), ["세부 내용은 다음과 같다."])
   })
 })
+
+describe("하위 항목 부호로 시작하는 줄은 제목이 아니다", () => {
+  const prose = body("가온시는 주민이 편하게 이용할 수 있도록 창구를 넓히고 안내를 새로 정비하였으며 이용 시간도 늘렸다. ".repeat(6), 100)
+  const line = (text: string, size = 12, face = "Title") => head(text, 400, 90, size, face)
+  it("ㅇ·-·*·※·☞ 로 시작하면 굵거나 조금 커도 본문이다", () => {
+    for (const text of ["ㅇ 사업비 : 300백만원", "- 주민 의견을 구정에 반영", "* 전년 대비 3% 증가", "※ 문의: 총무과", "☞ 현장에서 바로 처리", "◦ 품종 개발과 보급", "\u{f080f} 도로 현황을 집계"]) {
+      assert.deepEqual(kept([prose, line(text)]), [], text)
+    }
+  })
+  it("본문보다 훨씬 큰 줄과 부호가 아닌 줄은 둔다", () => {
+    // 사전의 표제어는 10pt 본문에 13pt 다. 이름을 가린 ○○시, 앞뒤에 줄표를 둔 "- 목 차 -", □ 로 시작하는 큰 항목은 하위 항목이 아니다
+    for (const b of [line("• 家給人足(가급인족)", 13), line("○○시 주민참여예산"), line("- 목 차 -"), line("□ 추진 방향"), line("추진 방향")]) {
+      assert.deepEqual(kept([prose, b]), [b.text])
+    }
+  })
+  it("표지처럼 큰 글자 몇 줄뿐인 쪽은 문서의 본문 크기와 비교한다", () => {
+    const cover: IRBlock[] = [head("세 입", 300, 90, 28), head("․ 세 출", 340, 90, 28), head("예 산", 380, 90, 28)]
+    const next = { ...prose, pageNumber: 2, bbox: { ...prose.bbox!, page: 2 } }
+    assert.deepEqual(kept([...cover, next]), ["세 입", "․ 세 출", "예 산"])
+  })
+})
+
