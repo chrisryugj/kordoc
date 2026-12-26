@@ -11,6 +11,9 @@ const CELL_LINES = 40
 
 const flat = (s: string | undefined): string => (s ?? "").replace(/\s+/g, " ").trim()
 
+/** 보이는 글이 같은데 바뀐 블록에 붙이는 말 (CLI·MCP 같이) */
+export const SAME_TEXT_NOTE = "(글은 같고 그림이나 단계·링크·각주·강조·합친 칸 같은 꾸밈이 바뀜)"
+
 /** 이전·이후 글을 max 자로 줄이되 처음 달라지는 자리가 들게 한다. 앞에서만 자르면 긴 문단의 뒤쪽 변경이 두 글에서 같아 보였다 */
 export function changedExcerpts(before: string, after: string, max: number): [string, string] {
   let same = 0
@@ -38,7 +41,8 @@ export function cellChangeLines(rows: CellDiff[][]): string[] {
     }
     row.forEach((c, i) => {
       const [x, y] = changedExcerpts(flat(c.before), flat(c.after), CELL_CHARS)
-      if (c.type !== "unchanged" && x !== y) out.push(`${rb}행 ${i + 1}열: ${x || "(빈칸)"} → ${y || "(빈칸)"}`)
+      if (c.type === "modified" && c.before === c.after) out.push(`${rb}행 ${i + 1}열: 그림이 바뀜`)
+      else if (c.type !== "unchanged" && x !== y) out.push(`${rb}행 ${i + 1}열: ${x || "(빈칸)"} → ${y || "(빈칸)"}`)
     })
   }
   return out.length > CELL_LINES ? [...out.slice(0, CELL_LINES), `… 외 ${out.length - CELL_LINES}곳`] : out

@@ -8,7 +8,7 @@ import { extractHwpxMetadataOnly } from "../hwpx/parser.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { inspectOle2Format, inspectZipFormat, UNSUPPORTED_OLE2_LABEL } from "../detect.js"
 import { flattenStructuredListItems } from "../table/builder.js"
-import { cellChangeLines, changedExcerpts } from "../diff/excerpt.js"
+import { cellChangeLines, changedExcerpts, SAME_TEXT_NOTE } from "../diff/excerpt.js"
 import type { IRBlock } from "../types.js"
 import { PARSE_EXTENSIONS, READ_DOCUMENT_EXTENSIONS, MAX_FILE_SIZE, safePath, describeError, capResponseText, MAX_RESPONSE_CHARS, MAX_METADATA_FILE_SIZE, readValidatedFile, detectFormatFromHeader, withPasswordHints } from "./shared.js"
 import { heavyTool } from "./limits.js"
@@ -472,7 +472,7 @@ export function registerParseTools(mcp: McpServer): void {
 
         const textOf = (block: IRBlock | undefined): string => block?.type === "list" && block.listMarker !== undefined
           ? blocksToMarkdown([block]).replace(/\s+/g, " ")
-          : block?.text || (block?.table ? "[테이블]" : "")
+          : block?.text || (block?.table ? `[테이블] ${block.table.caption ?? ""}`.trimEnd() : "")
         /** withSame 이 아니면 같은 블록 줄을 뺀다 */
         const report = (withSame: boolean): string => {
           const lines = [
@@ -488,7 +488,7 @@ export function registerParseTools(mcp: McpServer): void {
               lines.push(`~ ${after}${d.similarity !== undefined ? ` (${Math.min(99, Math.round(d.similarity * 100))}%)` : ""}`)
               const cells = d.cellDiffs ? cellChangeLines(d.cellDiffs) : []
               if (before !== after) lines.push(`  이전: ${before}`)
-              else if (!cells.length) lines.push("  (글은 같고 단계·링크·각주·강조·합친 칸 같은 꾸밈이 바뀜)")
+              else if (!cells.length) lines.push(`  ${SAME_TEXT_NOTE}`)
               lines.push(...cells.map(line => `  ${line}`))
             } else if (withSame || d.type !== "unchanged") {
               const text = textOf(d.after ?? d.before)
