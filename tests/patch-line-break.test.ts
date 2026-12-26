@@ -89,10 +89,10 @@ for (const format of FORMATS) {
       const column = await patched(COLUMN, "첫 칸의 글", "첫 칸의 글<br>새로 더한 문장")
       assert.deepEqual([column.applied, column.notes, column.back], [1, [], "첫 칸의 글\n새로 더한 문장\n둘째 칸의 글\n\n둘째 문단 글"])
     })
-    it("넣지 못하는 줄이면 알리고, 앞줄 끝에 이어 붙이지 않는다", async () => {
-      const r = await file(BOX, "상자 안의 글", "상자 안의 글<br>경 찰 청")
-      if (format === "hwpx") assert.deepEqual(r, { text: "상자 안의 글¶경 찰 청¶둘째 문단 글", notes: [] })
-      else assert.deepEqual([r.text, r.notes.length], ["상자 안의 글¶둘째 문단 글", 1])
+    it("띄어 쓴 줄도 새 줄로 넣고, 넣지 못하는 줄이면 알리고 앞줄 끝에 이어 붙이지 않는다", async () => {
+      assert.deepEqual(await file(BOX, "상자 안의 글", "상자 안의 글<br>경 찰 청"), { text: "상자 안의 글¶경 찰 청¶둘째 문단 글", notes: [] })
+      const r = await file(BOX, "상자 안의 글", "상자 안의 글<br>사각형입니다.")
+      if (format === "hwp") assert.deepEqual([r.text, r.notes.length], ["상자 안의 글¶둘째 문단 글", 1])
     })
     it("상자를 비우면 빈 상자가 되고, 행이 남는다는 알림은 없다", async () => {
       const r = await patched("| **굵은** 상자 글 |\n| --- |\n\n둘째 문단 글", "**굵은** 상자 글", "<br>")

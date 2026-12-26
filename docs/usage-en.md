@@ -417,7 +417,7 @@ Entries with `partial: true` (marked "partial" below) were applied, but not exac
 | `INLINE_OBJECT` | an edit that overlaps an equation, overlapped characters, a form object or a click-here field |
 | `CONTROL_CHAR` | new text or a paragraph containing control characters (tab, field, ...) |
 | `RANGE_TAG` | replacing a whole paragraph that carries range tags (highlight, character style) |
-| `WHITESPACE_UNSTABLE` | text whose whitespace changes when read back |
+| `WHITESPACE_UNSTABLE` | text that would read back as different text (such as the auto-generated shape caption "사각형입니다."). Text that differs only in spacing is written as is |
 | `FORCED_LINE_BREAK` | line boundaries of a paragraph or cell with forced line breaks cannot be kept |
 | `PARA_SPLIT` | partial edit of a fragment of one paragraph that was split into several blocks |
 | `HEAD_MARKER` | the paragraph head marker (bullet, auto number, check box) belongs to the paragraph shape; only the text is applied (partial). An edit that only checks or unchecks the box is not applied |

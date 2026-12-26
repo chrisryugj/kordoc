@@ -31,7 +31,7 @@ import { noteObjectMove } from "./cell-plan.js"
 import { cellHeads } from "./cell-heads.js"
 import { cellBox } from "./check-box.js"
 import { applyCellEdit, cellTextMatchesScan, scanCellText, CELL_COMPLEX_SKIP, STYLE_ONLY_SKIP, stripCellTokens, extractCellTokens } from "./table-patch.js"
-import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker, scriptSpans, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP } from "./markdown-units.js"
+import { splitMarkdownUnits, normForMatch, rereadsDifferent, REREAD_SKIP, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker, scriptSpans, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP } from "./markdown-units.js"
 import { maskMath, sameMaths } from "../math-span.js"
 import { mapPuaText } from "../shared/pua.js"
 import { lineBreakTextSplices } from "./line-break-edit.js"
@@ -565,8 +565,8 @@ export class HwpxSession {
     if (newPlain === origPlain) return 0
 
     // 기록 후 재파싱 sanitize에서 변형되는 텍스트는 무손실 약속이 깨짐
-    if (sanitizeText(newPlain) !== newPlain) {
-      return skip("WHITESPACE_UNSTABLE", "공백 정규화 불안정 텍스트 — 패치 시 원문 보존 불가로 미지원")
+    if (rereadsDifferent(newPlain)) {
+      return skip("WHITESPACE_UNSTABLE", REREAD_SKIP)
     }
 
     // 바뀐 자리만 고친다(patchHwpx 와 같은 minimalTextSplices): 굵은 run·hp:t 안 탭 요소를 그대로 둔다. 종전엔 문단 글을 첫 run

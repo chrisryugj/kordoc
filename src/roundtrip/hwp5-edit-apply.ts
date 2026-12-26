@@ -14,7 +14,7 @@ import { besideBox, cellBox5, skipBoxPara } from "./check-box.js"
 import { cellHeads, headedCellEdit, newRowHeads, noteHeads, type CellHeads } from "./cell-heads.js"
 import { stageTableRows, stageRowOps, rowOpsFromPairs, type RowTemplate } from "./hwp5-table-rows.js"
 import { findRuns, keptRestyled, knownFlags, planRunEdits, prepareFallback, sameCellText, styledText, type CellEdit, type StyledText } from "./text-fallback.js"
-import { alignUnits, looseRaw, normForMatch, sanitizeText, parseGfmTable, summarize, isInlineColumnTable, oneCellLines, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, literalMarks, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, isNotedLine, notelessCellLines, NOTED_LINES_SKIP, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
+import { alignUnits, looseRaw, normForMatch, rereadsDifferent, REREAD_SKIP, parseGfmTable, summarize, isInlineColumnTable, oneCellLines, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, literalMarks, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, isNotedLine, notelessCellLines, NOTED_LINES_SKIP, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
 import { markBreaks, breaksToLines } from "../table/break-marks.js"
 import { CELL_BR, hasNonTextMarkup, MD_LINK } from "../table/md-escape.js"
 import { cellMarkdown, patchColumnCells, stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, cellLineRestyled, cellLinesRestyled, matchesOutsideNested, notelessCell, notelessText, oneCellChunk, CELL_COMPLEX_SKIP, EMPHASIS_NOTE, STYLE_ONLY_SKIP } from "./table-patch.js"
@@ -257,8 +257,8 @@ function patchParagraph(
   if (newPlain === origPlain) return noteEdited ? (noteApplied ? 1 : 0) : skip("STYLE_ONLY", "텍스트 외 변경(헤딩 레벨/서식)만 감지 — 스타일 변경은 미지원")
   // 재파싱 정리에서 바뀌는 글(이중 공백 등)은 미지원 — 단 원문 문단이 이미 그 꼴(마크다운에 이중 공백이 그대로 보이는 문단)이면
   // 같은 렌더 경로라 허용한다: 바뀐 자리만 고쳐 원문 띄어쓰기는 그대로 남는다 (HWPX patcher 와 같다)
-  if (sanitizeText(newPlain) !== newPlain && sanitizeText(origPlain) === origPlain) {
-    return Math.max(skip("WHITESPACE_UNSTABLE", "공백 정규화 불안정 텍스트 — 패치 시 원문 보존 불가로 미지원"), noteApplied ? 1 : 0)
+  if (rereadsDifferent(newPlain) && !rereadsDifferent(origPlain)) {
+    return Math.max(skip("WHITESPACE_UNSTABLE", REREAD_SKIP), noteApplied ? 1 : 0)
   }
 
   // 바뀐 자리 계산용 원문 평문: 편집본과 같은 마크다운 경로(공백 접힘·표지 걷기)를 거쳐야 diff 가 고친 자리만 잡는다
@@ -367,7 +367,7 @@ function patchGfmCells(
       /** 줄(문단) 더하기·빼기 (#249). 이 경로로 못 다루는 칸이면 false */
       const editLines = (): boolean => {
         const b = beforeParts.map(gfmCellToPlain), a = afterParts.map(gfmCellToPlain)
-        if (!b.every(l => l !== null) || !a.every(l => l !== null && !l.includes("\n") && sanitizeText(l) === l)) return false
+        if (!b.every(l => l !== null) || !a.every(l => l !== null && !l.includes("\n") && !rereadsDifferent(l))) return false
         if (b.join("\n") === a.join("\n")) {
           const restyled = beforeStyled.some((l, i) => cellLineRestyled(l, afterStyled[i]))
           if (restyled) cellSkip("STYLE_ONLY", STYLE_ONLY_SKIP)
@@ -402,7 +402,7 @@ function patchGfmCells(
         })
         if (before === after) { applied += noteDone; continue }
         if (normForMatch(para.rawText) !== normForMatch(before)) { cellSkip("CELL_MAP_MISS", "셀 텍스트 불일치 — 소스맵 신뢰 불가"); applied += noteDone; continue }
-        if (afterEach.some(l => sanitizeText(l!) !== l)) { cellSkip("WHITESPACE_UNSTABLE", "공백 정규화 불안정 텍스트 — 미지원"); applied += noteDone; continue }
+        if (afterEach.some(l => rereadsDifferent(l!))) { cellSkip("WHITESPACE_UNSTABLE", REREAD_SKIP); applied += noteDone; continue }
         const style = noted ? undefined : cellLineStyles(origRows[r][c], editedRows[r][c], ctx.charBook)(0, after)
         const n = stageParaPatch(ctx.scans[para.sectionIndex], para, after, cellSkip, ctx.keepLineseg, before, style) // 바뀐 자리만 — 굵은 조각 등 run 유지
         if (n && !noted && afterStyled.some((a, i) => cellEmphasisMissed(beforeStyled[i], a, style, true))) noteEmphasis()
@@ -434,7 +434,7 @@ function patchGfmCells(
         if (before === after) { applied += noteDone; continue }
         if (after.includes("\n")) { cellSkip("CELL_LINE_CHANGE", "셀 내 줄바꿈 추가는 미지원 (v1)"); applied += noteDone; break }
         if (normForMatch(para.rawText) !== normForMatch(before)) { cellSkip("CELL_MAP_MISS", "셀 텍스트 불일치 — 소스맵 신뢰 불가"); applied += noteDone; break }
-        if (sanitizeText(after) !== after) { cellSkip("WHITESPACE_UNSTABLE", "공백 정규화 불안정 텍스트 — 미지원"); applied += noteDone; break }
+        if (rereadsDifferent(after)) { cellSkip("WHITESPACE_UNSTABLE", REREAD_SKIP); applied += noteDone; break }
         const style = noted ? undefined : cellLineStyles(origRows[r][c], editedRows[r][c], ctx.charBook)(k, after)
         const n = stageParaPatch(ctx.scans[para.sectionIndex], para, after, cellSkip, ctx.keepLineseg, before, style) // 바뀐 자리만 — 굵은 조각 등 run 유지
         if (n && !noted && cellEmphasisMissed(styledBefore, styledAfter, style, true)) emphMissed = true
@@ -652,7 +652,7 @@ function editCell5(
   // 줄(문단) 더하기·빼기, 강제 줄바꿈 든 칸 문단 (#249): 강조 표지가 있으면 줄마다 서식을 맞댈 수 있을 때. 글 없는 문단은
   // 제자리에 둔다. 그 밖은 아래 종전 처리
   if ((byPlan?.changed || nonEmpty.length > 0 && newLines.length > 0 && (newLines.length !== nonEmpty.length || (origLineCount !== undefined && origLineCount !== nonEmpty.length)))
-    && lines.every(l => !l.includes("\n") && sanitizeText(l) === l)) {
+    && lines.every(l => !l.includes("\n") && !rereadsDifferent(l))) {
     const rawLines = byPlan ? plain(byPlan.before) : nonEmpty.flatMap(p => p.rawText.split("\n")).filter(l => normForMatch(l) !== "")
     const split = (md: string) => md.replace(CELL_BR, "\n").split("\n").filter(l => stripCellTokens(l).trim())
     const styles = cellStyles(byPlan?.before ?? split(before), byPlan?.after ?? split(after), rawLines, lines, ctx.charBook)
@@ -668,8 +668,8 @@ function editCell5(
   if (origLineCount !== undefined && nonEmpty.length > 0 && origLineCount !== nonEmpty.length) {
     return skip("FORCED_LINE_BREAK", "셀 줄 경계 매핑 모호 (문단 내 줄바꿈) — 미지원")
   }
-  const unstable = newLines.find(l => sanitizeText(l) !== l)
-  if (unstable !== undefined) return skip("WHITESPACE_UNSTABLE", "공백 정규화 불안정 텍스트 — 패치 시 원문 보존 불가로 미지원")
+  const unstable = newLines.find(rereadsDifferent)
+  if (unstable !== undefined) return skip("WHITESPACE_UNSTABLE", REREAD_SKIP)
 
   // 빈 셀(모든 문단이 빈)은 빈 문단들 자체가 채움 대상 — stageParaPatch가 빈 문단 채우기를 지원
   const targets = nonEmpty.length > 0 ? nonEmpty : cell.paras

@@ -17,7 +17,7 @@ import {
   scanSectionXml, buildParagraphSplices, applySplices, allLinesegRemovalSplices, findElementEnd, shownText,
   type ScanTable, type ScanCell, type ScanParagraph, type SpliceEdit,
 } from "./source-map.js"
-import { alignUnits, normForMatch, sanitizeText, summarize } from "./markdown-units.js"
+import { alignUnits, normForMatch, rereadsDifferent, REREAD_SKIP, summarize } from "./markdown-units.js"
 import type { TablePatchCtx } from "./table-patch.js"
 import type { BorderVariants } from "./border-variants.js"
 import { styleParagraphRuns, textCharPrs, EMPH_SCRIPT } from "./inline-edit.js"
@@ -171,7 +171,7 @@ export function patchTableRows(input: RowOpsInput): number {
     const template = order.find(k => typeof fitRow(k, made) !== "string") ?? order[0]
     const cells = fitRow(template, made)
     if (typeof cells === "string") return skip("TABLE_ROW_CHANGE", cells)
-    if (cells.some(c => c.lines.some(l => sanitizeText(l) !== l))) return skip("WHITESPACE_UNSTABLE", "삽입 행에 공백 정규화 불안정 텍스트 — 미지원")
+    if (cells.some(c => c.lines.some(rereadsDifferent))) return skip("WHITESPACE_UNSTABLE", REREAD_SKIP)
     insertPlans.push({ entry: ins, template, cells })
   }
 

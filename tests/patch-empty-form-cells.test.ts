@@ -149,12 +149,12 @@ describe("빈 칸에 숨은 안내 글자 색", () => {
     assert.equal((await look(out, "자양로 117")).color, "#000000")
   })
 
-  it("글자를 띄운 값(공백 정규화로 달라지는 글)도 같은 색이다", async () => {
+  it("글자를 띄운 값(다시 읽으면 빈칸이 빠지는 글)도 같은 색이다", async () => {
     const form = [[text("성명"), blank(1)], [text("주소"), blank()]]
     assert.equal((await look(await fill(form, "| 성명 |  |", "| 성명 | 홍 길 동 |"), "홍 길 동")).color, "#000000")
     const lines = await fill(form, "| 성명 |  |", "| 성명 | 한 줄<br>두 줄 |")
-    assert.match(await part(lines, "section0"), /<hp:t>한 줄<hp:lineBreak\/>두 줄<\/hp:t>/)
-    assert.equal((await look(lines, "한 줄")).color, "#000000")
+    assert.match(await part(lines, "section0"), /<hp:t>한 줄<\/hp:t>(?:(?!<\/hp:tc>)[\s\S])*<hp:t>두 줄<\/hp:t>/)
+    for (const line of ["한 줄", "두 줄"]) assert.equal((await look(lines, line)).color, "#000000")
     const white = [[text("성명", 2), blank(2)], [text("주소"), blank()]]
     assert.equal((await look(await fill(white, "| 성명 |  |", "| 성명 | 홍 길 동 |"), "홍 길 동")).color, "#FFFFFF")
   })

@@ -1,6 +1,6 @@
 /** 단일 문단의 실제 줄바꿈은 보존하고 각 줄의 변경 범위만 치환한다. */
 import { decodeXmlEntities, escapeXmlText, type ScanParagraph, type SpliceEdit } from "./source-map.js"
-import { sanitizeText } from "./markdown-units.js"
+import { rereadsDifferent, sanitizeText } from "./markdown-units.js"
 
 export function buildEmbeddedLineSplices(para: ScanParagraph, xml: string, newLines: string[]): SpliceEdit[] | null {
   const tokens: { from: number; to: number; start: number; end: number }[] = []
@@ -32,7 +32,7 @@ export function buildEmbeddedLineSplices(para: ScanParagraph, xml: string, newLi
     const line = lines[i]
     const orig = line.trim()
     const next = newLines[i]
-    if (sanitizeText(next) !== next || /[\r\n]/.test(next) || /[\uD800-\uDFFF]/u.test(next)
+    if (rereadsDifferent(next) || next !== next.trim() || /[\r\n]/.test(next) || /[\uD800-\uDFFF]/u.test(next)
       || decodeXmlEntities(escapeXmlText(next)) !== next) return null
     let prefix = 0
     while (prefix < orig.length && prefix < next.length && orig[prefix] === next[prefix]) prefix++

@@ -27,7 +27,7 @@ import {
 import { patchZipEntries } from "./zip-patch.js"
 import { checkPatchIntegrity } from "./integrity.js"
 import { stripHeadMarker, stripShownHeadMarker, scriptSpans,
-  splitMarkdownUnits, joinBoxLines, looseRaw, normForMatch, sanitizeText, unescapeGfm, summarize, parseGfmTable, parseHtmlTable, htmlCellInnerToLines, literalMarks,
+  splitMarkdownUnits, joinBoxLines, looseRaw, normForMatch, rereadsDifferent, REREAD_SKIP, sanitizeText, unescapeGfm, summarize, parseGfmTable, parseHtmlTable, htmlCellInnerToLines, literalMarks,
   alignUnits, alignUnitsEx, alignImageNames, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, removeNoteMarks, NOTE_TEXT_UNSUPPORTED,
   coarsePairDoubtful, COARSE_PAIR_SKIP, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP, type MdUnit,
 } from "./markdown-units.js"
@@ -677,12 +677,9 @@ function patchParagraphUnit(
     return noteApplied ? 1 : 0
   }
 
-  // 단일 hp:t로 합쳐 기록하면 재파싱 sanitize에서 변형되는 텍스트(run 경계 이중 공백 등)
-  //: 기록 후 동일 렌더가 보장되지 않으므로 미지원. 단 원문 문단이 이미 그 꼴(균등 띄어쓰기 "기   간"이 마크다운에
-  // 그대로 보이는 서식 문단)이면 같은 렌더 경로를 타므로 허용한다: 바뀐 자리만 고쳐 원문 띄어쓰기는 그대로 남는다
   const lines = breaksToLines(newPlain)
-  if (sanitizeText(lines) !== lines && sanitizeText(origPlain) === origPlain) {
-    return Math.max(skip("WHITESPACE_UNSTABLE", "공백 정규화 불안정 텍스트 — 패치 시 원문 보존 불가로 미지원"), noteApplied ? 1 : 0)
+  if (rereadsDifferent(lines) && !rereadsDifferent(origPlain)) {
+    return Math.max(skip("WHITESPACE_UNSTABLE", REREAD_SKIP), noteApplied ? 1 : 0)
   }
 
   const xml = ctx.scans[mapping.para.sectionIndex]?.xml
@@ -735,8 +732,8 @@ function patchLineBreakParagraph(
   if (!sameMaths(o.maths, n.maths)) return skip("MATH_EDIT", MATH_EDIT_SKIP)
   let origNorm = o.plain, newNorm = n.plain, flags = flagsPerChar(n.segs, n.flags)
   if (newNorm === origNorm) return skip("STYLE_ONLY", "텍스트 외 변경(헤딩 레벨/서식)만 감지 — 스타일 변경은 미지원")
-  if (newNorm.split("\n").some(l => sanitizeText(l) !== l) && origNorm.split("\n").every(l => sanitizeText(l) === l)) {
-    return skip("WHITESPACE_UNSTABLE", "공백 정규화 불안정 텍스트 — 패치 시 원문 보존 불가로 미지원")
+  if (rereadsDifferent(newNorm) && !rereadsDifferent(origNorm)) {
+    return skip("WHITESPACE_UNSTABLE", REREAD_SKIP)
   }
   // 빈 줄(줄바꿈 둘)로 갈라진 조각 — 문단 전체 글에서 이 조각 자리만 바꾼다
   if (orig.part !== undefined) {

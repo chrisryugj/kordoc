@@ -16,7 +16,7 @@ import {
   type SectionScan, type ScanCell, type ScanParagraph, type ScanTable, type SpliceEdit,
 } from "./source-map.js"
 import {
-  looseRaw, normForMatch, noScriptTags, sanitizeText, unescapeGfm, summarize,
+  looseRaw, normForMatch, noScriptTags, rereadsDifferent, REREAD_SKIP, unescapeGfm, summarize,
   CELL_TABLE, replicateGfmTable, parseGfmTable, unescapeGfmCell, isInlineColumnTable, oneCellLines, boxLines, columnCellEdits,
   replicateHtmlTable, replicateTableToHtml, parseHtmlTable, htmlCellInnerToLines, literalMarks, extractTopLevelTables,
   splitCellNote, isNotedLine, notelessCellLines, NOTED_LINES_SKIP, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP, type MdUnit, type HtmlCellRow, type HtmlRowInfo, type MappedCell,
@@ -222,7 +222,9 @@ function gfmRenderStable(editedRows: string[][], cols: number): boolean {
   if (!replica || replica.length !== editedRows.length) return false
   // 이스케이프만 다른 글은 같다: LLM 은 "9~10월"·"단가*" 를 이스케이프 없이 쓰고 렌더는 강조 표지까지 이스케이프하는데, 그대로 견주면
   // 그런 칸이나 굵은 칸이 하나만 있어도 행을 더하거나 뺄 수 없었다
-  return replica.every((row, r) => row.length === editedRows[r].length && row.every((c, j) => unescapeGfmCell(c.text) === unescapeGfmCell(editedRows[r][j])))
+  // 빈칸만 다른 글도 같다("발 표 자" 는 다시 읽으면 "발표자")
+  const tight = (md: string) => unescapeGfmCell(md).replace(/\s+/g, "")
+  return replica.every((row, r) => row.length === editedRows[r].length && row.every((c, j) => tight(c.text) === tight(editedRows[r][j])))
 }
 
 // ── HTML 표 ──
@@ -681,12 +683,7 @@ function editCell(
   const splices: SpliceEdit[] = []
   let sectionIndex = -1
 
-  // 기록될 텍스트가 재파싱 sanitize에서 변형되면(이중 공백 등) 무손실이 깨짐
-  // 재파싱과 같은 단위로 본다: 인라인 블록 칸은 문단마다, 그 밖은 칸 글 전체 — 균등배분 합치기는 30자 이하 글에만 걸려 줄 하나("ㅇ 발 표")와
-  // 칸 전체가 다르게 정리된다. 줄마다 보면 손대지 않은 줄 때문에 칸 편집을 통째 거부했다
-  const whole = newLines.join("\n")
-  const unstable = irCell && !hasInlineCellBlocks(irCell) ? sanitizeText(whole) !== whole : newLines.some(l => sanitizeText(l) !== l)
-  if (unstable) return skip("WHITESPACE_UNSTABLE", "공백 정규화 불안정 텍스트 — 패치 시 원문 보존 불가로 미지원")
+  if (newLines.some(rereadsDifferent)) return skip("WHITESPACE_UNSTABLE", REREAD_SKIP)
 
   if (byPlan || ctx.structure && !plan?.objects.some(Boolean) && (newLines.length > Math.max(nonEmpty.length, 1) || nonEmpty.length > 1 && newLines.length < nonEmpty.length)) {
     // 새 줄의 첨자·강조는 그 줄 마크다운 조각대로 (평문이 같은 줄만)

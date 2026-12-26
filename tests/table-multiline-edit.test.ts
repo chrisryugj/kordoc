@@ -102,7 +102,7 @@ for (const [name, raws, lines] of [
   ["blank embedded line", ["first&#10;&#10;second"], ["first", "", "edited"]],
   ["line addition", ["first&#10;second"], ["first", "second", "third"]],
   ["line deletion", ["first&#10;second"], ["first"]],
-  ["unstable spaces", ["first&#10;second"], ["first", "two  spaces"]],
+  ["text read back as a shape caption", ["first&#10;second"], ["first", "사각형입니다."]],
   ["lone high surrogate", ["first&#10;second"], ["first", "edited\uD800"]],
   ["lone low surrogate", ["first&#10;second"], ["first", "edited\uDC00"]],
   ["invalid control", ["first&#10;second"], ["first", "edited\u0001"]],
@@ -112,6 +112,13 @@ for (const [name, raws, lines] of [
     assert.equal(buildEmbeddedLineSplices(para, xml, lines), null)
   })
 }
+
+it("writes a line whose spaces the parser would collapse as is", () => {
+  const { xml, para } = sourceParagraph(["first&#10;second"])
+  const splices = buildEmbeddedLineSplices(para, xml, ["first", "two  spaces"])
+  assert.ok(splices)
+  assert.match(applySplices(xml, splices), /first&#10;two {2}spaces/)
+})
 
 
 it("public patch path preserves CRLF split across two runs and an untouched entity", async () => {

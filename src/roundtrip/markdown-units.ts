@@ -945,6 +945,14 @@ export function splitCellNote(
   return { before: removeNoteMarks(before.slice(0, bm.index).trimEnd(), marks).text, after: r.text, noted: true }
 }
 
+/**
+ * 문서에 써도 다시 읽으면 다른 글이 되는가: 파서가 빼거나 바꾸는 글자(개체 대체 글, 사용자 정의 영역 기호 등)가 들었다. 빈칸만 달라지는 글은
+ * 아니다. 낱말을 지워 빈칸이 겹친 줄이나 "발 표 자" 처럼 띄어 쓴 줄은 쓴 대로 넣는다
+ */
+export const rereadsDifferent = (text: string): boolean => sanitizeText(text).replace(/\s+/g, "") !== text.replace(/\s+/g, "")
+
+export const REREAD_SKIP = "다시 읽으면 다른 글이 되는 글(개체 대체 글 등)이라 적용하지 않음"
+
 /** 각주 표기로 끝나는 칸 줄 */
 export const isNotedLine = (line: string): boolean => /\(주: [\s\S]*\)$/.test(line.trim())
 
@@ -1002,7 +1010,7 @@ export function planNoteEdits(origNote: string, newNote: string, bodies: string[
   for (let k = 0; k < before.length; k++) {
     if (normForMatch(after[k]) === before[k]) continue
     if (!after[k].trim()) return "각주 글 비우기는 미지원 — 각주 글 수정 미적용"
-    if (sanitizeText(after[k]) !== after[k]) return "공백 정규화 불안정 텍스트 — 각주 글 수정 미적용"
+    if (rereadsDifferent(after[k])) return REREAD_SKIP
     edits.push({ index: k, before: before[k], after: after[k] })
   }
   return edits
