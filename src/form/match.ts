@@ -25,7 +25,7 @@ const digitsOf = (v: string): string => /\d\s*[~∼～]\s*\d/.test(v) ? "" : v.r
 /** 시각 하나: 14:30·14:30:05.0·14시 30분. "3시간" 은 아니다 */
 const CLOCK = /\d{1,2}(?:(?::\d{2}){1,2}(?:[.,]\d+)?|\s*시(?!간)(?:\s*\d{1,2}\s*분)?)/.source
 /** 날짜 뒤에 적은 시각(시각 범위·"14~16시"·시간대 포함)부터 끝까지 */
-const TIME_TAIL = new RegExp("(?<![\\d:])(?:\\d{1,2}\\s*[~∼～]\\s*(?=\\d{1,2}\\s*시))?" + CLOCK + "(?:\\s*[~∼～-]\\s*(?:오전|오후)?\\s*" + CLOCK + "|[+-]\\d{2}:?\\d{2})?\\D*$")
+const TIME_TAIL = new RegExp("(?<![\\d:])(?:\\d{1,2}\\s*[~∼～]\\s*(?=\\d{1,2}\\s*시))?" + CLOCK + "(?:\\s*[~∼～-]\\s*(?:(?:오전|오후)\\s*)?" + CLOCK + "|[+-]\\d{2}:?\\d{2})?\\D*$")
 /** 붙여 쓴 날짜와 시각: 20261225143000·20261225T1430 */
 const STAMP = /^(\D*\d{8})[T\s]?(?:[01]\d|2[0-3])[0-5]\d(?:[0-5]\d)?\D*$/
 
@@ -54,18 +54,21 @@ function parseYMD(v: string): { y: string; yy: string; m: string; d: string } | 
   return { y, yy: y.slice(2), m, d: day }
 }
 
-const DATE_TOKEN_RUN = /^(?:yyyy|yy|mm|dd|m|d)+$/i
+/** 영문자 덩어리가 날짜 토큰만으로 이루어졌나. yyyy·mm·dd 는 yy·m·d 를 두 번 적은 것이라 이 셋만 본다: 긴 것과 짧은 것을 함께 두면 m 이 이어진 덩어리를 나누는 경우를 모두 따져 글자마다 시간이 1.6배가 됐다 */
+const DATE_TOKEN_RUN = /^(?:yy|m|d)+$/i
 const DATE_TOKEN = /yyyy|yy|mm|dd|m|d/gi
-/** 서식의 시각 자리: hh:mm·h시 m분·hhmmss. 앞이 날짜 토큰이나 T 여도 시각이다(yyyymmddhhmm·ddThh:mm) */
-const CLOCK_SLOT = /(?<=^|[^a-z]|dT?)hh?(?::?mm?(?::?ss?)?|\s*시(?:\s*mm?\s*분)?)(?![a-z])/gi
+/** 서식의 시각 자리: hh:mm·h시 m분 s초·hhmmss. 앞이 날짜 토큰이나 T 여도 시각이다(yyyymmddhhmm·ddThh:mm). 뒤의 Z 는 시각 자리 밖의 글자다(hh:mm:ssZ) */
+const CLOCK_SLOT = /(?<=^|[^a-z]|dT?)hh?(?::?mm?(?::?ss?)?|\s*시(?:\s*mm?\s*분(?:\s*ss?\s*초)?)?)(?![a-y])/gi
 
 /** 값에 적힌 시각 [시, 분, 초]. 시각이 없거나 둘(14:00~16:00)이면 null */
 function parseClock(v: string): [number, number, number] | null {
-  const tail = TIME_TAIL.exec(v)?.[0] ?? ""
+  // 시간대(+09:00)는 둘째 시각이 아니다. 줄표는 시각 범위(14:00-16:00)와 같은 꼴이라 더하기 꼴만 뗀다
+  const tail = (TIME_TAIL.exec(v)?.[0] ?? "").replace(/\+\d{2}:?\d{2}(?=\D*$)/, "")
   const found = STAMP.test(v) ? v.replace(/\D/g, "").slice(8).match(/../g) : /[~∼～]/.test(tail) ? null : tail.match(/\d+/g)
   if (!found || (tail.match(new RegExp(CLOCK, "g")) ?? []).length > 1) return null
   const [h, m = 0, s = 0] = found.map(Number)
-  const hour = h < 12 && /오후|\bpm\b/i.test(v) ? h + 12 : h === 12 && /오전|\bam\b/i.test(v) ? 0 : h
+  // 숫자에 붙여 쓴 2:30pm 과 점을 찍은 p.m. 도 오후다
+  const hour = h < 12 && /오후|(?<![a-z])p\.?m\.?(?![a-z])/i.test(v) ? h + 12 : h === 12 && /오전|(?<![a-z])a\.?m\.?(?![a-z])/i.test(v) ? 0 : h
   return hour <= 24 && m < 60 && s < 60 ? [hour, m, s] : null
 }
 
@@ -95,7 +98,7 @@ function fmtDate(v: string, style: string): string {
         if (date.getUTCDate() !== +p.d) unknown = true // 2월 30일에는 요일이 없다
         return "일월화수목금토"[date.getUTCDay()] + (run.length === 4 ? "요일" : "")
       }
-      if (/^h+$/i.test(run)) unknown = true // 분 없이 적은 hh
+      if (/^(?:h+|s+)$/i.test(run)) unknown = true // 분 없이 적은 hh, 시각 자리 밖에 남은 ss
       if (!DATE_TOKEN_RUN.test(run)) return run
       filled = true
       if (/m{3}/i.test(run)) unknown = true
@@ -154,7 +157,7 @@ function fmtRRN(v: string, style: string): string {
 export function formatFillValue(value: string, format?: string): string {
   if (!format) return value
   const ci = format.indexOf(":")
-  const kind = ci >= 0 ? format.slice(0, ci) : format
+  const kind = (ci >= 0 ? format.slice(0, ci) : format).toLowerCase()
   const style = ci >= 0 ? format.slice(ci + 1) : ""
   if (kind === "date") return fmtDate(value, style)
   if (kind === "phone") return fmtPhone(value, style)

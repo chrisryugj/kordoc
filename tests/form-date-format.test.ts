@@ -1,6 +1,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { formatFillValue } from "../src/form/match.js"
+import { budget } from "./time-budget.js"
 
 describe("formatFillValue date style token boundaries (#462)", () => {
   it("leaves literal English words containing mm/dd/yy untouched", () => {
@@ -54,5 +55,50 @@ describe("날짜 서식의 요일과 시각", () => {
     same("2026-03-15 14:30", "date:yyyy.mm.dd hh") // 분이 없는 시각
     same("2026-03-15", "date:mmm d, yyyy") // 영문 달 이름은 넣지 못한다
     same("2026-03-15", "date:recommended")
+  })
+})
+
+describe("날짜 서식: 초, 오전·오후 표기, 시간대, 종류 이름", () => {
+  const same = (value: string, format: string) => assert.equal(formatFillValue(value, format), value, format)
+
+  it("초 자리와 그 뒤의 Z, 한글 서식의 초를 채운다", () => {
+    assert.equal(formatFillValue("2026-12-25 14:30:05", "date:yyyy-mm-ddThh:mm:ssZ"), "2026-12-25T14:30:05Z")
+    assert.equal(formatFillValue("2026-12-25 14:30:05", "yyyy년 m월 d일 h시 m분 s초"), "2026년 12월 25일 14시 30분 5초")
+  })
+
+  it("시각 자리 밖에 홀로 남은 초 토큰은 채우지 못하므로 값을 그대로 둔다", () => {
+    same("2026-12-25 14:30:05", "date:yyyy-mm-dd ss")
+    same("2026-12-25 14:30:05", "date:yyyy-mm-dd hh:mm ss")
+  })
+
+  it("숫자에 붙여 쓴 am·pm 과 점을 찍은 a.m.·p.m. 을 읽는다", () => {
+    assert.equal(formatFillValue("2026-12-25 2:30pm", "date:yyyy-mm-dd hh:mm"), "2026-12-25 14:30")
+    assert.equal(formatFillValue("2026-12-25 2:30 p.m.", "date:yyyy-mm-dd hh:mm"), "2026-12-25 14:30")
+    assert.equal(formatFillValue("2026-12-25 12:05am", "date:yyyy-mm-dd hh:mm"), "2026-12-25 00:05")
+    assert.equal(formatFillValue("2026-12-25 2:30 PM", "date:yyyy-mm-dd hh:mm"), "2026-12-25 14:30")
+  })
+
+  it("시간대가 붙은 값의 시각을 읽고, 줄표로 적은 시각 범위는 그대로 둔다", () => {
+    assert.equal(formatFillValue("2026-12-25T14:30:00+09:00", "date:yyyy. m. d. hh:mm"), "2026. 12. 25. 14:30")
+    assert.equal(formatFillValue("2026-12-25T14:30+0900", "date:yyyy. m. d. hh:mm"), "2026. 12. 25. 14:30")
+    assert.equal(formatFillValue("2026-12-25T14:30:00+09:00", "date:yyyy. m. d."), "2026. 12. 25.")
+    same("2026. 12. 25. 14:00-16:00", "date:yyyy.mm.dd hh:mm")
+  })
+
+  it("종류 이름은 대문자로 적어도 된다", () => {
+    assert.equal(formatFillValue("2026-12-25", "DATE:YYYY-MM-DD"), "2026-12-25")
+    assert.equal(formatFillValue("2026-12-25", "Date:yy.mm.dd"), "26.12.25")
+    assert.equal(formatFillValue("010 1234 5678", "PHONE:hyphen"), formatFillValue("010 1234 5678", "phone:hyphen"))
+  })
+
+  it("같은 토큰 글자가 길게 이어진 서식과 빈칸이 긴 값도 바로 끝난다", () => {
+    // 토큰 덩어리 판정이 m 을 mm 과 m 으로 나누는 경우를 모두 따져 44자에 12초가 걸렸다(글자마다 1.6배)
+    let t = performance.now()
+    same("2026-12-25", "date:" + "m".repeat(44) + "x")
+    assert.ok(performance.now() - t < budget(500), `${(performance.now() - t).toFixed(0)}ms`)
+    // 시각 범위 표지 뒤의 빈칸을 두 자리에서 나눠 받아 빈칸 수의 제곱만큼 걸렸다(6만 자에 2.6초)
+    t = performance.now()
+    assert.equal(formatFillValue("2026-12-25 14:00 ~" + " ".repeat(60000), "date:yyyy.mm.dd"), "2026.12.25")
+    assert.ok(performance.now() - t < budget(500), `${(performance.now() - t).toFixed(0)}ms`)
   })
 })
