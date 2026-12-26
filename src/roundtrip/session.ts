@@ -25,10 +25,8 @@ import {
 import { patchZipEntries } from "./zip-patch.js"
 import { refreshHwpxPreview } from "./preview-text.js"
 import { resolveSectionEntryNames } from "./hwpx-entries.js"
-import {
-  resolveParagraphMappings, resolveHeaderEntryName, removeNoteMarks, buildTableOrdinals, buildOrigUnits, diffUnitLists,
-  type ParaMapping,
-} from "./patcher.js"
+import { resolveHeaderEntryName, removeNoteMarks, diffUnitLists } from "./patcher.js"
+import { resolveParagraphMappings, buildTableOrdinals, buildOrigUnits, type ParaMapping } from "./block-map.js"
 import { noteObjectMove } from "./cell-plan.js"
 import { cellBox } from "./check-box.js"
 import { applyCellEdit, cellTextMatchesScan, scanCellText, CELL_COMPLEX_SKIP, STYLE_ONLY_SKIP, stripCellTokens, extractCellTokens } from "./table-patch.js"

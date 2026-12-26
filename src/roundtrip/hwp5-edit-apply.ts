@@ -6,7 +6,8 @@
 
 import type { IRBlock, IRCell, IRTable, PatchSkip, PatchSkipCode } from "../types.js"
 import type { SkipFn } from "./skip-why.js"
-import { boxLinesChanged, textUnitStyled, fallbackText, tableUnitCells, hiddenCellEdits, HIDDEN_CELL_SKIP, fallbackScope, type OrigUnit } from "./patcher.js"
+import { textUnitStyled, fallbackText, tableUnitCells, hiddenCellEdits, HIDDEN_CELL_SKIP, fallbackScope } from "./patcher.js"
+import { boxLinesChanged, type OrigUnit } from "./block-map.js"
 import { cellParas5, stageCellLines, type CellLineStyles } from "./hwp5-cell-lines.js"
 import { noteObjectMove, planCellEdit, skipObjectMove, type CellPlan } from "./cell-plan.js"
 import { besideBox, cellBox5, skipBoxPara } from "./check-box.js"

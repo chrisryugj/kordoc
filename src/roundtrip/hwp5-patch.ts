@@ -31,7 +31,8 @@ import {
   FLAG_COMPRESSED, FLAG_ENCRYPTED, FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES,
 } from "../hwp5/record.js"
 import type { ExtractedImage, IRBlock, PatchOptions, PatchResult, PatchSkip, DiffResult } from "../types.js"
-import { boxPictures, breaksShown, buildOrigUnits, diffUnitLists, filledBoxesAsText, patchHwpx, patchInput, fallbackText, type OrigUnit } from "./patcher.js"
+import { breaksShown, diffUnitLists, filledBoxesAsText, patchHwpx, patchInput, fallbackText } from "./patcher.js"
+import { boxPictures, buildOrigUnits, type OrigUnit } from "./block-map.js"
 import { previewTextFromBlocks, PREVIEW_IMAGE_NOTE } from "./preview-text.js"
 import { fixTopLevelLastMark } from "./hwp5-cell-lines.js"
 import { dropPlacementNotes, newParaAfterObject, noteMovedParas } from "./structure-edit.js"

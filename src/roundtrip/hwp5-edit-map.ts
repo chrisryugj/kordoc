@@ -1,7 +1,7 @@
 /** HWP5 패치의 편집 대응(hwp5-patch.ts 에서 나눔): 마크다운 단위 ↔ 섹션 스캔 문단(`resolveParaMappings`)·표(`resolveTableMappings`) */
 
 import type { IRBlock, IRTable } from "../types.js"
-import { pageTextBlocks } from "./patcher.js"
+import { pageTextBlocks } from "./block-map.js"
 import { normForMatch, noScriptTags, removeNoteMarks, noteMarksOf } from "./markdown-units.js"
 import { stripCellTokens } from "./table-patch.js"
 import type { ScanCell5, ScanPara5, ScanTable5, SectionScan5 } from "./hwp5-patch.js"
