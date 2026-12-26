@@ -253,8 +253,10 @@ export function listRows(left: NormItem[], right: NormItem[]): Set<NormItem> {
     const name = names.find(l => Math.abs(l[0].y - row[0].y) <= l[0].fontSize * 0.5)
     return name && startsNewItem("", mergeLineSimple(name)) ? [{ row, name, x: minOf(row.map(i => i.x)) }] : []
   })
-  // 쌍점으로 시작하는 값과 같은 자리에서 시작하면 쌍점 앞에 부호 값이 있어도("(0x01) : 버전 존재") 그 목록의 값이다
-  const xs = rows.filter(r => COLON_HEAD.test(mergeLineSimple(r.row))).map(r => r.x)
+  // 쌍점으로 시작하는 값과 같은 자리에서 시작하면 쌍점 앞에 부호 값이 있어도("(0x01) : 버전 존재") 그 목록의 값이다. 폭이 두 글자를 넘는데 쌍점뿐인
+  // 조각은 빼고 본다. OCR 이 오른쪽 단의 보기 두 줄을 쌍점 한 글자로 읽으면 왼쪽 단의 보기가 모두 오른쪽 단 줄과 합쳐졌다(수능 국어)
+  const misread = (i: NormItem) => /^\s*[:：]\s*$/.test(i.text) && i.w > 2 * i.fontSize
+  const xs = rows.filter(r => COLON_HEAD.test(mergeLineSimple(r.row)) && !r.row.some(misread)).map(r => r.x)
   return new Set(rows.filter(r => xs.some(x => Math.abs(x - r.x) <= 2)).flatMap(r => [...r.name, ...r.row]))
 }
 

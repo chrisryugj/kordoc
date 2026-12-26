@@ -65,6 +65,14 @@ describe("PDF 쌍점으로 시작하는 값", () => {
     assert.deepEqual([...listRows(left, right)].map(i => i.text), ["• 첫째 비트", ": 예약", "• 둘째 비트", "(0x01) : 있음"])
   })
 
+  it("OCR 이 보기 두 줄을 쌍점 한 글자로 읽은 넓은 조각은 값이 아니다 (수능 국어)", () => {
+    const left = ["① 왼쪽 단의 보기", "② 왼쪽 단의 보기"].map((t, k) => item(t, 71, 400 - k * 22, 200))
+    const right = (w: number) => [item(":", 300, 400, w), item("② 오른쪽 단의 보기", 300, 378, 160)]
+    assert.equal(listRows(left, right(160)).size, 0)
+    // 값을 비워 둔 서식 줄("1. 명칭 :")의 쌍점은 값의 자리다
+    assert.equal(listRows(left, right(4)).size, 4)
+  })
+
   it("목록 위에 나란히 놓인 상자 글은 목록보다 먼저 읽는다", () => {
     const got = order([item("사업 내용", 90, 440, 60), item("2025년", 430, 440, 50), ...plan()])
     assert.ok(paired(got), got.join("|"))
