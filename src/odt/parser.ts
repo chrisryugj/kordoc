@@ -103,6 +103,31 @@ function readMetadata(root: Element | undefined, version: string | null): Docume
   return Object.keys(present).length ? present : undefined
 }
 
+/**
+ * 숨은 문단 필드(ODF 1.3 3부 §7.7.11)가 이 문단을 숨기는가: 조건이 참인 필드가 있으면 숨기되, 거짓인 필드가 하나라도 있으면 보인다.
+ * 조건식은 계산하지 않고 저장된 판정(text:is-hidden, §19.821)을 본다. 각주·메모·글상자 안 필드는 그 안 문단 것이다
+ */
+function hiddenByField(paragraph: Element, depth = 0): boolean {
+  let hidden = false
+  const look = (parent: Element, level: number): boolean => {
+    checkDepth(level)
+    for (const el of elementChildren(parent)) {
+      if (el.namespaceURI !== TEXT || el.localName === "note") continue
+      if (el.localName === "hidden-paragraph") {
+        if (!isHiddenField(el)) return false
+        hidden = true
+      } else if (!look(el, level + 1)) return false
+    }
+    return true
+  }
+  return look(paragraph, depth) && hidden
+}
+
+/** 숨은 글·숨은 문단 필드의 저장된 판정(§19.821, boolean). 없으면 조건을 알 수 없어 보이는 것으로 둔다 */
+function isHiddenField(field: Element): boolean {
+  return field.getAttributeNS(TEXT, "is-hidden")?.trim() === "true"
+}
+
 /** 목록 항목 안에서 여는 하위 목록이 물려받는 것. resume 은 글 없는 상위 항목의 첫 하위 목록: 앞 번호를 잇는다. label 은 항목의 첫 글이 제목이면 그 제목이 받을 번호 */
 interface OuterList { name: string; level: number; counts: ListCounts; resume: boolean; label?: () => string }
 
@@ -312,7 +337,7 @@ class OdtReader {
   /** 제목 번호 양식의 수준별 마지막 번호. 글상자 안 제목은 본문과 따로 글상자끼리 세고, 도형 글의 제목은 번호가 없다(undefined). LibreOffice 화면과 같다 */
   private headingCounts: ListCounts | undefined = []
   private readonly boxHeadingCounts: ListCounts = []
-  /** 숨긴 글(text:display="none")을 하나라도 내지 않았는가 — 경고용 */
+  /** 숨긴 글(text:display="none"·숨은 글 필드·스크립트 필드)을 하나라도 내지 않았는가 — 경고용 */
   hiddenTextSkipped = false
   /** 메모(office:annotation), 문서 순서. 본문에는 섞지 않는다 */
   readonly memos: MemoNote[] = []
@@ -404,6 +429,10 @@ class OdtReader {
 
   /** label 은 제목 글 앞에 붙일 번호(headingLabel) */
   private readParagraph(element: Element, depth: number, copies: number, label?: () => string): IRBlock[] {
+    if (hiddenByField(element, depth)) {
+      if (element.textContent?.trim()) this.hiddenTextSkipped = true
+      return []
+    }
     const blocks: IRBlock[] = []
     const parts: string[] = []
     const notes: Note[] = []
@@ -568,6 +597,15 @@ class OdtReader {
             // 채울 자리 표지(ODF 1.3 3부 §7.7.2): 글은 "여기에 무엇을 넣나" 안내라 문서 글이 아니다. HWPX·HWP5 미기입 누름틀처럼
             // includeFieldPlaceholders 일 때만 낸다(종전 출력)
             if (this.options?.includeFieldPlaceholders) visit(inline, level + 1, link, false, script)
+            break
+          case "script":
+            // 스크립트 필드(§7.7.9)의 글은 소스 코드다. 화면에도 인쇄에도 나오지 않는다
+            if (inline.textContent?.trim()) this.hiddenTextSkipped = true
+            break
+          case "hidden-text":
+            // 숨은 글 필드(§7.7.4): 조건이 참이면 보이지 않는 글
+            if (!isHiddenField(inline)) visit(inline, level + 1, link, false, script)
+            else if (inline.textContent?.trim()) this.hiddenTextSkipped = true
             break
           case "page-number":
           case "page-count":
@@ -1048,7 +1086,7 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
   // 펼침 인자로 넘기지 않는다(머리글 표 칸 글 문단이 많을 수 있다)
   if (header.length) { const body = blocks.splice(0); for (const b of header) blocks.push(b); for (const b of body) blocks.push(b) }
   for (const b of footer) blocks.push(b)
-  if (reader.hiddenTextSkipped) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "ODT 숨긴 글(text:display=none) 출력 제외" })
+  if (reader.hiddenTextSkipped) warnings.push({ code: "HIDDEN_TEXT_FILTERED", message: "ODT 숨긴 글(text:display=none·숨은 글과 숨은 문단 필드·스크립트 필드) 출력 제외" })
   if (reader.overlappedCells) {
     warnings.push({ code: "TRUNCATED_TABLE", message: `ODT 표 병합 칸이 겹쳐 칸 ${reader.overlappedCells}개의 글을 앞 병합 칸에 잇거나 병합을 줄였습니다` })
   }
