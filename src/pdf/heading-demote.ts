@@ -11,6 +11,8 @@ import { TOC_BLOCKS } from "./table-roles.js"
 import { maxOf, minOf } from "./large-arrays.js"
 import { mapPuaText } from "../shared/pua.js"
 
+/** 파서가 글에 넣는 밑줄·첨자 표지. 판정은 표지를 뺀 글로 한다. 꺾쇠로 적은 제목("<조문 대비표>")은 표지가 아니라 글이다 */
+const INLINE_TAGS = /(?<!\\)<\/?(?:u|sup|sub)>/g
 const PAGE_NUMBER = /^(?:\d{1,4}|[ivxlc]{1,7})$/i
 const CAPTION = /^(?:Table|Figure|Fig\.?)\s*\d+(?:\.\d+)*\s*[.:]/i
 const EQUATION_NUMBER = /\t\(\d{1,3}[a-z]?\)\s*$/
@@ -83,7 +85,7 @@ const ITEM_KINDS = ["①", "㉠", "1)", "(가)"]
  * ("3. 취약점 증명" 아래에 적을 자리를 비워 둔 신고서). 차례 줄은 제목이 서로 다른 셋부터다("Parameters⇥1" 은 설명서의 항목 이름)
  */
 function listLines(page: IRBlock[]): IRBlock[] {
-  const lines = page.map(b => ({ b, text: b.type === "table" ? "" : (b.text ?? "").replace(/<[^>]+>/g, "").trim() }))
+  const lines = page.map(b => ({ b, text: b.type === "table" ? "" : (b.text ?? "").replace(INLINE_TAGS, "").trim() }))
   const contents = lines.filter(l => CONTENTS_LINE.test(l.text))
   const found = new Set(contents.map(l => l.text.replace(CONTENTS_LINE, ""))).size >= 3 ? contents.map(l => l.b) : []
   let run: IRBlock[] = [], kind = "", first = 0, last = 0, scattered = false
@@ -173,7 +175,7 @@ export function demoteNonHeadingRoles(blocks: IRBlock[], pageHeights: Map<number
   for (let i = 0; i + 1 < blocks.length; i++) {
     const prose = blocks[i], reference = blocks[i + 1]
     const a = prose.bbox, b = reference.bbox, size = prose.style?.fontSize ?? 0
-    const source = reference.text?.replace(/<[^>]+>/g, "").trim() ?? ""
+    const source = reference.text?.replace(INLINE_TAGS, "").trim() ?? ""
     if ((prose.type !== "heading" && prose.type !== "paragraph" && prose.type !== "list") ||
         (reference.type !== "heading" && reference.type !== "paragraph") ||
         (prose.text?.length ?? 0) < 40 || !a || !b || size <= 0 ||
@@ -187,7 +189,7 @@ export function demoteNonHeadingRoles(blocks: IRBlock[], pageHeights: Map<number
   for (let i = 0; i < blocks.length; i++) {
     const block = blocks[i]
     if (block.type !== "heading" || !block.text) continue
-    const text = block.text.replace(/<[^>]+>/g, "").trim()
+    const text = block.text.replace(INLINE_TAGS, "").trim()
     const fsz = block.style?.fontSize ?? 0
     // A part title between two runs of contents entries is itself an entry.
     const tocEntry = i > 0 && TOC_BLOCKS.has(blocks[i - 1]) && TOC_BLOCKS.has(blocks[i + 1])

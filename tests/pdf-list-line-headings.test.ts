@@ -151,3 +151,19 @@ describe("하위 항목 부호로 시작하는 줄은 제목이 아니다", () =
   })
 })
 
+describe("꺾쇠로 적은 제목은 표지가 아니라 글이다", () => {
+  const prose = body("가온시는 주민이 편하게 이용할 수 있도록 창구를 넓히고 안내를 새로 정비하였으며 이용 시간도 늘렸다. ".repeat(6), 100)
+  it("밑줄·첨자 표지만 빼고 판정한다", () => {
+    // 전에는 꺾쇠 안의 글까지 표지로 지워, 글자 없는 줄로 보고 본문으로 되돌렸다
+    for (const text of ["<조문 대비표>", "< 규제 개요 >", "<u>추진 방향</u>"]) {
+      assert.deepEqual(kept([prose, head(text, 400, 90, 13)]), [text], text)
+    }
+    assert.deepEqual(kept([prose, head("<u>━━━━━</u>", 400, 90, 13)]), [])
+  })
+  it("여는 꺾쇠가 길게 이어진 줄도 바로 끝난다", () => {
+    const t = performance.now()
+    kept([head("<".repeat(60000), 100), prose])
+    assert.ok(performance.now() - t < budget(500), `${(performance.now() - t).toFixed(0)}ms`)
+  })
+})
+
