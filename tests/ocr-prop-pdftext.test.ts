@@ -26,6 +26,7 @@ import { wrapUnderlineRuns } from "../src/pdf/underline.js"
 import { ocrVectorOps, scanVectorGlyphs } from "../src/pdf/vector-glyphs.js"
 import { byY } from "../src/pdf/y-window.js"
 import type { IRBlock, ParseWarning } from "../src/types.js"
+import { assertGrowth, elapsed } from "./time-budget.js"
 
 const W = 595, H = 842
 /** 왼쪽 아래 (x, y) 에 놓인 글 상자. 글꼴 이름이 "ocr" 이면 인식한 글이다 */
@@ -457,18 +458,15 @@ prop("번호 목록의 하위 항목은 바로 이어질 때만 앞 번호 안�
   assert.ok(blocks.every(b => (b.type === "list") === b.text!.includes(" ")), "기호 붙은 글만 목록이다")
 })
 
-// 교차점마다 다른 교차점을 다 훑으면 열 배가 넘는다
+// 교차점마다 다른 교차점을 다 훑으면 열 배가 넘는다. CPU 시계가 15.6ms 씩 늘어나는 Windows CI 에서 작은 쪽이 16ms 로 나와 6.9배가 된 적이 있어 assertGrowth 로 견준다
 it("괘선 교차점 수가 같으면 큰 격자 하나를 찾는 시간은 작은 격자 열여섯 개를 찾는 시간의 네 배를 넘지 않는다", () => {
-  const time = (size: number, count: number) => Math.min(...[1, 2, 3].map(() => {
-    const start = process.cpuUsage()
+  const find = (size: number, count: number) => elapsed(() => {
     for (let i = 0; i < count; i++) {
       const lines = grid(steps(0, 20, size - 1), steps(size * 20, -20, size - 1)), [found] = buildTableGrids(lines.horizontals, lines.verticals)
       assert.deepEqual([found.rowYs.length, found.colXs.length], [size, size])
     }
-    return process.cpuUsage(start).user
-  }))
-  const ratio = time(200, 1) / time(50, 16)
-  assert.ok(ratio < 4, `${ratio}배`)
+  })
+  return assertGrowth(find(50, 16), find(200, 1), a => a * 4)
 })
 
 const paint = (data: Uint8Array | Uint8ClampedArray, size: number, kind: number) => ({ width: size, height: size, kind, data })
