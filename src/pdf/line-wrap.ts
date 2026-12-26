@@ -18,6 +18,7 @@
  */
 
 import type { BoundingBox, IRBlock } from "../types.js"
+import { markContinuedList } from "../table/markdown.js"
 import { WRAP_DICT_PACKED } from "./wrap-dict-data.js"
 
 /** 줄 글에서 판정에 방해되는 마크업 — 밑줄·취소선 표시 (page-blocks 가 아이템 글에 감싼 것) */
@@ -710,25 +711,44 @@ function footnoteBetween(a: IRBlock, f: IRBlock, b: IRBlock, next: string, lex?:
 /**
  * 쪽별 사영용 블록 — 쪽 넘김 잇기로 이은 문단을 이음 자리에서 다시 쪽마다 가른다 (#136). 쪽 본문이 통째로 한 문단 블록이면 잇기가 뒤 쪽
  * 글 전체를 앞 쪽으로 가져가 그 쪽 항목이 비거나 빠졌다. 문서 블록·마크다운은 이은 그대로 두고 새 배열만 낸다. 이음 뒤 단계(각주 넣기 등)가
- * 앞 글을 바꿔 경계를 못 찾으면 거기서부터는 가르지 않는다
+ * 앞 글을 바꿔 경계를 못 찾으면 거기서부터는 가르지 않는다.
+ * 부모와 다른 쪽의 하위 블록은 그 자리부터 부모(가른 뒤 쪽 조각) 뒤로 꺼내 쪽마다 "이어진 목록" 하나로 묶는다. 쪽 끝 목록 항목 아래로 다음 쪽
+ * 항목이 중첩되면(목록 감지는 쪽을 가리지 않는다) 다음 쪽 글이 부모가 있는 앞 쪽에 실렸다. 이어진 목록은 하위 항목을 문서 마크다운과 같은 꼴로 낸다
  */
 export function splitPageBreakWraps(blocks: IRBlock[]): IRBlock[] {
   return blocks.flatMap(b => {
-    const text = b.text
-    if (!b.bbox || !text) return [b]
-    const out: IRBlock[] = []
-    let from = 0, cur = b, joiner = ""
-    for (let j = PAGE_BREAK_JOINS.get(b.bbox); j; j = j.next) {
-      if (!text.startsWith(joiner + j.own, from)) break
-      from += joiner.length
-      out.push({ ...cur, text: text.slice(from, from += j.own.length) })
-      joiner = j.joiner
-      cur = j.tail
+    const kids = b.children ?? []
+    const cut = b.pageNumber === undefined ? -1 : kids.findIndex(c => c.pageNumber !== undefined && c.pageNumber !== b.pageNumber)
+    if (cut < 0) return splitPageBreakWrap(b)
+    const out = splitPageBreakWrap({ ...b, children: kids.slice(0, cut) })
+    let run: IRBlock | undefined
+    for (const c of kids.slice(cut)) {
+      if (!run || (c.pageNumber !== undefined && c.pageNumber !== run.pageNumber)) {
+        run = { type: "list", listType: b.listType, text: b.text, pageNumber: c.pageNumber, children: [] }
+        markContinuedList(run)
+        out.push(run)
+      }
+      run.children!.push(c)
     }
-    if (!out.length) return [b]
-    out.push({ ...cur, text: text.slice(from + joiner.length) })
     return out
   })
+}
+
+function splitPageBreakWrap(b: IRBlock): IRBlock[] {
+  const text = b.text
+  if (!b.bbox || !text) return [b]
+  const out: IRBlock[] = []
+  let from = 0, cur = b, joiner = ""
+  for (let j = PAGE_BREAK_JOINS.get(b.bbox); j; j = j.next) {
+    if (!text.startsWith(joiner + j.own, from)) break
+    from += joiner.length
+    out.push({ ...cur, text: text.slice(from, from += j.own.length) })
+    joiner = j.joiner
+    cur = j.tail
+  }
+  if (!out.length) return [b]
+  out.push({ ...cur, text: text.slice(from + joiner.length) })
+  return out
 }
 
 /** 본문 줄 기하 — 꺾임 판정 입력 (y 는 기준선, PDF 좌표라 아래 줄이 작다) */
@@ -747,8 +767,13 @@ const MULTI_LEVEL_NUMBER = /^\d{1,2}(?:\.\d{1,3})+\.?\s/
 /** 본문 줄에서만 보는 번호 머리 — "1-2. 기술 자문", ".1 적용 범위" (765쌍의 927곳 모두 새 문단). 나열("표 2.1⏎.2 및 …")의 뒷수는 아니다 */
 const DASH_NUMBER = /^(?:\d{1,2}-\d{1,2}\.\s|\.\d{1,3}\s(?!(?:및|또는|내지|부터|까지)\s))/
 /** 괄호 한 쌍으로 여는 제목("< 발주자별 건설계약액 >", "<예시> 붙임 1. …"). 765쌍에서 괄호가 줄 전체인 182곳과 문장이 끝난 줄 뒤 36곳은 모두
- *  새 문단이고, 그 밖의 175곳에는 이어진 줄이 15곳 있다. 연혁 "<개정 2008. 9. 8>"·배점 "[3점]" 은 앞 글에 딸린다 */
-const BOXED_TITLE = /^(?!<(?:개정|신설|삭제)[\s\d]|\[\d+점\])(?:<[^<>]+>|\[[^\[\]]+\]|【[^【】]+】|〈[^〈〉]+〉|《[^《》]+》)/
+ *  새 문단이고, 그 밖의 175곳에는 이어진 줄이 15곳 있다. 연혁 "<개정 2008. 9. 8>"·"<변경 2012. 12. 7.>"·배점 "[3점]" 은 앞 글에 딸린다
+ *  ("<변경 전>"·"<변경 1안>"·"<변경 2024. 3. 5.> 지원 한도" 는 제목이라 변경은 닫는 괄호까지 날짜만 든 줄일 때만이다) */
+const BOXED_TITLE = /^(?!<(?:(?:개정|신설|삭제)[\s\d]|변경\s?\d{4}\.\s?\d{1,2}\.[\d.,\s]*>$)|\[\d+점\])(?:<[^<>]+>|\[[^\[\]]+\]|【[^【】]+】|〈[^〈〉]+〉|《[^《》]+》)/
+/** 삭제된 조 뒤로 넘어간 날짜뿐인 연혁("제63조(…) 삭제" ⏎ "<2000. 3. 2.>"). 표 위 기준일 "<2024. 12. 31.>" 과 글 모양이 같아 앞 줄이 "제N조(제목) 삭제" 일 때만 앞 글에 딸린다
+ *  (제목 괄호는 한 쌍만 — "제3조(…)에 따라 … 서류(사본 포함) 삭제" 는 본문이다) */
+const DELETED_ARTICLE = /^\s*제\d+조(?:의\d+)?\s*(?:\((?:[^()]|\([^()]*\))*\))?\s*삭제$/
+const DELETED_DATE = /^<\d{4}\.\s?\d{1,2}\.\s?\d{1,2}\.?>$/
 /** 괄호 제목 뒤에 조사가 와 문장이 되는 줄 — "<표 3>은 …", "[사례2]를 살펴보면" */
 const TITLE_PARTICLE = /^\s?(?:은|는|이|가|을|를|에|의|와|과|로|으로)\s/
 /** "이름표 : 값" 줄("참여 기관 : …", "주: …"). "이루어진다 : …" 와 명령 이름 "명령 중 :set" 은 문장 가운데다 */
@@ -856,7 +881,7 @@ function endsInStem(t: string): boolean {
 
 /** 다음 줄이 글 꼴만으로 새 문단인가 — labels·second 는 앞 줄들에 두 글자 이름표 줄·"나." 항목이 있었는지 */
 function opensParagraph(end: string, head: string, labels: boolean, second: boolean): boolean {
-  const ended = SENTENCE_END.test(end), title = BOXED_TITLE.exec(head)
+  const ended = SENTENCE_END.test(end), title = DELETED_ARTICLE.test(end) && DELETED_DATE.test(head) ? null : BOXED_TITLE.exec(head)
   return DASH_NUMBER.test(head) || ADDRESSEE_LINE.test(head) || CONTENTS_TAIL.test(end)
     || ((RULE_LINE.test(end) || RULE_LINE.test(head)) && !RULE_LINE.test(end + head))
     || (BLANK_LINE.test(end) && /^[(（]/.test(head))

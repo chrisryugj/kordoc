@@ -420,6 +420,48 @@ describe("detectKoreanListBlocks", () => {
     assert.equal(blocks[0].listType, "unordered")
   })
 
+  it("조문 머리에 붙은 ① 뒤의 ②·③은 앞 호의 하위로 넣지 않는다", () => {
+    const blocks = [
+      para("제5조(보증 대상) ① 재단은 다음 각 호의 기업에 보증한다."),
+      para("1. 소기업"),
+      para("2. 소상공인"),
+      para("② 재단은 보증 한도를 따로 정할 수 있다."),
+      para("1. 업종별 한도"),
+      para("2. 기업별 한도"),
+      para("③ 한도는 이사회가 정한다."),
+    ]
+    detectKoreanListBlocks(blocks)
+    assert.deepEqual(blocks.map(b => [b.type, b.text!.slice(0, 2), b.children?.length ?? 0]),
+      [["paragraph", "제5", 0], ["list", "1.", 0], ["list", "2.", 0], ["list", "② ", 0], ["list", "1.", 0], ["list", "2.", 0], ["list", "③ ", 0]])
+  })
+
+  it("가장 가까운 ①이 조문 머리에 없으면 ②는 그대로 하위 항목이다", () => {
+    const blocks = [
+      para("제5조(보증 대상) ① 재단은 다음 각 호의 기업에 보증한다."),
+      para("1. 다음 중 옳은 것은? ① 가나다"),
+      para("② 라마바"),
+      para("③ 사아자"),
+      para("제6조(보증 한도) ① 한도는 따로 정한다."),
+      para("2. 다음 중 틀린 것은? ❶ 가나다"),
+      para("② 라마바"),
+      para("③ 사아자"),
+      para("제7조(보증 기간) ① 기간은 따로 정한다."),
+      para("② 기간은 연장할 수 있다."),
+      para("3. 다음 중 옳은 것은? ① 가나 ② 다라"),
+      para("③ 사아자"),
+      para("④ 차카타"),
+    ]
+    detectKoreanListBlocks(blocks)
+    assert.deepEqual(blocks.filter(b => /^\d\./.test(b.text!)).map(b => [b.text!.slice(0, 2), b.children!.map(c => c.text![0]).join("")]),
+      [["1.", "②③"], ["2.", "②③"], ["3.", "③④"]])
+  })
+
+  it("상위 항목을 건너 이어지는 원문자 번호는 그대로 하위 항목이다", () => {
+    const blocks = [para("1. 일반 사항"), para("① 가나다"), para("② 라마바"), para("2. 세부 사항"), para("③ 사아자"), para("④ 차카타")]
+    detectKoreanListBlocks(blocks)
+    assert.deepEqual(blocks.map(b => [b.text!.slice(0, 2), b.children!.map(c => c.text![0]).join("")]), [["1.", "①②"], ["2.", "③④"]])
+  })
+
   it("① ② 원문자 시퀀스 감지", () => {
     const blocks = [para("① 첫 항목"), para("② 둘째 항목")]
     detectKoreanListBlocks(blocks)

@@ -86,6 +86,12 @@ function listToMarkdown(block: IRBlock, options: MarkdownOptions | undefined, in
   return lines
 }
 
+/** 앞 쪽에서 이어진 목록 (PDF 쪽별 사영이 표시): 제 글은 앞 쪽에 실렸으므로 하위 항목만 들여쓰기 없이 낸다 */
+const CONTINUED_LISTS = new WeakSet<IRBlock>()
+export function markContinuedList(block: IRBlock): void {
+  CONTINUED_LISTS.add(block)
+}
+
 /** blocksToMarkdown 렌더 옵션 */
 export interface MarkdownOptions {
   /** 표 출력 형식 (`ParseOptions.tableFormat`). "gfm": 모든 표를 HTML 없이 GFM 파이프 표로 — 셀 안 표는 부모 뒤 독립 표로 꺼내고
@@ -195,10 +201,11 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
       // 각주는 문단과 같은 " (주: …)" — 목록 경로가 footnoteText 를 버려 각주 글이 사라졌다
       const noteTable = noteTableMarkdown(block, gfm)
       const own = prefix ? "" : /^(?:\d+\.|-)\s+/.exec(listText)?.[0] ?? ""
-      lines.push(`${prefix}${own}${escapeBlockStart(escapeItemHead(escapeGfm(listText.slice(own.length) + (block.footnoteText && !noteTable ? ` (주: ${block.footnoteText})` : ""))))}${noteTable}`)
+      const continued = CONTINUED_LISTS.has(block)
+      if (!continued) lines.push(`${prefix}${own}${escapeBlockStart(escapeItemHead(escapeGfm(listText.slice(own.length) + (block.footnoteText && !noteTable ? ` (주: ${block.footnoteText})` : ""))))}${noteTable}`)
       if (block.children) {
         // 하위 항목은 이 항목의 글이 시작하는 칸에 맞춘다(CommonMark §5.2). "1. " 아래 두 칸이면 하위 항목이 아니라 새 목록이 된다
-        const childIndent = " ".repeat((prefix || own).length)
+        const childIndent = continued ? "" : " ".repeat((prefix || own).length)
         for (const child of block.children) {
           // 제 번호 표지가 있으면(PPTX 자동 번호 "(1)"·"a)") 표지 목록과 같은 경로로. listType 만 보면 모두 "1." 이 됐다.
           // 제 하위 목록이 있는 항목(PPTX·PPT 3단 이상 글머리)도 그 경로로: 아래 한 줄 경로는 하위 목록을 내지 않는다
