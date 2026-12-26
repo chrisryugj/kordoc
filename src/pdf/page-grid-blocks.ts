@@ -11,7 +11,7 @@ import { extractCells, mapTextToCells, cellTextToString, normalizeUndersegmented
 import { detectClusterTables, findTwoColumnProseCutX, type ClusterItem } from "./cluster-detector.js"
 import { copyOcrTextGaps } from "../ocr/text-gaps.js"
 import { type NormItem, dominantStyle } from "./text-line.js"
-import { findRuledColumnDivider } from "./ruled-columns.js"
+import { drawnColumnDivider, findRuledColumnDivider, splitAtDivider } from "./ruled-columns.js"
 import { chartBandGap, columnGutter, xyCutOrder } from "./xy-cut.js"
 import { detectPersistentColumnGutter, orderByGutter, detectPanelGutters, orderByPanels, type ColRect } from "./two-column.js"
 import { splitProseColumns, type ProseColumns } from "./prose-columns.js"
@@ -543,6 +543,9 @@ export function extractBlocksWithGrids(
   // 격자(제목 상자·아래 연락처 표)가 있는 쪽의 세 단 본문: 단을 걸친 제목 무리(wideUnits)는 띠 경계로 제자리에 둔다
   const wideUnits = new Set<IRBlock[]>(), wideGroups: boolean[] = []
   let prose: ProseColumns | null = null
+  // 글 없는 클립 조각은 빼고, 문단으로 푼 닫힌 상자는 원본 영역 하나로 지면을 판정한다.
+  const frameRects = (): ColRect[] => frameLayoutBoxes(blocks.filter(b => !(b.table && EMPTY_PARTS.has(b.table)))).map(b => ({ x: b.x, y: b.y, w: b.width, h: b.height }))
+  const divider = drawnColumnDivider(horizontals, verticals, pageWidth, pageHeight, [...remaining, ...frameRects()])
   // OCR 쪽의 처리 절차 띠: 화살표가 그림이 아니라 읽힌 글자(➔)라 띠 묶기(groupFlowBoxUnits)의 그림 증거가 없었다. 두 줄 상자가 한 줄 상자보다
   // 위에서 시작해 먼저 읽히고 화살표 다섯은 클러스터 표의 한 행으로 묶였다(별지 서식 "신청서 작성 ➔ 접수 ➔ 검토 …" 가 "신청서작성 / 검토 / … /
   // 접수" 로). 닫힌 같은 높이 상자 넷 이상을 빠짐없이 잇는 화살표 글자만 상자 사이 문단으로 두고 띠를 한 단위로 읽는다
@@ -565,8 +568,8 @@ export function extractBlocksWithGrids(
     })
     // 두 단 본문은 쪽 전체 클러스터 표 감지 전에 가른다 — 아래 거터 경로가 단마다 표를 따로 찾는다
     // (fallback 경로의 earlyProseCut 과 같은 순서. 먼저 표로 묶이면 두 단 줄이 한 표 행으로 섞인다)
-    prose = splitProseColumns(remaining)
-    const proseColumns = prose !== null || findTwoColumnProseCutX(clusterItems) !== null ||
+    prose = divider ? null : splitProseColumns(remaining)
+    const proseColumns = divider !== null || prose !== null || findTwoColumnProseCutX(clusterItems) !== null ||
       detectPersistentColumnGutter(remaining.map(i => ({ x: i.x, y: i.y, w: i.w, h: i.h > 0 ? i.h : i.fontSize }))) !== null
     // 표 폭을 거의 다 덮는 글 문단 블록(선 상자 칸, 차트 숫자 라벨 말고)을 행 사이에 품은 후보는 한 표가 아니다 — 상자 위아래 본문 줄의 빈칸 간격이 열로
     // 묶였다(계약서 "著作权人 …" 상자를 사이에 두고 위 제목·아래 "翻译成 ____ （语言）" 본문이 6열 표로, 상자보다 앞에 나왔다)
@@ -615,10 +618,9 @@ export function extractBlocksWithGrids(
   // 시험지처럼 텍스트가 대부분 표에 흡수된 페이지도 표 bbox만으로 판단된다.
   {
     const rects: ColRect[] = remaining.map(i => ({ x: i.x, y: i.y, w: i.w, h: i.h > 0 ? i.h : i.fontSize }))
-    // 글 없는 클립 조각은 빼고, 문단으로 푼 닫힌 상자는 원본 영역 하나로 지면을 판정한다.
-    const frames = frameLayoutBoxes(blocks.filter(b => !(b.table && EMPTY_PARTS.has(b.table)))).map(b => ({ x: b.x, y: b.y, w: b.width, h: b.height }))
+    const frames = frameRects()
     for (const b of frames) rects.push(b)
-    gutterX = columnGutter(remaining, frames) ?? findRuledColumnDivider(
+    gutterX = divider?.x ?? columnGutter(remaining, frames) ?? findRuledColumnDivider(
       blocks.filter(b => b.type === "table" && b.bbox && b.table && !EMPTY_PARTS.has(b.table))
         .map(b => ({ x: b.bbox!.x, y: b.bbox!.y, w: b.bbox!.width, h: b.bbox!.height })),
       horizontals, verticals, pageWidth, pageHeight,
@@ -633,14 +635,14 @@ export function extractBlocksWithGrids(
       // XY-Cut 그룹 단위로 처리한다 — 단 전체를 한 덩어리로 넘기면 클러스터 표
       // 감지가 문항 사이를 건너뛰며 선지 행들을 거대 표로 흡수한다(granularity 보존).
       const gx = gutterX
-      const spanning = detectListBlocks(takeFrameSpanningText(remaining, gx, pageNum, lex))
+      const spanning = divider ? [] : detectListBlocks(takeFrameSpanningText(remaining, gx, pageNum, lex))
       for (const block of spanning) {
         finalTextBlocks.push(block); groupSizes.push(1)
       }
       const allY = remaining.map(i => i.y)
       const pageH = safeMax(allY) - safeMin(allY)
       const gapThreshold = Math.max(15, pageH * 0.03)
-      const sides = frameColumnTextBands(remaining, spanning, gx)
+      const sides = divider ? splitAtDivider(remaining, divider) : frameColumnTextBands(remaining, spanning, gx)
       const textBlocks: IRBlock[] = []
       for (const side of sides) {
         if (side.length === 0) continue
@@ -723,6 +725,8 @@ export function extractBlocksWithGrids(
       }
       // bbox 없는 유닛(방어) — 거터 걸침으로 취급해 맨 뒤 경계로 밀림
       if (!Number.isFinite(minX)) return { x: gx - 1, y: 0, w: 2, h: 0 }
+      // 그은 단 구분선 위의 머리글과 아래의 꼬리글은 어느 단에도 들지 않는다
+      if (divider && (minY + maxT > 2 * divider.top || minY + maxT < 2 * divider.bottom)) return { x: gx - 1, y: minY, w: 2, h: maxT - minY }
       return { x: minX, y: minY, w: maxR - minX, h: maxT - minY }
     }
     const ordered: IRBlock[] = []
