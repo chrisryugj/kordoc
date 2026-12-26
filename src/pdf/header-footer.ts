@@ -3,7 +3,7 @@
  *
  * 쪽 위아래 띠에서 쪽마다 반복되는 글(쪽 번호·장 머리말·내려받기 도장)을 찾아 지우고(removeHeaderFooterBlocks),
  * 큰 블록에 흡수된 바닥글 줄을 뗀다(runningLinePatterns·stripAbsorbedRunningLines). 표 위 단위 줄과 표 아래 주석은 표 내용이라 남기고,
- * 일부 쪽에만 되풀이된 구간 줄("부서: 감사담당관")은 구간마다 한 번 남긴다.
+ * 본문에 없는 줄은 한 번 남긴다: 일부 쪽에만 되풀이된 구간 줄("부서: 감사담당관")은 구간마다, 문서 전체의 머리글·바닥글은 첫 쪽·마지막 쪽에.
  */
 
 import type { IRBlock, ParseWarning } from "../types.js"
@@ -31,7 +31,7 @@ function looseVaryingNumber(occ: { text: string }[], top = false): boolean {
 /** 표 위 단위 줄. 줄 끝에 괄호로 적은 단위다 ("(단위: %)", "일반회계 [단위 : 백만원, %]") */
 const UNIT_NOTE = /[([<〔]\s*단\s*위\s*[:：][^\n]{0,40}[)\]>〕]\s*$/
 
-/** 이 비율보다 적은 쪽에 되풀이된 줄은 문서의 머리글이 아니라 구간 줄이다. PDF 2,111건에서 지워지고 본문에 없던 줄은 13% 이하(103가지)와
+/** 이 비율보다 적은 쪽에 되풀이된 줄은 문서 전체의 머리글이 아니라 구간 줄이다. PDF 2,111건에서 지워지고 본문에 없던 줄은 13% 이하(103가지)와
  *  38% 이상(25가지)으로 나뉜다 */
 const SECTION_SHARE = 0.2
 /** 연락처 줄("체육과 담당자 ○○○(☏1234)") */
@@ -202,19 +202,23 @@ export function removeHeaderFooterBlocks(
     /** 같은 쪽에서 이 줄보다 위에 되풀이되지 않는 글이 있다 */
     const titled = (cb: NonNullable<IRBlock["bbox"]>): boolean =>
       blocks.some(o => o.bbox?.page === cb.page && o.bbox.y >= cb.y + cb.height / 2 && !!o.text?.trim() && !repeatedPatterns.has(o.text.trim().replace(/\d+/g, "#")))
-    // 구간 줄: 예산서의 부서와 세출 과목, 사업 계획서의 담당자, 여러 쪽에 걸친 표의 제목. 모두 지우면 어느 부서나 사업의 쪽인지 알 수 없다
-    const textPages = new Map<string, Set<number>>(), contacts = tables ? [] : entries.filter(e => CONTACT.test(e.text))
+    // 구간 줄: 예산서의 부서와 세출 과목, 사업 계획서의 담당자, 여러 쪽에 걸친 표의 제목. 모두 지우면 어느 부서나 사업의 쪽인지 알 수 없다.
+    // 문서 전체의 머리글·바닥글도 본문에 없으면 한 번 남긴다(DOCX·ODT·HWPX 와 같다). 부서마다 나눈 예산서는 부서 이름이 머리글에만 있다
+    const textPages = new Map<string, Set<number>>(), edge = new Map<string, number>(), contacts = tables ? [] : entries.filter(e => CONTACT.test(e.text))
     const manyContacts = new Set(contacts.map(e => e.text)).size > 1
-    if (!tables) for (const e of entries) textPages.set(e.text, (textPages.get(e.text) ?? new Set()).add(e.page))
+    if (!tables) for (const e of entries) {
+      textPages.set(e.text, (textPages.get(e.text) ?? new Set()).add(e.page))
+      edge.set(e.text, (top ? Math.min : Math.max)(edge.get(e.text) ?? e.page, e.page))
+    }
     const keptSection = (e: ZoneEntry): boolean => {
       if (tables || (e.text.match(/\p{L}/gu)?.length ?? 0) < 2) return false
       const pages = textPages.get(e.text)!
       if (pages.size < MIN_REPEAT) return false // 숫자가 쪽마다 바뀌는 꼴
       // 담당자가 쪽마다 다른 문서에서는 이어진 쪽의 같은 담당자도 그 쪽 사업의 내용이다. 같은 줄에서 따로 떨어진 부서·팀장 블록도 같다
-      if (contacts.some(c => c.page === e.page && Math.abs(c.mid - e.mid) <= 3)) return manyContacts
-      if (pages.size >= pageHeights.size * SECTION_SHARE) return false
+      if (manyContacts && contacts.some(c => c.page === e.page && Math.abs(c.mid - e.mid) <= 3)) return true
       bodyLines ??= lineSet(blocks.filter((_, i) => !banded.has(i)))
       if (e.text.split("\n").every(line => bodyLines!.has(squeeze(line)))) return false
+      if (pages.size >= pageHeights.size * SECTION_SHARE) return e.page === edge.get(e.text)
       // 머리 줄은 구간의 첫 쪽에, 바닥 줄은 끝 쪽에 남긴다. 홀짝 쪽 머리말은 한 쪽씩 건너뛴다
       const step = top ? -1 : 1
       return (!pages.has(e.page + step) && !pages.has(e.page + 2 * step)) || (top && titled(blocks[e.blockIdx].bbox!))

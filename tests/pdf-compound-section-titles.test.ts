@@ -34,8 +34,8 @@ describe("머리 띠의 복합 절 번호 제목", () => {
     assert.deepEqual(removed(Array(3).fill("Chapter 1-1.")), [1, 2])
     assert.deepEqual(removed(["Chapter 1-1.", "Chapter 1-1.", "Chapter 1-2.", "Chapter 1-2."]), [0, 1, 2, 3])
   })
-  it("실제 반복 머리말 문구는 계속 제거한다", () => {
-    assert.deepEqual(removed(Array(8).fill("01 누적과 연결 & 세계와 자아의 관계"), [4, 6, 8, 10, 12, 14, 16, 18]), [0, 1, 2, 3, 4, 5, 6, 7])
+  it("실제 반복 머리말 문구는 첫 쪽에만 남긴다", () => {
+    assert.deepEqual(removed(Array(8).fill("01 누적과 연결 & 세계와 자아의 관계"), [4, 6, 8, 10, 12, 14, 16, 18]), [1, 2, 3, 4, 5, 6, 7])
   })
   it("하단 복합 쪽 번호와 상단 숫자뿐인 쪽 번호는 계속 제거한다", () => {
     assert.deepEqual(removed([1, 2, 3].map(n => `Page 1-${n}`), undefined, 30), [0, 1, 2])

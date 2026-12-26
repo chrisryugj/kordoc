@@ -71,7 +71,9 @@ describe("PDF selected-page running header context", () => {
   })
   it("uses the nearest pages at the document edge", async () => {
     const result = await parsePdfDocument(fixture(), { pages: "1", ocr: false, images: false })
-    assert.doesNotMatch(result.markdown, /Odd handbook/)
+    // 문서 전체를 읽을 때처럼 머리글은 처음 나온 쪽에만 있다
+    assert.match(result.markdown, /Odd handbook/)
+    assert.doesNotMatch(result.markdown, /Even handbook/)
     assert.ok(result.blocks.every(b => b.text !== "1 |"))
     assert.match(result.markdown, /Chapter 1/)
   })
@@ -86,7 +88,7 @@ describe("PDF selected-page running header context", () => {
     assert.deepEqual(progress, [1, 2])
     assert.ok(result.blocks.every(b => b.pageNumber === 2 || b.pageNumber === 3))
     assert.equal(result.metadata.pageCount, 7)
-    assert.doesNotMatch(result.markdown, /Even handbook|Odd handbook/)
+    assert.deepEqual(result.blocks.filter(b => /handbook/.test(b.text ?? "")).map(b => `${b.pageNumber} ${b.text}`), ["2 Even handbook"])
     assert.ok(result.blocks.every(b => b.text !== "2 |" && b.text !== "3 |"))
   })
   it("keeps a unique margin title without repetition proof", async () => {

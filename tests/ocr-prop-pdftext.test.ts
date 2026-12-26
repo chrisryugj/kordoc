@@ -434,10 +434,10 @@ prop("열로 세운 표는 칸 글의 | 를 가리고 탭을 공백으로 바꿔
   assert.deepEqual(got, rows.map(row => row.map(t => t.replace("\t", " "))))
 })
 
-prop("세 쪽 이상 되풀이된 위아래 띠 글과 쪽 번호만 머리글·바닥글로 빠지고, 두 쪽뿐이거나 띠 밖에서 되풀이된 글은 남는다", 30, g => {
+prop("세 쪽 이상 되풀이된 위아래 띠 글과 쪽 번호만 머리글·바닥글로 빠지고(글은 첫 쪽에 한 번 남는다), 두 쪽뿐이거나 띠 밖에서 되풀이된 글은 남는다", 30, g => {
   const n = g.int(2, 6), head = g.word(9), repeated = g.word(6), blocks: IRBlock[] = [], want: number[] = []
   g.times(n, p => [[head, 800, 1], [repeated, 600, 0], [g.word(12), 400, 0], [`- ${p + 1} -`, 20, 1]].forEach(([text, y, band]) => {
-    if (band && n > 2) want.push(blocks.length)
+    if (band && n > 2 && (p || text !== head)) want.push(blocks.length)
     blocks.push({ type: "paragraph", text: String(text), pageNumber: p + 1, bbox: { page: p + 1, x: 57, y: Number(y), width: 400, height: 12 } })
   }))
   assert.deepEqual(removeHeaderFooterBlocks(blocks, new Map(g.times(n, p => [p + 1, H])), []), want)

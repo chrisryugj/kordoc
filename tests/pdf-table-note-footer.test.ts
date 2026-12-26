@@ -27,15 +27,15 @@ it("표 주석 아래에 번호로 이어진 주석도 쪽마다 남긴다", () 
   assert.deepEqual(run(p => page(p, "1) 소득부문")), [])
   assert.deepEqual(run(p => page(p, "※ p는 잠정치임").slice(0, 2)), [])
   // 앞 번호의 주석이 바로 위에 없으면 표의 주석이 아니다
-  assert.deepEqual(run(p => page(p, "본문 끝 줄")).filter(i => i % 4 > 1).length, 8)
-  assert.deepEqual(run(p => page(p, "주1) 2019a: 소득부문", 40)).filter(i => i % 4 > 1).length, 8)
+  assert.deepEqual(run(p => page(p, "본문 끝 줄")).filter(i => i % 4 > 1).length, 6)
+  assert.deepEqual(run(p => page(p, "주1) 2019a: 소득부문", 40)).filter(i => i % 4 > 1).length, 6)
 })
-it("표와 떨어진 주석 모양 footer는 종전처럼 제거한다", () => {
-  assert.deepEqual(removeHeaderFooterBlocks(repeated("자료: 통계청", 40), heights, []), [1, 3, 5])
+it("표와 떨어진 주석 모양 footer는 마지막 쪽에만 남긴다", () => {
+  assert.deepEqual(removeHeaderFooterBlocks(repeated("자료: 통계청", 40), heights, []), [1, 3])
 })
-it("표 옆의 반복 footer와 주석 표지 없는 running footer는 제거한다", () => {
-  assert.deepEqual(removeHeaderFooterBlocks(repeated("자료: 통계청", 1, 550), heights, []), [1, 3, 5])
-  assert.deepEqual(removeHeaderFooterBlocks(repeated("가계동향조사 보고서"), heights, []), [1, 3, 5])
+it("표 옆의 반복 footer와 주석 표지 없는 running footer는 마지막 쪽에만 남긴다", () => {
+  assert.deepEqual(removeHeaderFooterBlocks(repeated("자료: 통계청", 1, 550), heights, []), [1, 3])
+  assert.deepEqual(removeHeaderFooterBlocks(repeated("가계동향조사 보고서"), heights, []), [1, 3])
 })
 it("표마다 제목 아래에 적은 단위 줄은 쪽마다 반복되어도 보존한다", () => {
   // 가계동향조사 부표: 쪽마다 다른 표가 같은 자리에 "(단위: %)" 를 적는다
@@ -65,9 +65,9 @@ it("드문드문 되풀이되는 절 제목(서식마다 첫 쪽)은 러닝 헤�
   const blocks: IRBlock[] = pages.map(page => ({ type: "paragraph", text: "Ⅰ. 규제의 필요성", pageNumber: page, bbox: { page, x: 60, y: 780, width: 200, height: 14 } }))
   const hs = new Map(pages.map(p => [p, 830] as [number, number]))
   assert.deepEqual(removeHeaderFooterBlocks(blocks, hs, []), [])
-  // 매 쪽 되풀이는 종전대로 머리글
+  // 매 쪽 되풀이는 머리글이라 첫 쪽에만 남긴다
   const every = [1, 2, 3, 4].map(page => ({ type: "paragraph" as const, text: "행정업무운영 편람", pageNumber: page, bbox: { page, x: 60, y: 780, width: 200, height: 14 } }))
-  assert.deepEqual(removeHeaderFooterBlocks(every, new Map([1, 2, 3, 4].map(p => [p, 830] as [number, number])), []), [0, 1, 2, 3])
+  assert.deepEqual(removeHeaderFooterBlocks(every, new Map([1, 2, 3, 4].map(p => [p, 830] as [number, number])), []), [1, 2, 3])
 })
 it("쪽 번호가 바뀌며 되풀이되는 바닥글은 드문드문해도 러닝 푸터다", () => {
   // hwp3-sample11 "DCT Technology Inc.\t55" — 여러 쪽에선 표에 흡수돼 따로 선 등장이 드문드문하다

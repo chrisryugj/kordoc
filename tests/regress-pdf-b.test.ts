@@ -180,14 +180,14 @@ describe("결함 4 — top/bottom 라벨 교정 (동작 동일성 고정)", () =
   })
   const heights = new Map([[1, 842], [2, 842], [3, 842]])
 
-  it("상단 반복 머리글과 하단 페이지 번호가 모두 제거된다", () => {
+  it("상단 반복 머리글은 첫 쪽에만 남고 하단 페이지 번호는 모두 제거된다", () => {
     const blocks: IRBlock[] = [
       para("기획재정부 보도자료", 1, 800), para("본문 1", 1, 400), para("- 1 -", 1, 20),
       para("기획재정부 보도자료", 2, 800), para("본문 2", 2, 400), para("- 2 -", 2, 20),
       para("기획재정부 보도자료", 3, 800), para("본문 3", 3, 400), para("- 3 -", 3, 20),
     ]
     const removed = removeHeaderFooterBlocks(blocks, heights, [])
-    assert.deepEqual(removed, [0, 2, 3, 5, 6, 8], "머리글+바닥글만 제거, 본문 유지")
+    assert.deepEqual(removed, [2, 3, 5, 6, 8], "머리글+바닥글만 제거, 본문 유지")
   })
 })
 

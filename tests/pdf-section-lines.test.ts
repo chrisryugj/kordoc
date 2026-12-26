@@ -39,9 +39,16 @@ it("일부 쪽에만 이어진 바닥 줄은 마지막 쪽에 남긴다", () => 
   assert.deepEqual(left([...run(5, 8, "부서: 감사담당관", TOP), ...run(5, 8, code, LOW)]), ["5 부서: 감사담당관", `8 ${code}`])
 })
 
-it("문서 전체의 머리글, 본문에 있는 글, 글자가 없는 줄은 전처럼 모두 지운다", () => {
-  assert.deepEqual(left(run(1, 40, "가온시 업무계획", TOP)), [])
-  assert.deepEqual(left(run(5, 12, "가온시 업무계획", TOP)), [])
+it("문서 전체의 머리글은 첫 쪽에, 바닥글은 마지막 쪽에 한 번만 남긴다", () => {
+  // 부서마다 나눈 예산서는 쪽마다 "부서: 문화체육과" 를 찍는다. 모두 지우면 어느 부서의 문서인지 알 수 없다
+  assert.deepEqual(left(run(1, 40, "부서: 문화체육과", TOP)), ["1 부서: 문화체육과"])
+  assert.deepEqual(left([...run(2, 15, "가온시 업무계획", TOP), ...run(20, 40, "가온시 업무계획", TOP, 2)]), ["2 가온시 업무계획"])
+  assert.deepEqual(left([...run(1, 15, "가온시 기획예산과", LOW), ...run(19, 38, "가온시 기획예산과", LOW)]), ["38 가온시 기획예산과"])
+})
+
+it("본문에 있는 글, 글자가 없는 줄, 쪽 번호는 모두 지운다", () => {
+  assert.deepEqual(left(run(1, 40, "가온시 업무계획", TOP), PAGES, [at(1, "가온시 업무계획", 600)]), [])
+  assert.deepEqual(left(Array.from({ length: 40 }, (_, i) => at(i + 1, `가온시 업무계획 ${i + 1}`, LOW))), [])
   assert.deepEqual(left(run(5, 11, "제2장  사업 개요", TOP), PAGES, [at(5, "제2장 <u>사업 개요</u>", 600)]), [])
   assert.deepEqual(left(run(5, 8, "* * *", TOP)), [])
   // 본문 줄은 문단 안의 한 줄이나 표의 칸이어도 된다
@@ -71,6 +78,6 @@ it("쪽마다 다른 담당자를 적는 문서에서는 같은 담당자가 이
   assert.deepEqual(left([...depts, others, ...run(5, 7, "체육과 체육팀장 김하늘", LOW + 30)], PAGES, [body]).length, 7)
   // 고른 쪽만 읽을 때는 이웃 쪽의 담당자를 본다
   assert.equal(left(run(1, 3, line("체육과"), LOW), 3, [], [at(4, line("문화과"), LOW)]).length, 3)
-  // 문서 전체에 같은 연락처를 찍은 바닥글은 지운다
-  assert.deepEqual(left(run(1, 40, "문의: 가온시청 ☎ 02-000-0000", LOW)), [])
+  // 문서 전체에 같은 연락처를 찍은 바닥글은 한 번만 남긴다
+  assert.deepEqual(left(run(1, 40, "문의: 가온시청 ☎ 02-000-0000", LOW)), ["40 문의: 가온시청 ☎ 02-000-0000"])
 })
