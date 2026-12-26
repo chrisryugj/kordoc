@@ -20,7 +20,8 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/utils.ts` | 공용 유틸 (`toArrayBuffer`, `sanitizeError`, `precheckZipSize`, `sanitizeHref`, `classifyError`, `stripDtd`, `safeMin/Max`, `unescapeHtml`, `routeConsoleToStderr`, `stopFinder`·`charStop`: 앞에서 뒤로 부르는 "다음 멈춤 자리" 찾기, 앞 답을 이어 써 한 번만 훑는다) |
 | `src/detect.ts` | 매직바이트 기반 포맷 감지, `detectZipFormat()`으로 HWPX/XLSX/DOCX/PPTX/ODT 구분. PDF 는 0번 자리 "%PDF" 또는 첫 1024바이트 안 "%PDF-"(`pdfHeaderOffset`, parsePdf 가 그 자리부터 읽는다, HWPML·그림 판별 뒤). `inspectOle2Format` 은 OLE2 를 hwp·xls·ppt 로 갈라 parse 가 그 파서로 보내고, 그 스트림들이 없으면 doc·other-ole2 로 갈라 UNSUPPORTED_FORMAT 으로 돌려보내며, CLI 진행 줄·MCP `detect_format` 은 `UNSUPPORTED_OLE2_LABEL`("지원하지 않는 형식(워드 .doc)" 등)로 보인다(공개 `detectOle2Format` 은 unknown). HWP3 는 서명 30바이트(뒤 7바이트는 표준 값 또는 NUL) |
 | `src/hwpx/parser.ts` | HWPX 파싱 엔트리 (구현은 8모듈로 분리 — 재수출 허브) |
-| `src/hwpx/section-walker.ts` | 섹션 XML 워커 (문단/표/도형 상호재귀 클러스터) |
+| `src/hwpx/section-walker.ts` | 섹션 XML 워커: 문단·표·도형을 차례로 걷는 함수들(서로 부름) |
+| `src/hwpx/paragraph-info.ts` | 문단 하나의 글 읽기 `readParagraphInfo`(run·탭·하이퍼링크·누름틀·메모·각주·머리말·수식·변경 추적). 각주와 머리말 안은 섹션 워커의 함수를 인자로 받아 읽는다 |
 | `src/hwpx/styles.ts` | head.xml 스타일/번호매기기 파싱 + 스타일 기반 헤딩 감지 |
 | `src/hwpx/para-heading.ts` | 항목부호 자동번호 포맷 해석. 번호 세기는 `hwp5/numbering.ts` `numberCounts`(처음 쓰는 정의는 앞 정의의 위 수준을 이어받는다, 렌더 `para-number.ts` 도 같이 쓴다) |
 | `src/hwpx/table-build.ts` | TableState → IRTable 구성 |
