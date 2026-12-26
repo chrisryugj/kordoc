@@ -142,21 +142,21 @@ Extract Markdown for format-preserving patches with `--keep-layout-tables`. Unsu
 
 ## Validation
 
-Results use fixed corpora and reference criteria. Measured with the 4.26.11 code (2026-12-24); only the 80 documents checked side by side in Hangul date from 4.24.29 (2026-10-31).
+Results use fixed corpora and reference criteria. Measured with the 4.26.17 code (2026-12-26). The HWPX render layout row dates from 4.26.11 (2026-12-24) and the 80 documents checked side by side in Hangul from 4.24.29 (2026-10-31).
 
 | Target | Population | Result |
 | --- | --- | --- |
 | HWPX | 2,424 documents · 10,344 tables | Table structure match **10,344/10,344 · 100%** |
 | HWP 5.x ↔ HWPX | 1,130 pairs · 4,314 tables | Paired-document table structure match **100%** |
 | HWP 5.x → HWPX conversion | 264 pairs saved by Hangul (232 compared attribute by attribute) | Attribute match **99.21%** · exact **70/232** · text **264/264** · 80 documents checked side by side in Hangul |
-| PDF text | 745 pairs | Character recall **99.897%** · precision **99.689%** · reading order **99.474%** · word-boundary F1 **99.356%** |
-| PDF tables | 709 pairs · 2,334 tables | Detection **99.79%** · structure match **98.59%** · cell F1 **0.9931** |
+| PDF text | 745 pairs | Character recall **99.902%** · precision **99.690%** · reading order **99.535%** · word-boundary F1 **99.372%** |
+| PDF tables | 709 pairs · 2,334 tables | Detection **99.79%** · structure match **98.59%** · cell F1 **0.9929** |
 | HWPX reflow | 25,187 multiline paragraphs (12 folders) | All line starts match **24,971/25,187 · 99.14%** |
 | Nested PDF tables (text layer) | 29 documents · 101 tables | Structure and cell content **101/101 · 100%** |
 | Statute annexes | 272 documents · 346 tables | HWP **346/346**, PDF **343/346 · 99.13%** |
 | All PDFs | 1,729 scored out of 1,911 documents | Text coverage **99.81%** |
-| OCR | 53 documents · 102 pages · 65 tables | CER **0.0205** · character recall **99.49%** · table structure **34/65** |
-| KoOCR-Bench v2.0c (external) | public 877 pages (tables, text, handwriting, order) | total **0.909** by default · tables **0.921** · text **0.865** · handwriting **0.922** · order **0.910** · heading recall 0.930 |
+| OCR | 53 documents · 102 pages · 65 tables | CER **0.0184** · character recall **99.49%** · table structure **34/65** |
+| KoOCR-Bench v2.0c (external) | public 877 pages (tables, text, handwriting, order) | total **0.911** by default · tables **0.922** · text **0.868** · handwriting **0.922** · order **0.922** · heading recall 0.930 |
 | opendataloader-bench | 200 PDF documents | Overall **0.966** with defaults · **0.967** with `ocr: true` · 0.940 with OCR off |
 | HWPX render layout | 1,565 Hancom PDF pairs (1,519 with matching page counts) · 128,486 text runs · 5,227 images | Text position (±1.5pt) **123,814 · 96.4%** · image position (±2pt) **5,108 · 97.7%** |
 
