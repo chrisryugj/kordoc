@@ -27,6 +27,14 @@ describe("세 단 소식지 쪽", () => {
     })
   }
 
+  it("머리 상자 옆의 짧은 부제목도 세 단보다 먼저 읽는다", async () => {
+    const box = grid(45, 792, [120], [[{ t: ["제12호"], al: "c" }]], { pad: 8 })[0]
+    const lower = [columnLines(38, 0), columnLines(34, 2), columnLines(38, 4)].map((ls, c) => ls.map((l, i) => text(XS[c]!, 720 - i * 14.5, l, 9)).join("")).join("")
+    const r = await parse(makePdf([{ content: text(45, 812, "우리 동네 소식 십이월 이야기", 16) + box + text(240, 768, "마을 봉사단 특집", 11) + lower }]), { ocr: false })
+    assert.ok(r.success)
+    assert.deepEqual(r.blocks.slice(0, 3).map(b => b.text), ["우리 동네 소식 십이월 이야기", "제12호", "마을 봉사단 특집"])
+  })
+
   it("행마다 벌어지는 괘선 없는 3열 글 표는 단으로 가르지 않는다", async () => {
     let content = "", y = 760
     for (let k = 0; k < 8; k++) {

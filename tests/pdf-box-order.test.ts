@@ -1,11 +1,16 @@
-/** 한 칸 상자의 변: 제목 꼬리표의 짧은 변이 한 칸 상자가 되어 그 폭에 드는 짧은 줄만 먼저 나왔다 */
+/**
+ * 상자가 놓인 쪽의 읽는 순서: 번호 상자·나란한 상자 띠·상자 옆 단. 글 묶음이 상자 위에서 시작해 상자 밑까지 이어지면 상자 글이 본문보다 뒤에 나왔고,
+ * 제목 꼬리표의 짧은 변이 한 칸 상자가 되어 짧은 줄만 먼저 나왔다
+ */
 
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { OPS } from "../src/pdf/ops.js"
 import { extractPageBlocksWithLines } from "../src/pdf/page-blocks.js"
-import { frameLayoutBoxes } from "../src/pdf/frame-cell-blocks.js"
+import { leftFirst, splitUnderBoxes } from "../src/pdf/box-order.js"
+import { frameLayoutBoxes, recordFrameReadingUnit } from "../src/pdf/frame-cell-blocks.js"
 import type { NormItem } from "../src/pdf/text-line.js"
+import type { IRBlock } from "../src/types.js"
 
 const word = (text: string, x: number, y: number, w: number, fontSize = 14): NormItem =>
   ({ text, x, y, w, h: fontSize, fontSize, fontName: "F", isHidden: false })
@@ -20,8 +25,36 @@ const texts = (items: NormItem[], paths: unknown[][]) =>
 
 /** 본문 석 줄 */
 const body = (tag: string, y: number) => [0, 1, 2].map(k => word(`❍ ${tag} ${k + 1}번째 줄의 추진 내용`, 72, y - k * 20, 300))
+const lines = (tag: string) => [1, 2, 3].map(k => `❍ ${tag} ${k}번째 줄의 추진 내용`)
 
 describe("상자가 놓인 쪽의 읽는 순서", () => {
+  it("쪽 가운데 번호 상자는 그 오른쪽 제목 바로 앞에 온다", () => {
+    // 제목이 상자 글보다 1pt 높고 제목과 그 밑의 본문이 한 묶음이라, 묶음 높이로만 차례를 정하면 번호가 쪽 끝으로 갔다
+    const items = [...body("위쪽", 760), word("6", 82, 462, 10, 16), word("성과 관리 체계 강화", 120, 463, 170, 16), ...body("아래쪽", 436)]
+    assert.deepEqual(texts(items, [box(72, 456, 30, 26)]), [...lines("위쪽"), "6", "성과 관리 체계 강화", ...lines("아래쪽")])
+  })
+
+  it("나란한 상자 셋은 높이가 2pt 달라도 왼쪽부터 읽고, 본문은 그 뒤에 온다", () => {
+    const band = [word("사업 내용", 90, 700, 60, 13), word("2025년", 260, 702, 50, 15), word("2026년", 430, 702, 50, 15)]
+    const boxes = [box(80, 694, 100, 26), box(240, 694, 100, 26), box(410, 694, 100, 26)]
+    assert.deepEqual(texts([...band, ...body("본문", 672)], boxes), ["사업 내용", "2025년", "2026년", ...lines("본문")])
+  })
+
+  it("높이가 뚜렷하게 다른 두 상자는 오른쪽 것이 높으면 오른쪽부터 읽는다", () => {
+    const items = [word("왼쪽 상자", 90, 660, 60), word("오른쪽 상자", 430, 702, 60), ...body("본문", 620)]
+    assert.deepEqual(texts(items, [box(80, 652, 100, 30), box(410, 694, 100, 30)]).slice(0, 2), ["오른쪽 상자", "왼쪽 상자"])
+  })
+
+  it("왼쪽 단의 글상자 자리에서 오른쪽 단의 문제와 답지를 나누지 않는다", () => {
+    const col = (x: number, y: number, head: string) =>
+      [word(head, x, y, 180, 11), ...["①", "②", "③", "④", "⑤"].map((m, k) => word(`${m} ${head[0]}번 답지`, x + 12, y - 24 - k * 18, 150, 11))]
+    const passage = Array.from({ length: 12 }, (_, k) => word(`지문 ${k + 1}번째 줄의 글이 이어진다`, 60, 716 - k * 18, 200, 11))
+    const got = texts([word("[1~3] 다음 글을 읽고 답하시오.", 50, 764, 180, 11), ...passage,
+      ...col(50, 470, "1. 윗글과 맞는 것은?"), ...col(310, 764, "2. 알맞은 것은?"), ...col(310, 560, "3. 옳지 않은 것은?")], [box(52, 508, 220, 222)])
+    const at = got.indexOf("2. 알맞은 것은?")
+    assert.deepEqual(got.slice(at + 1, at + 6), ["①", "②", "③", "④", "⑤"].map(m => `${m} 2번 답지`), JSON.stringify(got))
+  })
+
   it("한쪽 변이 짧은 선뿐인 칸은 상자가 아니다 (둥근 상자의 왼쪽 변과 제목 꼬리표의 오른쪽 변)", () => {
     const items = [word("기관 간 이관", 100, 654, 80, 12), word("Q 기관이 폐지되면 기록물은 어디로 이관해야 하는지 알려 주세요", 100, 620, 380, 12),
       word("☞", 100, 590, 12, 12), word("사무를 이어받는 기관으로 이관하는 것이 원칙입니다", 122, 590, 370, 12),
@@ -39,5 +72,58 @@ describe("상자가 놓인 쪽의 읽는 순서", () => {
     // 격자 변은 상자 변과 그림자 변의 평균이라 어느 선에서도 3pt 떨어져 있다
     const [frame] = frameLayoutBoxes(blocksOf([word("추진 방향", 200, 222, 60), ...body("본문", 180)], [box(184, 217, 224, 24), box(190, 211, 224, 24)]))
     assert.ok(frame.width > 200, JSON.stringify(frame))
+  })
+})
+
+/** 글 한 덩이. 왼끝·위 변·오른끝·아래 변 */
+const chunk = (text: string, left: number, top: number, right: number, bottom: number): IRBlock =>
+  ({ type: "paragraph", text, bbox: { page: 1, x: left, y: bottom, width: right - left, height: top - bottom } })
+/** 상자 글. 자리는 글이 아니라 상자의 네 변이다 */
+const frame = (...at: Parameters<typeof chunk>): IRBlock[] => {
+  const block = chunk(...at), sides = block.bbox!
+  block.bbox = { page: 1, x: sides.x + 5, y: sides.y + 5, width: sides.width - 10, height: sides.height - 10 }
+  recordFrameReadingUnit([block], sides)
+  return [block]
+}
+const parts = (unit: IRBlock[], ...boxes: IRBlock[][]) => splitUnderBoxes(unit, boxes).map(p => p.map(b => b.text))
+
+describe("글 묶음을 상자 자리에서 나누기", () => {
+  const above = chunk("위쪽 본문", 72, 760, 372, 700), below = chunk("아래쪽 본문", 72, 440, 372, 380)
+
+  it("상자 오른쪽에 나란한 제목부터 아래쪽이다", () => {
+    assert.deepEqual(parts([above, chunk("제목", 120, 476, 290, 460), below], frame("6", 72, 482, 102, 456)), [["위쪽 본문"], ["제목", "아래쪽 본문"]])
+  })
+
+  it("상자 밑에서 상자와 가로로 겹치는 덩이부터 아래쪽이다", () => {
+    assert.deepEqual(parts([above, below], frame("상자", 72, 600, 372, 500)), [["위쪽 본문"], ["아래쪽 본문"]])
+    // 왼쪽 단의 상자는 오른쪽 단의 글을 나누지 않는다
+    assert.deepEqual(parts([chunk("오른쪽 단 위", 400, 760, 540, 700), chunk("오른쪽 단 아래", 400, 440, 540, 380)], frame("상자", 72, 600, 372, 500)), [["오른쪽 단 위", "오른쪽 단 아래"]])
+  })
+
+  it("한 묶음에 상자가 둘이면 두 번 나눈다", () => {
+    const unit = [above, chunk("둘째 제목", 120, 656, 290, 640), chunk("가운데 본문", 72, 620, 372, 560), chunk("셋째 제목", 120, 476, 290, 460), below]
+    assert.deepEqual(parts(unit, frame("2", 72, 662, 102, 636), frame("3", 72, 482, 102, 456)), [["위쪽 본문"], ["둘째 제목", "가운데 본문"], ["셋째 제목", "아래쪽 본문"]])
+  })
+
+  it("뒤에 상자 위쪽 글이 남아 있으면 나누지 않는다 (왼쪽 단 끝 뒤에 오른쪽 단 첫 줄이 이어지는 시험지)", () => {
+    const unit = [above, chunk("= 2 이다.", 72, 480, 130, 466), chunk("오른쪽 단 첫 줄", 400, 764, 540, 750)]
+    assert.deepEqual(parts(unit, frame("보기", 72, 600, 372, 500)), [["위쪽 본문", "= 2 이다.", "오른쪽 단 첫 줄"]])
+  })
+})
+
+describe("나란한 단위의 차례", () => {
+  const sorted = (...units: IRBlock[][]) => {
+    leftFirst(units, u => u[0].bbox!.y + u[0].bbox!.height)
+    return units.map(u => u[0].text)
+  }
+
+  it("맨 위 높이 차가 글자 크기 차이만큼이면 왼쪽부터, 그보다 크면 위에서부터 읽는다", () => {
+    const right = [chunk("오른쪽", 300, 700, 500, 600)]
+    assert.deepEqual(sorted(right, [chunk("왼쪽", 72, 691, 280, 600)]), ["왼쪽", "오른쪽"])
+    assert.deepEqual(sorted(right, [chunk("왼쪽", 72, 688, 280, 600)]), ["오른쪽", "왼쪽"])
+  })
+
+  it("가로로 겹치는 단위는 차례를 바꾸지 않는다", () => {
+    assert.deepEqual(sorted([chunk("위", 200, 700, 500, 600)], [chunk("아래", 72, 695, 280, 590)]), ["위", "아래"])
   })
 })

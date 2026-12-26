@@ -142,8 +142,8 @@ describe("OCR 쪽의 처리 절차 띠: 글자로 읽힌 화살표", () => {
     const read = (its: NormItem[]) => extractPageBlocksWithLines(its, 1, { fnArray: [], argsArray: [] }, 595, 842, { horizontals: hs.slice(0, 6).concat(hs.slice(6, 8)), verticals: vs.slice(0, 8) })
       .map(b => (b.text ?? "").replace(/\s+/g, "")).join(" ")
     assert.match(read(items), /신청서 작성 ➔ 접수 ➔ 검토\(필요시 현장조사\) ➔ 통보/)
-    // 화살표가 없는 상자 줄은 종전 순서 그대로다
+    // 화살표가 없어도 같은 높이에 나란한 상자는 왼쪽부터 읽는다
     const plain = items.filter(i => i.text !== "➔")
-    assert.match(read(plain), /신청서 작성 검토\(필요시 현장조사\) 접수 통보/)
+    assert.match(read(plain), /신청서 작성 접수 검토\(필요시 현장조사\) 통보/)
   })
 })

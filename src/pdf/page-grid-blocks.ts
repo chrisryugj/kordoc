@@ -40,6 +40,7 @@ import { maxOf, minOf, pushAll } from "./large-arrays.js"
 import { rotatedGridBlocks } from "./page-blocks.js"
 import { isProseBesidePanel, SIDEBAR_ITEMS, attachParagraphNumbers, clusterTableBlock, chartBlock, mergeAdjacentTableBlocks } from "./page-table-blocks.js"
 import { extractPageBlocksFallback } from "./page-fallback.js"
+import { leftFirst, splitUnderBoxes } from "./box-order.js"
 
 /**
  * 쪽 틀 판정용 선 — 틀 안에 따로 잡힌 작은 격자(문항 안 <보기>·조건 상자)의 선은 뺀다. 상자 선이 틀 격자를 잘게 쪼개 큰 본문 칸이
@@ -676,12 +677,14 @@ export function extractBlocksWithGrids(
   // 묶어 그룹 대표 Y(최상단)로만 정렬하고 그룹 내부 순서는 보존한다.
   // 같은 1×1 상자의 문단은 함께 읽고, 확인된 처리절차 띠는 그보다 큰 단위로 둔다.
   const units: IRBlock[][] = groupFrameParagraphUnits(groupFlowBoxUnits(blocks, grids, horizontals, verticals, verifiedRightArrows, flowArrows), frameParagraphUnits)
+  const boxes = [...units]
   let off = 0
   for (const size of groupSizes) {
     const unit = finalTextBlocks.slice(off, off + size)
     off += size
-    if (unit.length > 0) units.push(unit)
-    if (wideGroups.shift()) wideUnits.add(unit)
+    const parts = unit.length > 0 ? splitUnderBoxes(unit, boxes) : []
+    pushAll(units, parts)
+    if (wideGroups.shift()) for (const part of parts) wideUnits.add(part)
   }
   const unitTopY = (u: IRBlock[]) => {
     let top = 0
@@ -748,6 +751,7 @@ export function extractBlocksWithGrids(
     }
   }
   units.sort((a, b) => unitTopY(b) - unitTopY(a)) // PDF는 y가 위가 큼 → 내림차순
+  leftFirst(units, unitTopY)
   // A panel can start below the first line of its neighboring prose column.
   // When their vertical spans coincide, read the left column before the right one.
   for (const sidebar of proseSidebars) {
