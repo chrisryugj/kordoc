@@ -40,7 +40,7 @@ import { collectMaxNumericId, injectCellBorderFill, buildTableParagraphXml } fro
 import { resolveSectionEntryNames } from "./hwpx-entries.js"
 import { detectFormat } from "../detect.js"
 import { unescapeLinkLabel } from "../utils.js"
-import { type OrigUnit, buildOrigUnits, boxPictures, boxLinesChanged, buildTableOrdinals, type ParaMapping, resolveParagraphMappings } from "./block-map.js"
+import { type OrigUnit, buildOrigUnits, boxPictures, joinSplitBoxes, PAST_BOX, boxLinesChanged, buildTableOrdinals, type ParaMapping, resolveParagraphMappings } from "./block-map.js"
 import { patchHwp } from "./hwp5-patch.js"
 import { parseEmphasis, styledInline, minimalTextSplices, flagsPerChar, restyledKept, type InsertStyle } from "./inline-edit.js"
 import { charPrBook, type CharPrBook } from "./char-pr.js"
@@ -160,7 +160,8 @@ export async function patchHwpx(
 
   // 3) 유닛 구성 + 정렬 (마크다운 도메인 diff)
   const origUnits = buildOrigUnits(origBlocks), boxed = boxPictures(origUnits, origBlocks)
-  const editedUnits = joinBoxLines(splitMarkdownUnits(editedMarkdown), boxed)
+  const editedUnits = joinSplitBoxes(joinBoxLines(splitMarkdownUnits(editedMarkdown), boxed), origUnits, origBlocks,
+    u => skipped.push({ reasonCode: "NEW_PARA_PLACEMENT", reason: PAST_BOX, after: summarize(u.raw), partial: true }))
   const { pairs, coarse } = alignUnitsEx(origUnits.map(u => looseRaw(u.raw)), editedUnits.map(u => looseRaw(u.raw)))
   // 3b) 그림 경로만 바뀐 곳(#271): 편집 유닛은 원본 경로로 되돌리고 그림 데이터는 6) 앞에서 바꾼다
   const swaps = takeImageSwaps(pairs, origUnits, editedUnits)

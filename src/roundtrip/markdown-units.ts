@@ -877,14 +877,20 @@ export function editedFromWideCols(trimmedMarkdown: string, wideMarkdown: string
 
 export function editedFromVisual(keepMarkdown: string, visualMarkdown: string, editedMarkdown: string): boolean {
   if (keepMarkdown === visualMarkdown) return false
-  const keep = new Set(splitMarkdownUnits(keepMarkdown).map(u => u.raw))
-  const visual = new Set(splitMarkdownUnits(visualMarkdown).map(u => u.raw))
+  const keepUnits = splitMarkdownUnits(keepMarkdown), visualUnits = splitMarkdownUnits(visualMarkdown), editedUnits = splitMarkdownUnits(editedMarkdown)
+  const keep = new Set(keepUnits.map(u => u.raw))
+  const visual = new Set(visualUnits.map(u => u.raw))
   let k = 0, v = 0
-  for (const u of splitMarkdownUnits(editedMarkdown)) {
+  for (const u of editedUnits) {
     if (keep.has(u.raw)) k++
     if (visual.has(u.raw)) v++
   }
-  return v > k
+  if (v <= k) return false
+  // 틀 하나가 문서 전부인 별표에서 첫 줄 뒤를 띄우면 그 줄만 기본 출력의 문단과 같아진다. 틀의 이어진 두 줄이 남아 있으면 keep 출력을 고친 것이다
+  // (기본 출력은 그 줄들을 빈 줄로 띄운 문단으로 낸다)
+  const joined = (units: MdUnit[]) => new Set(units.flatMap(u => u.kind === "text" ? u.lines.slice(1).map((l, i) => `${u.lines[i]}\n${l}`) : []))
+  const own = joined(keepUnits), other = joined(visualUnits)
+  return ![...joined(editedUnits)].some(p => own.has(p) && !other.has(p))
 }
 
 /**

@@ -32,7 +32,7 @@ import {
 } from "../hwp5/record.js"
 import type { ExtractedImage, IRBlock, PatchOptions, PatchResult, PatchSkip, DiffResult } from "../types.js"
 import { breaksShown, diffUnitLists, filledBoxesAsText, patchHwpx, patchInput, fallbackText } from "./patcher.js"
-import { boxPictures, buildOrigUnits, type OrigUnit } from "./block-map.js"
+import { boxPictures, buildOrigUnits, joinSplitBoxes, type OrigUnit } from "./block-map.js"
 import { previewTextFromBlocks, PREVIEW_IMAGE_NOTE } from "./preview-text.js"
 import { fixTopLevelLastMark } from "./hwp5-cell-lines.js"
 import { dropPlacementNotes, newParaAfterObject, noteMovedParas } from "./structure-edit.js"
@@ -520,7 +520,7 @@ export async function patchHwp(
 
   // 4) 유닛 구성 + 정렬 (HWPX 패처와 동일한 마크다운 도메인 diff)
   const origUnits = buildOrigUnits(origBlocks), boxed = boxPictures(origUnits, origBlocks)
-  const editedUnits = joinBoxLines(splitMarkdownUnits(math ? math.mask(editedMarkdown) : editedMarkdown), boxed)
+  const editedUnits = joinSplitBoxes(joinBoxLines(splitMarkdownUnits(math ? math.mask(editedMarkdown) : editedMarkdown), boxed), origUnits, origBlocks)
   // 거친 정렬(대형 문서에서 편집이 너무 많음)의 추가·삭제는 실제 편집이 아닐 수 있다 — 본문 문단 더하기·빼기를 하지 않는다
   const { pairs, coarse } = alignUnitsEx(origUnits.map(u => looseRaw(u.raw)), editedUnits.map(u => looseRaw(u.raw)))
   // 그림 경로만 바뀐 곳(#271): 편집 유닛은 원본 경로로 되돌리고 그림 데이터는 아래에서 바꾼다

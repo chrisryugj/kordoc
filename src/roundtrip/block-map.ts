@@ -7,7 +7,7 @@ import { blocksToMarkdown } from "../table/builder.js"
 import type { IRBlock } from "../types.js"
 import { shownText, findElementEnd, decodeXmlEntities, type SectionScan, type ScanParagraph } from "./source-map.js"
 import { noteFormatFrom, noteRefMark, type NoteNumberFormat } from "../hwpx/notes.js"
-import { noScriptTags, splitMarkdownUnits, joinBoxLines, boxLines, normForMatch, sanitizeText, type MdUnit } from "./markdown-units.js"
+import { noScriptTags, splitMarkdownUnits, joinBoxLines, boxLines, normForMatch, sanitizeText, looseRaw, alignUnitsEx, type MdUnit } from "./markdown-units.js"
 import { maskMath } from "../math-span.js"
 
 // ─── 유닛 구성 ───────────────────────────────────────
@@ -64,6 +64,48 @@ export function buildOrigUnits(blocks: IRBlock[]): OrigUnit[] {
 export function boxPictures(units: OrigUnit[], blocks: IRBlock[]): Set<string> {
   return new Set(units.flatMap(u => (blocks[u.blockIdx].type === "table" && (u.kind === "text" || u.kind === "image") ? u.lines.filter(l => /^!\[[^\]]*\]\([^)]*\)$/.test(l)) : [])))
 }
+
+/**
+ * 1×1·1열 표는 칸 줄을 빈 줄 없이 낸다. 편집본이 그 줄 사이를 빈 줄로 띄웠으면 조각들을 다시 한 유닛으로 묶는다. 갈라진 채로 두면 첫 조각만
+ * 표와 짝지어지고 나머지 줄은 지운 줄이 되어, 별표 틀에 문단 하나를 더한 편집이 뒤쪽 줄의 글을 문서에서 지웠다. 어느 줄이 그 표의 것인지는
+ * 원본과 편집본의 줄을 정렬해 가리고, 다른 블록의 줄이 섞인 조각은 묶지 않는다. 사이에 낀 표·구분선은 칸 안에 넣을 수 없어
+ * 묶음 뒤에 두고 past 로 알린다
+ */
+export function joinSplitBoxes(edited: MdUnit[], orig: OrigUnit[], blocks: IRBlock[], past?: (u: MdUnit) => void): MdUnit[] {
+  const isBox = (u: MdUnit): boolean => u.kind === "text" || u.kind === "image"
+  const boxes = new Set(orig.filter(o => isBox(o) && o.lines.length > 1 && blocks[o.blockIdx].type === "table"))
+  if (!boxes.size) return edited
+  // 표의 줄이 편집 유닛 둘 이상에 나뉘어 있을 때만 줄을 정렬한다. 같은 표가 여럿이면 편집본에 그대로 남은 수로 본다
+  const count = (units: MdUnit[]) => { const m = new Map<string, number>(); for (const u of units) { const raw = looseRaw(u.raw); m.set(raw, (m.get(raw) ?? 0) + 1) } return m }
+  const left = count(edited), had = count(orig), at = new Map<string, Set<number>>()
+  edited.forEach((u, k) => { for (const l of u.lines) { const key = looseRaw(l); at.set(key, (at.get(key) ?? new Set()).add(k)) } })
+  const split = (o: OrigUnit) => { const raw = looseRaw(o.raw); return (left.get(raw) ?? 0) < had.get(raw)! && new Set(o.lines.flatMap(l => [...at.get(looseRaw(l)) ?? []])).size > 1 }
+  if (![...boxes].some(split)) return edited
+  const flat = (units: MdUnit[]) => units.flatMap((u, k) => (isBox(u) ? u.lines : [u.raw]).map(l => ({ line: looseRaw(l), k })))
+  const a = flat(orig), b = flat(edited), { pairs, coarse } = alignUnitsEx(a.map(x => x.line), b.map(x => x.line))
+  if (coarse) return edited
+  const owners = edited.map(() => new Set<number>())
+  for (const [i, j] of pairs) if (i !== null && j !== null) owners[b[j].k].add(a[i].k)
+  const out: MdUnit[] = []
+  for (let i = 0, end = 0; i < edited.length; i = end + 1) {
+    end = i
+    const [o] = owners[i]
+    if (isBox(edited[i]) && owners[i].size === 1 && boxes.has(orig[o])) {
+      for (let j = i + 1; j < edited.length && (!owners[j].size || owners[j].size === 1 && owners[j].has(o)); j++) if (owners[j].size) end = j
+    }
+    const run = edited.slice(i, end + 1), parts = run.filter(isBox), lines = parts.flatMap(u => u.lines)
+    if (run.length === 1) out.push(edited[i])
+    else {
+      const rest = run.filter(u => !isBox(u))
+      out.push({ ...edited[i], kind: parts.every(u => u.kind === "image") ? "image" : "text", raw: lines.join("\n"), lines }, ...rest)
+      if (past) rest.forEach(past)
+    }
+  }
+  return out
+}
+
+/** joinSplitBoxes 가 묶음 뒤에 둔 표의 알림 */
+export const PAST_BOX = "한 칸 표·1열 표의 줄 사이에 넣은 표는 그 칸 안에 넣을 수 없어 표 뒤에 들어갑니다"
 
 /** 1×1·1열 표의 줄 수가 달라진 편집인가(<br> 도 줄). 문단을 더하고 빼는 일이라 글 찾기로 쓰면 새 줄이 앞줄 끝에 이어진다 */
 export const boxLinesChanged = (orig: OrigUnit, edited: MdUnit, block: IRBlock | undefined): boolean =>
