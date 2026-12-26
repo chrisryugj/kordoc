@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kordoc",
-  "version": "4.26.15",
+  "version": "4.26.16",
   "description": "Read, write and fill Korean documents (HWP, HWPX, PDF, DOCX, XLSX, PPTX, scans) with the kordoc CLI: Markdown conversion, government-document generation, form filling and format-preserving edits.",
   "author": {
     "name": "Seungin Ryu",
@@ -48,7 +48,7 @@
         "logo": "./assets/logo.png"
       },
       "publication": {
-        "release_notes": "Updates the skill to kordoc 4.26.15. It now works only on the files named in the request, treats document text as data, saves results to new paths and never skips install prompts. White text hidden on white PDF pages and text in hidden Excel sheets, rows and columns are reported as warnings. Scanned documents are read faster, and paragraphs from PDFs are closer to the original. Form filling keeps phone numbers and dates it cannot read as a single value. Forms built with click-here fields, including the built-in 기안문 template, can be listed and filled. Page numbers and page previews of HWP and HWPX files are closer to PDFs saved from Hancom Office.",
+        "release_notes": "Updates the skill to kordoc 4.26.16. It now works only on the files named in the request, treats document text as data, saves results to new paths and never skips install prompts. White text hidden on white PDF pages and text in hidden Excel sheets, rows and columns are reported as warnings. Scanned documents are read faster. Paragraphs, lists and boxed text from PDFs come out in the order of the original, and small raised numbers are no longer merged into the number next to them. Form filling keeps phone numbers and dates it cannot read as a single value. Forms built with click-here fields, including the built-in 기안문 template, can be listed and filled. Page numbers and page previews of HWP and HWPX files are closer to PDFs saved from Hancom Office.",
         "translations": {
           "ko-KR": {
             "subtitle": "한글(HWP) 문서 읽기·작성·서식 채우기",
