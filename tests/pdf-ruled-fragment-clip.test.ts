@@ -1,7 +1,10 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { dropRuledFragmentClipGrids } from "../src/pdf/table-grid.js"
+import { OPS } from "../src/pdf/ops.js"
+import { extractPageBlocksWithLines } from "../src/pdf/page-blocks.js"
 import type { LineSegment, TableGrid } from "../src/pdf/line-types.js"
+import type { NormItem } from "../src/pdf/text-line.js"
 
 const PAGE_W = 595, PAGE_H = 842
 
@@ -135,5 +138,26 @@ describe("dropRuledFragmentClipGrids: 클립이 없는 칸에도 글이 있는 �
     const { host, verticals } = fixture()
     const head = clips([50, 100, 350], [415, 400, 370], [[0, 0], [0, 1], [1, 1]])
     assert.deepEqual(drop([head], host, verticals, everyCell(host)), [head])
+  })
+})
+
+describe("몸통 칸에만 클립이 깔린 선 표를 쪽에서 읽기", () => {
+  const xs = [100, 200, 300, 400], ys = [600, 570, 540, 510]
+  const word = (text: string, x: number, y: number): NormItem => ({ text, x, y, w: 40, h: 10, fontSize: 10, fontName: "F", isHidden: false })
+  const stroke = (x1: number, y1: number, x2: number, y2: number) => [
+    { fn: OPS.constructPath, args: [[OPS.moveTo, OPS.lineTo], [x1, y1, x2, y2]] }, { fn: OPS.stroke, args: [] }]
+  const clip = (x: number, y: number, w: number, h: number) => [
+    { fn: OPS.save, args: [] }, { fn: OPS.constructPath, args: [[OPS.rectangle], [x, y, w, h]] },
+    { fn: OPS.clip, args: [] }, { fn: OPS.endPath, args: [] }, { fn: OPS.restore, args: [] }]
+
+  it("클립 없는 머리 행의 글도 같은 표의 칸으로 읽는다", () => {
+    const names = [["구분", "정원", "현원"], ["가온과", "12", "11"], ["나래과", "9", "9"]]
+    const items = names.flatMap((row, r) => row.map((t, c) => word(t, xs[c] + 10, ys[r + 1] + 10)))
+    // 머리 행에는 클립이 없고 몸통 두 행의 칸에만 클립이 있어 클립이 표의 3분의 2 를 덮는다. 전에는 머리 행의 글이 표 밖 문단이 됐다
+    const ops = [...ys.flatMap(y => stroke(100, y, 400, y)), ...xs.flatMap(x => stroke(x, 510, x, 600)),
+      ...[1, 2].flatMap(r => [0, 1, 2].flatMap(c => clip(xs[c], ys[r + 1], 100, 30)))]
+    const blocks = extractPageBlocksWithLines(items, 1, { fnArray: ops.map(o => o.fn), argsArray: ops.map(o => o.args) }, 595, 842)
+    assert.deepEqual(blocks.map(b => b.table ? b.table.cells.map(row => row.map(c => c.text).join("|")).join(" / ") : b.text),
+      ["구분|정원|현원 / 가온과|12|11 / 나래과|9|9"])
   })
 })

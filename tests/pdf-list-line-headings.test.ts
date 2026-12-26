@@ -105,6 +105,11 @@ describe("본문 글씨로 적은 문장은 제목이 아니다", () => {
     assert.deepEqual(kept([prose, line(long, 12, "Title")]), [])
     assert.deepEqual(kept([prose, line(long, 14, "Title")]), [long])
   })
+  it("60자가 넘어도 문장으로 끝나지 않은 다른 서체의 줄은 제목으로 둔다", () => {
+    const title = "가온시와 나래시가 함께 준비한 주민 지원 제도의 신청 방법과 처리 절차, 문의할 곳과 제출 서류, 접수 기간과 심사 기준 안내"
+    assert.ok(title.length > 60)
+    assert.deepEqual(kept([prose, line(title, 12, "Title")]), [title])
+  })
   it("본문이 300자가 안 되는 쪽에서는 보지 않는다", () => {
     const few = body("가온시는 창구를 넓혔다.", 100)
     assert.deepEqual(kept([few, line("세부 내용은 다음과 같다.")]), ["세부 내용은 다음과 같다."])

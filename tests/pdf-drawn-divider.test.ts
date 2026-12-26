@@ -84,4 +84,13 @@ describe("구분선이 있는 시험지 쪽의 읽는 순서", () => {
     const got = texts([22, 23].flatMap((n, k) => question(n, 50, 740 - k * 160)).concat([24, 25].flatMap((n, k) => question(n, 310, 740 - k * 160))), [320, 300, 200, 60])
     assert.deepEqual(got.filter(t => t.includes("답지") || t.includes("윗글")), [22, 23, 24, 25].flatMap(answered), JSON.stringify(got))
   })
+
+  it("상자가 있는 쪽에서도 선 위의 머리글을 먼저, 선 아래의 꼬리글을 맨 뒤에 읽는다", () => {
+    // 머리글은 오른쪽 단 위에, 꼬리글은 왼쪽 단 아래에 있다. 단에 넣으면 머리글이 왼쪽 단 뒤로, 꼬리글이 오른쪽 단 앞으로 간다
+    const got = texts([word("제2교시 수학 영역", 400, 790, 140, 14), ...question(1, 50, 740), ...question(2, 50, 560), ...question(3, 310, 740), ...question(4, 310, 560),
+      word("이 문제지의 저작권은 가온교육원에 있습니다.", 50, 50, 230, 9)], [320, 300, 200, 60])
+    assert.equal(got[0], "제2교시 수학 영역")
+    assert.equal(got.at(-1), "이 문제지의 저작권은 가온교육원에 있습니다.")
+    assert.deepEqual(got.filter(t => t.includes("답지") || t.includes("윗글")), [1, 2, 3, 4].flatMap(answered), JSON.stringify(got))
+  })
 })
