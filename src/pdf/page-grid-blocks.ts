@@ -58,6 +58,18 @@ function outsideInnerBoxes(grid: TableGrid, grids: TableGrid[], horizontals: Lin
 const OCR_NUMERIC_MAX_ROWS = 40
 const OCR_NUMERIC_MAX_ROWS_FRAMED = 12
 
+/** 상자 변과 세로선의 가로 오차 상한 (pt). 격자 변은 가까운 선들의 평균이라 그림자가 있는 상자는 제 테두리와 3~4pt 어긋난다 */
+const FRAME_SIDE_TOL = 5
+
+/**
+ * 한 칸 상자의 양옆 변을 세로선이 높이의 절반 넘게 덮는가. 둥근 상자의 왼쪽 변과 제목 꼬리표의 짧은 오른쪽 변(상자 높이의 4%)이 한 칸이 되면 그 폭에
+ * 드는 짧은 줄만 상자 글로 먼저 나온다(기록관리 안내서 FAQ 쪽: "☞"·"②" 가 질문보다 앞에)
+ */
+function sidesRuled(box: TableGrid["bbox"], verticals: LineSegment[]): boolean {
+  return [box.x1, box.x2].every(x => verticals.reduce((sum, v) => Math.abs(v.x1 - x) <= FRAME_SIDE_TOL
+    ? sum + Math.max(0, Math.min(v.y2, box.y2) - Math.max(v.y1, box.y1)) : sum, 0) >= (box.y2 - box.y1) / 2)
+}
+
 export function extractBlocksWithGrids(
   items: NormItem[],
   pageNum: number,
@@ -115,6 +127,7 @@ export function extractBlocksWithGrids(
       p.parent.x1 >= grid.bbox.x1 - FRAME_RECT_TOL && p.parent.x2 <= grid.bbox.x2 + FRAME_RECT_TOL &&
       p.parent.y1 >= grid.bbox.y1 - FRAME_RECT_TOL && p.parent.y2 <= grid.bbox.y2 + FRAME_RECT_TOL)
     if (!grid.cells && !holdsNested && numGridRows === 1 && numGridCols >= 2) continue
+    if (!grid.cells && !holdsNested && numGridRows === 1 && numGridCols === 1 && !sidesRuled(grid.bbox, verticals)) continue
     // Full-width one-column frames are usually page layout. The compact
     // repeated-row candidate is checked again after text is mapped to cells.
     if (!grid.cells && !holdsNested && numGridCols === 1 && numGridRows >= 2 &&
