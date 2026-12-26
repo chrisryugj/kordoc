@@ -142,7 +142,7 @@ Extract Markdown for format-preserving patches with `--keep-layout-tables`. Unsu
 
 ## Validation
 
-Results use fixed corpora and reference criteria. Measured with the 4.26.18 code (2026-12-27). The HWPX render layout row dates from 4.26.11 (2026-12-24) and the 80 documents checked side by side in Hangul from 4.24.29 (2026-10-31).
+Results use fixed corpora and reference criteria. Measured with the 4.26.19 code (2026-12-27). The HWPX render layout row dates from 4.26.11 (2026-12-24) and the 80 documents checked side by side in Hangul from 4.24.29 (2026-10-31).
 
 | Target | Population | Result |
 | --- | --- | --- |
@@ -154,7 +154,7 @@ Results use fixed corpora and reference criteria. Measured with the 4.26.18 code
 | HWPX reflow | 25,187 multiline paragraphs (12 folders) | All line starts match **24,971/25,187 · 99.14%** |
 | Nested PDF tables (text layer) | 29 documents · 101 tables | Structure and cell content **101/101 · 100%** |
 | Statute annexes | 272 documents · 346 tables | HWP **346/346**, PDF **343/346 · 99.13%** |
-| All PDFs | 1,729 scored out of 1,911 documents | Text coverage **99.81%** |
+| All PDFs | 1,729 scored out of 1,911 documents | Text coverage **99.82%** |
 | OCR | 53 documents · 102 pages · 65 tables | CER **0.0184** · character recall **99.49%** · table structure **34/65** |
 | KoOCR-Bench v2.0c (external) | public 877 pages (tables, text, handwriting, order) | total **0.911** by default · tables **0.922** · text **0.868** · handwriting **0.922** · order **0.922** · heading recall 0.930 |
 | opendataloader-bench | 200 PDF documents | Overall **0.966** with defaults · **0.967** with `ocr: true` · 0.940 with OCR off |
