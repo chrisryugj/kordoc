@@ -42,4 +42,27 @@ describe("좁은 열 무리", () => {
     const grid = buildTableGrids([100, 120, 140].map(y => h(y, 50, 300)), lone.map(x => v(x, 100, 140)))[0]
     assert.equal(grid.colXs.length - 1, 2)
   })
+
+  // 규제영향분석서: "강화 | 5.입법예고 | 날짜" 행의 세로선(324)과 "기술 | 경쟁 | 중기" 행의 세로선(313)이 10.5pt 떨어져 있다
+  const rows = [100, 130, 160, 190]
+  const staggered = (low: [number, number], high: [number, number]) => [v(50, 100, 190), v(540, 100, 190), v(313, ...low), v(323.5, ...high)]
+  const colsOf = (verticals: LineSegment[], ocr = false) => buildTableGrids(rows.map(y => h(y, 50, 540)), verticals, !ocr)[0].colXs.length - 1
+
+  it("서로 다른 행의 칸 경계인 두 세로선은 가까워도 따로 둔다", () => {
+    assert.equal(colsOf(staggered([100, 130], [160, 190])), 3)
+    assert.equal(colsOf(staggered([100, 130], [130, 190])), 3)
+  })
+  it("같은 행에 나란한 두 세로선은 종전대로 합친다", () => {
+    assert.equal(colsOf(staggered([100, 160], [130, 190])), 2)
+  })
+  it("가로선에 닿지 않는 세로선은 칸 경계로 보지 않는다", () => {
+    assert.equal(colsOf(staggered([100, 130], [166, 184])), 2)
+  })
+  it("맨 왼쪽 열의 엇갈린 경계는 종전대로 합친다 (문단마다 들여 쓴 틀)", () => {
+    const indent = [v(50, 100, 130), v(60.5, 130, 190), v(300, 100, 190), v(540, 100, 190)]
+    assert.equal(colsOf(indent), 2)
+  })
+  it("OCR 래스터 괘선은 엇갈려도 종전대로 합친다", () => {
+    assert.equal(colsOf(staggered([100, 130], [160, 190]), true), 2)
+  })
 })

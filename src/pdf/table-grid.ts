@@ -33,6 +33,8 @@ const MIN_COL_WIDTH = 15
 const NARROW_RUN_MIN_WIDTH = 12
 const NARROW_RUN_MAX_WIDTH = 20
 const NARROW_RUN_MIN = 4
+/** 세로선 끝이 가로선에 닿았다고 보는 거리, 두 세로선이 한 가로선에서 만날 때 겹쳐도 되는 길이 (pt) */
+const STAGGER_TOL = 2
 /** 최소 행 높이 (pt) */
 const MIN_ROW_HEIGHT = 6
 /** 좌표 병합 최소 tolerance (pt) — vertexRadius가 작아도 이 값 이하로 내려가지 않음 */
@@ -331,7 +333,7 @@ export function buildTableGrids(
     if (rowYs.length < 2 || colXs.length < 2) continue
 
     // 5. 그리드 검증: 최소 열 폭, 최소 행 높이
-    const validColXs = enforceMinWidth(colXs, MIN_COL_WIDTH, narrowRuns, fullHeightRuleXs(vLines, rowYs), gutterFree(rowLines, rowYs))
+    const validColXs = enforceMinWidth(colXs, MIN_COL_WIDTH, narrowRuns, fullHeightRuleXs(vLines, rowYs), gutterFree(rowLines, rowYs), narrowRuns ? staggeredRules(vLines, hLines) : undefined)
     const validRowYs = enforceMinHeight(rowYs, MIN_ROW_HEIGHT)
 
     if (validRowYs.length < 2 || validColXs.length < 2) continue
@@ -523,9 +525,20 @@ function fullHeightRuleXs(vLines: LineSegment[], rowYs: number[]): number[] {
   return h > 0 ? vLines.filter(v => v.y2 - v.y1 >= h * 0.9).map(v => v.x1) : []
 }
 
-/** 최소 열 폭 보장 — 너무 좁은 열은 인접 열과 병합. 양쪽이 표를 내리긋는 괘선이고 안쪽 가로선 대부분이 끊기는 12pt 이상 안쪽 열(묶음 사이 빈 열)은 둔다. 맨 왼쪽 열은 세로쓰기 이름표 열일 수 있어 종전대로 합친다 */
+/** 두 자리의 세로선이 서로 다른 행의 칸 경계인가: 양 끝이 가로선에 닿고 세로 범위가 겹치지 않는다. 겹줄이나 장식 선은 나란히 놓인다
+ *  (규제영향분석서 "강화 | 5.입법예고" 행의 선과 10.5pt 옆 "기술 | 경쟁" 행의 선: 하나로 합치면 "강화 5.입법예고" 가 한 칸이 된다) */
+function staggeredRules(vLines: LineSegment[], hLines: LineSegment[]): (a: number, b: number) => boolean {
+  const at = (x: number) => vLines.filter(v => Math.abs(v.x1 - x) <= MIN_COORD_MERGE_TOL / 2)
+  const capped = (v: LineSegment) => [v.y1, v.y2].every(y => hLines.some(h => Math.abs(h.y1 - y) <= STAGGER_TOL && h.x1 <= v.x1 + STAGGER_TOL && h.x2 >= v.x1 - STAGGER_TOL))
+  return (a, b) => {
+    const p = at(a), q = at(b)
+    return p.length > 0 && q.length > 0 && p.every(v => q.every(w => Math.min(v.y2, w.y2) - Math.max(v.y1, w.y1) <= STAGGER_TOL)) && [...p, ...q].every(capped)
+  }
+}
+
+/** 최소 열 폭 보장 — 너무 좁은 열은 인접 열과 병합. 양쪽이 표를 내리긋는 괘선이고 안쪽 가로선 대부분이 끊기는 12pt 이상 안쪽 열(묶음 사이 빈 열)은 둔다. 서로 다른 행의 칸 경계(staggeredRules)도 둔다. 맨 왼쪽 열은 세로쓰기 이름표 열이거나 문단을 들여 쓴 틀일 수 있어(영문 계약서) 종전대로 합친다 */
 function enforceMinWidth(colXs: number[], minWidth: number, narrowRuns = true, fullRuleXs: number[] = [],
-  free: (a: number, b: number) => boolean = () => false): number[] {
+  free: (a: number, b: number) => boolean = () => false, staggered: (a: number, b: number) => boolean = () => false): number[] {
   const fullRule = (x: number): boolean => fullRuleXs.some(r => Math.abs(r - x) <= CONNECT_TOL)
   if (colXs.length <= 2) return colXs
   // 20pt 안 열이 NARROW_RUN_MIN 개 넘게 이어진 무리 안 경계는 12pt 까지 둔다
@@ -541,7 +554,7 @@ function enforceMinWidth(colXs: number[], minWidth: number, narrowRuns = true, f
     const prevX = result[result.length - 1]
     const w = colXs[i] - prevX
     const ruled = w >= NARROW_RUN_MIN_WIDTH && prevX !== colXs[0] && fullRule(prevX) && fullRule(colXs[i]) && free(prevX, colXs[i])
-    if (w < (inRun[i] || ruled ? NARROW_RUN_MIN_WIDTH : minWidth) && i < colXs.length - 1) {
+    if (w < (inRun[i] || ruled ? NARROW_RUN_MIN_WIDTH : minWidth) && i < colXs.length - 1 && !(prevX !== colXs[0] && staggered(prevX, colXs[i]))) {
       // 너무 좁으면 스킵 (다음 열과 병합)
       continue
     }
