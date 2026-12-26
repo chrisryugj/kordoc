@@ -447,6 +447,8 @@ function modifyUnit(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx): 
   const n = handleModifiedUnit(orig, edited, ctx)
   const fresh = ctx.skipped.slice(skipSnap)
   if (n > 0 || fresh.length === 0 || fresh.every(s => s.partial)) return n
+  // 머리 기호만 바꾼 칸은 문서에 없는 글을 바꾼 것이라 글 찾기가 그 자리의 본문을 고친다("2. 공동" → "7. 공동" 이 "2. 7공동")
+  if (fresh.some(s => s.reasonCode === "HEAD_MARKER")) return n
   if (orig.kind === "separator" || orig.kind === "image" || orig.kind !== edited.kind) return n
   if (boxLinesChanged(orig, edited, ctx.origBlocks[orig.blockIdx])) return n
   // 첨자를 바꾼 편집은 글 찾기가 태그를 걷고 평문으로 써 "10<sup>4</sup>" 가 "104" 가 된다: 좌표 경로의 건너뜀을 그대로 둔다

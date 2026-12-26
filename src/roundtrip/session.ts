@@ -17,10 +17,10 @@
 import JSZip from "jszip"
 import { parseHwpxDocument } from "../hwpx/parser.js"
 import { detectFormat } from "../detect.js"
-import type { IRBlock, IRTable, PatchOptions, PatchResult, PatchSkip, PatchSkipCode, DiffResult } from "../types.js"
+import type { IRBlock, IRCell, IRTable, PatchOptions, PatchResult, PatchSkip, PatchSkipCode, DiffResult } from "../types.js"
 import {
   scanSectionXml, shownText, buildParagraphSplices, applySplices, changedLinesegRemovalSplices,
-  type SectionScan, type ScanTable, type SpliceEdit, type ScanParagraph,
+  type SectionScan, type ScanCell, type ScanTable, type SpliceEdit, type ScanParagraph,
 } from "./source-map.js"
 import { patchZipEntries } from "./zip-patch.js"
 import { refreshHwpxPreview } from "./preview-text.js"
@@ -28,6 +28,7 @@ import { resolveSectionEntryNames } from "./hwpx-entries.js"
 import { resolveHeaderEntryName, removeNoteMarks, diffUnitLists } from "./patcher.js"
 import { resolveParagraphMappings, buildTableOrdinals, buildOrigUnits, type ParaMapping } from "./block-map.js"
 import { noteObjectMove } from "./cell-plan.js"
+import { cellHeads } from "./cell-heads.js"
 import { cellBox } from "./check-box.js"
 import { applyCellEdit, cellTextMatchesScan, scanCellText, CELL_COMPLEX_SKIP, STYLE_ONLY_SKIP, stripCellTokens, extractCellTokens } from "./table-patch.js"
 import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker, scriptSpans, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP } from "./markdown-units.js"
@@ -402,7 +403,7 @@ export class HwpxSession {
           }
           // 중첩 표가 든 칸: 넘어온 글이 어느 표의 글인지 가릴 수 없다 (cellStaticCheck 와 같은 판정)
           const scanCell = scanTable.cellByAnchor.get(`${cellEdit.row},${cellEdit.col}`)
-          if (scanCell && !cellBox(irCell, scanCell) && !cellTextMatchesScan(irCell, scanCellText(scanCell))) {
+          if (scanCell && !cellMapped(irCell, scanCell)) {
             skipped.push({ reasonCode: "CELL_COMPLEX", reason: CELL_COMPLEX_SKIP, before: summarize(irCell.text), after: summarize(cellEdit.text) })
             continue
           }
@@ -582,6 +583,10 @@ export class HwpxSession {
   }
 }
 
+/** 칸 글이 칸 문단 글과 맞는가: 문단 모양이 찍는 상자·머리 기호는 빼고 */
+const cellMapped = (irCell: IRCell, cell: ScanCell): boolean =>
+  !!cellBox(irCell, cell) || cellTextMatchesScan(irCell, scanCellText(cell)) || !!cellHeads(irCell.text, cell.paragraphs.map(shownText))
+
 /** 셀 정적 편집 가능성 — table-patch applyCellEdit의 정적 게이트 사전 판정 */
 function cellStaticCheck(table: IRTable, scanTable: ScanTable, r: number, c: number): CellCapability {
   const irCell = table.cells[r]?.[c]
@@ -592,7 +597,7 @@ function cellStaticCheck(table: IRTable, scanTable: ScanTable, r: number, c: num
 
   // 스캔 문단 합산 ↔ IR 셀 텍스트 정규화 일치. applyCellEdit 는 중첩 표 밖 줄만 받아 중첩 표 칸을 봐주지만, 세션이 주고받는 칸 글은 중첩 표
   // 글까지 평탄화한 것이라 봐주지 않는다: 그 글 전체를 칸 문단에 한 번 더 썼다(서울시 결재문서의 제목·결재선 칸, 65차 리뷰)
-  if (!cellBox(irCell, cell) && !cellTextMatchesScan(irCell, scanCellText(cell))) return { editable: false, reasonCode: "CELL_COMPLEX", reason: CELL_COMPLEX_SKIP }
+  if (!cellMapped(irCell, cell)) return { editable: false, reasonCode: "CELL_COMPLEX", reason: CELL_COMPLEX_SKIP }
 
   const nonEmpty = cell.paragraphs.filter(p => normForMatch(shownText(p)) !== "")
   if (nonEmpty.length === 0) {

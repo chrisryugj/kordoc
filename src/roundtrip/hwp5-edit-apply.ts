@@ -11,12 +11,13 @@ import { boxLinesChanged, type OrigUnit } from "./block-map.js"
 import { cellParas5, stageCellLines, type CellLineStyles } from "./hwp5-cell-lines.js"
 import { noteObjectMove, planCellEdit, skipObjectMove, type CellPlan } from "./cell-plan.js"
 import { besideBox, cellBox5, skipBoxPara } from "./check-box.js"
+import { cellHeads, headedCellEdit, noteHeads, type CellHeads } from "./cell-heads.js"
 import { stageTableRows, stageRowOps, rowOpsFromPairs } from "./hwp5-table-rows.js"
 import { findRuns, keptRestyled, knownFlags, planRunEdits, prepareFallback, sameCellText, styledText, type CellEdit, type StyledText } from "./text-fallback.js"
-import { alignUnits, looseRaw, normForMatch, sanitizeText, parseGfmTable, summarize, isInlineColumnTable, oneCellLines, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, literalMarks, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
+import { alignUnits, looseRaw, normForMatch, sanitizeText, parseGfmTable, summarize, isInlineColumnTable, oneCellLines, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, literalMarks, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, isNotedLine, notelessCellLines, NOTED_LINES_SKIP, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
 import { markBreaks, breaksToLines } from "../table/break-marks.js"
 import { CELL_BR, hasNonTextMarkup, MD_LINK } from "../table/md-escape.js"
-import { cellMarkdown, patchColumnCells, stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, cellLineRestyled, cellLinesRestyled, matchesOutsideNested, oneCellChunk, EMPHASIS_NOTE, STYLE_ONLY_SKIP } from "./table-patch.js"
+import { cellMarkdown, patchColumnCells, stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, cellLineRestyled, cellLinesRestyled, matchesOutsideNested, notelessCell, notelessText, oneCellChunk, CELL_COMPLEX_SKIP, EMPHASIS_NOTE, STYLE_ONLY_SKIP } from "./table-patch.js"
 import { cellLineStyles, type HwpCharBook, type HwpInsertStyle } from "./hwp5-char-shape.js"
 import { styledInline, flagsPerChar, restyledKept } from "./inline-edit.js"
 import { stageParaPatch } from "./hwp5-para-stage.js"
@@ -82,6 +83,8 @@ export function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: Pat
   const n = handleModified(orig, edited, ctx)
   const fresh = ctx.skipped.slice(skipSnap)
   if (n > 0 || fresh.length === 0 || fresh.every(s => s.partial)) return n
+  // 머리 기호만 바꾼 칸은 문서에 없는 글을 바꾼 것이라 글 찾기가 그 자리의 본문을 고친다("2. 공동" → "7. 공동" 이 "2. 7공동")
+  if (fresh.some(s => s.reasonCode === "HEAD_MARKER")) return n
   if (orig.kind !== edited.kind || orig.kind === "separator" || orig.kind === "image") return n
   if (boxLinesChanged(orig, edited, ctx.origBlocks[orig.blockIdx])) return n
   // 첨자를 바꾼 편집은 글 찾기가 태그를 걷고 평문으로 써 "10<sup>4</sup>" 가 "104" 가 된다: 좌표 경로의 건너뜀을 그대로 둔다
@@ -336,15 +339,22 @@ function patchGfmCells(
       // 그림 토큰은 빼고 글만 맞댄다: 그림만 든 문단은 빈 줄로 남아 자리를 지킨다
       const pictures = extractCellTokens(origRows[r][c])
       if (pictures !== extractCellTokens(editedRows[r][c])) { cellSkip("CELL_IMAGE", "셀 내 이미지 변경은 미지원"); continue }
-      const beforeParts = stripCellTokens(origRows[r][c]).split(CELL_BR)
-      const afterParts = stripCellTokens(editedRows[r][c]).split(CELL_BR)
-      if (pictures || cellBox5(table.cells[rowOf[r]]?.[c], cell)) {
+      let beforeParts = stripCellTokens(origRows[r][c]).split(CELL_BR)
+      let afterParts = stripCellTokens(editedRows[r][c]).split(CELL_BR)
+      const irCell = table.cells[rowOf[r]]?.[c]
+      if (pictures || cellBox5(irCell, cell) || cellHeads(irCell?.text ?? "", cell.paras.map(p => p.rawText))) {
         const lines = (parts: string[]) => parts.map(l => styledInline(l).plain.trim()).filter(Boolean)
         applied += applyCellEdit5(table, scanTable, rowOf[r], c, lines(afterParts), ctx, origRows[r][c], editedRows[r][c], lines(beforeParts).length)
         continue
       }
+      const noted = beforeParts.length !== afterParts.length && beforeParts.some(isNotedLine)
+      if (noted) {
+        const bare = notelessCellLines(beforeParts, afterParts)
+        if (!bare) { cellSkip("CELL_LINE_CHANGE", NOTED_LINES_SKIP); continue }
+        ;({ before: beforeParts, after: afterParts } = bare)
+      }
       // 글자 모양을 못 맞춘 강조·첨자는 알린다 (applyCellEdit5 와 같다): 글도 고쳤으면 부분 적용, 강조만 바꿨으면 건너뜀
-      const beforeStyled = cellStyledLines(origRows[r][c]), afterStyled = cellStyledLines(editedRows[r][c])
+      const beforeStyled = cellStyledLines(beforeParts.join("<br>")), afterStyled = cellStyledLines(afterParts.join("<br>"))
       const noteEmphasis = () => ctx.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_NOTE, before: summarize(origRows[r][c]), after: summarize(editedRows[r][c]), partial: true })
       /** 줄(문단) 더하기·빼기 (#249). 이 경로로 못 다루는 칸이면 false */
       const editLines = (): boolean => {
@@ -364,7 +374,7 @@ function patchGfmCells(
       }
       // 강조가 든 한 문단 칸의 줄 수를 바꾸면 새 문단으로: 강제 줄바꿈이 든 문단은 파서가 강조를 내지 않아 있던 표지까지 마크다운에서 사라진다
       if (cell.paras.length === 1 && beforeParts.length !== afterParts.length
-        && [...beforeStyled, ...afterStyled].some(l => l.flags.some(Boolean)) && editLines()) continue
+        && (noted || [...beforeStyled, ...afterStyled].some(l => l.flags.some(Boolean))) && editLines()) continue
       // 단일 문단 셀: <br>로 나뉜 여러 줄을 문단 추가 없이 한 문단 안 강제 줄바꿈(\n)으로 채운다.
       // (다중 문단 셀은 아래 1:1 매핑 유지 — 문단 구조를 보존해야 하므로.)
       if (cell.paras.length === 1) {
@@ -579,7 +589,7 @@ function applyCellEdit5(
   newLines: string[], ctx: PatchCtx5, before: string, after: string,
   origLineCount?: number,
 ): number {
-  const notes = ctx.skipped.length, order: { plan?: CellPlan } = {}
+  const notes = ctx.skipped.length, order: { plan?: CellPlan; heads?: CellHeads } = {}
   const irCell = table.cells[gridR]?.[gridC], box = cellBox5(irCell, scanTable.cells.get(`${gridR},${gridC}`))
   if (box) {
     const put = besideBox(box, after)
@@ -590,6 +600,7 @@ function applyCellEdit5(
   const n = editCell5(irCell, scanTable, gridR, gridC, newLines, ctx, before, after, origLineCount, order)
   if (!order.plan) noteObjectMove(ctx.skipped, n, notes, before, after)
   else if (!order.plan.exact && (n || order.plan.noop)) skipObjectMove(ctx.skipped, n, before, after)
+  noteHeads(ctx.skipped, order.heads, n, notes, before, after)
   return n
 }
 
@@ -597,7 +608,7 @@ function applyCellEdit5(
 function editCell5(
   irCell: IRCell | undefined, scanTable: ScanTable5, gridR: number, gridC: number,
   newLines: string[], ctx: PatchCtx5, before: string, after: string,
-  origLineCount: number | undefined, order: { plan?: CellPlan },
+  origLineCount: number | undefined, order: { plan?: CellPlan; heads?: CellHeads },
 ): number {
   const skip = (reasonCode: PatchSkipCode, reason: string) => {
     ctx.skipped.push({ reasonCode, reason, before: summarize(before), after: summarize(after) })
@@ -606,12 +617,19 @@ function editCell5(
   const cell = scanTable.cells.get(`${gridR},${gridC}`)
   if (!cell) return skip("MERGED_CELL", "셀 좌표 매핑 실패 (병합 영역의 빈 칸이거나 좌표 불일치)")
 
+  // 각주가 달린 줄은 그대로인 편집: 각주 표기를 떼고 본문만 맞댄다 (HWPX editCell 과 같다)
+  const noteless = irCell && irCell.text.split("\n").some(isNotedLine) ? notelessCell(before, after, newLines) : null
+  if (noteless) ({ before, after, newLines } = noteless)
+  const irText = noScriptTags(stripCellTokens(irCell?.text ?? ""))
+
   // 셀 콘텐츠 검증 — 스캔 문단 합산과 IR 셀 텍스트의 정규화 일치
   const scanJoined = cell.paras.map(p => p.rawText).filter(t => normForMatch(t)).join("\n")
-  if (irCell && normForMatch(scanJoined) !== normForMatch(noScriptTags(stripCellTokens(irCell.text)))) {
+  if (irCell && normForMatch(scanJoined) !== normForMatch(noteless ? notelessText(irText) : irText)) {
     if (normForMatch(irCell.text) !== "" || normForMatch(scanJoined) !== "") {
       if (!matchesOutsideNested(irCell, scanJoined)) {
-        return skip("CELL_COMPLEX", "셀 콘텐츠 구조 복잡 (중첩표/글상자) — 매핑 신뢰 불가")
+        const bare = headedCellEdit(irCell.text, cell.paras.map(p => p.rawText), before, after, newLines, true)
+        if (!bare) return skip("CELL_COMPLEX", CELL_COMPLEX_SKIP)
+        ;({ before, after, newLines, heads: order.heads } = bare)
       }
     }
   }
@@ -631,12 +649,13 @@ function editCell5(
     const split = (md: string) => md.replace(CELL_BR, "\n").split("\n").filter(l => stripCellTokens(l).trim())
     const styles = cellStyles(byPlan?.before ?? split(before), byPlan?.after ?? split(after), rawLines, lines, ctx.charBook)
     if (styles || !/\*\*|<\/?(?:u|sup|sub)>/.test(before + after)) {
-      const n = stageCellLines(ctx.scans[cell.paras[0].sectionIndex], cell, rawLines, lines, skip, ctx.keepLineseg, styles, byPlan)
+      const n = stageCellLines(ctx.scans[cell.paras[0].sectionIndex], cell, rawLines, lines, skip, ctx.keepLineseg, styles, byPlan, order.heads)
       if (n && styles?.missed) ctx.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
       if (n && byPlan) order.plan = byPlan
       if (n !== null) return n
     }
   }
+  if (order.heads && newLines.length !== nonEmpty.length) return skip("CELL_COMPLEX", CELL_COMPLEX_SKIP)
   if (!byPlan?.changed) order.plan = plan
   if (origLineCount !== undefined && nonEmpty.length > 0 && origLineCount !== nonEmpty.length) {
     return skip("FORCED_LINE_BREAK", "셀 줄 경계 매핑 모호 (문단 내 줄바꿈) — 미지원")

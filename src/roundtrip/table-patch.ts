@@ -19,7 +19,7 @@ import {
   looseRaw, normForMatch, noScriptTags, sanitizeText, unescapeGfm, summarize,
   CELL_TABLE, replicateGfmTable, parseGfmTable, unescapeGfmCell, isInlineColumnTable, oneCellLines, boxLines, columnCellEdits,
   replicateHtmlTable, replicateTableToHtml, parseHtmlTable, htmlCellInnerToLines, literalMarks, extractTopLevelTables,
-  splitCellNote, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP, type MdUnit, type HtmlCellRow, type HtmlRowInfo, type MappedCell,
+  splitCellNote, isNotedLine, notelessCellLines, NOTED_LINES_SKIP, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP, type MdUnit, type HtmlCellRow, type HtmlRowInfo, type MappedCell,
 } from "./markdown-units.js"
 import { patchTableRows, type InsertCell } from "./table-rows.js"
 import { buildEmbeddedLineSplices } from "./embedded-line-patch.js"
@@ -36,6 +36,7 @@ import { restructureCellLines, styledFill } from "./structure-edit.js"
 import { fallbackCellEdit, styledText } from "./text-fallback.js"
 import { CELL_TOKEN_RE, PICTURE, noteObjectMove, planCellEdit, skipObjectMove, type CellPlan } from "./cell-plan.js"
 import { besideBox, cellBox } from "./check-box.js"
+import { headedCellEdit, noteHeads, type CellHeads } from "./cell-heads.js"
 
 /** 표 패치에 필요한 컨텍스트 (patcher.ts PatchCtx의 부분집합) */
 export interface TablePatchCtx {
@@ -122,6 +123,13 @@ function styledCellLines(lines: string[]): Pick<InsertCell, "lines" | "styles"> 
 /** 칸 마크다운 → 줄(<br>·줄바꿈)마다 강조 표지·첨자 태그를 걷은 평문과 서식 비트 (빈 줄 제외) — 새 글 서식과 강조 변경 알림의 줄 단위 */
 export function cellStyledLines(md: string): Array<{ plain: string; segs: string[]; flags: number[] }> {
   return md.replace(CELL_BR, "\n").split("\n").map(l => styledInline(stripCellTokens(l))).filter(l => l.plain.trim())
+}
+
+/** 각주가 달린 칸의 마크다운과 새 평문 줄에서 각주 표기를 뗀다 (notelessCellLines). 각주 달린 줄을 고치거나 지웠으면 null */
+export function notelessCell(before: string, after: string, newLines: string[]): { before: string; after: string; newLines: string[] } | null {
+  const rows = (md: string) => md.replace(CELL_BR, "\n").split("\n"), was = rows(before)
+  const md = notelessCellLines(was, rows(after)), text = notelessCellLines(was.map(l => styledInline(stripCellTokens(l)).plain.trim()), newLines)
+  return md && text && { before: md.before.join("<br>"), after: md.after.join("<br>"), newLines: text.after }
 }
 
 /** 칸 마크다운에 표지로 보이는 서식 비트 */
@@ -481,11 +489,12 @@ export function scanCellText(cell: ScanCell): string {
   return cell.paragraphs.map(shownText).filter(t => normForMatch(t)).join("\n")
 }
 
+/** 각주 표기·번호를 뗀 칸 글 */
+export const notelessText = (text: string): string => text.split("\n").map(l => splitCellNote(l, l, []).before).join("\n")
+
 /** 평탄화한 칸 글이 스캔 문단 글과 같은가. 첨자 태그·각주 표기·이미지 토큰은 원문 hp:t 에 없는 파서 표기라 떼고 맞댄다 */
 export function cellTextMatchesScan(irCell: IRCell, scanJoined: string): boolean {
-  // 각주 표기·번호를 뗀 칸 글. 맞대기도 본문끼리
-  const noteless = (text: string): string => text.split("\n").map(l => splitCellNote(l, l, []).before).join("\n")
-  return normForMatch(scanJoined) === normForMatch(noteless(noScriptTags(stripCellTokens(maskMath(irCell.text).text))))
+  return normForMatch(scanJoined) === normForMatch(notelessText(noScriptTags(stripCellTokens(maskMath(irCell.text).text))))
 }
 
 /** 수식이 든 칸의 줄 수를 바꾼 편집을 건너뛴 사유 */
@@ -502,7 +511,7 @@ export function applyCellEdit(
   newLines: string[], ctx: TablePatchCtx, before: string, after: string,
   origLineCount?: number,
 ): number {
-  const notes = ctx.skipped.length, order: { plan?: CellPlan } = {}
+  const notes = ctx.skipped.length, order: { plan?: CellPlan; heads?: CellHeads } = {}
   const irCell = table.cells[gridR]?.[gridC], box = cellBox(irCell, scanTable.cellByAnchor.get(`${gridR},${gridC}`))
   if (box) {
     const put = besideBox(box, after)
@@ -513,6 +522,7 @@ export function applyCellEdit(
   const n = editCell(irCell, scanTable, gridR, gridC, newLines, ctx, before, after, origLineCount, order)
   if (!order.plan) noteObjectMove(ctx.skipped, n, notes, before, after)
   else if (!order.plan.exact && (n || order.plan.noop)) skipObjectMove(ctx.skipped, n, before, after)
+  noteHeads(ctx.skipped, order.heads, n, notes, before, after)
   return n
 }
 
@@ -561,11 +571,11 @@ function editDrawnCell(cell: ScanCell, ctx: TablePatchCtx, before: string, after
   return 1
 }
 
-/** applyCellEdit 본체. 그림·중첩 표가 든 칸을 계획대로 고쳤으면 order.plan 에 그 계획 */
+/** applyCellEdit 본체. 그림·중첩 표가 든 칸을 계획대로 고쳤으면 order.plan 에 그 계획, 머리 기호가 든 칸이면 order.heads */
 function editCell(
   irCell: IRCell | undefined, scanTable: ScanTable, gridR: number, gridC: number,
   newLines: string[], ctx: TablePatchCtx, before: string, after: string,
-  origLineCount: number | undefined, order: { plan?: CellPlan },
+  origLineCount: number | undefined, order: { plan?: CellPlan; heads?: CellHeads },
 ): number {
   // 칸 본문을 못 고쳐도 각주 글을 이미 실었으면 이 칸은 적용으로 센다
   let noteApplied = false
@@ -600,6 +610,13 @@ function editCell(
     if (notes.every(n => normForMatch(n.before) === normForMatch(n.after))) return noteApplied ? 1 : 0
   }
 
+  if (origLines.length !== newLines.length && origLines.some(isNotedLine)) {
+    // 줄을 더하거나 뺀 편집: 각주 표기를 떼지 않으면 각주 달린 줄이 문단 글과 달라 새 줄로 한 번 더 들어갔다
+    const bare = notelessCell(before, after, newLines)
+    if (!bare) return skip("CELL_LINE_CHANGE", NOTED_LINES_SKIP)
+    ;({ before, after, newLines } = bare)
+  }
+
   if (cell.paragraphs.some(p => p.drawn && !p.deleted)) return editDrawnCell(cell, ctx, before, newLines.join("\n") === gfmCellLines(after).join("\n") ? after : newLines.join("<br>"), skip)
 
   // 셀 콘텐츠 검증 — 스캔 문단 합산과 IR 셀 텍스트의 정규화 일치
@@ -609,7 +626,9 @@ function editCell(
     // 중첩표/글상자 등 구조 셀 — 평탄화 텍스트가 섞여 1:1 치환 불가
     if (normForMatch(irCell.text) !== "" || normForMatch(scanJoined) !== "") {
       if (!matchesOutsideNested(irCell, scanJoined)) {
-        return skip("CELL_COMPLEX", CELL_COMPLEX_SKIP)
+        const bare = headedCellEdit(irCell.text, cell.paragraphs.map(shownText), before, after, newLines, !!ctx.structure)
+        if (!bare) return skip("CELL_COMPLEX", CELL_COMPLEX_SKIP)
+        ;({ before, after, newLines, heads: order.heads } = bare)
       }
     }
   }
@@ -679,12 +698,14 @@ function editCell(
     if (byPlan || was.length === nonEmpty.length) was.forEach((l, i) => { const p = byPlan ? owners[i] : nonEmpty[i]; shown.set(p, l.flags.reduce((a, b) => a | b, shown.get(p) ?? 0)) })
     const styles: Parameters<typeof restructureCellLines>[5] = ctx.charBook && { book: ctx.charBook, lines: newLines.map((l, i) => (st[i]?.plain === l ? st[i] : undefined)), shown }
     const staged = ctx.sectionSplices.map(() => [] as SpliceEdit[])
-    const done = restructureCellLines(cell.paragraphs, newLines, ctx.scans, staged, normForMatch, styles, byPlan ? plan : undefined)
+    const done = restructureCellLines(cell.paragraphs, newLines, ctx.scans, staged, normForMatch, styles, byPlan ? plan : undefined, order.heads)
     if (done && byPlan) order.plan = plan
     if (done && nonEmpty.length === 0) recolorBlankCell(scanTable, cell, ctx, staged[scanTable.sectionIndex])
     staged.forEach((s, i) => ctx.sectionSplices[i].push(...s))
     if (done && (styles?.missed || cellLinesRestyled(was, st, false))) ctx.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
     if (done !== null) return done
+    if (order.heads) return skip("CELL_COMPLEX", CELL_COMPLEX_SKIP)
+    if (nonEmpty.some(p => p.inTextbox)) return skip("CELL_LINE_CHANGE", "글상자가 든 문단의 글과 글상자 글 사이에 줄을 더하는 편집은 미지원")
   } else order.plan = plan
 
   let emphMissed = false

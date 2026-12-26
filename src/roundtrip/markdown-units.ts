@@ -945,6 +945,22 @@ export function splitCellNote(
   return { before: removeNoteMarks(before.slice(0, bm.index).trimEnd(), marks).text, after: r.text, noted: true }
 }
 
+/** 각주 표기로 끝나는 칸 줄 */
+export const isNotedLine = (line: string): boolean => /\(주: [\s\S]*\)$/.test(line.trim())
+
+/**
+ * 각주가 달린 칸의 옛 줄과 새 줄에서 각주 표기와 번호를 뗀다. 각주가 달린 줄이 편집본에 그대로 있을 때만 된다. 고치거나 지운 줄은 줄 수가
+ * 달라지면 짝을 가릴 수 없어 null
+ */
+export function notelessCellLines(orig: string[], next: string[]): { before: string[]; after: string[] } | null {
+  const bare = new Map(orig.filter(isNotedLine).map(l => [normForMatch(l), splitCellNote(l, l, []).before]))
+  const seen = next.filter(isNotedLine).map(normForMatch)
+  if (seen.some(l => !bare.has(l)) || [...bare.keys()].some(l => !seen.includes(l))) return null
+  const strip = (l: string): string => (isNotedLine(l) ? bare.get(normForMatch(l))! : l)
+  return { before: orig.map(strip), after: next.map(strip) }
+}
+export const NOTED_LINES_SKIP = "각주가 달린 줄을 고치거나 지우면서 칸의 줄 수를 바꾼 편집은 미지원"
+
 /** 각주 글을 고친 편집을 각주 문단에 옮기지 못할 때의 이유 (주석 안 표, 원문 각주와 못 맞댄 글) */
 export const NOTE_TEXT_UNSUPPORTED = "각주 텍스트 수정은 미지원 — 본문만 적용"
 

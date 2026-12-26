@@ -15,6 +15,7 @@ import { markBreaks } from "../table/break-marks.js"
 import type { DiffResult, IRBlock, PatchSkip, PatchSkipCode } from "../types.js"
 import type { SkipWhy } from "./skip-why.js"
 import type { CellPlan } from "./cell-plan.js"
+import { headClass, markPrinted, type CellHeads } from "./cell-heads.js"
 import { paraLines, paraPrefix, putBreaks } from "./line-break-edit.js"
 import { nameTable } from "../shared/name-table.js"
 
@@ -701,7 +702,7 @@ function planPairs(plan: CellPlan, paras: string[][], texts: ParaText[], norm: (
   return pairs
 }
 
-/** 글 문단이 없는 칸(그림뿐)의 견본: p 의 문단 모양·스타일과 첫 글자 모양을 딴 글 문단 하나 */
+/** 본뜰 글 문단이 없는 칸(그림뿐이거나 글 문단에 책갈피 등이 든 칸)의 견본: p 의 문단 모양·스타일과 첫 글자 모양을 딴 글 문단 하나 */
 function textParagraphLike(xml: string, p: ScanParagraph): { xml: string; donor: Donor } | null {
   const frag = xml.slice(p.start, Math.max(p.start, findElementEnd(xml, p.start)))
   const open = /^<((?:\w+:)?)p\b[^>]*[^/]>/.exec(frag), charPr = /<(?:\w+:)?run\b[^>]*?\bcharPrIDRef="(\d+)"/.exec(frag)
@@ -746,41 +747,52 @@ export function restructureCellLines(
   styles?: { lines: Array<{ segs: string[]; flags: number[] } | undefined>; shown?: ReadonlyMap<ScanParagraph, number>; book: CloneStyle["book"]; missed?: boolean },
   /** 그림·강제 줄바꿈이 든 칸의 줄 계획 (owner 는 글상자 문단을 뺀 칸 문단 번호). newLines 는 계획의 새 줄 */
   plan?: CellPlan,
+  /** 문단 모양이 찍는 머리 기호(cell-heads): 글 있는 문단마다, 새 줄마다. 기호를 쓴 새 줄은 같은 기호를 찍는 문단을 본뜬다 */
+  heads?: CellHeads,
 ): number | null {
+  if (heads && heads.news.length !== newLines.length) return null
   const texts: ParaText[] = newLines.map((text, i) => ({ text, styled: styles?.lines[i] }))
   const lineStyle = (k: number, donor?: Donor): { segs: string[]; style: CloneStyle } | undefined => {
     const st = texts[k].styled
     return st && styles ? { segs: st.segs, style: { flags: st.flags, book: styles.book, own: donor && textCharPrs(donor.para, from) } } : undefined
   }
-  // 칸 안 글상자 문단은 칸 문단이 아니다 (그 뒤에 넣으면 글상자 안으로, 지우면 글상자가 빈다)
+  // 칸 안 글상자 문단은 칸 문단이 아니다 (그 뒤에 넣으면 글상자 안으로, 지우면 글상자가 빈다). 글상자 글도 칸 줄로 나오므로 짝은 같이 맞댄다
+  const boxed = plan ? [] : cellParas.filter(p => p.inTextbox && norm(p.text) !== ""), all = cellParas
   cellParas = cellParas.filter(p => !p.inTextbox)
   if (cellParas.length === 0) return null
   const sectionIndex = cellParas[0].sectionIndex
   const xml = scans[sectionIndex].xml
-  const nonEmpty = cellParas.filter(p => norm(p.text) !== "")
+  const nonEmpty = all.filter(p => (!p.inTextbox || boxed.includes(p)) && norm(p.text) !== "")
+  /** 글상자 문단이면 그 글상자가 놓인 칸 문단 */
+  const hostOf = (p: ScanParagraph): ScanParagraph => (boxed.includes(p) ? cellParas.filter(c => c.start < p.start).pop() ?? cellParas[0] : p)
+  const headOf = (p: ScanParagraph): string => headClass(heads?.olds[nonEmpty.indexOf(p)] ?? "")
   const linesOf = cellParas.map(p => (plan ? paraLines(p, xml) : [p.text]))
   const olds = plan ? cellParas : nonEmpty.length ? nonEmpty : [cellParas[0]]
   const range = (p: ScanParagraph): { start: number; end: number } => ({ start: p.start, end: findElementEnd(xml, p.start) })
   if (olds.some(p => range(p).end < 0)) return null
   const donors: Donor[] = olds.flatMap((p, i) => {
+    if (boxed.includes(p)) return []
     const r = range(p)
     if (!isRemovableParagraph(xml.slice(r.start, r.end).replace(/\b(?:pageBreak|columnBreak)="1"/, ""))) return []
     const plain = norm(p.text)
     if (plan && (!plain || linesOf[i].length > 1)) return []  // 새 문단은 한 줄짜리 글 문단을 본뜬다
-    return [{ cls: markerClass(plain), unitIdx: i, sectionIndex, para: p, plain, segs: [plain], flags: [styles?.shown?.get(p) ?? 0] }]
+    return [{ cls: headOf(p) || markerClass(plain), unitIdx: i, sectionIndex, para: p, plain, segs: [plain], flags: [styles?.shown?.get(p) ?? 0] }]
   })
   /** 견본 문단이 든 XML */
   let from = xml
   if (donors.length === 0) {
-    const made = plan && textParagraphLike(xml, nonEmpty[0] ?? olds.find((_, i) => plan.objects[i] > 0) ?? olds[0])
+    // 그림·책갈피·누름틀이 든 문단뿐이다: 그 모양의 글 문단을 만들어 본뜬다
+    const like = nonEmpty.find(p => !boxed.includes(p)) ?? olds.find((_, i) => plan?.objects[i]) ?? olds[0], made = textParagraphLike(xml, like)
     if (!made) return null
-    donors.push(made.donor)
+    donors.push({ ...made.donor, cls: headOf(like) })
     from = made.xml
   }
 
   // 빈 칸: 첫 줄은 그 빈 문단에, 나머지는 복제해 뒤로 (정렬에 맡기면 빈 문단이 줄 사이에 남는다)
   const pairs: Array<[number | null, number | null]> = plan
     ? planPairs(plan, linesOf, texts, norm)
+    : heads
+    ? heads.pairs
     : nonEmpty.length
     ? alignUnits(olds.map(p => norm(p.text)), newLines.map(norm))
     : newLines.map((_, k) => (k === 0 ? [0, 0] : [null, k]) as [number | null, number | null])
@@ -793,14 +805,15 @@ export function restructureCellLines(
       lastOld = oi
       const p = olds[oi], line = texts[ei].text
       if (!plan && norm(p.text) === norm(line)) continue
-      const cls = markerClass(line)
+      const cls = headClass(heads?.news[ei] ?? "") || markerClass(line)
       const r = range(p)
       // 칸 문단의 강제 줄바꿈 줄 수가 바뀌면 뒤 문단의 캐시가 낡는다
       const was = plan ? linesOf[oi].map(norm).join("\n") : norm(p.text)
       if (was.split("\n").length !== line.split("\n").length) first = Math.min(first, r.start)
       // 갈아입히기는 통째로 바꿔도 되는 문단만 (그림·각주·누름틀이 든 문단은 글만 고친다)
-      const donor = !(was + line).includes("\n") && cls !== markerClass(was) && isRemovableParagraph(xml.slice(r.start, r.end).replace(/\b(?:pageBreak|columnBreak)="1"/, ""))
+      const donor = !boxed.includes(p) && !(was + line).includes("\n") && cls !== (headOf(p) || markerClass(was)) && isRemovableParagraph(xml.slice(r.start, r.end).replace(/\b(?:pageBreak|columnBreak)="1"/, ""))
         ? pickDonor(donors, cls, oi, oi) : undefined
+      if (heads && !donor && headClass(heads.news[ei]) !== headOf(p)) return null
       const ls = lineStyle(ei, donor)
       const clone = donor ? cloneParagraphXml(from, donor, line, ls?.segs ?? [line], undefined, undefined, ls?.style) : null
       if (clone !== null) {
@@ -825,7 +838,7 @@ export function restructureCellLines(
     } else if (oi !== null) {
       lastOld = oi
       const p = olds[oi], r = range(p)
-      if (remaining > 1 && isRemovableParagraph(xml.slice(r.start, r.end))) {
+      if (remaining > 1 && !boxed.includes(p) && isRemovableParagraph(xml.slice(r.start, r.end))) {
         out.push({ start: r.start, end: r.end, replacement: "" })
         remaining--
         first = Math.min(first, r.start)
@@ -837,12 +850,17 @@ export function restructureCellLines(
     } else if (ei !== null) {
       const line = texts[ei].text
       const near = lastOld === null ? -0.5 : lastOld + 0.5
-      const donor = pickDonor(donors, markerClass(line), near) ?? pickDonor(donors, "", near) ?? pickDonor(donors, donors[0].cls, near)
+      const head = headClass(heads?.news[ei] ?? "")
+      const donor = pickDonor(donors, head || markerClass(line), near) ?? pickDonor(donors, "", near) ?? pickDonor(donors, donors[0].cls, near)
       const ls = lineStyle(ei, donor)
       const clone = donor && cloneParagraphXml(from, donor, line, ls?.segs ?? [line], undefined, undefined, ls?.style)
-      if (!clone) return null
+      if (!clone || head && donor.cls !== head) return null
+      if (heads && !head && donor.cls.startsWith("^")) markPrinted(heads)
       if (ls?.style.missed) styles!.missed = true
-      const at = lastOld === null ? olds[0].start : range(olds[lastOld]).end
+      // 글상자 글은 그 글상자가 놓인 문단의 글 다음에 나온다. 그 사이에는 새 문단을 넣을 수 없다
+      const before = lastOld === null ? undefined : hostOf(olds[lastOld]), next = olds[(lastOld ?? -1) + 1]
+      if (before && next && hostOf(next) === before) return null
+      const at = before ? range(before).end : hostOf(olds[0]).start
       out.push({ start: at, end: at, replacement: clone })
       first = Math.min(first, at)
     }

@@ -17,6 +17,7 @@ import { keptRestyled, knownFlags, type StyledText } from "./text-fallback.js"
 import { EMPH_SCRIPT, EMPH_STRIKE, EMPH_UNDERLINE } from "./inline-edit.js"
 import type { HwpCharBook, HwpInsertStyle } from "./hwp5-char-shape.js"
 import { PICTURE, type CellPara, type CellPlan } from "./cell-plan.js"
+import { headClass, likeHead, markPrinted, type CellHeads } from "./cell-heads.js"
 import type { ScanCell5, ScanPara5, SectionScan5 } from "./hwp5-patch.js"
 
 const TAG_PARA_HEADER = 0x42, TAG_CHAR_SHAPE = 0x44, TAG_CTRL_HEADER = 0x47, TAG_LIST_HEADER = 0x48
@@ -175,6 +176,22 @@ const planOps = (plan: CellPlan, flat: string[], after: string[]): Op[] => plan.
   return [{ kind: normForMatch(flat[s.line]) === normForMatch(after[s.to]) ? "keep" : "edit", i: s.line, j: s.to }]
 })
 
+/** 머리 기호가 든 칸의 줄 짝(cell-heads) → 줄 짝. 빈 줄은 planOps 처럼 제자리에 둔다 */
+function headOps(heads: CellHeads, flat: string[], after: string[]): Op[] {
+  const rows = flat.flatMap((t, i) => (normForMatch(t) ? [i] : [])), ops: Op[] = []
+  let at = 0
+  const blanks = (upto: number) => { for (; at < upto; at++) ops.push({ kind: "keep", i: at, j: -1 }) }
+  for (const [oi, j] of heads.pairs) {
+    if (oi === null) { ops.push({ kind: "add", j: j! }); continue }
+    const i = rows[oi]
+    blanks(i)
+    at = i + 1
+    ops.push(j === null ? { kind: "del", i } : { kind: normForMatch(flat[i]) === normForMatch(after[j]) ? "keep" : "edit", i, j })
+  }
+  blanks(flat.length)
+  return ops
+}
+
 /** LCS 짝 (i, j) 목록 — 줄 수가 작아(칸 줄) O(n·m) 로 충분하다 */
 function lcsPairs(a: string[], b: string[]): Array<[number, number]> {
   const n = a.length, m = b.length
@@ -239,8 +256,9 @@ const NO_TEXT: StyledText = { plain: "", flags: [] }
  */
 export function stageCellLines(
   scan: SectionScan5, cell: ScanCell5, before: string[], after: string[],
-  skip: SkipFn, keepLineseg: boolean, styles?: CellLineStyles, plan?: CellPlan,
+  skip: SkipFn, keepLineseg: boolean, styles?: CellLineStyles, plan?: CellPlan, heads?: CellHeads,
 ): number | null {
+  if (heads && heads.news.length !== after.length) return null
   if (!scan.safe || (cell.tables.length > 0 || after.length === 0) && !plan || !cell.paras.length) return null
   // 칸 문단 → 줄(주인 문단 번호)
   const owner: number[] = []
@@ -248,7 +266,7 @@ export function stageCellLines(
   const flat = cell.paras.flatMap(p => p.rawText.split("\n"))
   if (flat.length !== before.length) {
     let k = 0
-    const rows = plan ? { before: flat.map(t => (normForMatch(t) ? k++ : -1)), after: after.map((_, j) => j) } : withBlankLines(flat, before, after)
+    const rows = plan || heads ? { before: flat.map(t => (normForMatch(t) ? k++ : -1)), after: after.map((_, j) => j) } : withBlankLines(flat, before, after)
     if (!rows) return null
     const fill = <T>(order: number[], lines: T[], blank: T): T[] => order.map(i => (i < 0 ? blank : lines[i]))
     before = fill(rows.before, before, "")
@@ -263,7 +281,11 @@ export function stageCellLines(
   const level = records[cell.paras[0].headerIdx].level
   const hasCtrl = (h: number) => { for (let j = h + 1; j < groupEnd(scan, h); j++) if (records[j].tagId === TAG_CTRL_HEADER) return true; return false }
 
-  const ops = plan ? planOps(plan, flat, after) : pairLines(before, after)
+  const ops = plan ? planOps(plan, flat, after) : heads ? headOps(heads, flat, after) : pairLines(before, after)
+  const isText = (p: ScanPara5): boolean => normForMatch(p.rawText) !== ""
+  /** 글 있는 칸 문단. 머리 기호(heads.olds)와 같은 차례다 */
+  const written = cell.paras.filter(isText)
+  if (heads && ops.some(op => (op.kind === "keep" || op.kind === "edit") && op.j >= 0 && headClass(heads.news[op.j]) !== headClass(heads.olds[written.indexOf(cell.paras[owner[op.i]])]))) return null
 
   // 문단마다 새 줄 · 문단 뒤에 붙일 새 문단
   const lines: string[][] = cell.paras.map(() => [])
@@ -306,11 +328,17 @@ export function stageCellLines(
   if (styles && ops.some(op => (op.kind === "keep" || op.kind === "edit") && op.j >= 0 && keptRestyled(styles.before[op.i].plain, styles.after[op.j].plain, styles.before[op.i].flags, styles.after[op.j].flags))) styles.missed = true
   // 2) 줄이 다 빠진 문단 — 레코드 묶음을 지운다
   for (const k of touched) if (!lines[k].length) deleteParagraph(scan, cell.paras[k].headerIdx)
+  /** 머리 기호가 든 칸: 새 줄과 같은 기호를 찍는(기호를 안 썼으면 안 찍는) 가까운 글 문단 */
+  const headTemplate = (k: number, j: number): ScanPara5 | undefined => {
+    if (!heads) return undefined
+    const near = cell.paras.slice(0, k + 1).filter(isText).length - 0.5, i = likeHead(heads.olds, heads.news[j], near)
+    if (i < 0) markPrinted(heads)
+    return written[i]
+  }
   // 3) 새 문단: 앞 문단 뒤(없으면 첫 문단 앞)에. 문단 모양·글자 모양은 앞 문단(없으면 첫 문단)에서. 그림이 든 칸은 자리를 옮긴 줄이면 그 줄이
   // 있던 문단, 아니면 앞 글 문단(없으면 뒤 글 문단)에서: 그림 문단의 가운데 정렬 등을 물려받지 않게
-  const isText = (p: ScanPara5): boolean => normForMatch(p.rawText) !== ""
-  const template = (k: number, j: number): ScanPara5 => (plan && (cell.paras.find(p => isText(p) && normForMatch(p.rawText) === normForMatch(after[j]))
-    ?? cell.paras.slice(0, k + 1).reverse().find(isText) ?? cell.paras.find(isText))) || cell.paras[Math.max(k, 0)]
+  const template = (k: number, j: number): ScanPara5 => headTemplate(k, j) ?? ((plan && (cell.paras.find(p => isText(p) && normForMatch(p.rawText) === normForMatch(after[j]))
+    ?? cell.paras.slice(0, k + 1).reverse().find(isText) ?? cell.paras.find(isText))) || cell.paras[Math.max(k, 0)])
   const finalOrder: Array<number | NewPara> = []
   const addNew = (k: number) => {
     for (const j of newAfter.get(k) ?? []) {
