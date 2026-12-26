@@ -2,7 +2,8 @@
 
 import type { IRBlock, BoundingBox, InlineStyle } from "../types.js"
 import { safeMin, safeMax } from "../utils.js"
-import { detectClusterTables, findTwoColumnProseCutX, type ClusterItem } from "./cluster-detector.js"
+import { detectClusterTables, findTwoColumnProseCutX, type ClusterItem, type ClusterTableResult } from "./cluster-detector.js"
+import { detectHeaderlessGrids } from "./cluster-grid.js"
 import { copyOcrTextGaps } from "../ocr/text-gaps.js"
 import { type NormItem, computeBBox, dominantStyle, groupByY, mergeSuperscriptLines } from "./text-line.js"
 import { columnGutter, xyCutOrder } from "./xy-cut.js"
@@ -169,11 +170,11 @@ export function extractPageBlocksFallback(items: NormItem[], pageNum: number, fu
     if (groups.length > 1 && groups.every(g => g.length < items.length)) return groups.flatMap(g => extractPageBlocksFallback(g, pageNum, false, detectTables, lex))
   }
 
-  if (clusterResults.length > 0) {
+  const pushTables = (found: ClusterTableResult[]) => {
     const ciToIdx = new Map<ClusterItem, number>()
     for (let ci = 0; ci < clusterItems.length; ci++) ciToIdx.set(clusterItems[ci], ci)
     const usedIndices = new Set<number>()
-    for (const cr of clusterResults) {
+    for (const cr of found) {
       for (const ci of cr.usedItems) {
         const idx = ciToIdx.get(ci)
         if (idx !== undefined) usedIndices.add(idx)
@@ -190,7 +191,9 @@ export function extractPageBlocksFallback(items: NormItem[], pageNum: number, fu
       const by = b.bbox ? (b.bbox.y + b.bbox.height) : 0
       return by - ay
     })
-  } else {
+  }
+  if (clusterResults.length > 0) pushTables(clusterResults)
+  else {
     // 2단계: 레거시 컬럼 감지 (3+ 열)
     // 2단 조판 본문(속기록류)은 들여쓰기 x-피크가 3+ 열로 오인돼 페이지 전체가
     // 행 인터리브 탭 텍스트로 뭉개진다 → 단 분리 경로에 위임
@@ -217,12 +220,15 @@ export function extractPageBlocksFallback(items: NormItem[], pageNum: number, fu
         ? splitTwoColumnProse(items, proseCutX)
         : xyCutOrder(items, gapThreshold, 0, undefined, minGap, lex)
 
-      for (const group of orderedGroups) {
-        if (group.length === 0) continue
+      const groups = orderedGroups.filter(group => group.length > 0).map(group => {
         const yLines = mergeSuperscriptLines(groupByY(group))
-
-        const groupBlocks = detectTables ? columnTableBlocks(yLines, group, pageNum) : null
-        if (groupBlocks) pushAll(blocks, groupBlocks)
+        return { yLines, table: detectTables ? columnTableBlocks(yLines, group, pageNum) : null }
+      })
+      // 다른 판정이 모두 표를 못 찾은 쪽에서만 머리 줄 없는 격자를 본다. 먼저 보면 더 잘게 나눈 표를 가로막는다(`ls -l` 출력 9열이 3열로)
+      const grids = proseCutX !== null || !detectTables || rejected.prose > 0 || groups.some(g => g.table) ? [] : detectHeaderlessGrids(clusterItems, pageNum, lex)
+      if (grids.length > 0) pushTables(grids)
+      else for (const { yLines, table } of groups) {
+        if (table) pushAll(blocks, table)
         else pushLineParagraphs(blocks, yLines, pageNum, lex)
       }
     }
