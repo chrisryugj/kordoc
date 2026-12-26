@@ -74,7 +74,7 @@ ChatGPT 플러그인 디렉터리에 **kordoc**으로 등재돼 있습니다. �
 
 Codex 목록은 [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json)에서 확인할 수 있습니다.
 
-Codex는 스킬과 로컬 MCP 서버를 함께 설치합니다. [Claude 공식 디렉터리](https://claude.ai/customize/plugins/id/23a6b941-e118-4efc-8a7a-1e226272277a)와 Claude Code에서는 스킬을 설치합니다. [Claude용 사용 안내](plugins/kordoc/README.md)에서 실행 환경과 예시를 확인하세요.
+Codex는 스킬과 로컬 MCP 서버를 함께 설치합니다. [Claude 공식 디렉터리](https://claude.ai/customize/plugins/id/23a6b941-e118-4efc-8a7a-1e226272277a%40anthropic-plugin-directory)와 Claude Code에서는 스킬을 설치합니다. [Claude용 사용 안내](plugins/kordoc/README.md)에서 실행 환경과 예시를 확인하세요.
 
 ```sh
 codex plugin marketplace add chrisryugj/kordoc

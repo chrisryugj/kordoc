@@ -76,7 +76,7 @@ The plugin runs the kordoc CLI in ChatGPT's code environment (Node.js 20+; the f
 
 The Codex listing is [`.agents/plugins/marketplace.json`](.agents/plugins/marketplace.json).
 
-Codex includes the skill and local MCP server. The [Claude directory](https://claude.ai/customize/plugins/id/23a6b941-e118-4efc-8a7a-1e226272277a) and Claude Code ship the skill. See the [Claude skill guide](plugins/kordoc/README.md) for requirements and examples.
+Codex includes the skill and local MCP server. The [Claude directory](https://claude.ai/customize/plugins/id/23a6b941-e118-4efc-8a7a-1e226272277a%40anthropic-plugin-directory) and Claude Code ship the skill. See the [Claude skill guide](plugins/kordoc/README.md) for requirements and examples.
 
 ```sh
 codex plugin marketplace add chrisryugj/kordoc
