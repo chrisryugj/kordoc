@@ -617,7 +617,9 @@ export function groupByY(items: NormItem[]): NormItem[][] {
 }
 
 /** 화살표로 시작하는 글 — "앞말 → 뒷말" 줄의 뒷말 */
-export const ARROW_HEAD = /^[→⇒⇢➔➜➝➞➡⟶⟹]/
+export const ARROW_HEAD = /^[→⇒⇢⇨⇰➔➜➝➞➠➡➩➪➭⟶⟹]/
+/** 쌍점으로 시작하는 글: "○ 용역 착수	: ’26. 1." 줄의 값 */
+export const COLON_HEAD = /^[:：]/
 
 /**
  * 첨자 줄 병합 — 본문 줄보다 살짝 위에 뜬 작은 글자 조각(각주 마커 `*`, 원문자 ①,

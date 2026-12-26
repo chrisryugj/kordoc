@@ -8,7 +8,7 @@ import { detectClusterTables } from "./cluster-detector.js"
 import { type NormItem, computeBBox, groupByY, mergeLineSimple } from "./text-line.js"
 import { type ColRect } from "./two-column.js"
 import { maxOf, minOf, pushAll } from "./large-arrays.js"
-import { arrowRows } from "./xy-cut.js"
+import { listRows, pairedRows } from "./xy-cut.js"
 
 /**
  * 2단 조판 본문을 읽기 순서 그룹으로 분리 — 전폭 줄(제목·목차)의 y를 경계로
@@ -330,13 +330,16 @@ export function figureColumnBands(items: NormItem[], figures: ColRect[]): NormIt
       }
     }
     if (!best) { out.push(flat); continue }
-    const left = flat.filter(i => i.x + i.w <= best!.x), right = flat.filter(i => i.x >= best!.x)
+    let left = flat.filter(i => i.x + i.w <= best!.x), right = flat.filter(i => i.x >= best!.x)
+    const rows = listRows(left, right)
     // 단 안 줄에 큰 틈이 있으면(표 행) 가르지 않는다 — 그림 옆 표가 반으로 갈린다(ODL 116)
     const gapped = (side: NormItem[]) => groupByY([...side].sort((a, b) => b.y - a.y || a.x - b.x)).some(l => {
       const s = [...l].sort((a, b) => a.x - b.x)
       return s.slice(1).some((it, k) => it.x - (s[k].x + s[k].w) >= Math.max(it.fontSize, s[k].fontSize) * 2)
     })
-    if (left.length === 0 || right.length === 0 || gapped(left) || gapped(right) || arrowRows(left, right)) { out.push(flat); continue }
+    if (left.length === 0 || right.length === 0 || gapped(left) || gapped(right) || pairedRows(left, right)) { out.push(flat); continue }
+    left = flat.filter(i => i.x + i.w <= best!.x || rows.has(i))
+    right = right.filter(i => !rows.has(i))
     split = true
     // 한쪽 "단" 이 반대쪽과 같은 높이의 줄 하나뿐이면 전폭 줄의 반 토막이고 그 틈은 낱말 간격이다(KS X ISO 704 21쪽: 첫 낱말 크기 차로 전폭
     // 줄이 두 단 줄로 잘못 잡힌 문단 끝 석 줄에서 8pt 낱말 틈을 단 틈으로 가르자 줄 반쪽이 다음 줄 뒤로 갔다) — 그 무리는 가르지 않는다. 쪽은 그대로

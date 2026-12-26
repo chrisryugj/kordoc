@@ -12,8 +12,8 @@ import { detectClusterTables, findTwoColumnProseCutX, type ClusterItem } from ".
 import { copyOcrTextGaps } from "../ocr/text-gaps.js"
 import { type NormItem, dominantStyle } from "./text-line.js"
 import { findRuledColumnDivider } from "./ruled-columns.js"
-import { chartBandGap, xyCutOrder } from "./xy-cut.js"
-import { detectColumnGutter, detectPersistentColumnGutter, orderByGutter, detectPanelGutters, orderByPanels, type ColRect } from "./two-column.js"
+import { chartBandGap, columnGutter, xyCutOrder } from "./xy-cut.js"
+import { detectPersistentColumnGutter, orderByGutter, detectPanelGutters, orderByPanels, type ColRect } from "./two-column.js"
 import { splitProseColumns, type ProseColumns } from "./prose-columns.js"
 import { shouldDemoteTable, demoteTableToText, detectListBlocks } from "./block-detect.js"
 import type { ImageRegion } from "./image-regions.js"
@@ -615,8 +615,9 @@ export function extractBlocksWithGrids(
   {
     const rects: ColRect[] = remaining.map(i => ({ x: i.x, y: i.y, w: i.w, h: i.h > 0 ? i.h : i.fontSize }))
     // 글 없는 클립 조각은 빼고, 문단으로 푼 닫힌 상자는 원본 영역 하나로 지면을 판정한다.
-    for (const b of frameLayoutBoxes(blocks.filter(b => !(b.table && EMPTY_PARTS.has(b.table))))) rects.push({ x: b.x, y: b.y, w: b.width, h: b.height })
-    gutterX = detectColumnGutter(rects) ?? findRuledColumnDivider(
+    const frames = frameLayoutBoxes(blocks.filter(b => !(b.table && EMPTY_PARTS.has(b.table)))).map(b => ({ x: b.x, y: b.y, w: b.width, h: b.height }))
+    for (const b of frames) rects.push(b)
+    gutterX = columnGutter(remaining, frames) ?? findRuledColumnDivider(
       blocks.filter(b => b.type === "table" && b.bbox && b.table && !EMPTY_PARTS.has(b.table))
         .map(b => ({ x: b.bbox!.x, y: b.bbox!.y, w: b.bbox!.width, h: b.bbox!.height })),
       horizontals, verticals, pageWidth, pageHeight,

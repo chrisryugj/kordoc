@@ -7,6 +7,7 @@ import type { WrapLexicon } from "./line-wrap.js"
 import { CELL_EDGES } from "../table/layout-frames.js"
 import { CLIP_TABLES, FRAME_TITLE_BLOCKS, TABLE_COLXS } from "./table-meta.js"
 import { maxOf, minOf } from "./large-arrays.js"
+import { listRows } from "./xy-cut.js"
 
 /** Native frame bounds survive paragraph reflow and later OCR-region insertion. */
 export const FRAME_READING_UNITS = new WeakMap<IRBlock, { blocks: IRBlock[]; bbox: BoundingBox }>()
@@ -75,11 +76,12 @@ export function takeFrameSpanningText(items: NormItem[], cutX: number, pageNum: 
 export function frameColumnTextBands(items: NormItem[], spanning: IRBlock[], cutX: number): NormItem[][] {
   const tops = spanning.filter(b => b.bbox).map(b => b.bbox!.y + b.bbox!.height).sort((a, b) => b - a)
   const bands = new Map<number, NormItem[][]>()
+  const rows = listRows(items.filter(i => i.x < cutX), items.filter(i => i.x >= cutX))
   for (const item of items) {
     let band = 0
     while (band < tops.length && tops[band] > item.y + item.h) band++
     const sides = bands.get(band) ?? [[], [], []]
-    sides[item.x + item.w <= cutX ? 0 : item.x >= cutX ? 2 : 1].push(item)
+    sides[item.x + item.w <= cutX || rows.has(item) ? 0 : item.x >= cutX ? 2 : 1].push(item)
     bands.set(band, sides)
   }
   return [...bands].sort((a, b) => a[0] - b[0]).flatMap(([, sides]) => sides.filter(side => side.length))

@@ -55,6 +55,22 @@ describe("상자가 놓인 쪽의 읽는 순서", () => {
     assert.deepEqual(got.slice(at + 1, at + 6), ["①", "②", "③", "④", "⑤"].map(m => `${m} 2번 답지`), JSON.stringify(got))
   })
 
+  it("왼쪽 단의 위쪽 절반이 상자여도 왼쪽 단을 다 읽고 오른쪽 단을 읽는다", () => {
+    const left = Array.from({ length: 14 }, (_, k) => word(`왼쪽 단의 글 ${k}`, 60, 340 - k * 20, 220, 11))
+    const right = Array.from({ length: 32 }, (_, k) => word(`오른쪽 단의 글 ${k}`, 310, 727 - k * 20, 220, 11))
+    const got = texts([word("상자 글", 70, 700, 100, 11), ...left, ...right], [box(60, 370, 220, 360)])
+    assert.deepEqual(got.map(t => t.slice(0, 4)), ["상자 글", "왼쪽 단", "오른쪽 "], JSON.stringify(got))
+  })
+
+  it("목록 값과 메모가 한 단처럼 보여도 그 사이를 지나는 줄을 나누지 않는다", () => {
+    const tasks = Array.from({ length: 12 }, (_, k) => word(`○ 할 일 ${k}`, 71, 700 - k * 30, 180))
+    const values = Array.from({ length: 7 }, (_, k) => word(`: ’26. ${k + 1}.`, 340, 700 - k * 30, 170))
+    const notes = Array.from({ length: 5 }, (_, k) => word(`메모 ${k}`, 340, 505 - k * 30, 170))
+    const budget = [word("○ 사 업 비", 71, 340, 80), word(": 783백만 원(국비 300백만 원,", 160, 340, 185), word("도비 483백만 원)", 352, 340, 100)]
+    const got = texts([word("추진 계획", 80, 740, 70), ...tasks, ...values, ...notes, ...budget], [box(71, 732, 100, 30)])
+    assert.ok(got.includes("○ 사 업 비 : 783백만 원(국비 300백만 원, 도비 483백만 원)"), JSON.stringify(got))
+  })
+
   it("한쪽 변이 짧은 선뿐인 칸은 상자가 아니다 (둥근 상자의 왼쪽 변과 제목 꼬리표의 오른쪽 변)", () => {
     const items = [word("기관 간 이관", 100, 654, 80, 12), word("Q 기관이 폐지되면 기록물은 어디로 이관해야 하는지 알려 주세요", 100, 620, 380, 12),
       word("☞", 100, 590, 12, 12), word("사무를 이어받는 기관으로 이관하는 것이 원칙입니다", 122, 590, 370, 12),

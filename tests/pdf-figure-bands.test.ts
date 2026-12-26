@@ -68,7 +68,7 @@ describe("figureColumnBands — 단 끝줄과 쪽 꼬리말", () => {
     ...Array.from({ length: 10 }, (_, k) => item(`full line ${k}`, 85, 400 - k * 16, 390, 10)),
     ...rows.flatMap(([a, b], k) => [...(a ? [item(a, 105, 201 - k * 16, 100, 10)] : []), item(b, 288, 201 - k * 16, 106, 10)]),
     // 화살표는 뒷말과 다른 글꼴이라 글 뒤에 따로 온 조각이고 밑줄이 1pt 낮다
-    ...rows.flatMap(([a, b], k) => a && b !== "오른쪽 단 글" ? [item(k % 2 ? "⇢" : "→", 274, 200 - k * 16, 10, 10)] : []),
+    ...rows.flatMap(([a, b], k) => a && b !== "오른쪽 단 글" ? [item(["→", "⇢", "⇨", "➠"][k % 4], 274, 200 - k * 16, 10, 10)] : []),
   ]
   const joined = (groups: NormItem[][], a: string, b: string) => groups.some(g => g.some(i => i.text === a) && g.some(i => i.text === b))
 

@@ -19,11 +19,11 @@
 
 import type { IRTable, IRCell, BoundingBox } from "../types.js"
 import { isProseFragmentTable, isProseTable } from "./table-roles.js"
-import type { WrapLexicon } from "./line-wrap.js"
+import { startsNewItem, type WrapLexicon } from "./line-wrap.js"
 import { maxOf, minOf, pushAll } from "./large-arrays.js"
 import { Y_TOL, MIN_ROWS, MIN_COLS, type RowGroup, detectHeaderRow, mergeOverlappingRows, mergeMultiLineRows, groupByBaseline, hasSuspiciousGaps, extractColumnClusters, findTableRegionsByHeader, findTableRegions } from "./cluster-rows.js"
 import { buildClusterTable } from "./cluster-build.js"
-import { ARROW_HEAD } from "./text-line.js"
+import { ARROW_HEAD, COLON_HEAD } from "./text-line.js"
 
 /** parser.ts의 NormItem과 동일한 인터페이스 */
 export interface ClusterItem {
@@ -143,7 +143,7 @@ export function detectClusterTables(items: ClusterItem[], pageNum: number, rejec
   // 산문 역할의 후보도 표가 아니다 (table-roles.ts). 목차·차트는 호출 측이 그 영역의 글로 바꾼다
   return results.filter(r => {
     const twoColumns = isTwoColumnProse(r)
-    const prose = twoColumns || isProseTable(r.table) || gaplessCjkLines(r) || isFootnoteList(r, items) || isNumberedList(r) || isArrowList(r) ||
+    const prose = twoColumns || isProseTable(r.table) || gaplessCjkLines(r) || isFootnoteList(r, items) || isNumberedList(r) || isPairedList(r) || isLoneRow(r) ||
       [...r.usedItems].every(it => it.fontName === "ocr") && isProseFragmentTable(r.table)
     if (prose && rejected) rejected.prose++
     // OCR 두 단 본문은 단 경계(군집 상자들 사이 빈 x 띠 가운데 양쪽 글이 고른 가장 넓은 것)를 알린다 — 호출 측이 글 판정으로 못 찾은
@@ -195,13 +195,24 @@ function isNumberedList(r: ClusterTableResult): boolean {
 }
 
 /**
- * "앞말 → 뒷말" 목록 — 두 칸뿐이고 채워진 행마다 둘째 칸이 화살표로 시작하면 한 줄씩 적은 목록이다(선거 사례집 "● ‘선거관리위원회’ ⇢ ‘선관위’로 표기").
- * 화살표 없는 머리 행이 있으면 표다("종전 | 변경")
+ * "이름 : 값"·"앞말 → 뒷말" 목록. 값이 쌍점으로 시작하는 행이 하나라도 있으면 한 줄씩 적은 목록이다(업무계획 "❍ 위탁사업비 집행 : ’26. 2."). 목록 줄
+ * 하나가 밑의 담당자 줄이나 위의 상자 띠("2025년 | 2026년")와 묶여 쪽 전체가 21행 표가 되기도 했다. 이름이 길어 값과 가까운 줄은 첫 칸에 통째로
+ * 들어 있는데, 표 위아래의 "(단위 : 억원)"·"※ 자료 : …" 도 그런 꼴이라 글머리로 시작하는 줄만 본다.
+ * 화살표는 모든 행이 그럴 때만이다(선거 사례집 "● ‘선거관리위원회’ ⇢ ‘선관위’로 표기"). 단축키 표에는 "한 글자 왼쪽으로 | ←" 행이 섞인다
  */
-function isArrowList(r: ClusterTableResult): boolean {
-  if (r.table.cols !== 2) return false
-  const filled = r.table.cells.filter(row => row.some(cell => cell.text.trim()))
-  return filled.length > 1 && filled.every(row => row[0].text.trim() && ARROW_HEAD.test(row[1].text.trim()))
+function isPairedList(r: ClusterTableResult): boolean {
+  const rows = r.table.cells.map(row => row.map(cell => cell.text.trim()).filter(t => t)).filter(row => row.length)
+  return rows.every(([, value]) => value && ARROW_HEAD.test(value)) ||
+    rows.some(([name, value]) => value ? COLON_HEAD.test(value) : /\s[:：]\s/.test(name) && startsNewItem("", name) && !/^[※*]/.test(name))
+}
+
+/**
+ * 두 칸 이상 찬 행이 하나뿐인 후보: 긴 줄 몇 개와 쪽 끝 담당자 줄("기획실 | 기획팀장 | 담당자")이 묶인 것이다.
+ * 그 행이 첫 행이면 머리 행이다: 둘째 열이 그림뿐인 표는 아래 행마다 첫 칸만 찬다(ODL 165 "Added cation | Relative Size …")
+ */
+function isLoneRow(r: ClusterTableResult): boolean {
+  const filled = r.table.cells.map(row => row.filter(cell => cell.text.trim()).length).filter(n => n)
+  return filled[0] < 2 && filled.filter(n => n > 1).length < 2
 }
 
 /**

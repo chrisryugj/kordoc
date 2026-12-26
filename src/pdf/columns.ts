@@ -6,7 +6,7 @@
  */
 
 import { safeMin, safeMax } from "../utils.js"
-import { type NormItem, mergeLineSimple, collapseEvenSpacing } from "./text-line.js"
+import { type NormItem, COLON_HEAD, mergeLineSimple, collapseEvenSpacing } from "./text-line.js"
 
 // ═══════════════════════════════════════════════════════
 // 열 경계 감지 — 빈도 기반 x-히스토그램 클러스터링
@@ -36,6 +36,19 @@ function isProseSpread(items: NormItem[]): boolean {
     (items.filter(i => /^\P{L}*\p{Ll}/u.test(i.text)).length * 2 >= items.length || items.some(i => /\p{L}[,.;:]["”’)]?$/u.test(i.text)))
 }
 
+/** 줄에서 칸이 시작하는 조각 */
+function cellStarts(line: NormItem[]): NormItem[] {
+  const byX = [...line].sort((a, b) => a.x - b.x)
+  // 앞 조각에 1em 미만 간격으로 이어진 조각은 열 시작이 아니다. 한 줄이 글꼴 전환·겹친 런·양쪽 정렬 낱말로
+  // 여러 아이템으로 쪼개진 본문(MS Print To PDF 보도자료 2쪽)은 조각 x 가 가짜 열 7개를 만들어 쪽 전체가 탭 섞인
+  // 한 문단으로 뒤섞였다. 열 사이는 표에서 보통 1em 이상 비어 있다
+  const starts = byX.filter((item, k) => k === 0 || item.x - (byX[k - 1].x + byX[k - 1].w) >= Math.max(item.fontSize, byX[k - 1].fontSize))
+  // 쌍점으로 시작하는 조각은 열이 아니라 앞말의 값이다("○ 노후장비 교체	: ’26. 5.∼12."). 글머리·하위 항목과 함께 가짜 세 열이 됐다.
+  // 날짜가 월·일로 나뉘어 오면 뒤의 숫자 조각도 그 값이다(": ’26." "1." "2.")
+  const colon = starts.findIndex((item, k) => k > 0 && COLON_HEAD.test(item.text))
+  return colon < 0 ? starts : starts.filter((item, k) => k < colon || k > colon && /^\p{L}/u.test(item.text))
+}
+
 export function detectColumns(yLines: NormItem[][]): number[] | null {
   const allItems = yLines.flat()
   if (allItems.length === 0) return null
@@ -59,13 +72,7 @@ export function detectColumns(yLines: NormItem[][]): number[] | null {
 
   for (const line of tableYLines) {
     if (isProseSpread(line)) continue
-    const byX = [...line].sort((a, b) => a.x - b.x)
-    for (let k = 0; k < byX.length; k++) {
-      const item = byX[k]
-      // 앞 조각에 1em 미만 간격으로 이어진 조각은 열 시작이 아니다 — 한 줄이 글꼴 전환·겹친 런·양쪽 정렬 낱말로
-      // 여러 아이템으로 쪼개진 본문(MS Print To PDF 보도자료 2쪽)은 조각 x 가 가짜 열 7개를 만들어 쪽 전체가 탭 섞인
-      // 한 문단으로 뒤섞였다. 열 사이는 표에서 보통 1em 이상 비어 있다
-      if (k > 0 && item.x - (byX[k - 1].x + byX[k - 1].w) < Math.max(item.fontSize, byX[k - 1].fontSize)) continue
+    for (const item of cellStarts(line)) {
       let found = false
       for (const c of xClusters) {
         if (Math.abs(item.x - c.center) <= CLUSTER_TOL) {
@@ -124,7 +131,7 @@ export function detectColumns(yLines: NormItem[][]): number[] | null {
   // can create three peaks without any actual multi-cell data row.
   const shortMultiColumnRows = tableYLines.filter(line => {
     if (mergeLineSimple(line).length > 80 || isProseSpread(line)) return false
-    const used = new Set(line.map(item => findColumn(item.x, columns)))
+    const used = new Set(cellStarts(line).map(item => findColumn(item.x, columns)))
     return used.size >= 3
   }).length
   return shortMultiColumnRows >= 2 ? columns : null

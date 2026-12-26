@@ -11,9 +11,10 @@
  *  ③ 양방향(수평/수직) 컷을 모두 계산해 더 큰 갭 선택 + 최소 갭 5pt
  */
 
-import { ARROW_HEAD, groupByY, mergeLineSimple, dominantStyle, lineSizes, computeBBox, type NormItem } from "./text-line.js"
-import { bodyLineJoins, type WrapLexicon } from "./line-wrap.js"
+import { ARROW_HEAD, COLON_HEAD, groupByY, mergeLineSimple, dominantStyle, lineSizes, computeBBox, type NormItem } from "./text-line.js"
+import { bodyLineJoins, startsNewItem, type WrapLexicon } from "./line-wrap.js"
 import { maxOf, minOf } from "./large-arrays.js"
+import { detectColumnGutter, type ColRect } from "./two-column.js"
 
 /** 재귀 깊이 제한 — 수천 아이템의 pathological 레이아웃에서 스택 오버플로 방지 */
 const MAX_XYCUT_DEPTH = 50
@@ -114,7 +115,7 @@ export function xyCutOrder(items: NormItem[], gapThreshold: number, depth = 0, w
   const hValid = hCut.gap >= minGap
   const vValid = (vCut.gap >= vMinGap || (vCut.gap >= PROSE_GUTTER_MIN_GAP && isProseGutter(items, vCut.position))) &&
     !splitsSpacedLabel(items, vCut.position) && !splitsLoneRowTail(items, vCut.position) && !splitsEmptyFieldRows(items, vCut.position) && !splitsMarkerColumn(items, vCut.position) &&
-    !arrowRows(items.filter(i => i.x + i.w / 2 < vCut.position), items.filter(i => i.x + i.w / 2 >= vCut.position))
+    !pairedRows(items.filter(i => i.x + i.w / 2 < vCut.position), items.filter(i => i.x + i.w / 2 >= vCut.position))
 
   // 축 선택: 기본 Y 우선 (한국 공문서는 단일 컬럼 위주 — 코퍼스 검증 결과 Y 우선이 안정적).
   // 단, 수직 갭이 수평 갭보다 명백히 크면(1.5×) 컬럼 분리로 보고 X 우선
@@ -136,9 +137,17 @@ export function xyCutOrder(items: NormItem[], gapThreshold: number, depth = 0, w
       return [...xyCutOrder(upper, gapThreshold, depth + 1, wrapped, columnGap, lex), ...xyCutOrder(lower, gapThreshold, depth + 1, wrapped, columnGap, lex)]
     }
   } else {
-    const left = items.filter(i => i.x + i.w / 2 < vCut.position)
-    const right = items.filter(i => i.x + i.w / 2 >= vCut.position)
+    const beyond = (i: NormItem) => i.x + i.w / 2 >= vCut.position
+    const rows = listRows(items.filter(i => !beyond(i)), items.filter(beyond))
+    const left = items.filter(i => !beyond(i) || rows.has(i))
+    const right = items.filter(i => beyond(i) && !rows.has(i))
     if (left.length > 0 && right.length > 0 && left.length < items.length) {
+      // 값을 빼고 남은 오른쪽 글이 목록 위의 띠에만 있으면(업무계획 위쪽의 "2025년 · 2026년" 상자) 단이 아니다: 띠를 먼저 읽고 목록을 읽는다
+      const floor = minOf(right.map(i => i.y))
+      const band = left.filter(i => i.y + (i.h || i.fontSize) > floor)
+      if (rows.size && band.length && !groupByY([...band].sort((a, b) => b.y - a.y)).some(l => startsNewItem("", mergeLineSimple(l)))) {
+        return [[...band, ...right], left.filter(i => !band.includes(i))].flatMap(part => xyCutOrder(part, gapThreshold, depth + 1, undefined, columnGap, lex))
+      }
       // 오른쪽 글이 모두 왼쪽 글보다 위에 있으면 나란한 두 단이 아니라 위아래로 쌓인 글이다. 왼쪽을 먼저 읽으면 가운데 제목이 그 왼끝에 닿지 않는
       // 짧은 본문 줄 뒤로 갔다("12월 25일 휴관 / 1월 1일 휴관 / 휴관 안내", 선박 코드 "17.1 일반 / 제17장 …"). 가르는 자리는 그대로 두고 순서만 바꾼다
       const sides = minOf(right.map(i => i.y)) >= maxOf(left.map(i => i.y + (i.h || i.fontSize))) - 1 ? [right, left] : [left, right]
@@ -222,14 +231,44 @@ function splitsMarkerColumn(items: NormItem[], cutX: number): boolean {
 const MARKER_ITEM = /^(\d{1,3})\)$/
 
 /**
- * 화살표 줄 — 양쪽에 글이 있는 줄마다 오른쪽 글이 화살표로 시작하면 두 단이 아니라 "앞말 → 뒷말" 한 줄씩이다. 가르면 앞말이 모두 먼저 나오고
- * 뒷말이 뒤에 몰렸다(선거 사례집 일러두기 "‘「공직선거법」’ ⇢ ‘선거법’ 또는 ‘법’으로 표기" 다섯 줄). 왼쪽이 빈 줄은 뒷말이 넘어간 줄이다
+ * 짝지은 줄. 양쪽에 글이 있는 줄마다 오른쪽 글이 화살표나 쌍점으로 시작하면 두 단이 아니라 "앞말 → 뒷말"·"이름 : 값" 한 줄씩이다. 나누면 앞말이
+ * 모두 먼저 나오고 뒷말이 뒤에 몰렸다(선거 사례집 일러두기 "‘「공직선거법」’ ⇢ ‘선거법’ 또는 ‘법’으로 표기" 다섯 줄, 업무계획 "○ 노후장비 교체	: ’26. 5.∼12."
+ * 의 날짜 수천 줄). 왼쪽이 빈 줄은 뒷말이 넘어간 줄이다
  */
-export function arrowRows(left: NormItem[], right: NormItem[]): boolean {
+export function pairedRows(left: NormItem[], right: NormItem[]): boolean {
   const shared = groupByY([...right].sort((a, b) => b.y - a.y))
-    .map(row => row.reduce((a, b) => (b.x < a.x ? b : a)))
-    .filter(r => left.some(l => Math.abs(l.y - r.y) <= l.fontSize * 0.5))
-  return shared.length > 0 && shared.every(r => ARROW_HEAD.test(r.text))
+    .filter(row => left.some(l => Math.abs(l.y - row[0].y) <= l.fontSize * 0.5))
+    .map(row => mergeLineSimple(row))
+  return shared.length > 0 && shared.every(text => ARROW_HEAD.test(text) || COLON_HEAD.test(text))
+}
+
+/**
+ * 두 단으로 나누더라도 왼쪽에 한 줄로 둘 목록 줄의 조각들. 글머리로 시작하는 왼쪽 줄과 같은 높이에서 쌍점으로 시작하는 오른쪽 줄. 목록 옆에 그림 설명이나
+ * 인포그래픽이 있는 쪽에서 날짜만 오른쪽 단으로 갔다(업무계획 "- 공사 추진	: ’26. 4.∼7." 옆의 사진). 글머리 없는 왼쪽 글은 값의 이름인지 알 수 없어 그대로
+ * 둔다(막대그래프 축 이름 옆 범례 ": Recall@10", ODL 183)
+ */
+export function listRows(left: NormItem[], right: NormItem[]): Set<NormItem> {
+  const names = groupByY([...left].sort((a, b) => b.y - a.y))
+  const rows = groupByY([...right].sort((a, b) => b.y - a.y)).flatMap(row => {
+    const name = names.find(l => Math.abs(l[0].y - row[0].y) <= l[0].fontSize * 0.5)
+    return name && startsNewItem("", mergeLineSimple(name)) ? [{ row, name, x: minOf(row.map(i => i.x)) }] : []
+  })
+  // 쌍점으로 시작하는 값과 같은 자리에서 시작하면 쌍점 앞에 부호 값이 있어도("(0x01) : 버전 존재") 그 목록의 값이다
+  const xs = rows.filter(r => COLON_HEAD.test(mergeLineSimple(r.row))).map(r => r.x)
+  return new Set(rows.filter(r => xs.some(x => Math.abs(x - r.x) <= 2)).flatMap(r => [...r.name, ...r.row]))
+}
+
+/**
+ * 쪽의 두 단 사이. 목록 줄은 단의 줄로 치지 않는다. 값 열(": ’26. 1.∼ 3.")과 쪽 위의 상자 글, 표 위 단위 줄이 더해져 단으로 보이면
+ * 그 사이를 지나는 줄("○ 사 업 비 : 783백만 원(국비 …, 도비 …)")이 셋으로 나뉘었다(업무계획). boxes 는 글이 아닌 상자·표의 자리
+ */
+export function columnGutter(items: NormItem[], boxes: ColRect[] = []): number | null {
+  const rects: ColRect[] = items.map(i => ({ x: i.x, y: i.y, w: i.w, h: i.h > 0 ? i.h : i.fontSize }))
+  const gutter = detectColumnGutter([...rects, ...boxes])
+  if (gutter === null) return null
+  const rows = listRows(items.filter(i => i.x < gutter), items.filter(i => i.x >= gutter))
+  if (!rows.size) return gutter
+  return detectColumnGutter([...rects.filter((_, k) => !rows.has(items[k])), ...boxes]) === null ? null : gutter
 }
 
 /**
