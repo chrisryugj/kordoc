@@ -405,7 +405,8 @@ function parseTable(tbl: Element, page: number, keepEmptyCols?: boolean, links?:
   const cellRows: CellContext[][] = rows.map((tr, r) => {
     const cells: CellContext[] = []
     childrenByLocalName(tr, "tc").forEach((tc, c) => {
-      if (getAttr(tc, "hMerge") === "1" || getAttr(tc, "vMerge") === "1") return
+      // XML boolean 은 1 과 true 를 모두 허용한다. "true" 를 놓치면 병합에 가려진 칸 글이 원점 칸에 붙는다
+      if (/^(?:1|true)$/.test(getAttr(tc, "hMerge") ?? "") || /^(?:1|true)$/.test(getAttr(tc, "vMerge") ?? "")) return
       const txBody = findChildByLocalName(tc, "txBody")
       const text = txBody ? cellParagraphText(bodyParagraphs(txBody, links)) : ""
       cells.push({
