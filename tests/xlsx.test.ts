@@ -170,6 +170,31 @@ describe("XLSX 파서", () => {
     assert.match(result.pages[1].markdown, /포도/)
   })
 
+  it("진행 콜백에서 요청 배열을 바꿔도 처음 고른 시트만 담는다", async () => {
+    const buffer = await createXlsx({ sheets: ["가", "나", "다"].map(name => ({ name, rows: [[name]] })) })
+    const options = {
+      pages: [1, 3],
+      onProgress(sheet: number) {
+        if (sheet === 1) this.pages.push(2)
+      },
+    }
+    const result = await parse(buffer, options)
+    assert.ok(result.success && result.pages)
+    assert.deepEqual(result.pages.map(p => p.pageNumber), [1, 3])
+    assert.deepEqual(options.pages, [1, 3, 2])
+  })
+
+  it("클래스에서 읽은 취소 신호도 시트를 넘기기 전에 확인한다", async () => {
+    const buffer = await createXlsx({ sheets: ["가", "나"].map(name => ({ name, rows: [[name]] })) })
+    const controller = new AbortController()
+    class Options {
+      pages = [1, 2]
+      get signal() { return controller.signal }
+      onProgress = () => controller.abort(new Error("그만"))
+    }
+    await assert.rejects(parse(buffer, new Options()), /그만/)
+  })
+
   it("병합 셀 처리", async () => {
     const buffer = await createXlsx({
       sheets: [{ name: "Sheet1", rows: [["병합됨", "", "C"], ["D", "E", "F"]] }],
