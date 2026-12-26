@@ -16,6 +16,9 @@ const EQUATION_NUMBER = /\t\(\d{1,3}[a-z]?\)\s*$/
 /** 별행 수식 — 관계 기호·근호·큰 연산자가 든 줄은 절 제목이 아니다 (#89 "MultiHead(Q, K, V) = Concat(…)") */
 const DISPLAY_MATH = /=|[√∑∏∫∂∇≤≥≈≠∈∀∃]/
 
+/** 서술어와 마침표로 끝난 문장("…작성한다."·"…바랍니다.") */
+const SENTENCE = /[가-힣](?:다|(?<!개)요|오|[함음됨임])\.\s*[)」』”"]?$/
+
 /** A running head sits in the outer band of the page with nothing beyond it and
  * spreads its parts to the page edges (tab-separated), usually with a page number. */
 function isRunningHead(block: IRBlock, page: IRBlock[], pageHeight: number | undefined): boolean {
@@ -35,6 +38,51 @@ function isRunningHead(block: IRBlock, page: IRBlock[], pageHeight: number | und
   const left = minOf(page.filter(o => o.bbox).map(o => o.bbox!.x))
   const right = maxOf(page.filter(o => o.bbox).map(o => o.bbox!.x + o.bbox!.width))
   return right > left && box.width >= (right - left) * 0.6
+}
+
+const LETTERS = "가나다라마바사아자차카타파하"
+/** 차례 줄. 탭이나 점선 뒤 쪽 번호로 끝난다 */
+const CONTENTS_LINE = /(?:\t|[.·…‥․∙⋯]{3,})\s*\d{1,4}$/
+
+/** 줄 머리 번호의 꼴("1."·"가)"·"①")과 차례. 한 줄에 이어 적은 선지("① 5 ② 6")는 마지막 번호까지 본다 */
+function numberHead(text: string): { kind: string; first: number; last: number } | null {
+  if (/^[①-⑳㉠-㉭]/.test(text)) {
+    const first = text.charCodeAt(0)
+    let last = first
+    while (text.includes(String.fromCharCode(last + 1))) last++
+    return { kind: text[0] < "㉠" ? "①" : "㉠", first, last }
+  }
+  const m = /^(제\s*|\()?(\d{1,3}|[가-하])(\s*조|[.)])(?!\d)/.exec(text)
+  const letter = m ? LETTERS.indexOf(m[2]) : -1
+  if (!m || (letter < 0 && !/\d/.test(m[2]))) return null
+  const order = letter < 0 ? Number(m[2]) : letter + 1
+  return { kind: `${m[1]?.trim() ?? ""}${letter < 0 ? 1 : "가"}${m[3].trim()}`, first: order, last: order }
+}
+
+/** 둘만 이어져도 목록인 번호. "1."·"가." 둘은 절 제목일 수 있어 셋부터 본다 */
+const ITEM_KINDS = ["①", "㉠", "1)", "(가)"]
+
+/**
+ * 한 쪽의 목록 줄과 차례 줄. 같은 꼴의 번호가 바로 아랫줄로 이어지면 제목이 아니라 목록이다(부서 이름 "1. …"·"2. …", 시험지 선지).
+ * 번호는 이어지는데 줄 사이가 벌어졌거나 다른 단에 있으면 빈 서식의 항목 제목·그림 속 이름표라 그 번호는 모두 둔다
+ * ("3. 취약점 증명" 아래에 적을 자리를 비워 둔 신고서). 차례 줄은 제목이 서로 다른 셋부터다("Parameters⇥1" 은 설명서의 항목 이름)
+ */
+function listLines(page: IRBlock[]): IRBlock[] {
+  const lines = page.map(b => ({ b, text: b.type === "table" ? "" : (b.text ?? "").replace(/<[^>]+>/g, "").trim() }))
+  const contents = lines.filter(l => CONTENTS_LINE.test(l.text))
+  const found = new Set(contents.map(l => l.text.replace(CONTENTS_LINE, ""))).size >= 3 ? contents.map(l => l.b) : []
+  let run: IRBlock[] = [], kind = "", first = 0, last = 0, scattered = false
+  const close = () => { if (!scattered && last - first >= (ITEM_KINDS.includes(kind) ? 1 : 2)) found.push(...run) }
+  for (const { b, text } of lines) {
+    const head = numberHead(text), prev = run.at(-1)?.bbox, box = b.bbox, size = b.style?.fontSize ?? 10
+    const follows = !!head && head.kind === kind && head.first === last + 1
+    const drop = prev && box ? prev.y - (box.y + box.height) : Infinity // 음수면 옆 칸이나 다음 단
+    const near = drop < 0 || drop <= size * (ITEM_KINDS.includes(kind) ? 2.5 : 3.5) && Math.abs(box!.x - prev!.x) <= size * 3
+    if (!follows || !near) { close(); run = []; kind = head?.kind ?? ""; first = head?.first ?? 0; last = first; scattered = follows }
+    if (head) { run.push(b); last = head.last }
+  }
+  close()
+  return found
 }
 
 function unbalancedClose(text: string): boolean {
@@ -105,6 +153,7 @@ export function demoteNonHeadingRoles(blocks: IRBlock[], pageHeights: Map<number
     }
     finish()
   }
+  const listed = new Set([...byPage.values()].flatMap(listLines))
   for (let i = 0; i + 1 < blocks.length; i++) {
     const prose = blocks[i], reference = blocks[i + 1]
     const a = prose.bbox, b = reference.bbox, size = prose.style?.fontSize ?? 0
@@ -127,8 +176,10 @@ export function demoteNonHeadingRoles(blocks: IRBlock[], pageHeights: Map<number
     // A part title between two runs of contents entries is itself an entry.
     const tocEntry = i > 0 && TOC_BLOCKS.has(blocks[i - 1]) && TOC_BLOCKS.has(blocks[i + 1])
     const page = byPage.get(block.pageNumber ?? 0) ?? []
-    const proseStyle = block.style?.fontName && bodyStyle.get(block.pageNumber ?? 0) === `${block.style.fontName}:${block.style.fontSize}` &&
-      text.length > 60
+    const body = bodyStyle.get(block.pageNumber ?? 0) ?? ""
+    // 본문과 서체·크기가 같은 문장은 짧아도 제목이 아니고, 60자가 넘는 문장은 다른 서체나 조금 큰 글자(문서 가운데 값보다 커서 올라온 것)여도 본문이다
+    const proseStyle = !!body && (body === `${block.style?.fontName}:${fsz}` ? text.length > 60 || SENTENCE.test(text)
+      : text.length > 60 && SENTENCE.test(text) && fsz <= Number(body.split(":")[1]) * 1.35)
     // A bare section number is the first part of the title that follows it.
     const next = blocks[i + 1]
     // 제목 가운데 위에 더 큰 글자로 따로 선 장 번호("2" ⏎ "The Lost Homeland")는 따로 선 제목이다(ODL 021)
@@ -206,7 +257,7 @@ export function demoteNonHeadingRoles(blocks: IRBlock[], pageHeights: Map<number
         Math.abs(o.bbox.x - box.x) <= size * 0.25 &&
         Math.min(o.bbox.y + o.bbox.height, box.y + box.height) - Math.max(o.bbox.y, box.y) >= o.bbox.height * 0.2) &&
       prev!.bbox!.y > box.y && next!.bbox!.y < box.y
-    if (numberedProse.has(block) || citedProse.has(block) || ocrFragment || crowdedOcr || tocEntry || proseStyle || kicker || byline || tiny || !/\p{L}/u.test(text) && !chapterNumber || /^[a-z]/.test(text) || CAPTION.test(text) || EQUATION_NUMBER.test(block.text) || DISPLAY_MATH.test(text) ||
+    if (listed.has(block) || numberedProse.has(block) || citedProse.has(block) || ocrFragment || crowdedOcr || tocEntry || proseStyle || kicker || byline || tiny || !/\p{L}/u.test(text) && !chapterNumber || /^[a-z]/.test(text) || CAPTION.test(text) || EQUATION_NUMBER.test(block.text) || DISPLAY_MATH.test(text) ||
         // 닫는 괄호가 여는 괄호보다 많으면 앞 줄에서 이어진 문장 조각이다 ("Fact-checking) and is used …") — "1)"·"가)" 앞머리 번호는 빼고 센다
         unbalancedClose(text.replace(/^\s*[\dA-Za-z가-힣ⅰ-ⅹ]{1,3}\)\s*/, "")) ||
         isRunningHead(block, page, pageHeights.get(block.pageNumber ?? 0))) {
