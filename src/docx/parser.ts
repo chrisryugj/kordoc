@@ -21,6 +21,7 @@ import { blockTextLength, spendText, textBudget, xmlTextLength } from "../text-b
 import { parsePageRange } from "../page-range.js"
 import { depthCutWarning } from "../shared/xml.js"
 import { excelObjects } from "../shared/excel-object.js"
+import { applyCoreProperties } from "../shared/core-props.js"
 import { openOoxml } from "../shared/ooxml-package.js"
 import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, joinDeletedParagraphs, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
@@ -473,17 +474,7 @@ export async function parseDocxDocument(
     try {
       const coreXml = await readZipEntry(coreFile, "xml")
       const coreDoc = parseXml(coreXml, warnings, "docProps/core.xml")
-      const getFirst = (tag: string) => {
-        const els = coreDoc.getElementsByTagName(tag)
-        return els.length > 0 ? (els[0].textContent ?? "").trim() : undefined
-      }
-      metadata.title = getFirst("dc:title") || getFirst("dcterms:title")
-      metadata.author = getFirst("dc:creator")
-      metadata.description = getFirst("dc:description")
-      const created = getFirst("dcterms:created")
-      if (created) metadata.createdAt = created
-      const modified = getFirst("dcterms:modified")
-      if (modified) metadata.modifiedAt = modified
+      applyCoreProperties(coreDoc, metadata)
     } catch (err) {
       warnings.push({
         code: "PARTIAL_PARSE",
