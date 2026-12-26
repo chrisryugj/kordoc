@@ -44,11 +44,12 @@ const TEXT_SHAPES = new Set([
 
 export { OdtCorruptError }
 
-function count(element: Element, ns: string, attr: string, limit: number): number {
+/** 되풀이·병합 수. 병합·반복 수는 1 부터(positiveInteger), text:s 의 공백 수는 0 부터(nonNegativeInteger, ODF 1.3 3부 §19.768)라 min 으로 가른다 */
+function count(element: Element, ns: string, attr: string, limit: number, min = 1): number {
   const value = element.getAttributeNS(ns, attr)
   if (value === null) return 1
   const parsed = integer(value)
-  if (parsed === undefined || parsed < 1) throw new OdtCorruptError(`ODT의 ${attr} 값이 올바르지 않습니다`)
+  if (parsed === undefined || parsed < min) throw new OdtCorruptError(`ODT의 ${attr} 값이 올바르지 않습니다`)
   if (parsed > limit) throw new KordocError(`ODT의 ${attr} 크기 초과 (최대 ${limit})`)
   return parsed
 }
@@ -538,7 +539,7 @@ class OdtReader {
         if (inline.namespaceURI !== TEXT) continue
         switch (inline.localName) {
           case "s": {
-            const length = count(inline, TEXT, "c", MAX_TEXT_LENGTH)
+            const length = count(inline, TEXT, "c", MAX_TEXT_LENGTH, 0)
             if (this.chars + length * copies > MAX_TEXT_LENGTH) throw new KordocError("ODT 본문 공백 크기 초과")
             add(" ".repeat(length))
             break
