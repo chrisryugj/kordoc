@@ -475,10 +475,18 @@ export function demoteTableToText(table: IRTable): string {
   return lines.join("\n")
 }
 
+/** 같은 쪽에서 옆에 나란한가: 세로로 겹친다 */
+function beside(a: IRBlock, b: IRBlock): boolean {
+  const p = a.bbox, q = b.bbox
+  return !!p && !!q && p.page === q.page && p.y < q.y + q.height && q.y < p.y + p.height
+}
+
 /** □/■ 마커 및 짧은 섹션명을 서브헤딩으로 변환 */
 export function detectMarkerHeadings(blocks: IRBlock[]): void {
+  let above: IRBlock | undefined // 바로 앞 블록. 꼬리표는 건너뛴다
   for (let i = 0; i < blocks.length; i++) {
-    const block = blocks[i]
+    const block = blocks[i], prev = above
+    above = block
     if (block.type !== "paragraph" || !block.text) continue
     const text = block.text.trim()
     // □/■ + 한글로 시작하는 짧은 텍스트 (50자 미만)
@@ -490,8 +498,12 @@ export function detectMarkerHeadings(blocks: IRBlock[]): void {
     // 순수 한글 2-6자 + 앞뒤가 표/헤딩/빈블록 → 섹션 제목으로 추정
     // (예: "사업설명", "사업효과", "추진경위")
     if (/^[가-힣]{2,6}$/.test(text) && block.style?.fontSize) {
-      const prev = blocks[i - 1]
       const next = blocks[i + 1]
+      // 표나 제목 옆에 나란한 글은 칸 이름이나 꼬리표다(사업 이름 오른쪽 상자의 "주요업무"·"산림보호팀")
+      if ([prev, next].some(b => (b?.type === "table" || b?.type === "heading") && beside(b, block))) {
+        above = prev
+        continue
+      }
       const prevIsStructural = !prev || prev.type === "table" || prev.type === "heading" || prev.type === "separator"
       const nextIsStructural = !next || next.type === "table" || next.type === "heading" || (next.type === "paragraph" && next.text && /^[□■◆○●]/.test(next.text.trim()))
       if (prevIsStructural || nextIsStructural) {
