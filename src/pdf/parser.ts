@@ -1024,7 +1024,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         const i = mark ? bs.indexOf(mark) : -1
         if (i > 0) bs.unshift(bs.splice(i, 1)[0])
         return render(bs)
-      }),
+      }, pageFilter ?? undefined),
       blocks,
       metadata,
       outline: outline.length > 0 ? outline : undefined,
