@@ -761,6 +761,11 @@ const OPEN_QUOTE = /[‘“'"「『｢][^‘“’”'"「『｢」』｣]*$/
 const ADDRESSEE_LINE = /^[^.,:：]{2,30}\s?(?:귀하|귀중)$/
 /** 차례 줄의 끝 — 탭 뒤 쪽 번호나 짧은 괄호("⇥(쪽 표기)") */
 const CONTENTS_TAIL = /\t *(?:\d{1,3}|\([^()]{1,8}\))$/
+/** 한 가지 선 문자만 서른 자 넘게 이어진 줄("━━━", "====")은 글을 나누는 선이다. 신구조문대비표의 짧은 "-----" 는 앞 줄에서 이어지는 글이고,
+ *  이은 글이 선 하나면 다음 줄로 꺾인 선(잘라 내는 선)이다 */
+const RULE_LINE = /^([-=#━─═])\1{29,}$/
+/** 점이나 밑줄뿐인 줄: 서명·기입 자리라 그 밑의 괄호 글("(발행당국의 인장 또는 도장)")은 자리 설명이다 */
+const BLANK_LINE = /^[.·_]{20,}$/
 /** 한글 번호 목록의 둘째 항목 — "나. …" */
 const SECOND_ITEM = /^\W{0,3}나\s?[.)]/
 /** 찬 줄: 묶음 오른끝에 글자 크기 0.25배 안 — 양쪽 정렬 본문은 꺾인 줄이 오른끝까지 찬다 */
@@ -853,6 +858,8 @@ function endsInStem(t: string): boolean {
 function opensParagraph(end: string, head: string, labels: boolean, second: boolean): boolean {
   const ended = SENTENCE_END.test(end), title = BOXED_TITLE.exec(head)
   return DASH_NUMBER.test(head) || ADDRESSEE_LINE.test(head) || CONTENTS_TAIL.test(end)
+    || ((RULE_LINE.test(end) || RULE_LINE.test(head)) && !RULE_LINE.test(end + head))
+    || (BLANK_LINE.test(end) && /^[(（]/.test(head))
     // 문장이 끝난 줄 뒤에서는 뒤에 글이 더 있어도 이름표다("<예시> 붙임 1. …")
     || (!!title && (title[0].length === head.length || (ended && !TITLE_PARTICLE.test(head.slice(title[0].length)))))
     // 문장이 끝난 찬 줄 뒤 다단계 번호 줄도 새 조항 — "…참조할 수 있다." ⏎ "7.3.4 명명법" (KS 표준안)
