@@ -767,8 +767,13 @@ const MULTI_LEVEL_NUMBER = /^\d{1,2}(?:\.\d{1,3})+\.?\s/
 /** 본문 줄에서만 보는 번호 머리 — "1-2. 기술 자문", ".1 적용 범위" (765쌍의 927곳 모두 새 문단). 나열("표 2.1⏎.2 및 …")의 뒷수는 아니다 */
 const DASH_NUMBER = /^(?:\d{1,2}-\d{1,2}\.\s|\.\d{1,3}\s(?!(?:및|또는|내지|부터|까지)\s))/
 /** 괄호 한 쌍으로 여는 제목("< 발주자별 건설계약액 >", "<예시> 붙임 1. …"). 765쌍에서 괄호가 줄 전체인 182곳과 문장이 끝난 줄 뒤 36곳은 모두
- *  새 문단이고, 그 밖의 175곳에는 이어진 줄이 15곳 있다. 연혁 "<개정 2008. 9. 8>"·배점 "[3점]" 은 앞 글에 딸린다 */
-const BOXED_TITLE = /^(?!<(?:개정|신설|삭제)[\s\d]|\[\d+점\])(?:<[^<>]+>|\[[^\[\]]+\]|【[^【】]+】|〈[^〈〉]+〉|《[^《》]+》)/
+ *  새 문단이고, 그 밖의 175곳에는 이어진 줄이 15곳 있다. 연혁 "<개정 2008. 9. 8>"·"<변경 2012. 12. 7.>"·배점 "[3점]" 은 앞 글에 딸린다
+ *  ("<변경 전>"·"<변경 1안>"·"<변경 2024. 3. 5.> 지원 한도" 는 제목이라 변경은 닫는 괄호까지 날짜만 든 줄일 때만이다) */
+const BOXED_TITLE = /^(?!<(?:(?:개정|신설|삭제)[\s\d]|변경\s?\d{4}\.\s?\d{1,2}\.[\d.,\s]*>$)|\[\d+점\])(?:<[^<>]+>|\[[^\[\]]+\]|【[^【】]+】|〈[^〈〉]+〉|《[^《》]+》)/
+/** 삭제된 조 뒤로 넘어간 날짜뿐인 연혁("제63조(…) 삭제" ⏎ "<2000. 3. 2.>"). 표 위 기준일 "<2024. 12. 31.>" 과 글 모양이 같아 앞 줄이 "제N조(제목) 삭제" 일 때만 앞 글에 딸린다
+ *  (제목 괄호는 한 쌍만 — "제3조(…)에 따라 … 서류(사본 포함) 삭제" 는 본문이다) */
+const DELETED_ARTICLE = /^\s*제\d+조(?:의\d+)?\s*(?:\((?:[^()]|\([^()]*\))*\))?\s*삭제$/
+const DELETED_DATE = /^<\d{4}\.\s?\d{1,2}\.\s?\d{1,2}\.?>$/
 /** 괄호 제목 뒤에 조사가 와 문장이 되는 줄 — "<표 3>은 …", "[사례2]를 살펴보면" */
 const TITLE_PARTICLE = /^\s?(?:은|는|이|가|을|를|에|의|와|과|로|으로)\s/
 /** "이름표 : 값" 줄("참여 기관 : …", "주: …"). "이루어진다 : …" 와 명령 이름 "명령 중 :set" 은 문장 가운데다 */
@@ -876,7 +881,7 @@ function endsInStem(t: string): boolean {
 
 /** 다음 줄이 글 꼴만으로 새 문단인가 — labels·second 는 앞 줄들에 두 글자 이름표 줄·"나." 항목이 있었는지 */
 function opensParagraph(end: string, head: string, labels: boolean, second: boolean): boolean {
-  const ended = SENTENCE_END.test(end), title = BOXED_TITLE.exec(head)
+  const ended = SENTENCE_END.test(end), title = DELETED_ARTICLE.test(end) && DELETED_DATE.test(head) ? null : BOXED_TITLE.exec(head)
   return DASH_NUMBER.test(head) || ADDRESSEE_LINE.test(head) || CONTENTS_TAIL.test(end)
     || ((RULE_LINE.test(end) || RULE_LINE.test(head)) && !RULE_LINE.test(end + head))
     || (BLANK_LINE.test(end) && /^[(（]/.test(head))
