@@ -171,17 +171,15 @@ export function removeHeaderFooterBlocks(
     const titled = (cb: NonNullable<IRBlock["bbox"]>): boolean =>
       blocks.some(o => o.bbox?.page === cb.page && o.bbox.y >= cb.y + cb.height / 2 && !!o.text?.trim() && !repeatedPatterns.has(o.text.trim().replace(/\d+/g, "#")))
     // 구간 줄: 예산서의 부서와 세출 과목, 사업 계획서의 담당자, 여러 쪽에 걸친 표의 제목. 모두 지우면 어느 부서나 사업의 쪽인지 알 수 없다
-    const textPages = new Map<string, Set<number>>(), contacts = new Set<string>()
-    if (!tables) for (const e of entries) {
-      textPages.set(e.text, (textPages.get(e.text) ?? new Set()).add(e.page))
-      if (CONTACT.test(e.text)) contacts.add(e.text)
-    }
+    const textPages = new Map<string, Set<number>>(), contacts = tables ? [] : entries.filter(e => CONTACT.test(e.text))
+    const manyContacts = new Set(contacts.map(e => e.text)).size > 1
+    if (!tables) for (const e of entries) textPages.set(e.text, (textPages.get(e.text) ?? new Set()).add(e.page))
     const keptSection = (e: ZoneEntry): boolean => {
       if (tables || (e.text.match(/\p{L}/gu)?.length ?? 0) < 2) return false
       const pages = textPages.get(e.text)!
       if (pages.size < MIN_REPEAT) return false // 숫자가 쪽마다 바뀌는 꼴
-      // 담당자가 쪽마다 다른 문서에서는 이어진 쪽의 같은 담당자도 그 쪽 사업의 내용이다
-      if (CONTACT.test(e.text)) return contacts.size > 1
+      // 담당자가 쪽마다 다른 문서에서는 이어진 쪽의 같은 담당자도 그 쪽 사업의 내용이다. 같은 줄에서 따로 떨어진 부서·팀장 블록도 같다
+      if (contacts.some(c => c.page === e.page && Math.abs(c.mid - e.mid) <= 3)) return manyContacts
       if (pages.size >= pageHeights.size * SECTION_SHARE) return false
       bodyLines ??= lineSet(blocks.filter((_, i) => !banded.has(i)))
       if (e.text.split("\n").every(line => bodyLines!.has(squeeze(line)))) return false

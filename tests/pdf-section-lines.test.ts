@@ -60,6 +60,15 @@ it("쪽마다 다른 담당자를 적는 문서에서는 같은 담당자가 이
   const line = (dept: string) => `${dept}\t담당자 홍길동(☏1234)`
   const same = run(5, 8, line("체육과"), LOW)
   assert.equal(left([...same, at(9, line("문화과"), LOW)]).length, 5)
+  // 한 줄이 부서와 담당자 두 블록으로 나뉘어도 같다. 다른 높이의 줄은 연락처가 아니다
+  const split = (dept: string, page: number): IRBlock[] => {
+    const right = at(page, "담당자 홍길동(☏1234)", LOW)
+    right.bbox!.x = 400
+    return [at(page, `${dept} 체육팀장 김하늘`, LOW), right]
+  }
+  const depts = [5, 6, 7].flatMap(page => split("체육과", page)), others = at(9, line("문화과"), LOW), body = at(20, "체육과 체육팀장 김하늘", 600)
+  assert.equal(left([...depts, others], PAGES, [body]).length, 7)
+  assert.deepEqual(left([...depts, others, ...run(5, 7, "체육과 체육팀장 김하늘", LOW + 30)], PAGES, [body]).length, 7)
   // 고른 쪽만 읽을 때는 이웃 쪽의 담당자를 본다
   assert.equal(left(run(1, 3, line("체육과"), LOW), 3, [], [at(4, line("문화과"), LOW)]).length, 3)
   // 문서 전체에 같은 연락처를 찍은 바닥글은 지운다
