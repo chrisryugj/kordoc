@@ -35,6 +35,7 @@ import { blockTextLength, spendText, textBudget, xmlTextLength, type TextBudget 
 import { REL_COMMENTS, REL_COMMENT_AUTHORS, commentAuthors, slideComments } from "./comments.js"
 import { nameTable } from "../shared/name-table.js"
 import { openOoxml } from "../shared/ooxml-package.js"
+import { applyCoreProperties } from "../shared/core-props.js"
 import { excelObjectBlocks, excelObjects, isExcelObject, type ExcelObjects } from "../shared/excel-object.js"
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 (DOCX 와 같은 값) */
@@ -1041,17 +1042,7 @@ export async function parsePptxDocument(
   if (coreFile) {
     try {
       const coreDoc = parseXml(await readZipEntry(coreFile, "text"), warnings, "docProps/core.xml")
-      const getFirst = (tag: string) => {
-        const els = coreDoc.getElementsByTagName(tag)
-        return els.length > 0 ? (els[0].textContent ?? "").trim() || undefined : undefined
-      }
-      metadata.title = getFirst("dc:title") || getFirst("dcterms:title")
-      metadata.author = getFirst("dc:creator")
-      metadata.description = getFirst("dc:description")
-      const created = getFirst("dcterms:created")
-      if (created) metadata.createdAt = created
-      const modified = getFirst("dcterms:modified")
-      if (modified) metadata.modifiedAt = modified
+      applyCoreProperties(coreDoc, metadata)
     } catch (err) {
       warnings.push({
         code: "PARTIAL_PARSE",

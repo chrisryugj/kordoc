@@ -92,7 +92,7 @@ function readMetadata(root: Element | undefined, version: string | null): Docume
     creator: get(META, "generator"),
     createdAt: get(META, "creation-date"),
     modifiedAt: get(DC, "date"),
-    description: get(DC, "description"),
+    description: get(DC, "description") ?? get(DC, "subject"),
     version: version || undefined,
   }
   const keywords = meta ? elementChildren(meta)

@@ -25,6 +25,7 @@ import { elementChildren, localName } from "../shared/xml.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 import { percentDecimals, percentText, type PercentDigits } from "./percent-format.js"
 import { nameTable } from "../shared/name-table.js"
+import { applyCoreProperties } from "../shared/core-props.js"
 import { openOoxml } from "../shared/ooxml-package.js"
 import { invisibleLog, reportInvisible } from "../invisible-text.js"
 import {
@@ -1002,17 +1003,7 @@ export async function parseXlsxDocument(
     try {
       const coreXml = await readZipEntry(coreFile, "text")
       const doc = parseXml(coreXml, warnings, "docProps/core.xml")
-      const getFirst = (tag: string) => {
-        const els = doc.getElementsByTagName(tag)
-        return els.length > 0 ? (els[0].textContent ?? "").trim() : undefined
-      }
-      metadata.title = getFirst("dc:title") || getFirst("dcterms:title")
-      metadata.author = getFirst("dc:creator")
-      metadata.description = getFirst("dc:description")
-      const created = getFirst("dcterms:created")
-      if (created) metadata.createdAt = created
-      const modified = getFirst("dcterms:modified")
-      if (modified) metadata.modifiedAt = modified
+      applyCoreProperties(doc, metadata)
     } catch { /* 메타데이터 실패는 무시 */ }
   }
 
