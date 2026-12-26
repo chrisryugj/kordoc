@@ -727,6 +727,8 @@ export function extractBlocksWithGrids(
       if (!Number.isFinite(minX)) return { x: gx - 1, y: 0, w: 2, h: 0 }
       // 그은 단 구분선 위의 머리글과 아래의 꼬리글은 어느 단에도 들지 않는다
       if (divider && (minY + maxT > 2 * divider.top || minY + maxT < 2 * divider.bottom)) return { x: gx - 1, y: minY, w: 2, h: maxT - minY }
+      // 구분선을 2pt 안으로 넘은 글도 제 단의 글이다(단 구분선 판정과 같은 허용 폭). 선에 걸친 묶음으로 보면 다른 단의 윗부분이 먼저 나온다
+      if (divider) { if (maxR <= gx + 2) maxR = Math.min(maxR, gx); else if (minX >= gx - 2) minX = Math.max(minX, gx) }
       return { x: minX, y: minY, w: maxR - minX, h: maxT - minY }
     }
     const ordered: IRBlock[] = []

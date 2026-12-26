@@ -102,6 +102,14 @@ describe("구분선이 있는 시험지 쪽의 읽는 순서", () => {
     assert.ok(got.indexOf("2. 윗글과 맞는 것은?") < got.indexOf("① 3번 답지"), got)
   })
 
+  it("왼쪽 단의 글이 구분선을 1pt 넘어도 왼쪽 단으로 읽는다", () => {
+    // 단 구분선 판정은 선을 2pt 까지 넘는 글을 받는데, 단 순서를 정할 때는 선에 걸친 묶음으로 보아 오른쪽 단의 윗부분이 먼저 나왔다
+    const q23 = question(23, 50, 580)
+    q23[1] = word("① 23번 답지", 62, 556, 237) // 오른끝 299, 선은 x 298
+    const got = texts([...question(22, 50, 740), ...q23, ...question(24, 310, 740), ...question(25, 310, 580)], [320, 300, 200, 60])
+    assert.deepEqual(got.filter(t => t.includes("답지") || t.includes("윗글")), [22, 23, 24, 25].flatMap(answered), JSON.stringify(got))
+  })
+
   it("상자가 있는 쪽에서도 선 위의 머리글을 먼저, 선 아래의 꼬리글을 맨 뒤에 읽는다", () => {
     // 머리글은 오른쪽 단 위에, 꼬리글은 왼쪽 단 아래에 있다. 단에 넣으면 머리글이 왼쪽 단 뒤로, 꼬리글이 오른쪽 단 앞으로 간다
     const got = texts([word("제2교시 수학 영역", 400, 790, 140, 14), ...question(1, 50, 740), ...question(2, 50, 560), ...question(3, 310, 740), ...question(4, 310, 560),
