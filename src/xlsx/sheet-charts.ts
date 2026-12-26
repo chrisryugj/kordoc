@@ -35,7 +35,7 @@ const relsPathOf = (part: string) => {
 export async function readRels(zip: JSZip, part: string): Promise<Array<{ id: string; type: string; target: string; external: boolean }>> {
   const file = zip.file(relsPathOf(part))
   if (!file) return []
-  const xml = await readZipEntry(file, "text")
+  const xml = await readZipEntry(file, "xml")
   return [...xml.matchAll(/<Relationship\b[^>]*>/g)].map(m => ({
     id: m[0].match(/\bId="([^"]+)"/)?.[1] ?? "",
     type: m[0].match(/\bType="([^"]+)"/)?.[1] ?? "",
@@ -75,7 +75,7 @@ export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: numb
     const drawingFile = zip.file(drawingPath)
     if (!drawingFile || !firstRead(reads, "drawing", drawingPath, false)) continue
     const rels = new Map((await readRels(zip, drawingPath)).map(r => [r.id, resolvePart(drawingPath, r.target)]))
-    const doc = new DOMParser().parseFromString(stripDtd(await readZipEntry(drawingFile, "text")), "text/xml")
+    const doc = new DOMParser().parseFromString(stripDtd(await readZipEntry(drawingFile, "xml")), "text/xml")
     for (const el of [...doc.getElementsByTagName("*")]) {
       const name = localName(el)
       if (name !== "chart" && name !== "relIds") continue
@@ -90,7 +90,7 @@ export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: numb
       // 깨진 차트 파트는 건너뛰고 알린다(시트 표는 막지 않는다). 종전엔 경고 없이 버렸다
       const broken = (reason: string) => warnings?.push({ code: "PARTIAL_PARSE", page, message: `XLSX 차트·SmartArt 파트를 읽지 못해 건너뜁니다(${part}): ${reason}` })
       try {
-        const xml = await readZipEntry(file, "text")
+        const xml = await readZipEntry(file, "xml")
         const before = out.length
         if (name === "relIds") { for (const b of smartArtBlocks(xml, page)) out.push(b) } // 펼침 인자는 노드 수십만 개에서 스택을 넘긴다
         else {
@@ -132,7 +132,7 @@ export async function sheetDrawingItems(zip: JSZip, sheetPath: string, reads?: S
     const drawingPath = resolvePart(sheetPath, drawingRel.target)
     const file = zip.file(drawingPath)
     if (!file || !firstRead(reads, "shapes", drawingPath)) continue
-    const doc = new DOMParser().parseFromString(stripDtd(await readZipEntry(file, "text")), "text/xml")
+    const doc = new DOMParser().parseFromString(stripDtd(await readZipEntry(file, "xml")), "text/xml")
     // mc:Fallback 은 Choice 의 사본이거나 옛 Excel 용 안내 도형("This shape represents a table slicer…")이라 글이 아니다.
     // 문서 차례로 한 번 걸으며 Fallback 아래로는 내려가지 않는다: 도형마다 조상을 거슬러 Fallback 을 찾으면 그룹 2만 겹(21KB)이 23초였다
     const shapes: Element[] = []

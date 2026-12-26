@@ -39,11 +39,12 @@ export class ZipBombError extends KordocError {
  * ZIP 엔트리를 압축 해제 상한까지만 푼다 — 중앙 디렉터리의 크기 필드는 위조할 수 있어 사전 검사(precheckZipSize)를 지나고,
  * 다 푼 뒤 재는 누적 검사로는 엔트리 하나가 상한의 몇 배를 메모리에 올리는 것을 못 막았다(크기 필드 100B·실제 800MB manifest →
  * RSS +1GB, rhwp #7602 의 엔트리별 읽기 상한과 같은 방어). used 는 이미 푼 누적량 — 누적 집계는 호출부가 종전대로 한다.
- * 글은 JSZip async("text") 와 같은 Buffer UTF-8 디코딩(BOM 보존)
+ * 글은 JSZip async("text") 와 같은 Buffer UTF-8 디코딩(BOM 보존). "xml" 은 UTF-16 으로 적은 파트도 읽는다(xmlText): 읽기만 하는
+ * 형식(OOXML·ODF)이 쓴다. 글을 고쳐 되쓰는 HWPX 길은 "text" 그대로다(UTF-16 선언이 남은 채 UTF-8 로 저장되지 않게)
  */
-export function readZipEntry(file: JSZip.JSZipObject, type: "text", used?: number, maxEntryBytes?: number): Promise<string>
+export function readZipEntry(file: JSZip.JSZipObject, type: "text" | "xml", used?: number, maxEntryBytes?: number): Promise<string>
 export function readZipEntry(file: JSZip.JSZipObject, type: "uint8array", used?: number, maxEntryBytes?: number): Promise<Uint8Array>
-export function readZipEntry(file: JSZip.JSZipObject, type: "text" | "uint8array", used = 0, maxEntryBytes = MAX_DECOMPRESS_SIZE): Promise<string | Uint8Array> {
+export function readZipEntry(file: JSZip.JSZipObject, type: "text" | "xml" | "uint8array", used = 0, maxEntryBytes = MAX_DECOMPRESS_SIZE): Promise<string | Uint8Array> {
   // 중앙 디렉터리가 선언한 크기: JSZip 도 다 푼 뒤 실제 크기와 다르면 오류를 낸다. 넘는 순간 끊으면 선언 크기 합을 보는
   // 사전 검사(precheckZipSize)가 실제 해제량의 상한이 된다(엔트리마다 작게 속여 여럿 담은 폭탄)
   const data = (file as unknown as { _data?: { uncompressedSize?: unknown; compressedContent?: unknown; compression?: { magic?: unknown } } })._data
@@ -58,7 +59,7 @@ export function readZipEntry(file: JSZip.JSZipObject, type: "text" | "uint8array
     const piece = declared <= data.compressedContent.length * 1032 ? declared : Math.min(declared, 64 << 20)
     try { out = inflateRawSync(data.compressedContent, { maxOutputLength: Math.max(1, declared), chunkSize: Math.max(64, piece) }) } catch { out = null }
     if (out && out.length === declared) {
-      if (type === "text") return Promise.resolve(utf8Text(out))
+      if (type !== "uint8array") return Promise.resolve(type === "xml" ? xmlText(out) : utf8Text(out))
       // 바이트는 단독 버퍼로 (작은 결과는 공유 풀의 조각일 수 있다)
       if (out.byteOffset === 0 && out.buffer.byteLength === out.length) return Promise.resolve(new Uint8Array(out.buffer, 0, out.length))
       const own = new Uint8Array(out.length)
@@ -81,7 +82,10 @@ export function readZipEntry(file: JSZip.JSZipObject, type: "text" | "uint8array
     })
     stream.on("error", reject)
     stream.on("end", () => {
-      if (type === "text") return resolve(utf8Text(Buffer.concat(chunks, size)))
+      if (type !== "uint8array") {
+        const all = Buffer.concat(chunks, size)
+        return resolve(type === "xml" ? xmlText(all) : utf8Text(all))
+      }
       // 바이트는 단독 버퍼로 — Buffer.concat 은 작은 크기를 공유 풀에서 잘라 줘 data.buffer 가 남의 64KB 가 된다
       const out = new Uint8Array(size)
       let at = 0
@@ -145,6 +149,17 @@ export function utf8Text(bytes: Uint8Array): string {
     parts.push(utf8Pieces.decode(bytes.subarray(i, end), { stream: end < bytes.length }))
   }
   return parts.join("")
+}
+
+/**
+ * XML 파트의 글. OPC 패키지의 XML 은 UTF-8 이나 UTF-16 이고(ECMA-376 2부 OPC) XML 처리기는 둘 다 읽어야 한다(XML 1.0 §4.3.3).
+ * UTF-16 은 앞머리로 가린다: BOM(FF FE·FE FF), BOM 이 없으면 "<?" 두 글자(XML 1.0 부록 F). 나머지는 utf8Text 그대로
+ */
+export function xmlText(bytes: Uint8Array): string {
+  const head = bytes.length < 4 ? 0 : (bytes[0] << 24 | bytes[1] << 16 | bytes[2] << 8 | bytes[3]) >>> 0
+  if (head >>> 16 === 0xFFFE || head === 0x3C003F00) return new TextDecoder("utf-16le").decode(bytes)
+  if (head >>> 16 === 0xFEFF || head === 0x003C003F) return new TextDecoder("utf-16be").decode(bytes)
+  return utf8Text(bytes)
 }
 
 /** colSpan/rowSpan을 안전한 범위로 클램핑 */
