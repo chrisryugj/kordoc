@@ -643,6 +643,9 @@ export function parseHtmlTable(raw: string): HtmlRowInfo[] | null {
 export const AUTONUM_PREFIX_RE =
   /^(?:[0-9０-９a-zA-Z가-힣]{1,6}[.)\]:]|[([][0-9０-９a-zA-Z가-힣]{1,6}[)\]][.:]?|[ⅰ-ⅹⅠ-Ⅹ①-⑮][.)\]:]?)$/u
 
+/** 체크 상자로 쓰는 글자 하나 */
+const BOX_RE = /^[□☐☑☒■✓✔√]$/u
+
 /**
  * 편집 글에서 문단 머리 기호(자동 번호·글머리표 — 원문 글에 없고 파서가 IR 글 앞에 붙인 것)를 뗀다. 기호는 마크다운에 보이는 꼴
  * (PUA 글머리표는 표시값)로 맞댄다 — 원문 꼴로만 맞대면 표시값 "•" 를 못 알아봐 기호가 본문 글로 들어가 두 번 찍혔다(#179).
@@ -655,6 +658,8 @@ export function stripHeadMarker(blockText: string, edited: string): { text: stri
   if (!shown) return { text: edited }
   const toks = edited.split(" ")
   if (toks[0] === shown || toks[0] === raw) return { text: toks.slice(1).join(" ") }
+  // 상자를 켜거나 끈 줄("☐ 신청서" → "☑ 신청서"). 종전엔 새 상자를 글로 써서 상자가 두 번 찍혔다
+  if (BOX_RE.test(shown) && BOX_RE.test(toks[0])) return { text: toks.slice(1).join(" "), note: "문단 머리 기호(체크 상자)는 문단 모양이라 켜거나 끄지 않음: 글만 적용" }
   // 기호 앞에 글을 넣은 줄("[표시] • 본문") — 번호 꼴 판정보다 먼저 ("[표시]" 도 번호 꼴이다)
   const k = toks.findIndex(t => t === shown || t === raw)
   if (k > 0) return { text: [...toks.slice(0, k), ...toks.slice(k + 1)].join(" "), note: "문단 머리 기호(글머리표·자동 번호) 앞에 넣은 글은 기호 뒤에 넣음 — 기호는 문단 모양" }

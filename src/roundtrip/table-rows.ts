@@ -21,6 +21,7 @@ import { alignUnits, sanitizeText, summarize } from "./markdown-units.js"
 import type { TablePatchCtx } from "./table-patch.js"
 import type { BorderVariants } from "./border-variants.js"
 import { styleParagraphRuns, textCharPrs, EMPH_SCRIPT } from "./inline-edit.js"
+import { besideBox, cellBox } from "./check-box.js"
 
 /** 삽입될 행의 셀 하나 — 마크다운에서 추출한 평문 라인들과 병합 시그니처 */
 export interface InsertCell {
@@ -161,6 +162,11 @@ export function patchTableRows(input: RowOpsInput): number {
     }
 
     const tmplCells = scanTable.rows[template]
+    // 체크 상자만 있는 칸을 본뜬 칸: 상자는 문단 모양이 찍으므로 글에서 뺀다
+    cells.forEach((cell, i) => {
+      const box = tmplCells[i] && cellBox(table.cells[tmplCells[i].rowAddr!]?.[tmplCells[i].colAddr!], tmplCells[i])
+      if (box) Object.assign(cell, { lines: besideBox(box, cell.lines.join("\n")).text.split("\n").filter(Boolean), styles: undefined })
+    })
     const rr = scanTable.rowRanges[template]
     const tmplXml = xml.slice(rr.start, rr.end)
     if (ROW_OBJECT_RE.test(tmplXml) || ROW_TEXT_OBJECT_RE.test(tmplXml)) {

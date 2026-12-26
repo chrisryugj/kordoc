@@ -534,7 +534,7 @@ export async function patchHwp(
 
   // 5) 변경 적용 (스테이징)
   const ctx: PatchCtx5 = { origBlocks, paraMap, scans, tableMap, skipped, keepLineseg: options?.keepLineseg === true, charBook }
-  const unitKeys = origUnits.map(u => (u.kind === "text" ? fallbackText(u.raw, origBlocks[u.blockIdx]).plain.replace(/\s+/g, "") : ""))
+  const unitKeys = origUnits.map(u => (u.kind === "text" && !origBlocks[u.blockIdx]?.headOnly ? fallbackText(u.raw, origBlocks[u.blockIdx]).plain.replace(/\s+/g, "") : ""))
   // 본문 문단 더하기·빼기 — 바로 앞 원문 블록(문단·표 담은 문단) 뒤가 새 문단 자리다
   let anchor: BodyAnchor | null = null, anchorBlock = -1
   const bodyEdited = new Set<SectionScan5>()

@@ -35,6 +35,7 @@ import { lineBreakTextSplices, paraLines } from "./line-break-edit.js"
 import { restructureCellLines, styledFill } from "./structure-edit.js"
 import { fallbackCellEdit, styledText } from "./text-fallback.js"
 import { CELL_TOKEN_RE, PICTURE, noteObjectMove, planCellEdit, skipObjectMove, type CellPlan } from "./cell-plan.js"
+import { besideBox, cellBox } from "./check-box.js"
 
 /** 표 패치에 필요한 컨텍스트 (patcher.ts PatchCtx의 부분집합) */
 export interface TablePatchCtx {
@@ -502,7 +503,14 @@ export function applyCellEdit(
   origLineCount?: number,
 ): number {
   const notes = ctx.skipped.length, order: { plan?: CellPlan } = {}
-  const n = editCell(table, scanTable, gridR, gridC, newLines, ctx, before, after, origLineCount, order)
+  const irCell = table.cells[gridR]?.[gridC], box = cellBox(irCell, scanTable.cellByAnchor.get(`${gridR},${gridC}`))
+  if (box) {
+    const put = besideBox(box, after)
+    if (put.note) ctx.skipped.push({ reasonCode: "HEAD_MARKER", reason: put.note, before: summarize(before), after: summarize(after), ...(put.text ? { partial: true } : {}) })
+    const lines = besideBox(box, newLines.join("\n")).text.split("\n").filter(Boolean)
+    return put.text ? editCell({ ...irCell, text: "", blocks: undefined }, scanTable, gridR, gridC, lines, ctx, "", put.text, 0, order) : 0
+  }
+  const n = editCell(irCell, scanTable, gridR, gridC, newLines, ctx, before, after, origLineCount, order)
   if (!order.plan) noteObjectMove(ctx.skipped, n, notes, before, after)
   else if (!order.plan.exact && (n || order.plan.noop)) skipObjectMove(ctx.skipped, n, before, after)
   return n
@@ -555,7 +563,7 @@ function editDrawnCell(cell: ScanCell, ctx: TablePatchCtx, before: string, after
 
 /** applyCellEdit 본체. 그림·중첩 표가 든 칸을 계획대로 고쳤으면 order.plan 에 그 계획 */
 function editCell(
-  table: IRTable, scanTable: ScanTable, gridR: number, gridC: number,
+  irCell: IRCell | undefined, scanTable: ScanTable, gridR: number, gridC: number,
   newLines: string[], ctx: TablePatchCtx, before: string, after: string,
   origLineCount: number | undefined, order: { plan?: CellPlan },
 ): number {
@@ -596,7 +604,6 @@ function editCell(
 
   // 셀 콘텐츠 검증 — 스캔 문단 합산과 IR 셀 텍스트의 정규화 일치
   // (IR 셀 텍스트의 이미지 토큰은 스캔 문단에 없는 평탄화 산물이므로 제외)
-  const irCell = table.cells[gridR]?.[gridC]
   const scanJoined = scanCellText(cell)
   if (irCell && !cellTextMatchesScan(irCell, scanJoined)) {
     // 중첩표/글상자 등 구조 셀 — 평탄화 텍스트가 섞여 1:1 치환 불가

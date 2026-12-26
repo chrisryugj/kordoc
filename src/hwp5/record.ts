@@ -224,6 +224,8 @@ export interface HwpParaShape {
   spaceBefore: number
   /** 문단 테두리/배경 ID (u16@32, 1-based, 0 = 없음): 보이지 않는 글 판정이 문단 배경을 본다 (hwp5/invisible.ts) */
   borderFillId: number
+  /** 체크형 글머리표가 켜져 있다 (속성2 u32@42 비트 7) */
+  checked?: boolean
 }
 
 /** DocInfo BIN_DATA 항목 — binDataId(1-based 레코드 순서) → BinData 스토리지 매핑 */
@@ -250,6 +252,8 @@ export interface HwpNumbering {
 export interface HwpBullet {
   /** 글머리표 문자 (PUA 가능 — 출력 시 mapPuaText로 정규화됨), U+FFFF=이미지 글머리표 */
   char: string
+  /** 체크형(머리 정보 속성 u32@0 비트 5)의 켜진 글자. 기록 끝 WCHAR 이고 없으면 "". 체크형이 아니면 undefined (to-hwpx/header.ts bullet 과 같은 해독) */
+  checkedChar?: string
 }
 
 /** DocInfo에서 추출한 글자 모양 (CHAR_SHAPE) */
@@ -351,7 +355,8 @@ export function parseDocInfo(records: HwpRecord[]): HwpDocInfo {
       const paraLevel = (attr1 >>> 25) & 0x07
       const numberingId = rec.data.length >= 32 ? rec.data.readUInt16LE(30) : 0
       const spaceBefore = rec.data.length >= 20 ? rec.data.readInt32LE(16) : 0
-      paraShapes.push({ headType, paraLevel, numberingId, spaceBefore, borderFillId: rec.data.length >= 34 ? rec.data.readUInt16LE(32) : 0 })
+      const checked = rec.data.length >= 46 && (rec.data.readUInt32LE(42) & 0x80) !== 0
+      paraShapes.push({ headType, paraLevel, numberingId, spaceBefore, borderFillId: rec.data.length >= 34 ? rec.data.readUInt16LE(32) : 0, ...(checked ? { checked } : {}) })
     }
 
     // BIN_DATA — binDataId(레코드 순서 1-based) → 스토리지 ID(16진)/확장자 매핑
@@ -412,7 +417,9 @@ export function parseDocInfo(records: HwpRecord[]): HwpDocInfo {
     // 머리 정보(12B) 다음 WCHAR가 글머리표 문자
     if (rec.tagId === TAG_BULLET && rec.data.length >= 14) {
       const code = rec.data.readUInt16LE(12)
-      bullets.push({ char: code > 0 ? String.fromCharCode(code) : "•" })
+      const picture = rec.data.length >= 18 && rec.data.readInt32LE(14) !== 0
+      const on = rec.data.length >= 24 ? rec.data.readUInt16LE(rec.data.length - 2) : 0
+      bullets.push({ char: code > 0 ? String.fromCharCode(code) : "•", ...((rec.data.readUInt32LE(0) & 0x20) !== 0 && !picture ? { checkedChar: on > 0x20 ? String.fromCharCode(on) : "" } : {}) })
     }
 
     if (rec.tagId === TAG_DOC_CHAR_SHAPE && rec.data.length >= 18) {
