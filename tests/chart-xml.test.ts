@@ -4,7 +4,8 @@ import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { parse } from "../src/index.js"
 import { parseChartXml, chartBlock, smartArtBlocks } from "../src/shared/chart-xml.js"
-import { blocksToMarkdown } from "../src/table/builder.js"
+import { blocksToMarkdown, flattenLayoutTables, MAX_TABLE_CELLS, newTableCellBudget } from "../src/table/builder.js"
+import { budgetedChartBlocks } from "../src/shared/chart-budget.js"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -16,6 +17,11 @@ const ser = (name: string, cats: string[], vals: string[]) =>
   `<c:ser><c:idx val="0"/><c:tx><c:strRef><c:f>Sheet1!$B$1</c:f><c:strCache>${pts([name])}</c:strCache></c:strRef></c:tx>`
   + `<c:cat><c:strRef><c:f>Sheet1!$A$2:$A$9</c:f><c:strCache>${pts(cats)}</c:strCache></c:strRef></c:cat>`
   + `<c:val><c:numRef><c:f>Sheet1!$B$2:$B$9</c:f><c:numCache><c:formatCode>General</c:formatCode>${pts(vals)}</c:numCache></c:numRef></c:val></c:ser>`
+const xy = (name: string, xs: string[], ys: string[]) => `<c:ser><c:tx><c:v>${name}</c:v></c:tx>`
+  + `<c:xVal><c:numRef><c:numCache>${pts(xs)}</c:numCache></c:numRef></c:xVal>`
+  + `<c:yVal><c:numRef><c:numCache>${pts(ys)}</c:numCache></c:numRef></c:yVal></c:ser>`
+/** x 를 다른 계열과 나눠 쓰지 않는 계열: x 는 j × 100 + i, y 는 i */
+const own = (name: string, j: number, n: number) => xy(name, Array.from({ length: n }, (_, i) => String(j * 100 + i)), Array.from({ length: n }, (_, i) => String(i)))
 const chartXml = (title: string, plot: string) =>
   `<?xml version="1.0" encoding="UTF-8"?><c:chartSpace ${C}><c:chart>${title}<c:autoTitleDeleted val="0"/><c:plotArea><c:layout/>${plot}</c:plotArea></c:chart></c:chartSpace>`
 const richTitle = (t: string) => `<c:title><c:tx><c:rich><a:bodyPr/><a:p><a:r><a:t>${t}</a:t></a:r></a:p></c:rich></c:tx></c:title>`
@@ -57,12 +63,65 @@ describe("차트 XML", () => {
   })
 
   it("분산형 계열마다 x 가 다르면 x 값마다 한 행에 맞춰 놓는다", () => {
-    const xy = (name: string, xs: string[], ys: string[]) => `<c:ser><c:tx><c:v>${name}</c:v></c:tx>`
-      + `<c:xVal><c:numRef><c:numCache>${pts(xs)}</c:numCache></c:numRef></c:xVal>`
-      + `<c:yVal><c:numRef><c:numCache>${pts(ys)}</c:numCache></c:numRef></c:yVal></c:ser>`
     const c = parseChartXml(chartXml("", `<c:scatterChart>${xy("가", ["1", "2"], ["10", "20"])}${xy("나", ["2", "3", "3"], ["5", "6", "7"])}</c:scatterChart>`))!
     assert.deepEqual(c.categories, ["1", "2", "3", "3"])
     assert.deepEqual(c.series, [{ name: "가", values: ["10", "20", "", ""] }, { name: "나", values: ["", "5", "6", "7"] }])
+  })
+
+  it("분산형 계열들의 x 가 달라 맞춘 표가 빈칸투성이면 x 목록이 같은 계열끼리 표 하나: 측정·예측처럼 x 가 같은 계열은 나란히 남는다", () => {
+    // 다섯 조건마다 측정·예측 두 계열이 같은 x 를 쓴다. 이름이 같은 계열도 표가 따로라 섞이지 않는다
+    const plot = Array.from({ length: 5 }, (_, j) => own("측정", j, 20) + own("예측", j, 20)).join("")
+    const c = parseChartXml(chartXml(richTitle("용해도"), `<c:scatterChart>${plot}</c:scatterChart>`))!
+    assert.equal(c.categories.length, 100)  // 항목·값은 종전대로 x 값마다 한 행에 맞춰 둔다
+    const blocks = budgetedChartBlocks(c, undefined)
+    assert.deepEqual(blocks.map(b => [b.type, b.table?.caption, b.table?.rows, b.table?.cols]), Array(5).fill(["table", "차트: 용해도 (분산형)", 21, 3]))
+    const md = blocksToMarkdown(blocks)
+    assert.equal(md.match(/^\| 항목 \| 측정 \| 예측 \|$/gm)?.length, 5)
+    assert.match(md, /\| 항목 \| 측정 \| 예측 \|\n\| --- \| --- \| --- \|\n\| 200 \| 0 \| 0 \|/)
+    assert.doesNotMatch(md, /\|  \|/)
+  })
+
+  it("분산형을 나눠도 글자 수가 절반 이하로 줄지 않으면 종전대로 표 하나: 계열이 적거나 계열마다 점이 한둘이면 캡션만 되풀이된다", () => {
+    const one = (plot: string, title = "") => budgetedChartBlocks(parseChartXml(chartXml(title, `<c:scatterChart>${plot}</c:scatterChart>`))!, undefined).length
+    assert.equal(one(own("가", 0, 20) + own("나", 1, 20) + own("다", 2, 20)), 1)
+    assert.equal(one(Array.from({ length: 8 }, (_, j) => own(`계열${j}`, j, 3)).join(""), richTitle("온도별 이산화탄소 용해도 측정 결과와 예측 모델 계산값의 비교 (압력 0.1~10 MPa, 온도 283~323 K 조건)")), 1)
+  })
+
+  it("나눠 낸 분산형 표: x 가 없는 계열의 점은 제 순번을 지키고, 점 하나에 이름이 긴 계열의 표도 레이아웃 표로 풀리지 않는다", () => {
+    // 가·나는 x 가 없고 y 의 빈 자리가 서로 다르다. 순번을 당기면 가의 셋째 점 30 이 나의 둘째 점 21 과 한 행에 놓인다
+    const gap = (name: string, ys: Array<string | null>) => `<c:ser><c:tx><c:v>${name}</c:v></c:tx><c:yVal><c:numRef><c:numCache><c:ptCount val="${ys.length}"/>`
+      + `${ys.map((y, i) => y === null ? "" : `<c:pt idx="${i}"><c:v>${y}</c:v></c:pt>`).join("")}</c:numCache></c:numRef></c:yVal></c:ser>`
+    const long = "가".repeat(300)
+    const plot = gap("가", ["10", null, "30", "40"]) + gap("나", ["11", "21", null, "41"]) + xy(long, ["7"], ["8"]) + Array.from({ length: 10 }, (_, j) => own(`계열${j}`, j + 1, 20)).join("")
+    const blocks = budgetedChartBlocks(parseChartXml(chartXml("", `<c:scatterChart>${plot}</c:scatterChart>`))!, undefined)
+    assert.equal(blocks.length, 13)
+    const md = blocksToMarkdown(blocks)
+    assert.match(md, /\| 항목 \| 가 \|\n\| --- \| --- \|\n\| 1 \| 10 \|\n\| 3 \| 30 \|\n\| 4 \| 40 \|/)
+    assert.match(md, /\| 항목 \| 나 \|\n\| --- \| --- \|\n\| 1 \| 11 \|\n\| 2 \| 21 \|\n\| 4 \| 41 \|/)
+    assert.deepEqual(flattenLayoutTables(blocks).map(b => b.type), Array(13).fill("table"))
+  })
+
+  it("나눠 내는 분산형도 칸 예산은 나누기 전 격자로 한 번만 쓴다: 묻는 양이 달라지면 뒤따르는 본문 표가 예산에서 밀린다", () => {
+    // 첫 계열은 캐시 자리(ptCount)가 96 이고 점은 하나뿐이다. 빈 자리는 행이 아니다
+    const sparse = `<c:ser><c:tx><c:v>계열0</c:v></c:tx><c:xVal><c:numRef><c:numCache><c:ptCount val="96"/><c:pt idx="0"><c:v>5</c:v></c:pt></c:numCache></c:numRef></c:xVal>`
+      + `<c:yVal><c:numRef><c:numCache><c:ptCount val="96"/><c:pt idx="0"><c:v>7</c:v></c:pt></c:numCache></c:numRef></c:yVal></c:ser>`
+    const c = parseChartXml(chartXml("", `<c:scatterChart>${sparse}${Array.from({ length: 39 }, (_, j) => own(`계열${j + 1}`, j + 1, 30)).join("")}</c:scatterChart>`))!
+    // 사본은 계열 자신의 점을 모른다: 나누지 않은 종전 결과
+    const whole = newTableCellBudget()
+    const aligned = budgetedChartBlocks({ ...c }, whole)
+    assert.equal(aligned.length, 1)
+    const budget = newTableCellBudget()
+    const blocks = budgetedChartBlocks(c, budget)
+    assert.deepEqual(blocks.map(b => b.table?.rows), [2, ...Array(39).fill(31)])
+    assert.deepEqual([budget.used, budget.refused], [whole.used, 0])
+    assert.ok(blocksToMarkdown(blocks).length * 2 < blocksToMarkdown(aligned).length)
+    // 예산이 찼으면 종전과 같은 문단이다
+    const full = newTableCellBudget()
+    full.used = MAX_TABLE_CELLS
+    const wholeFull = newTableCellBudget()
+    wholeFull.used = MAX_TABLE_CELLS
+    assert.deepEqual(budgetedChartBlocks(c, full), budgetedChartBlocks({ ...c }, wholeFull))
+    assert.deepEqual([full.used, full.refused], [MAX_TABLE_CELLS, 1])
   })
 
   it("글 없는 c:title 은 자동 제목: 계열이 하나면 계열 이름", () => {

@@ -2,6 +2,7 @@
  * DrawingML 차트(c:chartSpace)와 SmartArt 데이터(dgm:dataModel) 읽기: PPTX·DOCX·XLSX·HWPX 공통.
  *
  * 차트는 계열 값 캐시(c:strCache·c:numCache)를 표로 옮긴다: 첫 열이 항목(c:cat, 분산형은 x 값), 그 뒤가 계열(c:tx 이름).
+ * 분산형 계열들의 x 가 달라 한 표에 맞추면 빈칸이 대부분일 때는 x 가 같은 계열끼리 표를 나눈다(chartTables).
  * 캡션은 「차트: 제목 (종류)」. 종전에는 네 형식 모두 차트 글을 버렸다(PPTX 는 UNSUPPORTED_ELEMENT 경고만).
  * SmartArt 는 데이터 파트의 노드 글(dgm:pt 의 dgm:t)을 연결(dgm:cxn parOf)대로 중첩 목록으로 옮긴다.
  */
@@ -21,6 +22,9 @@ export interface ChartData {
   categories: string[]
   series: Array<{ name: string; values: string[] }>
 }
+
+/** 분산형 계열들의 x 가 달라 categories 에 맞춰 놓은 차트 → 계열마다 자신의 점 [x, 값] (둘 다 빈 점은 빼고, 빈 x 는 그 점의 순번). chartTables 가 읽는다 */
+const ownPoints = new WeakMap<ChartData, Array<Array<[string, string]>>>()
 
 interface CachedChartData extends ChartData {
   series: Array<ChartData["series"][number] & { x?: string[] }>
@@ -157,12 +161,14 @@ export function parseChartXml(xml: string, warnings?: ParseWarning[]): ChartData
   if (!data) return null
   let { categories } = data
   const { title, kinds, series } = data
+  let points: Array<Array<[string, string]>> | undefined
   // 분산형 계열마다 x 가 다르면 가장 긴 계열의 x 아래에 다른 계열 값을 두면 틀린다. x 값마다 한 행에 맞춘다
   // (한 계열에 같은 x 가 또 나오면 새 행)
   if (series.every(s => s.x) && series.some(s => s.x?.some((v, i) => v !== categories[i]))) {
     const rows: string[] = []
     const rowsOf = new Map<string, number[]>()
     const cols = series.map(() => [] as string[])
+    const own: Array<Array<[string, string]>> = series.map(() => [])
     series.forEach((s, j) => {
       const used = new Map<string, number>()  // 이 계열이 x 마다 쓴 행 수
       const xs = s.x ?? []
@@ -173,14 +179,57 @@ export function parseChartXml(xml: string, warnings?: ParseWarning[]): ChartData
         if (n === same.length) { same.push(rows.length); rows.push(x); rowsOf.set(x, same) }
         used.set(x, n + 1)
         cols[j][same[n]] = s.values[i] ?? ""
+        if (x || s.values[i]) own[j].push([x || String(i + 1), s.values[i] ?? ""])
       }
     })
     categories = rows
+    points = own
     series.forEach((s, j) => { s.values = Array.from({ length: rows.length }, (_, k) => cols[j][k] ?? "") })
   }
   // 차트 글(제목·항목·계열 이름·값)의 리터럴 $·태그 모양 글자는 본문 글처럼 \$·\<sub>: 그대로 두면 "$10 ~ $20" 항목이 마크다운 수식이 된다
   const lit = (s: string) => escapeLiteralTags(escapeLiteralDollar(s))
-  return { title: title ? lit(title) : undefined, kinds, categories: categories.map(lit), series: series.map(({ name, values }) => ({ name: lit(name), values: values.map(lit) })) }
+  const chart = { title: title ? lit(title) : undefined, kinds, categories: categories.map(lit), series: series.map(({ name, values }) => ({ name: lit(name), values: values.map(lit) })) }
+  if (points) ownPoints.set(chart, points.map(own => own.map(([x, y]) => [lit(x), lit(y)])))
+  return chart
+}
+
+/** GFM 표가 칸 하나에 글 밖으로 쓰는 글자 수(" | ")와 행 하나에 쓰는 글자 수("|" 와 줄바꿈), 표 하나에 쓰는 글자 수(캡션 줄의 "**차트: … (…)**" 와 빈 줄, 머리 행의 "항목") */
+const CELL_CHARS = 3
+const ROW_CHARS = 2
+const TABLE_CHARS = 16
+
+/** chartBlock 표를 GFM 으로 냈을 때의 글자 수 어림: 캡션, 머리 행·구분 행, 글 있는 행마다 칸 글과 구분자 */
+function tableChars(c: ChartData): number {
+  const cols = c.series.length + 1
+  const n = Math.max(c.categories.length, ...c.series.map(s => s.values.length))
+  let chars = TABLE_CHARS + (c.title?.length ?? 0) + c.kinds.join("·").length + c.series.reduce((m, s) => m + s.name.length, 0) + cols * "---".length
+  let rows = 2
+  for (let i = 0; i < n; i++) {
+    let text = (c.categories[i] ?? "").length
+    for (const s of c.series) text += (s.values[i] ?? "").length
+    if (text) { chars += text; rows++ }
+  }
+  return chars + rows * (cols * CELL_CHARS + ROW_CHARS)
+}
+
+/**
+ * 표로 낼 단위. 분산형 계열들의 x 가 다르면 맞춘 표는 행마다 몇 계열만 차고 나머지가 빈칸이다: 계열 45개 × 점 30개가 행 1,350 × 열 46
+ * (빈칸 59,400)이었다. x 목록이 같은 계열끼리 표 하나로 나누되(측정값·예측값처럼 x 가 같은 계열은 나란히 둔다), 캡션이 표마다
+ * 되풀이되고 표가 흩어지므로 글자 수가 절반 이하로 줄 때만 나눈다. 그 밖에는 차트 그대로 하나
+ */
+export function chartTables(c: ChartData): ChartData[] {
+  const points = ownPoints.get(c)
+  if (!points) return [c]
+  const groups = new Map<string, ChartData>()
+  c.series.forEach(({ name }, j) => {
+    const xs = points[j].map(p => p[0])
+    const key = JSON.stringify(xs)
+    const table = groups.get(key) ?? { title: c.title, kinds: c.kinds, categories: xs, series: [] }
+    table.series.push({ name, values: points[j].map(p => p[1]) })
+    groups.set(key, table)
+  })
+  const tables = [...groups.values()]
+  return 2 * tables.reduce((n, t) => n + tableChars(t), 0) <= tableChars(c) ? tables : [c]
 }
 
 /** 차트 → 캡션 달린 표 블록. 항목이 없으면 1, 2, 3 … */
