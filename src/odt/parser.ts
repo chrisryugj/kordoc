@@ -12,7 +12,8 @@ import { locateMemoBlocks } from "../memo-notes.js"
 import { MAX_DOC_TEXT } from "../text-budget.js"
 import { sanitizePua } from "../table/md-escape.js"
 import { symbolChar } from "../docx/symbol-font.js"
-import { checkDepth, child, DRAW, integer, literal, NS, OdtCorruptError, OFFICE, packagePath, readXml, STYLE, TABLE, tableRows, TEXT, XLINK } from "./common.js"
+import { checkDepth, child, DRAW, integer, literal, NS, OdtCorruptError, OFFICE, packagePath, readXml, STYLE, TABLE, tableRows, TEXT, XLINK, XML } from "./common.js"
+import { OdtControls } from "./controls.js"
 import { frameAlt, loadPictures, OdtImages } from "./pictures.js"
 import { loadObjects, type OdtFormula } from "./objects.js"
 import {
@@ -22,7 +23,6 @@ import {
 const META = NS + "meta:1.0"
 const MANIFEST = NS + "manifest:1.0"
 const DC = "http://purl.org/dc/elements/1.1/"
-const XML = "http://www.w3.org/XML/1998/namespace"
 
 const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
 const MAX_ZIP_ENTRIES = 10_000
@@ -324,6 +324,8 @@ class OdtReader {
   readonly tableBudget = newTableCellBudget()
   /** 글자 스타일 → 기호 글꼴 */
   symbolFonts: Map<string, string> = new Map()
+  /** 본문 양식 컨트롤(content.xml 의 office:forms) */
+  controls?: OdtControls
 
   constructor(
     private styles: ListStyles,
@@ -377,6 +379,11 @@ class OdtReader {
       [this.styles, this.hiddenStyles, this.scriptStyles, this.symbolFonts] = saved
       this.readingChrome = false
     }
+  }
+
+  /** 컨트롤 자리의 글. 머리글·바닥글 컨트롤은 쪽 양식의 제 양식을 가리켜 본문 양식으로 풀지 않는다 */
+  private controlText(shape: Element): string {
+    return this.readingChrome ? "" : this.controls?.text(shape) ?? ""
   }
 
   /** 프레임의 첫 대체 표현이 수식 개체면 그 수식. 글상자·표·그림·차트가 먼저면 undefined (drawingBlocks 와 같은 차례) */
@@ -515,6 +522,16 @@ class OdtReader {
           continue
         }
         if (inline.namespaceURI === DRAW) {
+          // 양식 컨트롤은 놓인 자리의 글로(HWPX 양식 개체와 같다). 칸마다 테두리가 있어 앞뒤 글과 띄운다
+          if (inline.localName === "control") {
+            const value = this.controlText(inline)
+            if (value) {
+              pendingSpace = true
+              add(escapeLiteralDollar(value), value)
+              pendingSpace = true
+            }
+            continue
+          }
           // 수식 개체는 문단 글 안 수식 스팬으로(DOCX 수식과 같다: 인라인 $…$, display 는 $$…$$)
           const formula = this.frameFormula(inline)
           if (formula) {
@@ -651,6 +668,12 @@ class OdtReader {
 
   private drawingBlocks(element: Element, depth: number, copies: number): IRBlock[] {
     checkDepth(depth)
+    if (element.localName === "control") {
+      // 문단 밖 컨트롤(쪽에 붙은 것·글상자·그룹 안): 제 문단으로
+      const text = literal(this.controlText(element))
+      this.countText(text.length, copies)
+      return text ? [{ type: "paragraph", text, preserveWhitespace: true }] : []
+    }
     if (TEXT_SHAPES.has(element.localName)) {
       const box = element.localName === "custom-shape" && this.outline?.boxShapes.has(element.getAttributeNS(DRAW, "style-name") ?? "")
       return this.boxBlocks(element, depth + 1, copies, box ? this.boxHeadingCounts : undefined)
@@ -1041,6 +1064,7 @@ export async function parseOdtDocument(buffer: ArrayBuffer, options?: ParseOptio
   const { charts, formulas } = await loadObjects(zip, text, !!options?.charts && options.layoutTables !== "keep", warnings)
   const reader = new OdtReader(readListStyles(styles, content), options, readHiddenStyles(styles, content), readScriptStyles(styles, content), pictures, charts, formulas, readOutlineNumbering(styles, content))
   reader.symbolFonts = readSymbolFonts(styles, content)
+  reader.controls = new OdtControls(text)
   const blocks = reader.blocks(text)
   // 머리글은 본문 뒤에 읽는다: 목록 번호 상태(이어지는 번호)를 본문보다 먼저 바꾸지 않게
   const header = chromeBlocks(reader, styles, content, "header")
