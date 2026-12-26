@@ -116,6 +116,20 @@ describe("PDF table cells and roles", () => {
     assert.equal(headerLineAbove([item("항", 105, 520, 10), item(": 511", 260, 520, 30), item("국고보조금등", 360, 520, 50), item("(단위:천원)", 460, 520, 45)], colXs, 512), null)
   })
 
+  it("leaves a title above a ruled grid out of the table, even when its words fall into separate columns", () => {
+    const colXs = [100, 200, 300, 400]
+    const texts = (free: ReturnType<typeof item>[]) => headerLineAbove(free, colXs, 512)?.map(col => col.map(it => it.text).join(" ")) ?? null
+    // 낱말 사이가 칸 경계와 겹친 제목
+    assert.equal(texts([item("향후 유지보수", 110, 520, 85), item("요율 및 경제성", 201, 520, 90), item("분석 결과", 301, 520, 60)]), null)
+    // 이름표와 제목만 있고 오른쪽 열이 빈 줄
+    assert.equal(texts([item("참고", 110, 520, 20), item("점검표(예시)", 205, 520, 80)]), null)
+    // 대괄호로 적은 단위 줄
+    assert.equal(texts([item("일반회계", 105, 520, 40), item("총괄", 205, 520, 20), item("[단위 : 천원, %]", 310, 520, 80)]), null)
+    // 줄 이름 열이 빈 머리행과 좁은 열의 머리행은 그대로 표에 든다
+    assert.deepEqual(texts([item("2025년", 230, 520, 40), item("2026년", 330, 520, 40)]), ["", "2025년", "2026년"])
+    assert.deepEqual(texts([item("순", 170, 520, 10), item("일자", 202, 520, 20), item("비고", 340, 520, 20)]), ["순", "일자", "비고"])
+  })
+
   it("merges a hairline column that only holds empty or spanning cells", () => {
     const cell = (text: string, colSpan = 1): IRCell => ({ text, colSpan, rowSpan: 1 })
     const grid: IRCell[][] = [

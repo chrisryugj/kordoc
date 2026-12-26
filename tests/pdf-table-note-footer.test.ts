@@ -22,6 +22,25 @@ it("표 옆의 반복 footer와 주석 표지 없는 running footer는 제거한
   assert.deepEqual(removeHeaderFooterBlocks(repeated("자료: 통계청", 1, 550), heights, []), [1, 3, 5])
   assert.deepEqual(removeHeaderFooterBlocks(repeated("가계동향조사 보고서"), heights, []), [1, 3, 5])
 })
+it("표마다 제목 아래에 적은 단위 줄은 쪽마다 반복되어도 보존한다", () => {
+  // 가계동향조사 부표: 쪽마다 다른 표가 같은 자리에 "(단위: %)" 를 적는다
+  const line = (page: number, text: string, y: number, height: number): IRBlock => ({ type: "paragraph", text, pageNumber: page, bbox: { page, x: 200, y, width: 200, height } })
+  const blocks = [1, 2, 3, 4].flatMap(page => [line(page, `1.${"가나다라"[page - 1]} 구성비 추이`, 780, 13), line(page, "(단위: %)", 758, 9)])
+  const hs = new Map([1, 2, 3, 4].map(p => [p, 842] as [number, number]))
+  assert.deepEqual(removeHeaderFooterBlocks(blocks, hs, []), [])
+})
+it("한 표가 쪽마다 다시 찍은 단위 줄은 첫 쪽에만 남긴다", () => {
+  // 예산서: 회계마다 단위가 다르고(천원·백만원), 표가 넘어간 쪽 맨 위에 같은 줄을 다시 찍는다
+  const line = (page: number, text: string): IRBlock => ({ type: "paragraph", text, pageNumber: page, bbox: { page, x: 57, y: 775, width: 482, height: 9 } })
+  const texts = ["일반회계\t[단위 : 천원, %]", "일반회계\t[단위 : 천원, %]", "일반회계\t[단위 : 천원, %]", "보호기금\t[단위 : 백만원, %]", "보호기금\t[단위 : 백만원, %]", "보호기금\t[단위 : 백만원, %]"]
+  const blocks = texts.map((text, i) => line(i + 1, text))
+  const hs = new Map(texts.map((_, i) => [i + 1, 842] as [number, number]))
+  assert.deepEqual(removeHeaderFooterBlocks(blocks, hs, []), [1, 2, 4, 5])
+  // 첫 쪽에서만 단위가 회계 이름과 떨어진 블록이어도 이어진 쪽의 줄은 지운다(남으면 쪽을 넘는 표가 갈린다)
+  assert.deepEqual(removeHeaderFooterBlocks([line(1, "[단위 : 천원, %]"), ...blocks.slice(1, 3), line(4, texts[0])], hs, []), [1, 2, 3])
+  // 고른 쪽만 읽으면 고른 쪽 가운데 첫 쪽에 남긴다(앞쪽은 반복 판정에만 쓴다)
+  assert.deepEqual(removeHeaderFooterBlocks(blocks.slice(1, 3), hs, [], undefined, false, [blocks[0]]), [1])
+})
 it("드문드문 되풀이되는 절 제목(서식마다 첫 쪽)은 러닝 헤더가 아니다", () => {
   // 규제영향분석서: "Ⅰ. 규제의 필요성" 이 156쪽 중 10쪽(약 15쪽 간격) 머리 띠에 — 원본 서식의 제목이다
   const pages = [5, 21, 35, 49, 62]

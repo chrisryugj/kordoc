@@ -911,6 +911,9 @@ function looseVaryingNumber(occ: { text: string }[], top = false): boolean {
   return false
 }
 
+/** 표 위 단위 줄. 줄 끝에 괄호로 적은 단위다 ("(단위: %)", "일반회계 [단위 : 백만원, %]") */
+const UNIT_NOTE = /[([<〔]\s*단\s*위\s*[:：][^\n]{0,40}[)\]>〕]\s*$/
+
 /**
  * 머리글/바닥글 감지 — 텍스트 반복 패턴 (숫자 normalization).
  *
@@ -927,9 +930,10 @@ export function removeHeaderFooterBlocks(
   notes?: Map<number, PageNotes>,
   tables = false,
   context: IRBlock[] = [],
+  own = blocks.length,
 ): number[] {
   if (context.length && !tables) {
-    const removed = removeHeaderFooterBlocks([...blocks, ...context], pageHeights, [], notes)
+    const removed = removeHeaderFooterBlocks([...blocks, ...context], pageHeights, [], notes, false, [], blocks.length)
       .filter(index => index < blocks.length)
     if (removed.length) warnings.push({ message: `${removed.length}개 머리글/바닥글 요소 제거됨`, code: "HIDDEN_TEXT_FILTERED" })
     return removed
@@ -1023,6 +1027,12 @@ export function removeHeaderFooterBlocks(
       }
     }
 
+    // 쪽마다의 단위 줄. 왼쪽 회계 이름이 같은 블록에 들기도 따로 떨어지기도 해서 단위 글만 비교한다
+    const unitAt = new Set(top && !tables ? entries.flatMap(e => {
+      const unit = e.blockIdx < own ? UNIT_NOTE.exec(e.text) : null
+      return unit ? [`${e.page} ${unit[0]}`] : []
+    }) : [])
+
     // 제거 대상: 텍스트 반복 패턴 매칭.
     // 단 같은 페이지의 비후보 블록과 y대역이 겹치면(후보 높이의 ≥50%) 러닝헤더가
     // 아니라 본문 라인의 일부다 — "붙임 N" 태그가 제목과 같은 줄에 있는 첨부 표제를
@@ -1047,6 +1057,11 @@ export function removeHeaderFooterBlocks(
             && cb.x >= o.bbox.x - 2 && cb.x + cb.width <= o.bbox.x + o.bbox.width + 2
         })
       if (tableNote) continue
+      // 표 위 단위 줄도 표 내용이다(가계동향조사 표 8개가 "(단위: %)" 를 잃었다). 한 표가 여러 쪽에 걸쳐 쪽마다 다시 찍은 줄, 곧 앞쪽에도 같은
+      // 줄이 있고 위에 그 쪽 표의 제목이 없는 줄만 지운다. 첫 쪽에는 남는다(예산서는 회계마다 천원·백만원으로 다르다)
+      const unit = top && !tables ? UNIT_NOTE.exec(e.text)?.[0] : undefined
+      if (unit && (!unitAt.has(`${e.page - 1} ${unit}`) ||
+          blocks.some(o => o.bbox?.page === cb.page && o.bbox.y >= cb.y + cb.height / 2 && !!o.text?.trim() && !repeatedPatterns.has(o.text.trim().replace(/\d+/g, "#"))))) continue
       let sharesLine = false
       for (let bi = 0; bi < blocks.length; bi++) {
         if (bi === e.blockIdx) continue
