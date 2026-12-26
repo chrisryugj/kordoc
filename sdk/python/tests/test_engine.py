@@ -107,7 +107,7 @@ def test_gfm_tree_and_rowspan(engine: dict, sdk_fixtures: Path) -> None:
     with KordocClient(**engine) as client:
         md = client.parse(sdk_fixtures / "중첩 표.hwpx", table_format="gfm").markdown
     assert "<table" not in re.sub(r"<!--.*?-->", "", md)
-    assert [m for m in re.findall(r'<!-- <table id="(t\d+)"(?: parent_id="(t\d+)")? /> -->', md)] == [
+    assert [m for m in re.findall(r'<!-- <table id="(t\d+)"(?: parent_id="(t\d+)")?(?: header_rows="\d+")? /> -->', md)] == [
         ("t1", ""), ("t2", "t1"), ("t3", "t2"), ("t4", "t3")]
     assert "| 인건비 | 선임 | 80 |" in md and "| 인건비 | 연구원 | 60 |" in md  # rowSpan 3 채움
     assert "| 운영비 | 임차·위탁 |  |" in md and "| 운영비 | 소모품 | 5 |" in md  # rowSpan 2, colSpan 비움

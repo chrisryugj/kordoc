@@ -163,7 +163,7 @@ class EngineTest {
             md = client.parse(Support.fixtures().resolve("중첩 표.hwpx"), ParseOptions.builder().tableFormat("gfm").build()).markdown();
         }
         assertFalse(md.replaceAll("(?s)<!--.*?-->", "").contains("<table"));
-        Matcher m = Pattern.compile("<!-- <table id=\"(t\\d+)\"(?: parent_id=\"(t\\d+)\")? /> -->").matcher(md);
+        Matcher m = Pattern.compile("<!-- <table id=\"(t\\d+)\"(?: parent_id=\"(t\\d+)\")?(?: header_rows=\"\\d+\")? /> -->").matcher(md);
         List<String> ids = new ArrayList<>();
         while (m.find()) ids.add(m.group(1) + "<" + (m.group(2) == null ? "" : m.group(2)));
         assertEquals(List.of("t1<", "t2<t1", "t3<t2", "t4<t3"), ids);
