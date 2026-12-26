@@ -107,13 +107,17 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
     else if ((result.fileType === "hwp" || result.fileType === "hwpx") && (result.metadata?.pageMode === "layout" || result.metadata?.pageMode === "reflow")) attachRowPages(result.blocks, "layout", result.warnings)
   }
   let out = result
+  let selectedPages: ReadonlySet<number> | undefined
   // 문서 쪽과 겹치지 않는 쪽 범위("abc"·"99") — 빈 결과를 조용히 성공으로 내던 것을 경고로 알린다
-  if (result.success && opts?.pages && result.pageCount && parsePageRange(opts.pages, result.pageCount).size === 0) {
-    out = { ...result, warnings: [...(result.warnings ?? []), { code: "PARTIAL_PARSE", message: `요청한 쪽 범위(${opts.pages})가 문서 쪽(1~${result.pageCount})과 겹치지 않습니다` }] }
+  if (result.success && opts?.pages && result.pageCount) {
+    selectedPages = parsePageRange(opts.pages, result.pageCount)
+    if (selectedPages.size === 0) {
+      out = { ...result, warnings: [...(result.warnings ?? []), { code: "PARTIAL_PARSE", message: `요청한 쪽 범위(${opts.pages})가 문서 쪽(1~${result.pageCount})과 겹치지 않습니다` }] }
+    }
   }
   if (withPages && out.success && !out.pages) {
     const hwpPageMode = format === "hwp" || format === "hwpx" ? out.metadata?.pageMode : undefined
-    const pages = projectPages(out.blocks, opts, hwpPageMode)
+    const pages = projectPages(out.blocks, opts, hwpPageMode, selectedPages)
     if (pages) out = { ...out, pages }
   }
   if (out.success && out.fileType === "hwp" && opts?.inlineImages && out.images?.length && out.pages) {
@@ -292,9 +296,9 @@ function blocksMarkdown(blocks: IRBlock[], options: ParseOptions | undefined, im
 }
 
 /** 쪽별 마크다운(#68): HWP·HWPX 조판 쪽에서는 표를 행이 놓인 쪽마다 갈라 싣는다(#369). */
-function projectPages(blocks: IRBlock[], options: ParseOptions | undefined, hwpPageMode: DocumentMetadata["pageMode"]) {
+function projectPages(blocks: IRBlock[], options: ParseOptions | undefined, hwpPageMode: DocumentMetadata["pageMode"], selectedPages?: ReadonlySet<number>) {
   const paged = hwpPageMode === "layout" || hwpPageMode === "reflow" ? splitRowPagedTables(blocks) : blocks
-  return blocksToPages(paged, bs => blocksToMarkdown(bs, { tableFormat: options?.tableFormat }))
+  return blocksToPages(paged, bs => blocksToMarkdown(bs, { tableFormat: options?.tableFormat }), selectedPages)
 }
 
 async function withHwpImages(
