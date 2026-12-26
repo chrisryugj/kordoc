@@ -30,6 +30,7 @@ import {
   type ParaMapping,
 } from "./patcher.js"
 import { noteObjectMove } from "./cell-plan.js"
+import { cellBox } from "./check-box.js"
 import { applyCellEdit, cellTextMatchesScan, scanCellText, CELL_COMPLEX_SKIP, STYLE_ONLY_SKIP, stripCellTokens, extractCellTokens } from "./table-patch.js"
 import { splitMarkdownUnits, normForMatch, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker, scriptSpans, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP } from "./markdown-units.js"
 import { maskMath, sameMaths } from "../math-span.js"
@@ -403,7 +404,7 @@ export class HwpxSession {
           }
           // 중첩 표가 든 칸: 넘어온 글이 어느 표의 글인지 가릴 수 없다 (cellStaticCheck 와 같은 판정)
           const scanCell = scanTable.cellByAnchor.get(`${cellEdit.row},${cellEdit.col}`)
-          if (scanCell && !cellTextMatchesScan(irCell, scanCellText(scanCell))) {
+          if (scanCell && !cellBox(irCell, scanCell) && !cellTextMatchesScan(irCell, scanCellText(scanCell))) {
             skipped.push({ reasonCode: "CELL_COMPLEX", reason: CELL_COMPLEX_SKIP, before: summarize(irCell.text), after: summarize(cellEdit.text) })
             continue
           }
@@ -593,7 +594,7 @@ function cellStaticCheck(table: IRTable, scanTable: ScanTable, r: number, c: num
 
   // 스캔 문단 합산 ↔ IR 셀 텍스트 정규화 일치. applyCellEdit 는 중첩 표 밖 줄만 받아 중첩 표 칸을 봐주지만, 세션이 주고받는 칸 글은 중첩 표
   // 글까지 평탄화한 것이라 봐주지 않는다: 그 글 전체를 칸 문단에 한 번 더 썼다(서울시 결재문서의 제목·결재선 칸, 65차 리뷰)
-  if (!cellTextMatchesScan(irCell, scanCellText(cell))) return { editable: false, reasonCode: "CELL_COMPLEX", reason: CELL_COMPLEX_SKIP }
+  if (!cellBox(irCell, cell) && !cellTextMatchesScan(irCell, scanCellText(cell))) return { editable: false, reasonCode: "CELL_COMPLEX", reason: CELL_COMPLEX_SKIP }
 
   const nonEmpty = cell.paragraphs.filter(p => normForMatch(shownText(p)) !== "")
   if (nonEmpty.length === 0) {

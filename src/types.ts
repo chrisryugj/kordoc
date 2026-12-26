@@ -83,6 +83,8 @@ export interface IRBlock {
    * 마크다운 변환이 2칸/단계 선행 공백을 방출해 재생성 시 depth가 복원된다
    */
   listDepth?: number
+  /** 글이 없는 문단의 체크형 글머리표 상자("☐"·"☑")만 낸 문단 (선택, HWPX·HWP 5.x). 상자는 문단 모양이 찍어 문서에 그 글자가 없다 */
+  headOnly?: boolean
   /**
    * 이 블록에 든 보이지 않게 적힌 글 (선택, 있을 때만). 글은 `text`·마크다운에 그대로 있고 여기에는 어느 글이 왜 안 보이는지만 싣는다.
    * 표 칸 안의 글이면 그 표 블록에 싣는다. HWPX·HWP 5.x·DOCX·PDF·XLSX·XLS. 판단(숨긴 지시인지 로고 옆 기관 이름인지)은 하지 않는다
@@ -885,7 +887,7 @@ export const PATCH_SKIP_CODES = [
   "WHITESPACE_UNSTABLE", // 다시 읽으면 공백이 달라지는 글
   "FORCED_LINE_BREAK", // 강제 줄바꿈이 든 문단·칸의 줄 경계를 지킬 수 없음
   "PARA_SPLIT", // 한 문단이 여러 블록으로 나뉜 조각의 부분 수정
-  "HEAD_MARKER", // 문단 머리 기호(글머리표·자동 번호)는 문단 모양이라 글만 적용(부분 적용)
+  "HEAD_MARKER", // 문단 머리 기호(글머리표·자동 번호·체크 상자)는 문단 모양이라 글만 적용(부분 적용). 체크 상자를 켜거나 끄기만 한 편집은 적용하지 않음
   "HWP_RECORD_UNSAFE", // HWP 5.x 레코드 구성이 예상과 달라 안전하게 고칠 수 없음
   "TEXT_SLOT_MISSING", // 글을 넣을 문단·글 자리를 만들 수 없음(문단 없는 빈 칸 등)
   // 각주

@@ -72,6 +72,8 @@ export interface ParaHeadingRef {
   type: "NUMBER" | "BULLET" | "OUTLINE"
   idRef: string
   level: number  // 0-based (level="0" → paraHead level 1)
+  /** 문단 모양의 checked: 체크형 글머리표가 켜져 있다 */
+  checked?: boolean
 }
 
 export interface HwpxStyleMap {
@@ -79,6 +81,7 @@ export interface HwpxStyleMap {
   styles: Map<string, { name: string; charPrId?: string; paraPrId?: string }>  // id → style
   numberings: Map<string, NumberingDef>  // numbering id → 정의
   bullets: Map<string, string>           // bullet id → 글머리 문자
+  checkMarks?: Map<string, string>       // 체크형 글머리표(paraHead checkable)의 bullet id → 켜진 글자. 정의에 없으면 ""
   paraHeadings: Map<string, ParaHeadingRef>  // paraPr id → heading 참조
   paraIndents: Map<string, { left: number; intent: number }>  // paraPr id → 들여쓰기(HWPUNIT, v4.0.4)
   borderEdges: Map<string, Edges>        // borderFill id → 보이는 변 (보이지 않는 틀 표 풀기, v4.17.0)
@@ -131,7 +134,7 @@ export async function extractHwpxStyles(zip: JSZip, decompressed?: { total: numb
       parseStyleElements(domDoc, result.styles)
       // 자동번호/글머리표/개요 정의 파싱 (v3.0)
       parseNumberings(domDoc, result.numberings)
-      parseBullets(domDoc, result.bullets)
+      parseBullets(domDoc, result.bullets, (result.checkMarks ??= new Map()))
       parseParaHeadings(domDoc, result.paraHeadings)
       parseParaIndents(domDoc, result.paraIndents)
       parseBorderEdges(domDoc, result.borderEdges)
@@ -255,8 +258,8 @@ function parseNumberings(doc: Document, map: Map<string, NumberingDef>): void {
   }
 }
 
-/** header.xml의 hh:bullet 파싱 — id → 글머리 문자 (PUA는 builder의 mapPuaText가 치환) */
-function parseBullets(doc: Document, map: Map<string, string>): void {
+/** header.xml의 hh:bullet 파싱: id → 글머리 문자 (PUA는 builder의 mapPuaText가 치환). checks 에는 체크형의 켜진 글자. 그림 글머리표는 체크형이 아니다 */
+function parseBullets(doc: Document, map: Map<string, string>, checks: Map<string, string>): void {
   const tagNames = ["hh:bullet", "bullet"]
   for (const tagName of tagNames) {
     const elements = doc.getElementsByTagName(tagName)
@@ -265,6 +268,8 @@ function parseBullets(doc: Document, map: Map<string, string>): void {
       const id = el.getAttribute("id") || ""
       const char = el.getAttribute("char") || ""
       if (id && char) map.set(id, char)
+      const picture = el.getAttribute("useImage") === "1" && findChildByLocalName(el, "img")
+      if (id && !picture && findChildByLocalName(el, "paraHead")?.getAttribute("checkable") === "1") checks.set(id, (el.getAttribute("checkedChar") ?? "").trim())
     }
     if (map.size > 0) break
   }
@@ -342,6 +347,7 @@ function parseParaHeadings(doc: Document, map: Map<string, ParaHeadingRef>): voi
         type,
         idRef: heading.getAttribute("idRef") || "0",
         level: isNaN(level) ? 0 : Math.max(0, Math.min(level, 9)),
+        ...(el.getAttribute("checked") === "1" ? { checked: true } : {}),
       })
     }
     if (map.size > 0) break

@@ -47,6 +47,7 @@ import { charPrBook, type CharPrBook } from "./char-pr.js"
 import { clickHereEditSplices } from "../form/click-here.js"
 import { noteEditSplices } from "./note-edit.js"
 import { lineBreakTextSplices, putBreaks } from "./line-break-edit.js"
+import { skipBoxPara } from "./check-box.js"
 import { fallbackTextEdit, fallbackTableEdits, fallbackStyle, sectionParagraphs, styledText, type CellEdit, type StyledText } from "./text-fallback.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { refreshHwpxPreview } from "./preview-text.js"
@@ -175,7 +176,7 @@ export async function patchHwpx(
   const structural = options?.structure !== false && !coarse
   const charBook = tableInsert && charPrBook(tableInsert.headerXml)
   const ctx: PatchCtx = { origBlocks, paraMap, scans, scanTables, obTableOrdinals, sectionSplices, skipped, tableInsert, structure: structural, borders, charBook,
-    unitKeys: origUnits.map(u => (u.kind === "text" ? fallbackText(u.raw, origBlocks[u.blockIdx]).plain.replace(/\s+/g, "") : "")), origUnits }
+    unitKeys: origUnits.map(u => (u.kind === "text" && !origBlocks[u.blockIdx]?.headOnly ? fallbackText(u.raw, origBlocks[u.blockIdx]).plain.replace(/\s+/g, "") : "")), origUnits }
   const ordered = structural ? pairTablesInGaps(pairs, origUnits, editedUnits) : pairs
   const struct = structural ? createStructureEditor({
     keptUnits: new Set(ordered.flatMap(([oi, ei]) => (oi !== null && ei !== null ? [oi] : []))),
@@ -410,6 +411,7 @@ export function resolveParagraphMappings(blocks: IRBlock[], scans: SectionScan[]
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i]
     if ((b.type !== "paragraph" && b.type !== "heading") || !b.text) continue
+    if (b.headOnly) { result.set(i, {}); continue } // 문서에 없는 글: 같은 글자("☐")를 쓴 문단의 순번을 쓰지 않는다
     const page = pageText.get(i)
     if (page) { result.set(i, { pageText: page }); continue }
 
@@ -661,6 +663,7 @@ export const HIDDEN_CELL_SKIP = "중첩표·그림이 든 칸은 이 경로로 �
  * 원문 글을 문단에서 찾아 고친다(text-fallback). 서식은 원문 문단·칸 그대로고 새 글만 마크다운대로 넣는다
  */
 function modifyUnit(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx): number {
+  if (ctx.origBlocks[orig.blockIdx]?.headOnly) return skipBoxPara(orig, edited, ctx.skipped)
   const snap = ctx.sectionSplices.map(s => s.length)
   const skipSnap = ctx.skipped.length
   const n = handleModifiedUnit(orig, edited, ctx)

@@ -4,11 +4,12 @@
  * slop-gate: off (옮긴 줄의 원래 표기를 그대로 둔다)
  */
 
-import type { IRBlock, IRTable, PatchSkip, PatchSkipCode } from "../types.js"
+import type { IRBlock, IRCell, IRTable, PatchSkip, PatchSkipCode } from "../types.js"
 import type { SkipFn } from "./skip-why.js"
 import { boxLinesChanged, textUnitStyled, fallbackText, tableUnitCells, hiddenCellEdits, HIDDEN_CELL_SKIP, fallbackScope, type OrigUnit } from "./patcher.js"
 import { cellParas5, stageCellLines, type CellLineStyles } from "./hwp5-cell-lines.js"
 import { noteObjectMove, planCellEdit, skipObjectMove, type CellPlan } from "./cell-plan.js"
+import { besideBox, cellBox5, skipBoxPara } from "./check-box.js"
 import { stageTableRows, stageRowOps, rowOpsFromPairs } from "./hwp5-table-rows.js"
 import { findRuns, keptRestyled, knownFlags, planRunEdits, prepareFallback, sameCellText, styledText, type CellEdit, type StyledText } from "./text-fallback.js"
 import { alignUnits, looseRaw, normForMatch, sanitizeText, parseGfmTable, summarize, isInlineColumnTable, oneCellLines, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, literalMarks, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
@@ -72,6 +73,7 @@ function handleModified(orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5): number 
  * 바뀐 자리만 고친다(text-fallback). 문단·글자 모양은 원문 그대로고 새 글만 마크다운 서식대로 넣는다. 빈 칸 채우기는 좌표 경로만 한다
  */
 export function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5, unitKeys: string[], units: OrigUnit[]): number {
+  if (ctx.origBlocks[orig.blockIdx]?.headOnly) return skipBoxPara(orig, edited, ctx.skipped)
   const snapshot = () => ctx.scans.map(s => ({ repl: new Map(s.repl), inserts: new Map([...s.inserts].map(([k, v]): [number, RawRecord[]] => [k, [...v]])) }))
   const restore = (snap: ReturnType<typeof snapshot>) => ctx.scans.forEach((s, i) => { s.repl = snap[i].repl; s.inserts = snap[i].inserts })
   const before = snapshot()
@@ -298,6 +300,8 @@ function stageNoteEdit(host: ScanPara5, origNote: string, newNote: string, ctx: 
 
 // ── GFM 표 셀 ──
 
+const boxesOf = (table: IRTable, scanTable: ScanTable5) => (r: number, c: number): string => cellBox5(table.cells[r]?.[c], scanTable.cells.get(`${r},${c}`))
+
 function patchGfmCells(
   table: IRTable, scanTable: ScanTable5, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5,
   skip: SkipFn,
@@ -308,7 +312,7 @@ function patchGfmCells(
   let rowOf = origRows.map((_, r) => r)
   let applied = 0
   if (origRows.length !== editedRows.length || origRows.some((r, i) => r.length !== editedRows[i].length)) {
-    const rows = origRows.length !== editedRows.length ? stageTableRows(ctx.scans[scanTable.sectionIndex], scanTable, origRows, editedRows, gfmCellToPlain, ctx.charBook) : null
+    const rows = origRows.length !== editedRows.length ? stageTableRows(ctx.scans[scanTable.sectionIndex], scanTable, origRows, editedRows, gfmCellToPlain, ctx.charBook, boxesOf(table, scanTable)) : null
     if (!rows) return skip("TABLE_STRUCTURE", "표 구조 변경(행/열 수)은 미지원 (v1)")
     applied += rows.applied
     rowOf = rows.pairs.map(([o]) => o)
@@ -333,7 +337,7 @@ function patchGfmCells(
       if (pictures !== extractCellTokens(editedRows[r][c])) { cellSkip("CELL_IMAGE", "셀 내 이미지 변경은 미지원"); continue }
       const beforeParts = stripCellTokens(origRows[r][c]).split(CELL_BR)
       const afterParts = stripCellTokens(editedRows[r][c]).split(CELL_BR)
-      if (pictures) {
+      if (pictures || cellBox5(table.cells[rowOf[r]]?.[c], cell)) {
         const lines = (parts: string[]) => parts.map(l => styledInline(l).plain.trim()).filter(Boolean)
         applied += applyCellEdit5(table, scanTable, rowOf[r], c, lines(afterParts), ctx, origRows[r][c], editedRows[r][c], lines(beforeParts).length)
         continue
@@ -481,7 +485,7 @@ function patchHtmlCells5Raw(
       return lines.map(l => l.lines.map(t => styledInline(t).plain))
     }, ctx.charBook && (e => eds[e].cells.map(c => htmlCellInnerToLines(c.inner, literal).lines))) : null
     // 첨자·강조 조각은 그 비트의 글자 모양 구간으로 (평문으로 쓰면 "10<sup>4</sup>" 가 "104" 가 됐다)
-    const n = plan ? stageRowOps(ctx.scans[scanTable.sectionIndex], scanTable, plan.ops, ctx.charBook) : null
+    const n = plan ? stageRowOps(ctx.scans[scanTable.sectionIndex], scanTable, plan.ops, ctx.charBook, boxesOf(table, scanTable)) : null
     if (n === null || !plan) return skip("TABLE_ROW_CHANGE", "표 행 추가/삭제는 미지원 (표 구조 변경)")
     applied += n
     replica = plan.matched.map(([o]) => replica[o])
@@ -575,7 +579,14 @@ function applyCellEdit5(
   origLineCount?: number,
 ): number {
   const notes = ctx.skipped.length, order: { plan?: CellPlan } = {}
-  const n = editCell5(table, scanTable, gridR, gridC, newLines, ctx, before, after, origLineCount, order)
+  const irCell = table.cells[gridR]?.[gridC], box = cellBox5(irCell, scanTable.cells.get(`${gridR},${gridC}`))
+  if (box) {
+    const put = besideBox(box, after)
+    if (put.note) ctx.skipped.push({ reasonCode: "HEAD_MARKER", reason: put.note, before: summarize(before), after: summarize(after), ...(put.text ? { partial: true } : {}) })
+    const lines = besideBox(box, newLines.join("\n")).text.split("\n").filter(Boolean)
+    return put.text ? editCell5({ ...irCell, text: "", blocks: undefined }, scanTable, gridR, gridC, lines, ctx, "", put.text, 0, order) : 0
+  }
+  const n = editCell5(irCell, scanTable, gridR, gridC, newLines, ctx, before, after, origLineCount, order)
   if (!order.plan) noteObjectMove(ctx.skipped, n, notes, before, after)
   else if (!order.plan.exact && (n || order.plan.noop)) skipObjectMove(ctx.skipped, n, before, after)
   return n
@@ -583,7 +594,7 @@ function applyCellEdit5(
 
 /** applyCellEdit5 본체. 그림·중첩 표가 든 칸을 계획대로 고쳤으면 order.plan 에 그 계획 (HWPX editCell 과 같다) */
 function editCell5(
-  table: IRTable, scanTable: ScanTable5, gridR: number, gridC: number,
+  irCell: IRCell | undefined, scanTable: ScanTable5, gridR: number, gridC: number,
   newLines: string[], ctx: PatchCtx5, before: string, after: string,
   origLineCount: number | undefined, order: { plan?: CellPlan },
 ): number {
@@ -595,7 +606,6 @@ function editCell5(
   if (!cell) return skip("MERGED_CELL", "셀 좌표 매핑 실패 (병합 영역의 빈 칸이거나 좌표 불일치)")
 
   // 셀 콘텐츠 검증 — 스캔 문단 합산과 IR 셀 텍스트의 정규화 일치
-  const irCell = table.cells[gridR]?.[gridC]
   const scanJoined = cell.paras.map(p => p.rawText).filter(t => normForMatch(t)).join("\n")
   if (irCell && normForMatch(scanJoined) !== normForMatch(noScriptTags(stripCellTokens(irCell.text)))) {
     if (normForMatch(irCell.text) !== "" || normForMatch(scanJoined) !== "") {

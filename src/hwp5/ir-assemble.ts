@@ -34,6 +34,8 @@ export interface ParaEmitInput {
   /** 필드 편집·리더 절단을 마친 문단 글 (INLINE_TABLE_MARK 포함 가능) */
   text: string
   headMarker: string | null
+  /** headMarker 가 체크형 글머리표의 상자다. 고른 상태를 담은 글이라 글이 없는 문단에서도 낸다 */
+  checkBox?: boolean
   /** 개요 제목 수준 (0 = 본문) */
   headingLevel: number
   /** 목차 항목(채움 탭 + 쪽 번호 줄) — 글자 크기·"제N장" 제목 추정에서 뺀다 (#121) */
@@ -132,6 +134,8 @@ export function emitParagraphBlocks(p: ParaEmitInput): IRBlock[] {
   } else if (footnotes.length > 0) {
     // 본문 없는 각주 anchor — 각주 내용 자체를 문단으로 보존
     blocks.push({ type: "paragraph", text: `(주: ${footnotes.join("; ")})`, pageNumber })
+  } else if (p.checkBox && headMarker && objects.length === 0) {
+    blocks.push({ type: "paragraph", text: headMarker, pageNumber, headOnly: true }) // 글자 크기는 싣지 않는다(큰 글자 상자를 제목으로 보지 않게)
   }
   for (const obj of objects) for (const b of obj.blocks) blocks.push(b)
   return blocks

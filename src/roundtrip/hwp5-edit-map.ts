@@ -39,7 +39,7 @@ export function resolveParaMappings(blocks: IRBlock[], scans: SectionScan5[], ta
   const irParas = new Map<string, number>(), inTables = new Map<string, number>()
   const bump = (m: Map<string, number>, k: string): void => { if (k) m.set(k, (m.get(k) ?? 0) + 1) }
   for (const b of blocks) {
-    if ((b.type === "paragraph" || b.type === "heading") && b.text) bump(irParas, normForMatch(b.text))
+    if ((b.type === "paragraph" || b.type === "heading") && b.text && !b.headOnly) bump(irParas, normForMatch(b.text))
     if (b.type !== "table" || !b.table) continue
     for (const cell of new Set(b.table.cells.flat())) if (cell) for (const line of cell.text.split("\n")) bump(inTables, normForMatch(line))
   }
@@ -58,6 +58,7 @@ export function resolveParaMappings(blocks: IRBlock[], scans: SectionScan5[], ta
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i]
     if ((b.type !== "paragraph" && b.type !== "heading") || !b.text) continue
+    if (b.headOnly) { result.set(i, {}); continue } // 문서에 없는 글이다 (HWPX resolveParagraphMappings 와 같다)
     const page = pageText.get(i)
     if (page) { result.set(i, { pageText: page }); continue }
     // 첨자 태그는 파서 표기(원문 PARA_TEXT 엔 없다)라 떼고 맞댄다 (HWPX resolveParagraphMappings 와 같다)
@@ -167,7 +168,8 @@ function tableTextFits(table: IRTable, textOf: Map<ScanCell5, string[]>): (t: Sc
       if (!own) textOf.set(cell, (own = cell.paras.map(p => squeeze(p.rawText)).filter(Boolean)))
       const whole = ir
       if (own.length) own.every(x => isSubsequence(x, whole)) ? hit++ : miss++
-      else if (ir && !cell.tables.length && cell.paras.every(p => p.ctrlMask === 0)) miss++
+      // 글이 없는 문단의 체크 상자("☐")는 문단 모양이 찍는 글이라 빈칸과 맞는다. 종전엔 상자 칸이 글 칸보다 많은 표를 다른 표로 보았다
+      else if (ir && !cell.tables.length && cell.paras.every(p => p.ctrlMask === 0) && !(ir.length <= cell.paras.length && /^[^\p{L}\p{N}]+$/u.test(ir))) miss++
     }
     return miss > hit ? "no" : hit ? "text" : "bare"
   }

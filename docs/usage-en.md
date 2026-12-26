@@ -419,7 +419,7 @@ Entries with `partial: true` (marked "partial" below) were applied, but not exac
 | `WHITESPACE_UNSTABLE` | text whose whitespace changes when read back |
 | `FORCED_LINE_BREAK` | line boundaries of a paragraph or cell with forced line breaks cannot be kept |
 | `PARA_SPLIT` | partial edit of a fragment of one paragraph that was split into several blocks |
-| `HEAD_MARKER` | the paragraph head marker (bullet, auto number) belongs to the paragraph shape; only the text is applied (partial) |
+| `HEAD_MARKER` | the paragraph head marker (bullet, auto number, check box) belongs to the paragraph shape; only the text is applied (partial). An edit that only checks or unchecks the box is not applied |
 | `HWP_RECORD_UNSAFE` | HWP 5.x records are not laid out as expected, so the paragraph cannot be edited safely |
 | `TEXT_SLOT_MISSING` | no paragraph or text node to put the text in (an empty cell without a paragraph and the like) |
 | `FOOTNOTE_MARK` | removing a footnote text or reference mark; the footnote stays and only the body is applied |

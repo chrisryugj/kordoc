@@ -290,6 +290,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
   // 문단번호/글머리표/개요 처리 (DocInfo PARA_SHAPE headType)
   let headingLevel = 0
   let headMarker: string | null = null
+  let checkBox = false
   const ps = ctx.docInfo && paraShapeId >= 0 && paraShapeId < ctx.docInfo.paraShapes.length
     ? ctx.docInfo.paraShapes[paraShapeId]
     : null
@@ -313,7 +314,11 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
     } else if (ps.headType === 3) {
       // 글머리표 — U+FFFF는 이미지 글머리표 (문자 렌더링 불가)
       const bullet = ps.numberingId >= 1 ? ctx.docInfo?.bullets[ps.numberingId - 1] : undefined
-      if (bullet && bullet.char !== "￿") headMarker = bullet.char
+      if (bullet && bullet.char !== "￿") {
+        // 체크형은 켜진 문단에 켜진 글자를 찍는다. 켜진 글자가 없으면 아무것도 찍지 않는다 (HWPX resolveParaHeading 과 같다)
+        headMarker = (ps.checked ? bullet.checkedChar : undefined) ?? bullet.char
+        checkBox = bullet.checkedChar !== undefined && deleted.length === 0
+      }
     }
   }
 
@@ -324,6 +329,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
   return emitParagraphBlocks({
     text,
     headMarker,
+    checkBox,
     headingLevel,
     tocEntry: toc.tocEntry,
     style: ctx.docInfo && charShapeIds.length > 0 ? resolveCharStyle(charShapeIds, ctx.docInfo) : undefined,

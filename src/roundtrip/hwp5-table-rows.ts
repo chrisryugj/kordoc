@@ -8,6 +8,7 @@
  * 새 문단 줄 나눔 정보는 한글이 다시 짠다. 짝지어진 행 쌍은 돌려주어 호출자가 칸 글 고치기(종전 경로)를 한다.
  */
 import { alignUnits } from "./markdown-units.js"
+import { besideBox } from "./check-box.js"
 import { CELL_BR } from "../table/md-escape.js"
 import { groupEnd, newParagraph, newTextRuns, NEW_TEXT_CTRL, type NewPara } from "./hwp5-cell-lines.js"
 import { flagsPerChar, styledInline, trimStyled } from "./inline-edit.js"
@@ -34,8 +35,8 @@ export interface RowLineStyle { segs: string[]; flags: number[] }
  */
 export type RowOp = { kind: "keep"; o: number } | { kind: "del"; o: number } | { kind: "add"; lines: string[][]; styles?: Array<Array<RowLineStyle | undefined>> }
 
-/** 행 작업을 스테이징한다. 못 하는 표·행이면 null(아무것도 바꾸지 않는다) */
-export function stageRowOps(scan: SectionScan5, table: ScanTable5, ops: RowOp[], book?: HwpCharBook): number | null {
+/** 행 작업을 스테이징한다. 못 하는 표·행이면 null(아무것도 바꾸지 않는다). boxOf 는 본뜰 칸의 체크 상자(문단 모양이 찍으므로 새 칸 글에서 뺀다) */
+export function stageRowOps(scan: SectionScan5, table: ScanTable5, ops: RowOp[], book?: HwpCharBook, boxOf?: (row: number, col: number) => string): number | null {
   const { rows, cols, tableIdx } = table
   if (!scan.safe || tableIdx < 0 || !ops.some(op => op.kind !== "keep")) return null
   const records = scan.records
@@ -87,10 +88,11 @@ export function stageRowOps(scan: SectionScan5, table: ScanTable5, ops: RowOp[],
     }
     const tplRow = rowCells(tpls[x]!)
     const cells = tplRow.map((x, c) => {
-      const lines = op.lines[c].length ? op.lines[c] : [""]
+      const box = boxOf?.(x.row, x.col)
+      const lines = box ? besideBox(box, op.lines[c].join("\n")).text.split("\n") : op.lines[c].length ? op.lines[c] : [""]
       const tpl = x.cell.paras[0]
       const paras = lines.map((t, li) => {
-        const st = op.styles?.[c]?.[li]
+        const st = box ? undefined : op.styles?.[c]?.[li]
         return newParagraph(scan, tpl, t.trim(), level, newTextRuns(scan, tpl, st ? flagsPerChar(st.segs, st.flags) : new Array<number>(t.trim().length).fill(0), book).runs)
       })
       paras.forEach((p, k) => p.header.writeUInt32LE(((p.header.readUInt32LE(0) & ~LAST) | (k === paras.length - 1 ? LAST : 0)) >>> 0, 0))
@@ -164,7 +166,7 @@ export function rowLineStyles(md: string[][], lines: string[][]): Array<Array<Ro
  */
 export function stageTableRows(
   scan: SectionScan5, table: ScanTable5, origRows: string[][], editedRows: string[][], toPlain: (md: string) => string | null,
-  book?: HwpCharBook,
+  book?: HwpCharBook, boxOf?: (row: number, col: number) => string,
 ): RowsResult | null {
   if (origRows.length !== table.rows || origRows.some(r => r.length !== table.cols) || editedRows.some(r => r.length !== table.cols)) return null
   const key = (r: string[]) => r.join("\u0001")
@@ -174,6 +176,6 @@ export function stageTableRows(
     return lines.some(ls => ls.some(l => l === null)) ? null : lines as string[][]
   }, book && mdLines)
   if (!plan) return null
-  const applied = stageRowOps(scan, table, plan.ops, book)
+  const applied = stageRowOps(scan, table, plan.ops, book, boxOf)
   return applied === null ? null : { applied, pairs: plan.matched }
 }

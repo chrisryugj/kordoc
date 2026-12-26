@@ -47,6 +47,8 @@ export interface ResolvedParaHeading {
   prefix?: string
   /** OUTLINE 문단의 헤딩 레벨 (1-6) */
   headingLevel?: number
+  /** prefix 가 체크형 글머리표의 상자다. 고른 상태를 담은 글이라 글이 없는 문단에서도 낸다 */
+  checkBox?: boolean
 }
 
 /**
@@ -74,8 +76,10 @@ export function resolveParaHeading(paraEl: Element, ctx: WalkCtx): ResolvedParaH
   if (!ref) return styleHeading ? { headingLevel: styleHeading } : null
 
   if (ref.type === "BULLET") {
-    const char = sm.bullets.get(ref.idRef)
-    return char ? { prefix: char } : null
+    // 체크형은 켜진 문단에 켜진 글자를 찍는다. 켜진 글자가 없으면 아무것도 찍지 않는다 (한컴 2024 인쇄, 렌더의 head-styles.ts 와 같다)
+    const on = sm.checkMarks?.get(ref.idRef)
+    const char = ref.checked && on !== undefined ? on : sm.bullets.get(ref.idRef)
+    return char ? { prefix: char, ...(on !== undefined ? { checkBox: true } : {}) } : null
   }
 
   // NUMBER는 idRef가 numbering id, OUTLINE은 secPr outlineShapeIDRef가 numbering id

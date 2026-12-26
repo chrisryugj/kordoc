@@ -30,7 +30,7 @@ import {
 } from "./parser-shared.js"
 import { findKordocMarkedCell, hasPageAutoNum, hasObjectDescendant, isInlineTbl, formButtonText, formFieldText, PH_OPEN, PH_CLOSE, clickHereGuide, extractHyperlinkHref, isInDeletedRange, runHasOnlyText, withPrefixSpan, stripPlaceholderMarks, memoOf } from "./section-nodes.js"
 import type { HwpxStyleMap } from "./styles.js"
-import { resolveParaHeading } from "./para-heading.js"
+import { resolveParaHeading, type ResolvedParaHeading } from "./para-heading.js"
 import { takeTocLeaders, TOC_ENTRY_BLOCKS, TOC_LEADER } from "../toc-entry.js"
 import { completeTable } from "./table-build.js"
 import { detectHwpxSectionPages, UNCOUNTED_PAGES } from "./page-boundary.js"
@@ -230,6 +230,7 @@ function walkSection(
           headingLevel = tocEntry ? undefined : ph?.headingLevel
           if (tocEntry) for (const line of text.split("\n")) if (line.trim()) ctx.shared.tocTexts.add(line.trim())
         }
+        const box = text ? "" : loneCheckBox(el, ph, ctx)
         // 인라인 표 포함 문단 (#49/#50) — 문단 텍스트를 통째로 먼저 push하면 원문에서
         // 표가 앞설 때 순서가 역전된다. 표 경계 조각을 walkParagraphChildren의 onTbl
         // 콜백으로 표 직전마다 방출해 문서 순서를 보존한다 (treatAsChar inline 표 배치).
@@ -372,18 +373,20 @@ function walkSection(
             // 표 내부지만 셀 밖(비정상 경로) — 무음 드롭 대신 본문 문단으로 보존
             blocks.push({ type: "paragraph", text, pageNumber: ctx.page })
           }
-        } else if (ctx.shared.keepEmptyParagraphs && !hasObjectDescendant(el)) {
+        } else if (box || (ctx.shared.keepEmptyParagraphs && !hasObjectDescendant(el))) {
+          // 체크형 글머리표 상자만 있는 문단은 상자를 글로. 글자 크기는 싣지 않는다(큰 글자 상자를 제목으로 보지 않게).
           // 빈 문단 보존 (#57, opt-in) — 본문은 text:"" 문단 블록, 셀은 빈 줄로 순서대로.
           // 개체(표·그림·글상자) 문단은 개체 출력이 따로 방출되므로 제외 (이중 줄 방지).
           // 기본(off)은 종전 동작 그대로 — 조판용 여백 문단이 지워진다.
           if (tableCtx?.cell) {
             const cell = tableCtx.cell
             if (cell.text || cell.paraSeen) cell.text += "\n"
+            cell.text += box
             cell.paraSeen = true
             cell.lineOpen = false // 문단 경계 — 인라인 흐름 닫힘
-            ;(cell.blocks ??= []).push({ type: "paragraph", text: "", pageNumber: ctx.page })
+            ;(cell.blocks ??= []).push({ type: "paragraph", text: box, pageNumber: ctx.page, ...(box && { headOnly: true }) })
           } else if (!tableCtx) {
-            blocks.push({ type: "paragraph", text: "", pageNumber: ctx.page })
+            blocks.push({ type: "paragraph", text: box, pageNumber: ctx.page, ...(box && { headOnly: true }) })
           }
         }
         // <p> 내부의 <tbl>만 별도 처리 — extractParagraphInfo가 이미 텍스트를 추출했으므로
@@ -495,6 +498,13 @@ function shownParaText(info: { text: string; placeholderSpans?: IRSpan[] }): str
   return info.placeholderSpans ? info.placeholderSpans.filter(s => !s.placeholder).map(s => s.text).join("").trim() : info.text
 }
 
+/** 글이 없는 문단에 낼 체크형 글머리표 상자. 개체가 놓인 문단과 변경 추적으로 글을 지운 문단은 내지 않는다 */
+function loneCheckBox(para: Element, ph: ResolvedParaHeading | null, ctx: WalkCtx): string {
+  if (!ph?.checkBox || !ph.prefix || isInDeletedRange(ctx) || hasObjectDescendant(para)) return ""
+  const written = Array.from(para.childNodes).some(run => Array.from(run.childNodes ?? []).some(t => /(?:^|:)t$/.test(t.nodeName) && /\S/.test(t.textContent ?? "")))
+  return written ? "" : ph.prefix
+}
+
 /** caption/header/footer 등의 subList 내부 문단 텍스트 수집 */
 function collectSubListText(el: Node, ctx: WalkCtx, depth = 0): string {
   return inIndependentDeletionStory(ctx.shared.track, () => collectSubListContent(el, ctx, depth).text)
@@ -519,7 +529,7 @@ function collectSubListContent(el: Node, ctx: WalkCtx, depth = 0, sep = "\n"): S
       // 캡션·머리말·주석 문단도 글머리표·번호를 한컴이 그린다 (추진일정 캡션 "※ 상기 추진일정…",
       // 한컴 PDF 실렌더). 본문·글상자 경로와 같이 텍스트 유무와 무관하게 불러 번호 카운터를 소비
       const ph = resolveParaHeading(ch, ctx)
-      if (t && ph?.prefix) t = ph.prefix + " " + t
+      t = t ? (ph?.prefix ? ph.prefix + " " + t : t) : loneCheckBox(ch, ph, ctx)
       if (t) {
         parts.push(t)
         out.blocks.push({ type: "paragraph", text: t, pageNumber: ctx.page })
@@ -579,7 +589,7 @@ function drawTextParaTexts(para: Element, ctx: WalkCtx): string[] {
       if (inDrawText && (tag === "p" || tag === "para")) {
         let t = shownParaText(extractParagraphInfo(ch, ctx.styleMap, ctx)).trim()
         const ph = resolveParaHeading(ch, ctx)
-        if (t && ph?.prefix) t = ph.prefix + " " + t
+        t = t ? (ph?.prefix ? ph.prefix + " " + t : t) : loneCheckBox(ch, ph, ctx)
         if (t) out.push(t)
         continue
       }
@@ -749,7 +759,7 @@ function extractDrawTextStory(drawTextNode: Node, blocks: IRBlock[], ctx: WalkCt
             for (const line of text.split("\n")) if (line.trim()) ctx.shared.tocTexts.add(line.trim())
           }
           blocks.push(block)
-        }
+        } else if ((text = loneCheckBox(child, ph, ctx))) blocks.push({ type: "paragraph", text, pageNumber: ctx.page, headOnly: true })
         // 글상자 안 문단에 포함된 표/도형도 재귀 처리 — 조직도용 "글상자 안 표" 보존
         // (실증: 국방부 TF 5×7 조직표가 rect>drawText>p>tbl 구조로 통째 소실되던 케이스)
         walkParagraphChildren(child, blocks, null, [], ctx)
