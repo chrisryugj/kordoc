@@ -109,10 +109,14 @@ describe("본문 글씨로 적은 문장은 제목이 아니다", () => {
       assert.deepEqual(kept([prose, line(text)]), [], text)
     }
   })
-  it("문장이 아니거나, 짧은데 서체나 크기가 다르면 둔다", () => {
-    for (const b of [line("추진 배경"), line("전기요. 담요. 베개."), line("쉬운 말로 쓴다.", 10, "Title"), line("쉬운 말로 쓴다.", 11)]) {
+  it("문장이 아니거나, 절 번호로 시작하거나, 훨씬 크면 둔다", () => {
+    for (const b of [line("추진 배경"), line("전기요. 담요. 베개."), line("2.3 쉬운 말로 쓴다.", 10, "Title"), line("쉬운 말로 쓴다.", 14)]) {
       assert.deepEqual(kept([prose, b]), [b.text])
     }
+  })
+  it("짧은 문장은 서체가 다르거나 조금 커도 본문이다", () => {
+    // 한글 원본이 있는 PDF 에서 이런 30자 이하의 문장 가운데 원본이 제목인 줄은 없었다
+    for (const b of [line("쉬운 말로 쓴다.", 10, "Title"), line("쉬운 말로 쓴다.", 11)]) assert.deepEqual(kept([prose, b]), [])
   })
   it("60자가 넘는 문장은 조금 큰 글자나 다른 서체여도 본문이고, 훨씬 크면 제목이다", () => {
     const long = "이번 설명회에서는 가온시와 나래시가 함께 준비한 지원 제도의 신청 방법과 처리 절차, 문의할 곳을 차례대로 자세히 안내할 예정이다."
@@ -124,9 +128,11 @@ describe("본문 글씨로 적은 문장은 제목이 아니다", () => {
     assert.ok(title.length > 60)
     assert.deepEqual(kept([prose, line(title, 12, "Title")]), [title])
   })
-  it("본문이 300자가 안 되는 쪽에서는 보지 않는다", () => {
+  it("본문이 300자가 안 되는 쪽에서는 문장으로 끝난 줄만 본문이다", () => {
     const few = body("가온시는 창구를 넓혔다.", 100)
-    assert.deepEqual(kept([few, line("세부 내용은 다음과 같다.")]), ["세부 내용은 다음과 같다."])
+    assert.deepEqual(kept([few, line("세부 내용은 다음과 같다.")]), [])
+    const long = "가온시와 나래시가 함께 준비한 주민 지원 제도의 신청 방법과 처리 절차, 문의할 곳과 제출 서류, 접수 기간과 심사 기준 안내"
+    assert.deepEqual(kept([few, line(long)]), [long])
   })
 })
 

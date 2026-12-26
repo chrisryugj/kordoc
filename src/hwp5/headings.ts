@@ -4,6 +4,7 @@ import type { HwpDocInfo } from "./record.js"
 import type { IRBlock } from "../types.js"
 import { HEADING_RATIO_H1, HEADING_RATIO_H2, HEADING_RATIO_H3 } from "../types.js"
 import { isFormLabelLine } from "../utils.js"
+import { isBodySentence } from "../shared/body-sentence.js"
 import { TOC_ENTRY_BLOCKS } from "../toc-entry.js"
 
 /** 스타일 기반 헤딩 감지: 큰 폰트 + 짧은 텍스트 → heading */
@@ -52,7 +53,8 @@ export function detectHwp5Headings(blocks: IRBlock[], docInfo: HwpDocInfo, tocTe
     // 폰트 크기 비율 기반 헤딩 감지 (스타일 정보가 있을 때만, 서식 입력란 줄 제외)
     if (block.style?.fontSize && baseFontSize > 0 && !isFormLabelLine(text)) {
       const ratio = block.style.fontSize / baseFontSize
-      if (ratio >= HEADING_RATIO_H1) level = 1
+      if (isBodySentence(text, ratio)) level = 0
+      else if (ratio >= HEADING_RATIO_H1) level = 1
       else if (ratio >= HEADING_RATIO_H2) level = 2
       else if (ratio >= HEADING_RATIO_H3) level = 3
     }

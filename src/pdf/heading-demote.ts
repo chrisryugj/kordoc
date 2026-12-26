@@ -10,6 +10,7 @@ import type { IRBlock } from "../types.js"
 import { TOC_BLOCKS } from "./table-roles.js"
 import { maxOf, minOf } from "./large-arrays.js"
 import { mapPuaText } from "../shared/pua.js"
+import { isBodySentence, SENTENCE } from "../shared/body-sentence.js"
 
 /** 파서가 글에 넣는 밑줄·첨자 표지. 판정은 표지를 뺀 글로 한다. 꺾쇠로 적은 제목("<조문 대비표>")은 표지가 아니라 글이다 */
 const INLINE_TAGS = /(?<!\\)<\/?(?:u|sup|sub)>/g
@@ -18,9 +19,6 @@ const CAPTION = /^(?:Table|Figure|Fig\.?)\s*\d+(?:\.\d+)*\s*[.:]/i
 const EQUATION_NUMBER = /\t\(\d{1,3}[a-z]?\)\s*$/
 /** 별행 수식 — 관계 기호·근호·큰 연산자가 든 줄은 절 제목이 아니다 (#89 "MultiHead(Q, K, V) = Concat(…)") */
 const DISPLAY_MATH = /=|[√∑∏∫∂∇≤≥≈≠∈∀∃]/
-
-/** 서술어와 마침표로 끝난 문장("…작성한다."·"…바랍니다.") */
-const SENTENCE = /[가-힣](?:다|(?<!개)요|오|[함음됨임])\.\s*[)」』”"]?$/
 
 /**
  * 제목 아래 단계의 항목 부호. "□ 추진계획" 아래의 "ㅇ 사업비 : …"·"- …"·"* …" 줄은 글씨가 굵거나 표 글보다 커도 제목이 아니다.
@@ -198,8 +196,10 @@ export function demoteNonHeadingRoles(blocks: IRBlock[], pageHeights: Map<number
     // 본문과 서체·크기가 같은 문장은 짧아도 제목이 아니고, 60자가 넘는 문장은 다른 서체나 조금 큰 글자(문서 가운데 값보다 커서 올라온 것)여도 본문이다
     const proseStyle = !!body && (body === `${block.style?.fontName}:${fsz}` ? text.length > 60 || SENTENCE.test(text)
       : text.length > 60 && SENTENCE.test(text) && fsz <= Number(body.split(":")[1]) * 1.35)
+    // 굵은 글씨로 쓴 문장이나 본문이 적은 쪽의 문장도 본문이다
+    const textSize = Math.max(docSize, pageSizes.get(block.pageNumber ?? 0) ?? 0), sentence = isBodySentence(text, fsz / textSize)
     // 항목 부호로 시작해도 본문보다 훨씬 큰 줄은 제목이다(사전의 표제어 "• 家給人足(가급인족)" 은 10pt 본문에 13pt)
-    const lowerItem = LOWER_ITEM.test(mapPuaText(text)) && fsz <= Math.max(docSize, pageSizes.get(block.pageNumber ?? 0) ?? 0) * 1.25
+    const lowerItem = LOWER_ITEM.test(mapPuaText(text)) && fsz <= textSize * 1.25
     // A bare section number is the first part of the title that follows it.
     const next = blocks[i + 1]
     // 제목 가운데 위에 더 큰 글자로 따로 선 장 번호("2" ⏎ "The Lost Homeland")는 따로 선 제목이다(ODL 021)
@@ -277,7 +277,7 @@ export function demoteNonHeadingRoles(blocks: IRBlock[], pageHeights: Map<number
         Math.abs(o.bbox.x - box.x) <= size * 0.25 &&
         Math.min(o.bbox.y + o.bbox.height, box.y + box.height) - Math.max(o.bbox.y, box.y) >= o.bbox.height * 0.2) &&
       prev!.bbox!.y > box.y && next!.bbox!.y < box.y
-    if (listed.has(block) || lowerItem || numberedProse.has(block) || citedProse.has(block) || ocrFragment || crowdedOcr || tocEntry || proseStyle || kicker || byline || tiny || !/\p{L}/u.test(text) && !chapterNumber || /^[a-z]/.test(text) || CAPTION.test(text) || EQUATION_NUMBER.test(block.text) || DISPLAY_MATH.test(text) ||
+    if (listed.has(block) || lowerItem || numberedProse.has(block) || citedProse.has(block) || ocrFragment || crowdedOcr || tocEntry || proseStyle || sentence || kicker || byline || tiny || !/\p{L}/u.test(text) && !chapterNumber || /^[a-z]/.test(text) || CAPTION.test(text) || EQUATION_NUMBER.test(block.text) || DISPLAY_MATH.test(text) ||
         // 닫는 괄호가 여는 괄호보다 많으면 앞 줄에서 이어진 문장 조각이다 ("Fact-checking) and is used …") — "1)"·"가)" 앞머리 번호는 빼고 센다
         unbalancedClose(text.replace(/^\s*[\dA-Za-z가-힣ⅰ-ⅹ]{1,3}\)\s*/, "")) ||
         isRunningHead(block, page, pageHeights.get(block.pageNumber ?? 0))) {
