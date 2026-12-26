@@ -11,8 +11,8 @@ import { boxLinesChanged, type OrigUnit } from "./block-map.js"
 import { cellParas5, stageCellLines, type CellLineStyles } from "./hwp5-cell-lines.js"
 import { noteObjectMove, planCellEdit, skipObjectMove, type CellPlan } from "./cell-plan.js"
 import { besideBox, cellBox5, skipBoxPara } from "./check-box.js"
-import { cellHeads, headedCellEdit, noteHeads, type CellHeads } from "./cell-heads.js"
-import { stageTableRows, stageRowOps, rowOpsFromPairs } from "./hwp5-table-rows.js"
+import { cellHeads, headedCellEdit, newRowHeads, noteHeads, type CellHeads } from "./cell-heads.js"
+import { stageTableRows, stageRowOps, rowOpsFromPairs, type RowTemplate } from "./hwp5-table-rows.js"
 import { findRuns, keptRestyled, knownFlags, planRunEdits, prepareFallback, sameCellText, styledText, type CellEdit, type StyledText } from "./text-fallback.js"
 import { alignUnits, looseRaw, normForMatch, sanitizeText, parseGfmTable, summarize, isInlineColumnTable, oneCellLines, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, literalMarks, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, isNotedLine, notelessCellLines, NOTED_LINES_SKIP, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
 import { markBreaks, breaksToLines } from "../table/break-marks.js"
@@ -304,7 +304,15 @@ function stageNoteEdit(host: ScanPara5, origNote: string, newNote: string, ctx: 
 
 // ── GFM 표 셀 ──
 
-const boxesOf = (table: IRTable, scanTable: ScanTable5) => (r: number, c: number): string => cellBox5(table.cells[r]?.[c], scanTable.cells.get(`${r},${c}`))
+const rowTemplate = (table: IRTable, scanTable: ScanTable5, skipped: PatchSkip[]): RowTemplate => ({
+  cols: table.cols,
+  box: (r, c) => cellBox5(table.cells[r]?.[c], scanTable.cells.get(`${r},${c}`)),
+  heads: (r, c, cell) => {
+    const out = newRowHeads(table.cells[r]?.[c]?.text ?? "", (scanTable.cells.get(`${r},${c}`)?.paras ?? []).map(p => p.rawText), cell)
+    noteHeads(skipped, out ?? undefined, 1, 0, "", cell.lines.join(" "))
+    return out
+  },
+})
 
 function patchGfmCells(
   table: IRTable, scanTable: ScanTable5, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5,
@@ -316,7 +324,7 @@ function patchGfmCells(
   let rowOf = origRows.map((_, r) => r)
   let applied = 0
   if (origRows.length !== editedRows.length || origRows.some((r, i) => r.length !== editedRows[i].length)) {
-    const rows = origRows.length !== editedRows.length ? stageTableRows(ctx.scans[scanTable.sectionIndex], scanTable, origRows, editedRows, gfmCellToPlain, ctx.charBook, boxesOf(table, scanTable)) : null
+    const rows = origRows.length !== editedRows.length ? stageTableRows(ctx.scans[scanTable.sectionIndex], scanTable, origRows, editedRows, gfmCellToPlain, ctx.charBook, rowTemplate(table, scanTable, ctx.skipped)) : null
     if (!rows) return skip("TABLE_STRUCTURE", "표 구조 변경(행/열 수)은 미지원 (v1)")
     applied += rows.applied
     rowOf = rows.pairs.map(([o]) => o)
@@ -482,21 +490,21 @@ function patchHtmlCells5Raw(
   if (!editedRows) return skip("EDIT_FORMAT", "편집된 HTML 표 파싱 실패")
   let applied = 0
   if (editedRows.length !== replica.length) {
-    // 행 더하기·빼기 — 사본 행 번호가 소스맵 행 번호와 같은 표만. 새 행은 합친 칸 없이 열 수만큼 글 칸
+    // 행 더하기·빼기 — 사본 행 번호가 소스맵 행 번호와 같은 표만. 새 행은 세로로 합친 칸 없이 글 칸
     const eds = editedRows
     const sameRows = replica.length === scanTable.rows && replica.every((row, r) => row.cells.every(c => c.gridR === r))
     const key = (cells: Array<{ inner: string }>) => cells.map(c => c.inner).join("\u0001")
     const literal = literalMarks(origRaw)
     const plan = sameRows ? rowOpsFromPairs(alignUnits(replica.map(r => key(r.cells)), eds.map(r => key(r.cells))), e => {
       const row = eds[e].cells
-      if (row.length !== scanTable.cols || row.some(c => c.colSpan !== 1 || c.rowSpan !== 1)) return null
+      if (row.some(c => c.rowSpan !== 1)) return null
       const lines = row.map(c => htmlCellInnerToLines(c.inner, literal))
       if (lines.some(l => l.hadNonText || l.lines.some(t => MD_LINK.test(t)))) return null
       // 강조 표지는 걷는다 (새 행 PARA_TEXT 에 "**합계**" 가 글자로 들어갔다). 링크는 GFM 새 행과 같이 건너뛴다
       return lines.map(l => l.lines.map(t => styledInline(t).plain))
-    }, ctx.charBook && (e => eds[e].cells.map(c => htmlCellInnerToLines(c.inner, literal).lines))) : null
+    }, ctx.charBook && (e => eds[e].cells.map(c => htmlCellInnerToLines(c.inner, literal).lines)), e => eds[e].cells.map(c => c.colSpan)) : null
     // 첨자·강조 조각은 그 비트의 글자 모양 구간으로 (평문으로 쓰면 "10<sup>4</sup>" 가 "104" 가 됐다)
-    const n = plan ? stageRowOps(ctx.scans[scanTable.sectionIndex], scanTable, plan.ops, ctx.charBook, boxesOf(table, scanTable)) : null
+    const n = plan ? stageRowOps(ctx.scans[scanTable.sectionIndex], scanTable, plan.ops, ctx.charBook, rowTemplate(table, scanTable, ctx.skipped)) : null
     if (n === null || !plan) return skip("TABLE_ROW_CHANGE", "표 행 추가/삭제는 미지원 (표 구조 변경)")
     applied += n
     replica = plan.matched.map(([o]) => replica[o])

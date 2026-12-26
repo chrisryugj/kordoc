@@ -189,15 +189,15 @@ describe("patchHwpx 행 연산: GFM 표", () => {
     assert.ok(res.skipped.some(s => s.reason.includes("이미지")), `skipped: ${JSON.stringify(res.skipped)}`)
   })
 
-  it("여러 줄(<br>) 셀 행 삽입 → 한 문단 병합 + 보고", async () => {
+  it("여러 줄(<br>) 셀 행 삽입 → 줄마다 문단", async () => {
     const { original, markdown } = await make(GFM_MD)
     const edited = markdown.replace("| 장소 | 박영희 | 본청 |", "| 장소 | 박영희 | 본청 |\n| 특이 | 갑<br>을 | 메모 |")
     const res = await patchHwpx(original, edited)
     assert.ok(res.success)
     assert.equal(res.applied, 1)
-    assert.ok(res.skipped.some(s => s.reason.includes("병합")), `skipped: ${JSON.stringify(res.skipped)}`)
+    assert.deepEqual(res.skipped, [])
     const r2 = await reparse(res.data!)
-    assert.ok(r2.markdown.includes("갑 을"), "줄이 공백 병합됨")
+    assert.ok(r2.markdown.includes("| 특이 | 갑<br>을 | 메모 |"), r2.markdown)
   })
 
   it("변경 없음 → 원본 바이트 동일 (행 연산 경로 미발동)", async () => {

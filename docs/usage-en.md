@@ -372,6 +372,7 @@ To fill empty cells at the right end of a form row (`대표자 | (empty)`), extr
 Empty input boxes (single-cell tables) also appear only in this extraction, as `<table><tr><th></th></tr></table>`. Text written inside `<th>` (lines separated by `<br>`) goes into that box, and the original box stays even if you delete it from the Markdown.
 When an empty cell keeps the color of a removed hint (gray, blue) but its label is black, HWPX output writes the new text in black.
 Added table rows (`<tr>` or `|` rows) clone the format and merges of a neighbouring data row, and changed rows only rewrite the cells of the original row in the same place (several records in a form's single empty row).
+Each `<br>` in a new row's cell starts a new paragraph. If the neighbouring row's cell prints a bullet or an auto number, write it too (`- new text`): it is printed once, and a line written without it is reported as `HEAD_MARKER`.
 
 New text takes its Markdown formatting: `**bold**`, `*italic*`, `~~strikethrough~~`, `<u>underline</u>`, `<sup>` and `<sub>`. `<br>` in a paragraph or cell is a line break. Text that was already there keeps its original formatting; an edit that changes only the formatting of existing text is not applied and is reported as skipped.
 You can also edit text and add or remove lines in cells that hold pictures or nested tables. The pictures and nested tables stay where they were, and an edit that moves them is reported as skipped.

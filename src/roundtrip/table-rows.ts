@@ -14,20 +14,19 @@
 import type { IRTable } from "../types.js"
 import type { SkipFn } from "./skip-why.js"
 import {
-  scanSectionXml, buildParagraphSplices, applySplices, allLinesegRemovalSplices,
-  type ScanTable, type ScanCell, type SpliceEdit,
+  scanSectionXml, buildParagraphSplices, applySplices, allLinesegRemovalSplices, findElementEnd, shownText,
+  type ScanTable, type ScanCell, type ScanParagraph, type SpliceEdit,
 } from "./source-map.js"
-import { alignUnits, sanitizeText, summarize } from "./markdown-units.js"
+import { alignUnits, normForMatch, sanitizeText, summarize } from "./markdown-units.js"
 import type { TablePatchCtx } from "./table-patch.js"
 import type { BorderVariants } from "./border-variants.js"
 import { styleParagraphRuns, textCharPrs, EMPH_SCRIPT } from "./inline-edit.js"
 import { besideBox, cellBox } from "./check-box.js"
+import { newRowHeads, noteHeads, type NewRowCell } from "./cell-heads.js"
+import { shiftZone, templateOrder, type NewRow } from "./row-order.js"
 
-/** 삽입될 행의 셀 하나 — 마크다운에서 추출한 평문 라인들과 병합 시그니처 */
-export interface InsertCell {
-  lines: string[]
-  /** 줄마다 서식 조각(styledInline segs·flags, 평문은 lines 와 같다). 주면 첨자·강조 조각을 그 비트의 글자 모양 run 으로 쓴다 */
-  styles?: Array<{ segs: string[]; flags: number[] }>
+/** 삽입될 행의 셀 하나 — 마크다운에서 추출한 평문 라인들과 병합 시그니처. 서식 조각을 주면 첨자·강조 조각을 그 비트의 글자 모양 run 으로 쓴다 */
+export interface InsertCell extends NewRowCell {
   colSpan: number
   rowSpan: number
 }
@@ -139,50 +138,40 @@ export function patchTableRows(input: RowOpsInput): number {
   }
 
   // ── 삽입 계획: 템플릿 선정 + 콘텐츠/구조 게이트 ──
-  const keptSet = new Set(keeps.map(k => k.oi!))
+  const kept = keeps.map(k => k.oi!).sort((a, b) => a - b)
+  const gridCols = Math.max(...allCells.map(c => c.colAddr! + c.colSpan))
+  /** 새 칸들을 template 행에 맞춘다. 그 행을 본뜰 수 없으면 까닭 */
+  const fitRow = (template: number, made: InsertCell[]): InsertCell[] | string => {
+    const tmplCells = scanTable.rows[template], rr = scanTable.rowRanges[template]
+    const tmplXml = xml.slice(rr.start, rr.end)
+    if (ROW_OBJECT_RE.test(tmplXml) || ROW_TEXT_OBJECT_RE.test(tmplXml)) return "서식 기준 행에 개체(중첩표/이미지/필드) 포함 — 행 추가 미지원"
+    if (tmplCells.some(c => c.rowSpan > 1)) return "서식 기준 행에 세로 병합 — 행 추가 미지원"
+    if (tmplCells.reduce((s, c) => s + c.colSpan, 0) !== gridCols) return "서식 기준 행이 격자 전체를 덮지 않음 — 행 추가 미지원"
+    // 파서는 오른쪽 끝의 빈 열을 뺀다: 그 열의 칸은 빈칸으로 두고, 합친 폭은 남은 열까지만 맞댄다
+    const shown = tmplCells.filter(c => c.colAddr! < table.cols)
+    if (made.length !== shown.length) return `삽입 행 셀 수(${made.length}) ≠ 기준 행 셀 수(${shown.length}) — 미지원`
+    if (made.some((cell, i) => cell.rowSpan !== 1 || cell.colSpan !== Math.min(shown[i].colSpan, table.cols - shown[i].colAddr!))) {
+      return "삽입 행 병합 구조가 기준 행과 다름 — 미지원"
+    }
+    return tmplCells.map(tmpl => {
+      const cell = made[shown.indexOf(tmpl)]
+      if (!cell) return { lines: [], colSpan: tmpl.colSpan, rowSpan: 1 }
+      // 체크 상자·머리 기호가 든 칸을 본뜬 칸: 기호는 문단 모양이 찍으므로 글에서 뺀다
+      const irCell = table.cells[tmpl.rowAddr!]?.[tmpl.colAddr!], box = cellBox(irCell, tmpl)
+      return { ...cell, ...(box ? { lines: besideBox(box, cell.lines.join("\n")).text.split("\n").filter(Boolean), styles: undefined }
+        : irCell && newRowHeads(irCell.text, tmpl.paragraphs.map(shownText), cell)) }
+    })
+  }
   interface InsertPlan { entry: SeqEntry; template: number; cells: InsertCell[] }
   const insertPlans: InsertPlan[] = []
   for (const ins of inss) {
-    const p = ins.insertAt!
-    const kept = [...keptSet].sort((a, b) => a - b)
-    let template = -1
-    for (const k of kept) { if (k < p) template = k }
-    // 헤더 행(0)은 데이터 행 서식이 아님 — 위 삽입이 아니면 다음 유지 행을 우선
-    if (template <= 0 && p >= 1) {
-      const following = kept.find(k => k >= 1)
-      if (following !== undefined) template = following
-    }
-    if (template < 0) template = kept[0]
-
-    const cells = input.editedCells(ins.ei!)
-    if (!cells) return skip("TABLE_ROW_CHANGE", "삽입 행에 이미지/중첩표 포함 — 행 추가 미지원")
-    for (const cell of cells) {
-      const unstable = cell.lines.find(l => sanitizeText(l) !== l)
-      if (unstable !== undefined) return skip("WHITESPACE_UNSTABLE", "삽입 행에 공백 정규화 불안정 텍스트 — 미지원")
-    }
-
-    const tmplCells = scanTable.rows[template]
-    // 체크 상자만 있는 칸을 본뜬 칸: 상자는 문단 모양이 찍으므로 글에서 뺀다
-    cells.forEach((cell, i) => {
-      const box = tmplCells[i] && cellBox(table.cells[tmplCells[i].rowAddr!]?.[tmplCells[i].colAddr!], tmplCells[i])
-      if (box) Object.assign(cell, { lines: besideBox(box, cell.lines.join("\n")).text.split("\n").filter(Boolean), styles: undefined })
-    })
-    const rr = scanTable.rowRanges[template]
-    const tmplXml = xml.slice(rr.start, rr.end)
-    if (ROW_OBJECT_RE.test(tmplXml) || ROW_TEXT_OBJECT_RE.test(tmplXml)) {
-      return skip("TABLE_ROW_CHANGE", "서식 기준 행에 개체(중첩표/이미지/필드) 포함 — 행 추가 미지원")
-    }
-    if (tmplCells.some(c => c.rowSpan > 1)) return skip("TABLE_ROW_CHANGE", "서식 기준 행에 세로 병합 — 행 추가 미지원")
-    const tmplWidth = tmplCells.reduce((s, c) => s + c.colSpan, 0)
-    if (tmplWidth !== table.cols) return skip("TABLE_ROW_CHANGE", "서식 기준 행이 격자 전체를 덮지 않음 — 행 추가 미지원")
-    if (cells.length !== tmplCells.length) {
-      return skip("TABLE_ROW_CHANGE", `삽입 행 셀 수(${cells.length}) ≠ 기준 행 셀 수(${tmplCells.length}) — 미지원`)
-    }
-    for (let i = 0; i < cells.length; i++) {
-      if (cells[i].rowSpan !== 1 || cells[i].colSpan !== tmplCells[i].colSpan) {
-        return skip("TABLE_ROW_CHANGE", "삽입 행 병합 구조가 기준 행과 다름 — 미지원")
-      }
-    }
+    const made = input.editedCells(ins.ei!)
+    if (!made) return skip("TABLE_ROW_CHANGE", "삽입 행에 이미지/중첩표 포함 — 행 추가 미지원")
+    const order = templateOrder(ins.insertAt!, kept)
+    const template = order.find(k => typeof fitRow(k, made) !== "string") ?? order[0]
+    const cells = fitRow(template, made)
+    if (typeof cells === "string") return skip("TABLE_ROW_CHANGE", cells)
+    if (cells.some(c => c.lines.some(l => sanitizeText(l) !== l))) return skip("WHITESPACE_UNSTABLE", "삽입 행에 공백 정규화 불안정 텍스트 — 미지원")
     insertPlans.push({ entry: ins, template, cells })
   }
 
@@ -261,6 +250,9 @@ export function patchTableRows(input: RowOpsInput): number {
     splices.push({ start: valStart, end: valStart + rowCntM[1].length, replacement: String(numRows + net) })
   }
 
+  const zones = zoneSplice(xml, scanTable, seq.flatMap((e): NewRow[] => e.kind === "del" ? [] : [e.kind === "keep" ? { orig: e.oi! } : { tpl: insertPlans.find(p => p.entry === e)!.template }]))
+  if (zones) splices.push(zones)
+
   // 표 sz height 갱신 (선택적 — 못 찾으면 뷰어 재계산에 맡김)
   if (heightDelta !== 0) {
     const sp = tableSzHeightSplice(xml, scanTable, tblOpen[0].length, heightDelta)
@@ -305,6 +297,15 @@ function pairChangedRuns(pairs: Array<[number | null, number | null]>): Array<[n
 const FRAG_OPEN = "<hp:tbl>"
 const FRAG_CLOSE = "</hp:tbl>"
 
+/** 새 칸의 줄마다 본뜰 견본 문단의 번호. 견본 문단을 그대로 쓰면(줄이 문단보다 많지 않으면) null */
+function lineParagraphs(paras: ScanParagraph[], cell: InsertCell): number[] | null {
+  const texts = paras.flatMap((p, k) => (normForMatch(shownText(p)) ? [k] : []))
+  if (cell.like) return cell.like.map(k => texts[k])
+  if (cell.lines.length <= paras.length) return null
+  const last = texts.pop() ?? paras.length - 1
+  return cell.lines.map((_, k) => (k < paras.length ? k : last))
+}
+
 /**
  * 템플릿 행 <hp:tr>을 복제해 셀 텍스트를 교체한 XML 조각을 만든다.
  * linesegarray는 제거(레이아웃 캐시 — 새 텍스트와 불일치), rowAddr는 최종 인덱스로.
@@ -314,36 +315,26 @@ function buildRowFragment(
   finalRow: number, hasExplicitAddr: boolean, ctx: TablePatchCtx, shown: (c: number) => number,
 ): string | null {
   const rr = scanTable.rowRanges[template]
-  const wrapped = FRAG_OPEN + xml.slice(rr.start, rr.end) + FRAG_CLOSE
-  const scan = scanSectionXml(wrapped, 0)
-  const row = scan.tables[0]?.rows[0]
+  let wrapped = FRAG_OPEN + xml.slice(rr.start, rr.end) + FRAG_CLOSE
+  const rowOf = (x: string) => scanSectionXml(x, 0).tables[0]?.rows[0]
+  let row = rowOf(wrapped)
   if (!row || row.length !== cells.length) return null
+  // 줄마다 문단이 하나씩 있게 견본 문단을 맞춘다. 뒤 칸부터 고쳐 앞 칸 좌표를 지킨다
+  for (let i = cells.length - 1; i >= 0; i--) {
+    const paras = row[i].paragraphs
+    if (cells[i].lines.length > 0 && paras.length === 0) return null
+    const order = lineParagraphs(paras, cells[i])
+    if (!order) continue
+    const ranges = paras.map(p => [p.start, findElementEnd(wrapped, p.start)] as const)
+    if (ranges.some(([, end]) => end < 0)) return null
+    wrapped = wrapped.slice(0, ranges[0][0]) + order.map(k => wrapped.slice(...ranges[k])).join("") + wrapped.slice(ranges[ranges.length - 1][1])
+    noteHeads(ctx.skipped, cells[i], 1, 0, "", cells[i].lines.join(" "))
+  }
+  row = rowOf(wrapped)
 
   const splices: SpliceEdit[] = allLinesegRemovalSplices(wrapped)
-  /** 칸마다 문단에 쓸 줄과 줄마다 서식 조각(넘치는 줄을 마지막 문단에 합쳤으면 합친 것) */
-  const cellLines: string[][] = [], cellStyles: Array<InsertCell["styles"]> = []
   for (let i = 0; i < cells.length; i++) {
-    const paras = row[i].paragraphs
-    let lines = cells[i].lines
-    let styles = cells[i].styles
-    if (lines.length > 0 && paras.length === 0) return null
-    if (lines.length > paras.length) {
-      // 넘치는 줄은 마지막 문단에 병합 (applyCellEdit와 동일한 관행). 서식 조각도 같은 빈칸으로 이어 합친다:
-      // 종전엔 합친 문단의 첨자·강조를 버려 "30m<sup>2</sup><br>10<sub>3</sub>" 가 "30m2 103" 이 됐다
-      const keep = paras.length - 1
-      lines = [...lines.slice(0, keep), lines.slice(keep).join(" ")]
-      if (styles && styles.length === cells[i].lines.length) {
-        const rest = styles.slice(keep)
-        styles = [...styles.slice(0, keep), {
-          segs: rest.flatMap((s, k) => k ? [" ", ...s.segs] : s.segs),
-          flags: rest.flatMap((s, k) => k ? [0, ...s.flags] : s.flags),
-        }]
-      } else styles = undefined
-      ctx.skipped.push({ reasonCode: "CELL_LINE_MERGED", reason: "삽입 행 셀의 줄 수가 문단 수 초과 — 마지막 문단에 병합 적용", after: summarize(cells[i].lines.join(" ")), partial: true })
-      if (!styles && cells[i].styles?.some(s => s.flags.some(Boolean))) ctx.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_ROW_NOTE, after: summarize(lines[lines.length - 1]), partial: true })
-    }
-    cellLines[i] = lines
-    cellStyles[i] = styles
+    const paras = row[i].paragraphs, { lines } = cells[i]
     for (let p = 0; p < paras.length; p++) {
       const sp = buildParagraphSplices(paras[p], lines[p] ?? "", wrapped)
       if (sp === null) return null
@@ -358,16 +349,18 @@ function buildRowFragment(
   // 칸 글의 첨자·강조 조각은 그 비트의 글자 모양 run 으로. 견본 행 run 에 평문으로 쓰면 "30m<sup>2</sup>" 가 "30m2" 가 됐다.
   // 뒤 칸부터 고쳐 앞 칸 좌표를 지킨다
   const book = ctx.charBook
-  if (book && cellStyles.some(Boolean)) {
-    const prow = scanSectionXml(patched, 0).tables[0]?.rows[0]
+  if (book && cells.some(c => c.styles)) {
+    const prow = rowOf(patched)
     for (let i = cells.length - 1; prow && i >= 0; i--) {
-      const st = cellStyles[i], lines = cellLines[i]
+      const { styles: st, lines } = cells[i]
       const paras = prow[i]?.paragraphs ?? []
       if (!st || lines.length > paras.length) continue
       for (let p = Math.min(paras.length, st.length) - 1; p >= 0; p--) {
-        const r = styleParagraphRuns(patched, paras[p], lines[p], st[p].segs, st[p].flags, EMPH_SCRIPT | shown(i), book, textCharPrs(row[i].paragraphs[p], wrapped))
+        const s = st[p]
+        if (!s) continue
+        const r = styleParagraphRuns(patched, paras[p], lines[p], s.segs, s.flags, EMPH_SCRIPT | shown(i), book, textCharPrs(row[i].paragraphs[p], wrapped))
         if (r) patched = r.xml
-        if (r ? r.missed : st[p].flags.some(Boolean)) ctx.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_ROW_NOTE, after: summarize(lines[p]), partial: true })
+        if (r ? r.missed : s.flags.some(Boolean)) ctx.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_ROW_NOTE, after: summarize(lines[p]), partial: true })
       }
     }
   }
@@ -415,6 +408,20 @@ function tableSzHeightSplice(
   const newH = Math.max(0, oldH + delta)
   const valStart = from + szM.index + hM.index + hM[0].indexOf('"') + 1
   return { start: valStart, end: valStart + hM[1].length, replacement: String(newH) }
+}
+
+/** 칸 영역 목록(cellzoneList, 첫 행 바로 앞)의 행 번호를 새 행 순서에 맞춘다. 종전엔 그대로 두어 영역 테두리가 다른 행에 그려졌다 */
+function zoneSplice(xml: string, scanTable: ScanTable, rows: NewRow[]): SpliceEdit | null {
+  const to = scanTable.rowRanges[0].start, head = xml.slice(scanTable.start, to)
+  const at = head.lastIndexOf("<hp:cellzoneList")
+  if (at < 0) return null
+  const list = head.slice(at)
+  const replacement = list.replace(/<hp:cellzone\b[^>]*?(?:\/>|>\s*<\/hp:cellzone>)/g, zone => {
+    const row = (name: string) => Number(new RegExp(`\\b${name}="(\\d+)"`).exec(zone)?.[1])
+    const moved = shiftZone(row("startRowAddr"), row("endRowAddr"), rows)
+    return moved ? zone.replace(/\bstartRowAddr="\d+"/, `startRowAddr="${moved[0]}"`).replace(/\bendRowAddr="\d+"/, `endRowAddr="${moved[1]}"`) : ""
+  }).replace(/<hp:cellzoneList>\s*<\/hp:cellzoneList>/, "")
+  return replacement === list ? null : { start: scanTable.start + at, end: to, replacement }
 }
 
 // ─── 복제 행 테두리 ───────────────────────────────────

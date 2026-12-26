@@ -109,6 +109,52 @@ export function likeHead(olds: readonly string[], mark: string, near: number): n
   return best
 }
 
+/** 새 행에 넣을 칸의 줄. styles 는 줄마다 서식 조각(이으면 줄 글), like 는 줄마다 본뜰 문단의 번호(본뜬 칸의 글 있는 문단 가운데) */
+export interface NewRowCell {
+  lines: string[]
+  styles?: Array<{ segs: string[]; flags: number[] } | undefined>
+  like?: number[]
+  note?: string
+}
+
+/**
+ * 새 행 칸의 줄에서 본뜬 칸의 문단이 찍는 기호를 뗀다. 그대로 쓰면 "- 새 글" 이 "- - 새 글" 로 찍혔다. irText·paras 는 본뜬 칸의
+ * 칸 글과 문단 글. 기호가 없는 칸이면 null
+ */
+export function newRowHeads(irText: string, paras: string[], cell: NewRowCell): NewRowCell | null {
+  const texts = paras.filter(p => normForMatch(p) !== ""), olds = cellHeads(irText, texts)
+  if (!olds) return null
+  const first = (line: string) => line.trim().split(/\s/, 1)[0]
+  const firsts = texts.map((t, i) => olds[i] || first(t))
+  const out: NewRowCell = { lines: [], styles: cell.styles && [], like: [] }
+  for (const [i, raw] of (cell.lines.length ? cell.lines : [""]).entries()) {
+    const line = raw.trim()
+    let at = line ? likeHead(firsts, first(line), i) : -1
+    // 본뜬 칸에 없는 머리로 시작하는 줄은 기호를 찍지 않는 문단을 본뜬다
+    if (at < 0) at = likeHead(olds, "", i)
+    if (at < 0) {
+      at = Math.min(i, olds.length - 1)
+      if (line) out.note = PRINTED
+    }
+    const text = olds[at] && headClass(first(line)) === headClass(olds[at]) ? line.slice(first(line).length).trim() : line
+    const st = cell.styles?.[i]
+    out.lines.push(text)
+    out.like!.push(at)
+    out.styles?.push(st && cutStyled(st, st.segs.join("").length - text.length))
+  }
+  return out
+}
+
+/** 서식 조각의 앞 n 글자를 뺀다 */
+function cutStyled(st: { segs: string[]; flags: number[] }, n: number): { segs: string[]; flags: number[] } {
+  const segs: string[] = [], flags: number[] = []
+  st.segs.forEach((s, k) => {
+    if (s.length > n) { segs.push(s.slice(n)); flags.push(st.flags[k]) }
+    n = Math.max(0, n - s.length)
+  })
+  return { segs, flags }
+}
+
 /** 기호 없는 새 줄을 기호 찍는 문단처럼 넣었다 */
 export const markPrinted = (heads: CellHeads): void => { heads.note ??= PRINTED }
 

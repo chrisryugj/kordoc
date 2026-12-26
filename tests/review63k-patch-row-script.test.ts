@@ -1,6 +1,6 @@
 /**
  * 63차 리뷰(패치 새 행 칸의 줄바꿈과 첨자): patchHwpx 가 새 행 칸에 <br> 이 있으면 넘치는 줄을 마지막 문단에 합치면서 그 칸의 서식 조각을
- * 버려 "30m<sup>2</sup><br>10<sub>3</sub>" 가 "30m2 103" 이 됐다. 이제 합친 문단에도 조각 서식을 입히고, 못 입히면 EMPHASIS_ROW_NOTE 로 알린다
+ * 버려 "30m<sup>2</sup><br>10<sub>3</sub>" 가 "30m2 103" 이 됐다. 이제 줄마다 문단을 만들고 조각 서식을 입힌다. 못 입히면 EMPHASIS_ROW_NOTE 로 알린다
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
@@ -19,12 +19,11 @@ async function patched(edit: (md: string) => string) {
   return { r, md: re.markdown }
 }
 
-test("새 행 칸의 <br> 로 나뉜 첨자 줄: 합친 문단에도 위·아래첨자", async () => {
+test("새 행 칸의 <br> 로 나뉜 첨자 줄: 줄마다 문단이 되고 위·아래첨자도 남는다", async () => {
   const { r, md } = await patched(s => s.replace("| 주소 | 값 |", "| 주소 | 값 |\n| 면적<br>단위 | 30m<sup>2</sup><br>10<sub>3</sub> |"))
   assert.equal(r.applied, 1)
-  assert.match(md, /\| 면적 단위 \| 30m<sup>2<\/sup> 10<sub>3<\/sub> \|/)
-  assert.ok(!r.skipped.some(s => /첨자·강조 서식을 글자 모양으로 만들지 못함/.test(s.reason)), JSON.stringify(r.skipped))
-  assert.ok(r.skipped.some(s => /마지막 문단에 병합/.test(s.reason)), "합친 것은 그대로 알린다")
+  assert.match(md, /\| 면적<br>단위 \| 30m<sup>2<\/sup><br>10<sub>3<\/sub> \|/)
+  assert.deepEqual(r.skipped, [])
 })
 
 test("새 행 칸 첨자 하나(줄바꿈 없음)는 그대로", async () => {
