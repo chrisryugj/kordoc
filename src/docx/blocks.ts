@@ -2,11 +2,14 @@
 
 import { ListCounter, checkboxBullet } from "./numbering.js"
 import type { CellContext, IRBlock } from "../types.js"
+import { blockTextLength } from "../text-budget.js"
 import { buildTable, refusedTableParagraphs, type TableCellBudget } from "../table/builder.js"
 import type { NumberingInfo, StyleInfo } from "./parts.js"
 import { collectInline, isOn } from "./inline.js"
 import { emitParagraphImages } from "./images.js"
 import { effectiveChildElements, getAttr, getChildElements, matchesLocal } from "./xml.js"
+import { MAX_TABLE_SPLITS, cellParagraphBreaks, markPageCuts, tableRowBreaks, type CellBreak, type PageCut, type PageSplitBudget } from "./page-breaks.js"
+import { markRepeatHeader, markRowPages } from "../hwp-table-page.js"
 
 // ─── 단락 파싱 ─────────────────────────────────────────
 
@@ -181,9 +184,17 @@ export function parseTable(
   keepEmptyCols?: boolean,
   budget?: TableCellBudget,
   images?: CellImages,
+  paged?: TablePages,
 ): IRBlock[] {
   const trElements = getChildElements(tbl, "tr")
   if (trElements.length === 0) return []
+  // 쪽을 넘는 표: 가르는 모양이면 행마다 시작 쪽, 그리고 칸 글 안에서 쪽이 바뀌는 칸
+  const marked = trElements.findIndex(tr => !isOn(getChildElements(tr, "trPr")[0], "tblHeader"))
+  const head = marked < 0 ? trElements.length : marked
+  const rowBreaks = paged && tableRowBreaks(trElements, head)
+  const rowPages: number[] = []
+  const crossing: Array<{ cell: RawDocxCell; row: number; text: string; cuts: PageCut[] | undefined }> = []
+  let page = paged?.page ?? 0
 
   const rawRows: RawDocxCell[][] = []
   /** 머리 행 반복(w:trPr/w:tblHeader)으로 표시한 행 — rawRows 와 같은 차례. Word 는 첫 행부터 이어진 행만 되풀이한다 */
@@ -203,6 +214,8 @@ export function parseTable(
         col = Math.max(0, parseInt(getAttr(gridBeforeEls[0], "val") ?? "0", 10) || 0)
       }
     }
+    const breaks = rowBreaks?.[rawRows.length]
+    if (breaks) rowPages.push(page += breaks.before)
     for (const tc of getChildElements(tr, "tc")) {
       let colSpan = 1
       let vMerge: RawDocxCell["vMerge"] = null
@@ -232,8 +245,17 @@ export function parseTable(
       // continue 셀도 텍스트를 수집한다 — 정상 Word는 빈 문단이지만 손상·타 생성기
       // docx는 내용이 있을 수 있고, 버리면 무음 소실 (리뷰 #18)
       const flow: IRBlock[] = []
-      const text = collectCellText(tc, styles, numbering, footnotes, rels, 0, images, flow).join("\n")
-      row.push({ col, colSpan, vMerge, text, flow })
+      const at: Array<CellBreak | undefined> = []
+      const inside = breaks?.cell === tc ? breaks.inside : 0
+      const lines = collectCellText(tc, styles, numbering, footnotes, rels, 0, images, flow, inside ? { at, budget: paged!.budget } : undefined)
+      row.push({ col, colSpan, vMerge, text: lines.join("\n"), flow })
+      if (inside) {
+        const starts = [0]
+        for (const l of lines) starts.push(starts[starts.length - 1] + l.length + 1)
+        const cell = row[row.length - 1]
+        const cuts = at.slice(-inside).flatMap(x => x ? [{ at: starts[x.line] + x.col, page: ++page }] : [])
+        crossing.push({ cell, row: rawRows.length, text: cell.text, cuts: cuts.length === inside ? cuts : undefined })
+      }
       col += colSpan
     }
     rawRows.push(row)
@@ -292,6 +314,25 @@ export function parseTable(
       if (target) target.isHeader = true
     }
   })
+  // 글상자·그림뿐인 첫 행은 파서가 매긴 표의 시작 쪽보다 앞 쪽에 있다. 표를 통째로 둔다
+  if (paged && rowBreaks && table.rows === rowPages.length && rowPages[0] === paged.first) {
+    // 머리 행은 쪽마다 다시 실리고, 칸 글을 가를 때마다 표를 다시 깔고 행이 하나씩 는다. 그 양이 예산을 넘는 표는 가르지 않는다
+    const copies = page - paged.page
+    const headText = blockTextLength({ type: "table", table: { ...table, cells: table.cells.slice(0, head) } })
+    // 그림 설명은 칸 글에 없고 칸 blocks 로만 그려진다(아래 withAlt)
+    const headAlt = rawRows.slice(0, head).flat().reduce((n, cell) => cell.flow.reduce((m, b) => m + (b.alt?.length ?? 0), n), 0)
+    const splits = crossing.reduce((n, x) => n + (x.cuts?.length ?? 0), 0)
+    // 자리는 칸 글이 모은 그대로일 때만 맞는다(같은 자리에 겹친 칸은 글이 합쳐진다)
+    const marks = crossing.map(({ cell, row, text, cuts }) => ({ target: table.cells[row]?.[cell.col], text, cuts }))
+    if (splits <= MAX_TABLE_SPLITS && marks.every(m => m.target?.text === m.text)
+      && paged.budget.spend(copies * head * table.cols + splits * (table.rows + splits) * table.cols, copies * (headText + headAlt))
+      && markPageCuts(marks, paged.budget)) {
+      // 쪽별 마크다운(pages)이 표를 행이 놓인 쪽마다 가른다(HWP·HWPX 와 같다). Word 는 머리 행 반복 행을 이어진 쪽마다 다시 찍는다
+      markRowPages(table, rowPages)
+      markRepeatHeader(table)
+      paged.approximate = false
+    }
+  }
   // 그림 설명은 칸 글(평문)에 실으면 기울임 표지가 글자가 된다: 설명 있는 그림이 든 칸만 칸 blocks(문단·그림 블록)로 그린다(HWPX 칸과 같은 꼴)
   if (images?.withAlt) {
     rawRows.forEach((row, r) => {
@@ -304,6 +345,9 @@ export function parseTable(
   }
   return [{ type: "table", table }]
 }
+
+/** page: 쪽을 넘는 표가 시작하는 쪽(표 첫 글자 앞 표지를 세기 전), first: 첫 글자가 놓인 쪽. 행·칸 글이 놓인 쪽을 다 달았을 때만 approximate 를 끈다 */
+export interface TablePages { page: number; first: number; approximate: boolean; budget: PageSplitBudget }
 
 /** 글머리표(numFmt bullet) 항목: 번호 라벨이 없어 글에 표지가 붙지 않은 목록 블록 */
 const bulletItems = new WeakSet<IRBlock>()
@@ -351,7 +395,8 @@ function cellItemText(block: IRBlock | null): string {
   return block.footnoteText ? `${text} (주: ${block.footnoteText})`.trim() : text
 }
 
-/** 셀 내용 수집 — 문단 + 셀 안 중첩 표 텍스트 평탄화 (hml과 동일 규약, 문서 순서 유지) */
+/** 셀 내용 수집 — 문단 + 셀 안 중첩 표 텍스트 평탄화 (hml과 동일 규약, 문서 순서 유지).
+ *  breaks: 쪽 표지마다 뒤 쪽 글이 시작하는 줄 자리를 at 에 담는다. flow 는 줄마다 하나씩 쌓여 그 길이가 줄 수다 */
 function collectCellText(
   tc: Element,
   styles: Map<string, StyleInfo>,
@@ -361,6 +406,7 @@ function collectCellText(
   depth: number,
   images?: CellImages,
   flow?: IRBlock[],
+  breaks?: { at: Array<CellBreak | undefined>; budget: PageSplitBudget },
 ): string[] {
   const parts: string[] = []
   const line = (text: string) => { parts.push(text); flow?.push({ type: "paragraph", text }) }
@@ -375,6 +421,7 @@ function collectCellText(
   if (depth > 20) { line("…(표 중첩이 깊어 생략)"); return parts }
   for (const el of effectiveChildElements(tc)) {
     if (matchesLocal(el, "p")) {
+      const first = flow?.length ?? 0
       const block = parseParagraph(el, styles, numbering, footnotes, rels)
       const text = cellItemText(block)
       if (block?.text) line(text)
@@ -385,6 +432,7 @@ function collectCellText(
         if (boxed) line(boxed)
         pictures(tp)
       }
+      if (breaks) for (const x of cellParagraphBreaks(el, block?.text ? text : "", first, footnotes, rels, breaks.budget)) breaks.at.push(x)
     } else if (matchesLocal(el, "tbl")) {
       for (const tr of getChildElements(el, "tr")) {
         for (const nestedTc of getChildElements(tr, "tc")) {

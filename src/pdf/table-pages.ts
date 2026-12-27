@@ -78,6 +78,11 @@ const setSplits = (cell: IRCell, splits: Split[]): void => {
   if (splits.length) CELL_SPLITS.set(cell, splits.sort((a, b) => a.at - b.at))
 }
 
+/** 칸 글 안에서 뒤 쪽 글이 시작하는 자리를 단다 — 쪽 자리를 조판 표지로 아는 형식(DOCX) */
+export function markCellSplits(cell: IRCell, splits: Array<{ at: number; page: number }>): void {
+  setSplits(cell, splits)
+}
+
 /** 칸 이어짐(글만 든 칸) — 이을 글 add 가 cell 글 뒤 어디서 시작하는지 남긴다. add 안에 앞서 남긴 자리도 옮긴다 */
 export function markContinuedText(cell: IRCell, add: IRCell, page: number): void {
   if (!add.text.trim()) return

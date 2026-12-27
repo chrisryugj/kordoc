@@ -27,51 +27,13 @@ import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElemen
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
 import { formFieldValue, hasPageNumberField, HIDDEN_RUN_RE, markStyleHidden, parseFootnotes } from "./inline.js"
 import { collectTextboxParagraphs, endSection, nestBulletItems, parseParagraph, parseTable } from "./blocks.js"
+import { PageSplitBudget, SPLIT_WARNINGS, approximateWarning, countRenderedPageBreaks, markPageCuts, paragraphCuts } from "./page-breaks.js"
 import {
   MEDIA_PART_RE, NEVER_READ_RE, buildImageMap, emitParagraphGraphics, emitParagraphImages, imageAltOf, loadExcelObjects, loadGraphicParts, xmlPartFile,
 } from "./images.js"
 
 /** ZIP 압축 해제 누적 최대 크기 (100MB) — ZIP bomb 방지 */
 const MAX_DECOMPRESS_SIZE = unzipLimitBytes(100 * 1024 * 1024)
-
-interface RenderedPageBreaks {
-  /** 첫 글자 앞 표지 수 — 요소가 새 쪽에서 시작한다 */
-  leading: number
-  /** 첫 글자 뒤 표지 수 — 다음 요소부터 새 쪽이다 */
-  trailing: number
-  /** 그림(a:blip·v:imagedata) → 그 앞 표지 수. 글 뒤 표지 다음의 그림은 문단과 다른 쪽에 있다 */
-  imageBreaks: Map<Element, number>
-  text: boolean
-  inside?: boolean
-}
-
-/**
- * 블록 요소 하나에 든 Word 조판 쪽 나눔 표지(w:lastRenderedPageBreak)를 센다.
- * 명시 나눔(w:br type="page"·w:pageBreakBefore)은 따로 세지 않는다 — 표지가 빠진 문서는 app.xml Pages 대조에서 걸러진다.
- * 글상자(w:txbxContent)는 본문 쪽 흐름 밖이고 mc:Fallback 은 Choice 의 사본이라 건너뛴다.
- */
-function countRenderedPageBreaks(
-  node: Element,
-  acc: RenderedPageBreaks = { leading: 0, trailing: 0, imageBreaks: new Map(), text: false },
-  depth = 0,
-): RenderedPageBreaks {
-  if (depth > 40) return acc
-  for (const el of effectiveChildElements(node)) {
-    if (matchesLocal(el, "txbxContent") || matchesLocal(el, "Fallback")) continue
-    if (matchesLocal(el, "lastRenderedPageBreak")) {
-      if (acc.text) acc.trailing++
-      else acc.leading++
-    } else if (matchesLocal(el, "t") && el.textContent) {
-      if (acc.trailing) acc.inside = true
-      acc.text = true
-    } else if (matchesLocal(el, "blip") || matchesLocal(el, "imagedata")) {
-      acc.imageBreaks.set(el, acc.leading + acc.trailing)
-    } else {
-      countRenderedPageBreaks(el, acc, depth + 1)
-    }
-  }
-  return acc
-}
 
 /** 쪽을 걸치는 글 문단은 실행 중간의 쪽 표지에서도 가른다. 문단 번호·제목은 첫 조각에만 둔다.
  *  필드나 개체가 걸치는 문단은 임의로 가르지 않고 호출부에서 근사임을 알린다. */
@@ -355,6 +317,7 @@ export async function parseDocxDocument(
   countText(bodyEl)
   // 그림 관계 id → 쪽. 본문 워크에서 링크되지 않아 문서 끝에 붙는 그림(표 칸 안 등)에 쓴다
   const imagePages = new Map<string, number>()
+  const splitBudget = new PageSplitBudget()
   let page = 1
 
   for (const [k, el] of topLevel.entries()) {
@@ -375,9 +338,10 @@ export async function parseDocxDocument(
     // 문단을 실제로 가르는 것은 쪽 범위를 요청했을 때만이다. 문서 전체를 읽을 때 가르면 Word 조판의 쪽 끝에서
     // 문단이 두 문단이 되고 낱말까지 끊긴다("국외 문헌(알" / "파벳 순)"). 그때는 종전처럼 시작 쪽 한 문단으로 둔다
     const pieces = options?.pages ? split : undefined
-    if (breaks?.inside && !split) {
-      warnings.push({ code: "PAGE_BOUNDARY_APPROXIMATE", page, message: `DOCX ${page}쪽에서 다음 쪽으로 이어지는 표나 문단을 시작 쪽에 표시했습니다. 이어지는 쪽도 원본에서 확인하세요.` })
-    }
+    // 쪽 범위 없이 읽으면 블록은 그대로 두고 쪽별 마크다운(pages)에서만 가른다: 가를 자리를 문단 블록·표 칸에 단다.
+    // 자리를 다 달지 못하면 approximate 가 남는다
+    const paged = breaks?.trailing && !options?.pages ? { page: start, first: page, approximate: true, budget: splitBudget } : undefined
+    const from = page
     if (pieces) {
       for (const [offset, piece] of pieces.entries()) {
         const block = parseParagraph(piece, styles, numbering, footnotes, rels)
@@ -387,6 +351,9 @@ export async function parseDocxDocument(
       // 텍스트박스(도형 안 글) 문단은 앵커 문단 뒤에 별도 블록으로
       for (const p of [el].concat(collectTextboxParagraphs(el))) {
         const block = parseParagraph(p, styles, numbering, footnotes, rels)
+        if (paged && p === el && block?.text) {
+          paged.approximate = !markPageCuts([{ target: block, cuts: paragraphCuts(block, el, breaks!.leading, page, footnotes, rels, splitBudget) }], splitBudget)
+        }
         if (block?.text) blocks.push(block)
         // 문단 내 이미지를 문서 순서대로 본문에 삽입 (저장만 되고 링크 누락되던 버그 수정)
         if (imageMap.size > 0) emitParagraphImages(p, imageMap, linkedImages, blocks, pageOf, withAlt)
@@ -394,7 +361,7 @@ export async function parseDocxDocument(
         if (graphicParts.size > 0) emitParagraphGraphics(p, graphicParts, blocks)
       }
     } else if (localName === "tbl") {
-      for (const b of parseTable(el, styles, numbering, footnotes, rels, options?.keepTrailingEmptyCols, tableBudget, cellImages)) blocks.push(b)
+      for (const b of parseTable(el, styles, numbering, footnotes, rels, options?.keepTrailingEmptyCols, tableBudget, cellImages, paged)) blocks.push(b)
       // 표 칸 안(칸 안 글상자까지) 차트·SmartArt·엑셀 개체 — 칸 글은 평문이라 표 바로 뒤에 낸다
       if (graphicParts.size > 0) emitParagraphGraphics(el, graphicParts, blocks, true)
     } else if (localName === "altChunk") {
@@ -406,6 +373,11 @@ export async function parseDocxDocument(
     // 본문 끝 w:body/w:sectPr 은 마지막 절을 끝내지만 뒤에 셀 본문 문단이 없어 할 일이 없다
     const pPr = localName === "p" ? getChildElements(el, "pPr")[0] : undefined
     if (pPr && getChildElements(pPr, "sectPr").length > 0) endSection(numbering)
+    if (breaks?.inside && (!split || paged?.approximate)) {
+      const warning = approximateWarning(from)
+      warnings.push(warning)
+      if (paged && !paged.approximate) SPLIT_WARNINGS.set(warning, blocks[first])
+    }
     if (breaks) {
       for (let i = first; i < blocks.length; i++) blocks[i].pageNumber ??= page
       page += breaks.trailing

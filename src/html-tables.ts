@@ -59,7 +59,7 @@ function prettyTable(html: string): string {
       out.push(" ".repeat(depth) + tok)
       if (!closing) depth++
     } else {
-      const text = tok.replace(/\s*\n\s*/g, " ").trim()
+      const text = tok.replace(/(?<!\s)\s*\n\s*/g, " ").trim()
       if (text) out.push(" ".repeat(depth) + text)
     }
   }

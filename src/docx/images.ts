@@ -155,6 +155,9 @@ function collectNonFallbackImagedata(node: Element, out: Element[] = [], depth =
   return out
 }
 
+/** wp:inline·wp:anchor → 정리한 그림 설명. 한 wp:inline 을 그림 수천 개가 가리켜도 긴 설명을 한 번만 정리한다 */
+const CLEAN_ALTS = new WeakMap<Element, string | null>()
+
 /**
  * 그림 설명(imageAlt) — a:blip 을 담은 wp:inline·wp:anchor 의 wp:docPr@descr. 자동 생성·경로·파일 이름·
  * 프로그램이 매긴 이름은 cleanImageAlt 가 뺀다. v:imagedata(VML)·설명 없는 그림은 null
@@ -163,9 +166,14 @@ export function imageAltOf(blip: Element): string | null {
   let el = blip.parentNode as Element | null
   for (let depth = 0; el && el.nodeType === 1 && depth < 12; depth++, el = el.parentNode as Element | null) {
     if (matchesLocal(el, "inline") || matchesLocal(el, "anchor")) {
-      const docPr = getChildElements(el, "docPr")[0]
-      const descr = docPr ? cleanImageAlt(getAttr(docPr, "descr")) : null
-      return descr ? escapeLiteralTags(escapeLiteralDollar(descr)) : null
+      let alt = CLEAN_ALTS.get(el)
+      if (alt === undefined) {
+        const docPr = getChildElements(el, "docPr")[0]
+        const descr = docPr ? cleanImageAlt(getAttr(docPr, "descr")) : null
+        alt = descr ? escapeLiteralTags(escapeLiteralDollar(descr)) : null
+        CLEAN_ALTS.set(el, alt)
+      }
+      return alt
     }
     if (matchesLocal(el, "drawing") || matchesLocal(el, "p")) return null
   }
