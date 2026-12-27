@@ -464,6 +464,8 @@ const BRACKET_PAIR: Record<string, string> = { "[": "]", "【": "】", "〔": "�
 /** 주소 칸 이름 · 쉼표 뒤 주소 이어짐(동·호·층·번지, 건물 이름 뒤 동·호) */
 const ADDRESS_LABEL_RE = /주\s*소|소재지|거주지/
 const ADDRESS_CONT_RE = /^\s*(?:[가-힣A-Za-z]{0,12}\s*)?\d+\s*(?:동|호|층|번지|호실)(?![가-힣])/
+/** 천 단위로 끊어 쓴 수("1,000,000"). 앞뒤에 숫자가 더 이어지는 나열("1,2,3"·"101,102,1103")은 아니다 */
+const THOUSANDS_RE = /(?<![\d,])\d{1,3}(?:,\d{3})+(?!\d|,\d)/g
 /** 이름표 바로 뒤 첨자 주석("신청인<sup>1)</sup>:")은 이름표 밖이다. 종전엔 쌍점 앞이 글자가 아니라 이름표로 못 읽었다 */
 const INLINE_LABEL_RE = /((?:[가-힣A-Za-z]{1,10} )?)([가-힣A-Za-z]{2,10})(?:<(su[bp])>[^<]{1,10}<\/\3>)?\s*[:：]/g
 /** 값 끝의 날인 표시("(인)"·"(직인)"·"(서명 또는 인)"·"(인/서명)"): 값이 아니라 도장 자리(place_seal 앵커)라 값 범위에서 뺀다. 종전엔 "대표자 : (인)" 을
@@ -507,6 +509,8 @@ export function scanInlineSegments(text: string): InlineSegment[] {
   }
   labels.sort((a, b) => a.start - b.start)
 
+  // 천 단위 쉼표는 값의 끝이 아니다. 종전엔 "계약금액: 1,000,000원" 을 채우면 "2,500,000원,000,000원" 이 됐다. 자리는 그대로 두고 쉼표만 가린다
+  const masked = text.replace(THOUSANDS_RE, n => n.replaceAll(",", "0"))
   const segments: InlineSegment[] = []
   for (let i = 0; i < labels.length; i++) {
     const cur = labels[i]
@@ -519,7 +523,7 @@ export function scanInlineSegments(text: string): InlineSegment[] {
     const addr = ADDRESS_LABEL_RE.test(cur.label)
     let sep = -1
     for (let k = vs; k < ve; k++) {
-      const c = text[k]
+      const c = masked[k]
       if (c === "\n" || c === ";" || (c === "," && !(addr && ADDRESS_CONT_RE.test(text.slice(k + 1, ve))))) { sep = k - vs; break }
     }
     if (sep !== -1) ve = vs + sep
