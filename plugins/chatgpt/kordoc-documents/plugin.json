@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kordoc-documents",
-  "version": "4.26.22",
+  "version": "4.26.23",
   "description": "Check public Korean document excerpts and budget arithmetic via MCP. Read and create Korean HWP and HWPX documents with the KorDoc CLI skill in a compatible code environment.",
   "author": {
     "name": "Seungin Ryu",
@@ -48,7 +48,7 @@
         "termsOfServiceURL": "https://mcp.gomdori.app/kordoc/terms"
       },
       "publication": {
-        "release_notes": "Updates the file skill from KorDoc 4.26.21 to 4.26.22. Excel links set on a range of cells now appear on every cell with text. Reading selected pages of a Word file no longer mixes in text from other pages when a paragraph holds bookmarks or proofing marks. PowerPoint speaker notes that contain equations are read. The two remote checks, their server and their inputs are unchanged.",
+        "release_notes": "Updates the file skill from KorDoc 4.26.21 to 4.26.23. Filling forms from an Excel roster no longer writes link markup into the document. Word paragraphs and tables that cross a page are split per page. Excel links set on a range of cells appear on every cell with text. PowerPoint speaker notes that contain equations are read. The two remote checks, their server and their inputs are unchanged.",
         "countries": [],
         "translations": {
           "ko-KR": {
