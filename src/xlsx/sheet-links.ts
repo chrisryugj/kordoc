@@ -4,6 +4,9 @@
  * HYPERLINK("주소", 글) 수식 칸도 같은 꼴로: 주소는 <hyperlinks> 가 아니라 수식에만 있어 종전엔 글만 남고 주소가 빠졌다
  */
 import type JSZip from "jszip"
+import { getAttr } from "../docx/xml.js"
+import { childrenByLocalName } from "../shared/xml.js"
+import { DOMParser } from "../xml/dom.js"
 import { readRels } from "./sheet-charts.js"
 import { escapeLinkLabel, sanitizeHref } from "../utils.js"
 
@@ -47,23 +50,31 @@ export function hyperlinkFormula(formula: string): { target: string; label?: str
   return { target: link.text, ...(name?.end === arg.length ? { label: name.text } : {}) }
 }
 
+/** 시트 XML 의 <hyperlinks> 안 <hyperlink> 요소. 칸 자료(sheetData)까지 DOM 으로 만들지 않게 그 구간만 잘라 읽는다 */
+function hyperlinkElements(sheetXml: string): Element[] {
+  const tail = sheetXml.slice(Math.max(0, sheetXml.lastIndexOf("sheetData>")))
+  const from = tail.search(/<(?:[\w.-]+:)?hyperlinks[\s>]/)
+  const end = /<\/(?:[\w.-]+:)?hyperlinks\s*>/.exec(from < 0 ? "" : tail.slice(from))
+  if (!end) return []
+  const doc = new DOMParser().parseFromString(tail.slice(from, from + end.index + end[0].length), "text/xml")
+  return childrenByLocalName(doc.documentElement as unknown as Element, "hyperlink")
+}
+
 /** 시트 XML 의 하이퍼링크를 rows(행 → 열별 글)에 입힌다. formulaLinks 는 HYPERLINK 수식 칸의 링크. 입힌 칸 수 */
 export async function applySheetLinks(
   zip: JSZip, sheetPath: string, sheetXml: string, rows: Map<number, string[]>, formulaLinks: SheetLink[] = [],
 ): Promise<number> {
-  const tail = sheetXml.slice(Math.max(0, sheetXml.lastIndexOf("</sheetData>")))
-  const links = [...tail.matchAll(/<(?:\w+:)?hyperlink\b([^>]*)\/?>/g)]
+  const links = hyperlinkElements(sheetXml)
   if (!links.length) return linkSheetCells(rows, formulaLinks)
   const rels = new Map((await readRels(zip, sheetPath)).map(r => [r.id, r]))
   const found: SheetLink[] = []
-  for (const m of links) {
-    const ref = /\bref="([^"]+)"/.exec(m[1])?.[1]
-    const rid = /\br:id="([^"]+)"/.exec(m[1])?.[1] ?? /\b\w+:id="([^"]+)"/.exec(m[1])?.[1]
+  for (const el of links) {
+    const rid = getAttr(el, "id")
     const target = rid ? rels.get(rid)?.target : undefined
-    const at = ref ? cellAt(ref) : null
+    const at = cellAt(getAttr(el, "ref") ?? "")
     // r:id 와 함께 든 location 은 그 대상 문서 안 위치다(ECMA-376 §18.3.1.47). location 만 있는 링크는 이 문서 안이라 그대로 둔다
-    const location = /\blocation="([^"]+)"/.exec(m[1])?.[1]
-    if (target && at) found.push({ row: at[0], col: at[1], target: target.replace(/&amp;/g, "&"), ...(location ? { location: location.replace(/&amp;/g, "&") } : {}) })
+    const location = getAttr(el, "location")
+    if (target && at) found.push({ row: at[0], col: at[1], target, ...(location ? { location } : {}) })
   }
   // 한 칸에 둘 다 있으면 칸에 건 <hyperlink> 를 쓴다(linkSheetCells 는 같은 칸의 첫 링크만 입힌다)
   for (const l of formulaLinks) found.push(l)

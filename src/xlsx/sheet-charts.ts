@@ -4,7 +4,7 @@
  */
 import type JSZip from "jszip"
 import { DOMParser } from "../xml/dom.js"
-import { localName } from "../shared/xml.js"
+import { childrenByLocalName, localName } from "../shared/xml.js"
 import { blipEmbedId } from "../docx/xml.js"
 import { cleanImageAlt } from "../shared/image-alt.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
@@ -32,15 +32,22 @@ const relsPathOf = (part: string) => {
   return `${part.slice(0, i + 1)}_rels/${part.slice(i + 1)}.rels`
 }
 
+/** 파트의 관계(_rels/이름.rels). 속성 따옴표 종류·이름공간 접두사·문자 참조는 XML 표기일 뿐이라 DOM 으로 읽는다:
+ *  큰따옴표와 접두사 없는 꼴만 찾던 정규식은 Id='rId1' 로 적은 관계를 놓쳐 메모·링크·차트·그림이 경고 없이 빠졌다 */
 export async function readRels(zip: JSZip, part: string): Promise<Array<{ id: string; type: string; target: string; external: boolean }>> {
   const file = zip.file(relsPathOf(part))
   if (!file) return []
-  const xml = await readZipEntry(file, "xml")
-  return [...xml.matchAll(/<Relationship\b[^>]*>/g)].map(m => ({
-    id: m[0].match(/\bId="([^"]+)"/)?.[1] ?? "",
-    type: m[0].match(/\bType="([^"]+)"/)?.[1] ?? "",
-    target: m[0].match(/\bTarget="([^"]+)"/)?.[1] ?? "",
-    external: /\bTargetMode="External"/.test(m[0]),
+  let root: Element
+  try {
+    root = new DOMParser().parseFromString(stripDtd(await readZipEntry(file, "xml")), "text/xml").documentElement as unknown as Element
+  } catch {
+    return [] // XML 이 아닌 관계 파트: 관계가 없는 것과 같다. 시트 글은 그대로 낸다
+  }
+  return childrenByLocalName(root, "Relationship").map(rel => ({
+    id: rel.getAttribute("Id") ?? "",
+    type: rel.getAttribute("Type") ?? "",
+    target: rel.getAttribute("Target") ?? "",
+    external: rel.getAttribute("TargetMode") === "External",
   })).filter(r => r.id && r.target)
 }
 
