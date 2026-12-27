@@ -31,8 +31,8 @@ export function isRemoved(el: Element): boolean {
   return false
 }
 
-/** 문단 사이에 끼는 표지 요소(책갈피·메모 범위·맞춤법): 문단을 이을 때 건너뛴다 */
-const MARKER_RE = /^(?:bookmark|commentRange|perm|proofErr|moveFromRange|moveToRange|customXml\w+Range)/
+/** 문단 사이에 끼는 표지 요소(책갈피·메모 범위·맞춤법): 문단을 잇거나 쪽 표지에서 가를 때 건너뛴다 */
+export const MARKER_RE = /^(?:bookmark|commentRange|perm|proofErr|moveFromRange|moveToRange|customXml\w+Range)/
 
 /**
  * 변경 추적으로 문단 표지를 지운(w:pPr > w:rPr > w:del, 옮긴 자리는 w:moveFrom) 문단을 다음 문단과 한 문단으로 잇는다(ECMA-376 17.13.5.15:
