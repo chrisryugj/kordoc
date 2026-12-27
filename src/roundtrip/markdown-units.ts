@@ -691,9 +691,10 @@ export const CELL_TABLE = "\u0002"
  * HTML 셀 inner → 평문 라인: <br>·중첩 표에서 나누고 <img>·중첩 표는 빼며, 엔티티 복원(builder escapeHtmlCellText 의 역).
  * literal(원본 칸의 literalMarks)을 주면 칸 편집용: 부르는 쪽이 줄을 마크다운으로 읽으므로(styledInline) 글자인 표지와 태그 꼴 글자를 이스케이프해
  * 넘긴다. 종전엔 병합 칸의 다른 낱말만 고쳐도 가린 이름 "홍**,김**" 의 별표와 "`25년, `26년" 의 따옴표가 사라지고 글이 굵어졌다.
- * 원본 칸에 없던 표지는 편집자가 쓴 강조라 그대로 두어 서식이 된다. rows 는 글·그림·중첩 표를 칸에 놓인 차례대로 (빈 구간 제외)
+ * 원본 칸에 없던 표지는 편집자가 쓴 강조라 그대로 두어 서식이 된다. rows 는 글·그림·중첩 표를 칸에 놓인 차례대로 (빈 구간 제외).
+ * 생성은 decode 로 keepCellRefs 를 주어 엔티티를 남긴 글을 받는다: 링크·그림을 가른 뒤에 풀어야 푼 글자가 표지로 읽히지 않는다
  */
-export function htmlCellInnerToLines(inner: string, literal?: RegExp): { lines: string[]; hadNonText: boolean; rows: HtmlCellRow[] } {
+export function htmlCellInnerToLines(inner: string, literal?: RegExp, decode = unescapeHtml): { lines: string[]; hadNonText: boolean; rows: HtmlCellRow[] } {
   let hadNonText = false
   let work = inner
   const imgSrcs: string[] = [], imgAlts: string[] = []
@@ -709,7 +710,7 @@ export function htmlCellInnerToLines(inner: string, literal?: RegExp): { lines: 
       const m = /\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
       const src = m?.[1] ?? m?.[2]
       const alt = /\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(tag)
-      if (src) { imgSrcs.push(unescapeHtml(src)); imgAlts.push(unescapeHtml(alt?.[1] ?? alt?.[2] ?? "").trim()) }
+      if (src) { imgSrcs.push(unescapeHtml(src)); imgAlts.push(decode(alt?.[1] ?? alt?.[2] ?? "").trim()) }
       return src ? IMG_MARK : ""
     })
   }
@@ -723,11 +724,15 @@ export function htmlCellInnerToLines(inner: string, literal?: RegExp): { lines: 
   let taken = 0
   const rows = work.split(/<br\s*\/?>/gi).map((s): HtmlCellRow => {
     if (s === CELL_TABLE) return { text: "", images: [], alts: [], parts: [""], markdown: s }
-    const parts = unescapeHtml(s).split(IMG_MARK), from = taken, images = imgSrcs.slice(from, (taken += parts.length - 1))
+    const parts = decode(s).split(IMG_MARK), from = taken, images = imgSrcs.slice(from, (taken += parts.length - 1))
     return { text: parts.join("").trim(), images, alts: imgAlts.slice(from, taken), parts, markdown: parts.map((t, i) => (i ? `![image](${images[i - 1]})${t}` : t)).join("").trim() }
   }).filter(r => r.markdown)
   return { lines: rows.map(r => r.text).filter(Boolean), hadNonText, rows }
 }
+
+/** 엔티티를 풀지 않는다. 파서가 칸의 링크 글에 넣는 대괄호 표기 &amp;#91;·&amp;#93; 만 &#91;·&#93; 로 (escapeLinkLabel) */
+export const keepCellRefs = (html: string): string =>
+  html.replace(/\[[^[\]\n]*\]\(/g, label => label.replace(/&amp;(?=#9[13];)/g, "&"))
 
 /**
  * 셀 inner를 최상위 표 경계로 분할 — texts[i]는 i번째 표 앞 텍스트, 마지막은 뒤 텍스트

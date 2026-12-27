@@ -18,18 +18,18 @@
  */
 
 import { appendBorderFills, createBorderVariants, type BorderVariants } from "../roundtrip/border-variants.js"
-import { parseMarkdownToBlocks, buildPrvText, beginInlineDoc, endInlineDoc, extractFootnoteDefs, parseInlineMarkdown, MD_IMAGE_SRC, type MdBlock } from "./md-runs.js"
+import { parseMarkdownToBlocks, buildPrvText, beginInlineDoc, endInlineDoc, extractFootnoteDefs, parseInlineMarkdown, CHAR_REF_RE, MD_IMAGE_SRC, type MdBlock } from "./md-runs.js"
 import { buildOutline, type OutlineNode } from "./outline.js"
 import { polishGongmunBlock } from "./gongmun-typo.js"
 import { cleanPastedMarkdown } from "./paste-clean.js"
-import { computeColWidths, colRoles, placeTotalRow, resolveTotalRow, TOTAL_LABEL_RE, type TotalRowPosition } from "./gen-table.js"
+import { computeColWidths, colRoles, literalMarkdown, placeTotalRow, resolveTotalRow, TOTAL_LABEL_RE, type TotalRowPosition } from "./gen-table.js"
 import { claimTableRows, fitGfmRows, noteFoldedCells, resetTableBudget, takeTableFoldWarning } from "./gen-table-budget.js"
 import { MAX_COLS } from "../table/builder.js"
-import { CELL_BR } from "../table/md-escape.js"
+import { CELL_BR, GFM_ESCAPED } from "../table/md-escape.js"
 import { closeAtBreaks } from "../table/break-marks.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { escapeTextXml } from "./gen-ids.js"
-import { parseHtmlTable, htmlCellInnerToLines } from "../roundtrip/markdown-units.js"
+import { parseHtmlTable, htmlCellInnerToLines, keepCellRefs } from "../roundtrip/markdown-units.js"
 import { injectCellBorderFill, buildTableParagraphXml } from "../roundtrip/table-insert.js"
 import { applySplices } from "../roundtrip/source-map.js"
 import { topLevelParagraphs } from "../roundtrip/structure-edit.js"
@@ -87,6 +87,11 @@ function gridFromRows(rows: string[][]): Grid {
   return { rowCnt: rows.length, colCnt, cells }
 }
 
+const CELL_LITERAL = new RegExp("(?<!\\\\)`([^`]*[^`\\\\])`|\\\\+|" + CHAR_REF_RE.source, "gi")
+/** 칸 글 HTML 의 문자 참조를 이스케이프한 글자로: 푼 글자와 그 앞의 역슬래시가 표지로 읽히지 않는다. 참조가 든 코드는 서식을 버리므로 글만 */
+const cellMarkdown = (html: string): string => html.replace(CELL_LITERAL, (m: string, code: string | undefined, at: number) =>
+  code?.includes("&") ? literalMarkdown(code) : m[0] === "&" ? literalMarkdown(m) : m[0] === "\\" && html[at + m.length] === "&" ? m + m : m)
+
 /**
  * HTML 표(병합) → 격자. 점유 칸을 건너뛰며 놓고(위 행 rowspan 과 겹치는 colspan 은 줄인다), 빈 자리는 빈 칸으로 메운다.
  * 점유는 행마다 열 상한(MAX_COLS) 칸 바이트 배열(종전 "행,열" 문자열 집합은 rowspan × colspan 을 다 넣었다). 200열 밖 칸과
@@ -108,7 +113,7 @@ function gridFromHtml(html: string): Grid | null {
     let c = 0
     for (const cell of row.cells) {
       while (c < MAX_COLS && taken[r]?.[c]) c++
-      const lines = htmlCellInnerToLines(cell.inner).lines.map(plainInline)
+      const lines = htmlCellInnerToLines(cell.inner, undefined, keepCellRefs).lines.map((l) => plainInline(cellMarkdown(l)))
       if (c >= MAX_COLS) { foldInto(cells[cells.length - 1], lines); continue }
       const rs = Math.min(Math.max(1, cell.rowSpan), rows.length - r)
       let cs = Math.min(Math.max(1, cell.colSpan), MAX_COLS - c)
@@ -389,7 +394,8 @@ function placeRowBorders(ctx: EmitCtx, proto: string, tc: string, info: TableInf
 /** 견본에 표 원형이 없을 때 — 실선 테두리 기본 표 (header 에 borderFill 하나 덧붙임) */
 function fallbackTable(ctx: EmitCtx, grid: Grid): string {
   ctx.fallbackBf.used = true
-  const at = new Map(grid.cells.map((g) => [`${g.r},${g.c}`, g.lines.join(" ")]))
+  // 이미 평문이다: 글자 "*"·"<br>" 를 표지로 다시 읽지 않게, 받는 쪽(styledInline)이 되푸는 글자만 가린다
+  const at = new Map(grid.cells.map((g) => [`${g.r},${g.c}`, g.lines.join(" ").replace(/./gs, (c) => (GFM_ESCAPED.includes(c) ? "\\" + c : c))]))
   const rows = Array.from({ length: grid.rowCnt }, (_, r) => Array.from({ length: grid.colCnt }, (_, c) => at.get(`${r},${c}`) ?? ""))
   return buildTableParagraphXml(rows, { borderFillId: ctx.fallbackBf.id, outerParaPrId: 0, cellParaPrId: 0, cellCharPrId: 0, tableId: 0 })
 }

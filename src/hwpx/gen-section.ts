@@ -23,7 +23,7 @@ import {
   escapeXml, escapeTextXml, headingParaPrId, headingCharPrId,
   type ResolvedTheme,
 } from "./gen-ids.js"
-import { type MdBlock, generateParagraph, generateRuns, inlinePlain } from "./md-runs.js"
+import { type MdBlock, generateParagraph, generateRuns, inlinePlain, decodeCharRefs, CHAR_REF_RE, LITERAL_MARK } from "./md-runs.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { type GongmunFitPlan, type GongmunListPlan, variantMapper, precomputeGongmunList } from "./gen-gongmun-fit.js"
 import { generateTable, generateHtmlTableXml, placeTotalRow, resolveTotalRow, DATA_TABLE_INSET, resetTableIds, type GongmunTableStyle } from "./gen-table.js"
@@ -37,6 +37,10 @@ import { parseChartFence, buildChartSpaceXml, buildChartElementXml } from "./cha
 import { A4_W_HU, A4_H_HU, CHART_TABLE_ID_BASE } from "./geometry.js"
 import { ImageRegistry, splitImageRefs } from "./gen-image.js"
 import { type ResolvedPage, columnColPrXml, headerFooterCtrl } from "./gen-page.js"
+
+/** 장 제목 글에서 원고의 번호·말머리를 뗀다. 문자 참조로 쓴 것("1&#46; 계획")은 번호가 아니라 글자라 앞에 표시를 두어 남긴다 */
+const chapterTitle = (text: string): string =>
+  stripChapterNumber(inlinePlain(text.replace(CHAR_REF_RE, (ref, i: number) => (text[i - 1] === "\\" ? "" : LITERAL_MARK) + ref))).replaceAll(LITERAL_MARK, "")
 
 /** 생성 중 수집된 차트 파트 — 호출부(generator)가 ZIP·manifest에 등재 */
 export interface ChartPart {
@@ -254,7 +258,7 @@ function buildPreamble(blocks: MdBlock[], ctx: SectionCtx): void {
       .map((b, i) => (b.type === "heading" && (b.level ?? 1) <= 2 && i !== ctx.coverH1Idx ? i : -1))
       .filter((i) => i >= 0)
     if (gongmun.toc && ctx.gjChapterIdxs.length > 0) {
-      const chapters = ctx.gjChapterIdxs.map((i) => stripChapterNumber(inlinePlain(blocks[i].text || "")))
+      const chapters = ctx.gjChapterIdxs.map((i) => chapterTitle(blocks[i].text || ""))
       const tocPart = buildGaejosikToc(chapters, gongmun, gjBodyW)
       tocPart[0] = hide(tocPart[0], false)
       preamble.push(...tocPart)
@@ -339,7 +343,7 @@ function renderHeading(block: MdBlock, blockIdx: number, ctx: SectionCtx): strin
       // 번호는 장 목록 SSOT(gjChapterIdxs — 목차와 공유)에서 조회 (P1-3)
       const no = ctx.gjChapterIdxs.indexOf(blockIdx)
       ctx.chapterNo = no >= 0 ? no + 1 : ctx.chapterNo + 1
-      return buildGaejosikChapter(ctx.chapterNo, stripChapterNumber(inlinePlain(block.text || "")), gongmun!, gjBodyW, lvl)
+      return buildGaejosikChapter(ctx.chapterNo, chapterTitle(block.text || ""), gongmun!, gjBodyW, lvl)
     } else if (lvl === 3) {
       // h3 "1. 제목" → 절 띠(번호칸·제목 밑줄), 번호 없는 h3 → □ 대항목 (HY헤드라인M 16pt)
       const sec = gjSection((block.text || "").trim())
@@ -392,7 +396,7 @@ function renderParagraph(block: MdBlock, blockIdx: number, ctx: SectionCtx, prev
   // 개조식 표 캡션 「< 제목 >」 가운데(실측 149/202) 표 글꼴 +1pt 보통(보고서 계열 84건 중 71) · 단위 줄 「(단위: …)」 오른쪽(180/183) 표 글꼴 -2pt
   if (ctx.gjChars) {
     const t = pTrim.trim()
-    if (GJ_CAPTION_RE.test(t)) return generateParagraph(t, GONGMUN_CENTER, ctx.gjChars.caption)
+    if (GJ_CAPTION_RE.test(decodeCharRefs(t))) return generateParagraph(t, GONGMUN_CENTER, ctx.gjChars.caption)
     if (GJ_UNIT_RE.test(t)) return generateParagraph(t, GONGMUN_RIGHT, ctx.gjChars.unit)
   }
   // 공문서 모드: <center>…</center> → 가운데 정렬 (행정기관명·발신명의)

@@ -9,20 +9,21 @@
  * 최우선 — 프로필 미매칭 셀만 기본/공문서 문법으로 채운다.
  */
 
-import { parseHtmlTable, htmlCellInnerToLines, splitCellByTopLevelTables, splitHtmlCaption, htmlTablesToText, type HtmlCellRow, type HtmlRowInfo } from "../roundtrip/markdown-units.js"
+import { parseHtmlTable, htmlCellInnerToLines, keepCellRefs, splitCellByTopLevelTables, splitHtmlCaption, htmlTablesToText, type HtmlCellRow, type HtmlRowInfo } from "../roundtrip/markdown-units.js"
 import { MAX_COLS, MAX_ROWS } from "../table/builder.js"
 import { CELL_BR } from "../table/md-escape.js"
 import { closeAtBreaks } from "../table/break-marks.js"
 import { clampSpan } from "./parser-shared.js"
 import { resetTableBudget, claimTableRows, noteFoldedCells, noteFlattenedTable, fitGfmRows, maxRowLength } from "./gen-table-budget.js"
 import { CHAR_NORMAL, CHAR_BOLD, CHAR_TABLE_HEADER, PARA_NORMAL, escapeXml, escapeTextXml, type ResolvedTheme } from "./gen-ids.js"
-import { generateRuns, markHtmlScripts, scriptMarksToTags, stripScriptMarks, withPicWidth, parseInlineMarkdown, IMAGE_RE } from "./md-runs.js"
+import { generateRuns, decodeCharRefs, markHtmlScripts, scriptMarksToTags, stripScriptMarks, withPicWidth, parseInlineMarkdown, IMAGE_RE } from "./md-runs.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { TableBfRegistry, dataCellSpec } from "./gen-table-bf.js"
 import { takeProfile, normalizeAnchor, normalizeRowAnchor, type ProfileRemap, type TableRemap } from "./gen-profile.js"
 import { DATA_TABLE_ID_BASE } from "./geometry.js"
 import { ImageRegistry, splitImageRefs } from "./gen-image.js"
 import { imageRefUrl, MD_IMAGE_REF_RE } from "../shared/image-ref.js"
+import { unescapeHtml } from "../utils.js"
 
 // 표 id 네임스페이스는 geometry.ts SSOT (v4.0.5 P0-3)
 const TABLE_ID_BASE = DATA_TABLE_ID_BASE
@@ -112,8 +113,8 @@ function anchorOfMarkdownCell(cell: string): string {
 /** HTML 셀 inner → 매칭 앵커. 중첩표 내용은 추출기 직속 텍스트 규칙에 맞춰 제외. */
 function anchorOfHtmlCell(inner: string): string {
   const noNested = inner.replace(/<table[\s\S]*?<\/table>/gi, "")
-  const { lines } = htmlCellInnerToLines(noNested)
-  return normalizeAnchor(lines.join(""))
+  const { lines } = htmlCellInnerToLines(noNested, undefined, keepCellRefs)
+  return normalizeAnchor(decodeCharRefs(lines.join("")))
 }
 
 /** 프로필 열폭 — col_widths > width/cols. 없으면 null(호출부가 내용 비례 계산) */
@@ -136,20 +137,22 @@ const cellPicW = (cellW: number): number => Math.max(cellW - 1020, 100)
 
 /** GFM 셀 표시문자 — XML 방출과 같은 인라인 파서. 이미지는 별도 pic run이라 폭에서 제외. */
 /** HTML 칸 줄의 링크 [글](주소) — 파서가 칸 글에 넣는 꼴, htmlCellInnerToLines 가 <a href> 를 되돌린 꼴 */
-const HTML_CELL_LINK = /(?<!!)(\[[^[\]\n]*\]\((?:https?:|mailto:|tel:|#)[^)\s]*\))/gi
-const escapeMarkdown = (s: string): string => s.replace(/[\\`*_{}[\]()#+\-.!|~<>$]/g, "\\$&")
+const HTML_CELL_LINK = /(?<!!)(\[[^[\]\n]*\]\((?:https?:|mailto:|tel:|#)[^()\s]*\))/gi
+/** 칸 글 HTML → 글자로만 읽히는 마크다운: 문자 참조를 한 번 풀고 표지를 모두 가린다. 받는 쪽은 parseInlineMarkdown(되푸는 글자가 이보다 넓다) */
+export const literalMarkdown = (html: string): string => decodeCharRefs(html).replace(/[\\`*_{}[\]()#+\-.!|~<>$&]/g, "\\$&")
 
 /** HTML 칸 줄 → 런. 칸 글은 마크다운이 아니라 링크는 하이퍼링크로, 첨자(markHtmlScripts 센티널)는 첨자 글자 모양으로, 나머지는 글 그대로 */
-function htmlCellRuns(text: string, charPr: number): string {
-  const parts = text.split(HTML_CELL_LINK)
-  if (parts.length === 1 && stripScriptMarks(text) === text) return `<hp:run charPrIDRef="${charPr}"><hp:t>${escapeTextXml(text)}</hp:t></hp:run>`
-  return generateRuns(scriptMarksToTags(parts.map((p, i) => i % 2 ? p.replace(/^\[([^[\]\n]*)\]/, (_, l: string) => `[${escapeMarkdown(l)}]`) : escapeMarkdown(p)).join("")), charPr)
+function htmlCellRuns(html: string, charPr: number): string {
+  const parts = html.split(HTML_CELL_LINK)
+  if (parts.length === 1 && stripScriptMarks(html) === html) return `<hp:run charPrIDRef="${charPr}"><hp:t>${escapeTextXml(decodeCharRefs(html))}</hp:t></hp:run>`
+  return generateRuns(scriptMarksToTags(parts.map((p, i) => i % 2
+    ? p.replace(/^\[(.*)\]\((.*)\)$/, (_, label: string, dest: string) => `[${literalMarkdown(label)}](${literalMarkdown(dest)})`) : literalMarkdown(p)).join("")), charPr)
 }
 
 function markdownCellLines(text: string): string[] {
   return closeAtBreaks(text).split(CELL_BR).map((seg) => {
     // 평문은 인라인 파서의 모든 전처리·강조·링크 패턴과 무관하다.
-    if (!/[\\`*_!\[<~\x00]/.test(seg)) return seg.trim()
+    if (!/[\\`*_!\[<~&\x00]/.test(seg)) return seg.trim()
     return parseInlineMarkdown(seg.replace(IMAGE_RE, "")).map((span) => span.text).join("").trim()
   })
 }
@@ -616,7 +619,7 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
   const colMax = Array(colCnt).fill(0)
   const colMaxBody = Array(colCnt).fill(0)
   const colMinWord = Array(colCnt).fill(0)
-  const cellLines = placed.map((cell) => htmlCellInnerToLines(cell.inner).lines.map(stripScriptMarks))
+  const cellLines = placed.map((cell) => htmlCellInnerToLines(cell.inner, undefined, keepCellRefs).lines.map((l) => stripScriptMarks(decodeCharRefs(l))))
   placed.forEach((cell, i) => {
     // 줄이 수십만 개인 칸(예산 밖 행 글을 합친 칸)에서 Math.max(...배열) 이 호출 스택을 넘지 않게 reduce
     const w = cellLines[i].reduce((m, l) => Math.max(m, measureTextWidth(l.trim(), measureH, 100, { faceClass: curFace })), 0) / cell.colSpan
@@ -685,7 +688,7 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
       }
       return nestedXml
     })
-    const segRows = segTexts.map((t) => htmlCellInnerToLines(t).rows)
+    const segRows = segTexts.map((t) => htmlCellInnerToLines(t, undefined, keepCellRefs).rows)
     // 셀폭 기준 줄바꿈 수 — <br> 분리 각 줄이 폭을 넘으면 추가로 접힌다
     const usable = Math.max(spanW(cell) - CELL_PAD, 1000)
     let wrapLines = 0
@@ -720,7 +723,7 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
         // 그림으로 넣지 못하는 참조("![별표](제3조 관련)"·한글이 못 읽는 형식·외부 주소 <img>)는 GFM 칸처럼 대체 글로 남긴다
         if (urls.length) text = row.parts.map((t, i) => (i && !images.take(urls[i - 1]) ? row.alts[i - 1] : "") + t).join("").trim()
         text = text.replace(MD_IMAGE_REF_RE, (_, alt: string, dest: string) => {
-          const url = imageRefUrl(dest)
+          const url = imageRefUrl(unescapeHtml(dest))
           if (!images.take(url)) return alt
           urls.push(url)
           return ""
