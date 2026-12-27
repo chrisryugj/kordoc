@@ -10,6 +10,7 @@ import { scanInlineSegments } from "../src/form/match.js"
 import { extractFormFields, extractFormSchema } from "../src/form/recognize.js"
 import { fillHwpx } from "../src/form/filler-hwpx.js"
 import { fillFormFields } from "../src/form/filler.js"
+import { fillForm, markdownToHwpx, parse } from "../src/index.js"
 import type { IRBlock } from "../src/types.js"
 
 // ─── scanInlineSegments ──────────────────────────────
@@ -53,6 +54,28 @@ describe("scanInlineSegments", () => {
     assert.deepEqual(segs.map(s => [s.label, s.value]), [["주소", "한빛로 3, 3층"], ["성명", "홍길동"]])
     // 주소 칸이 아니면 쉼표에서 끝(기존 동작)
     assert.equal(scanInlineSegments("비고: 12, 3층")[0].value, "12")
+  })
+
+  it("천 단위 쉼표는 값의 끝이 아니다", () => {
+    const values = (text: string) => scanInlineSegments(text).map(s => [s.label, s.value])
+    assert.deepEqual(values("계약금액: 금 1,000,000원정"), [["계약금액", "금 1,000,000원정"]])
+    assert.deepEqual(values("인원: 1,234명 기간: 3일"), [["인원", "1,234명"], ["기간", "3일"]])
+    assert.deepEqual(values("단가: 1,234.5원"), [["단가", "1,234.5원"]])
+    // 금액 뒤의 쉼표에서는 끝난다
+    assert.deepEqual(values("계약금액: 1,000,000원, 부가세 별도"), [["계약금액", "1,000,000원"]])
+    assert.deepEqual(values("금액: 1,200, 3,400"), [["금액", "1,200"]])
+    // 세 자리 수를 붙여 나열한 값은 금액과 꼴이 같아 함께 한 값이다
+    assert.deepEqual(values("호실: 101,102,103"), [["호실", "101,102,103"]])
+  })
+
+  it("천 단위가 아닌 쉼표에서는 값이 끝난다 (기존 동작)", () => {
+    const value = (text: string) => scanInlineSegments(text)[0].value
+    assert.equal(value("참석자: 홍길동, 김철수"), "홍길동")
+    assert.equal(value("참석자: 홍길동,김철수"), "홍길동")
+    assert.equal(value("호실: 101, 102, 103"), "101")
+    assert.equal(value("호실: 101,102,1103"), "101")
+    assert.equal(value("호실: 1101,102"), "1101")
+    assert.equal(value("번호: 1,2,3"), "1")
   })
 })
 
@@ -132,4 +155,26 @@ describe("fillFormFields: 인라인 다중 라벨", () => {
     assert.ok(text.includes("성명: 홍길동"), text)
     assert.ok(text.includes("작성일자: 2026. 6. 12."), text)
   })
+})
+
+describe("천 단위 쉼표가 든 값 다시 채우기", () => {
+  const cases: Array<[line: string, key: string, read: string, value: string, want: string]> = [
+    ["계약금액: 1,000,000원", "계약금액", "1,000,000원", "2,500,000원", "계약금액: 2,500,000원"],
+    ["인원: 1,234명 기간: 3일", "인원", "1,234명", "50명", "인원: 50명 기간: 3일"],
+    ["참석자: 홍길동, 김철수", "참석자", "홍길동", "박민수", "참석자: 박민수, 김철수"],
+  ]
+  for (const [line, key, read, value, want] of cases) {
+    it(`${line} → ${value}: 칸 읽기, hwpx-preserve, markdown`, async () => {
+      const form = await markdownToHwpx(line)
+      const parsed = await parse(form)
+      assert.ok(parsed.success)
+      assert.equal(extractFormSchema(parsed.blocks).fields.find(f => f.label === key)?.value, read)
+
+      const kept = await fillForm(form, { [key]: value }, "hwpx-preserve")
+      const reread = await parse(kept.output as ArrayBuffer)
+      assert.ok(reread.success)
+      assert.equal(reread.markdown.trim(), want)
+      assert.equal((await fillForm(form, { [key]: value }, "markdown")).output, want)
+    })
+  }
 })
