@@ -218,6 +218,9 @@ function resolveImageSentinels(blocks: IRBlock[], renamed: Map<number, string>, 
   }
 }
 
+/** 흰 점 하나(1×1 PNG). patch 가 지운 행의 그림 자료를 이것으로 바꾸고, 파서는 본문이 안 쓰는 그림을 모을 때 뺀다 */
+export const BLANK_DOT = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg==", "base64")
+
 /** 본문 미참조 BinData 스윕 범위 — true 면 BinData 의 모든 이미지, 스토리지 ID 집합이면 그 ID 만
  *  (HWP5: DocInfo BIN_DATA 가 선언한 스토리지. 선언 없는 스트림은 편집 뒤 남은 찌꺼기라 문서에 속하지 않는다) */
 export type BinDataSweep = boolean | ReadonlySet<number>
@@ -285,7 +288,7 @@ export function resolveImageBlocks(
       if (resolved.has(storageId)) continue
       if (declared && !declared.has(storageId)) continue
       const mime = binMime(bin)
-      if (!mime) continue
+      if (!mime || BLANK_DOT.equals(bin.data)) continue
       imageIndex++
       const ext = mimeExt(mime)
       const filename = `image_${String(imageIndex).padStart(3, "0")}.${ext}`

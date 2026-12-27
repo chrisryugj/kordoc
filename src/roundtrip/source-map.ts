@@ -654,6 +654,8 @@ export function findElementEnd(xml: string, start: number): number {
       if (depth === 0) return mm.index + mm[0].length
     } else if (mm[1] !== "/") {
       depth++
+    } else if (depth === 0) {
+      return mm.index + mm[0].length // 스스로 닫는 요소(<hp:t/>). 종전엔 뒤에 오는 같은 이름 요소의 끝을 냈다
     }
   }
   return -1

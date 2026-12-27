@@ -378,7 +378,9 @@ function patchNestedTables(
   return applied
 }
 
+/** HTML 칸의 그림. 안쪽 표의 그림은 그 표의 칸에서 본다 (안쪽 표의 그림 든 행을 지워도 바깥 칸이 막지 않게) */
 export function extractImgTags(inner: string): string {
+  for (const t of extractTopLevelTables(inner)) inner = inner.replace(t, "")
   return sameImageNames((inner.match(/<img\s(?:"[^"]*"|'[^']*'|[^>"'])*?>/gi) || []).join(" "))
 }
 

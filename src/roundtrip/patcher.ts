@@ -53,8 +53,8 @@ import { readZipEntry } from "../hwpx/parser-shared.js"
 import { refreshHwpxPreview } from "./preview-text.js"
 import { createStructureEditor, dropPlacementNotes, noteMovedParas, pairTablesInGaps, charStyles } from "./structure-edit.js"
 import { linkFieldSplices, newLinks, noteTextLinks } from "./link-fields.js"
-import { takeImageSwaps } from "./image-swap.js"
-import { applyHwpxImageSwaps } from "./image-swap-hwpx.js"
+import { renumberImages, takeImageSwaps } from "./image-swap.js"
+import { applyHwpxImageSwaps, droppedPictures } from "./image-swap-hwpx.js"
 
 export type { PatchOptions, PatchResult, PatchSkip } from "../types.js"
 
@@ -228,6 +228,8 @@ export async function patchHwpx(
   const edited: Array<{ name: string; xml: string; splices: SpliceEdit[] }> = []
   const encoder = new TextEncoder()
   const links = newLinks(origParsed.markdown, editedMarkdown)
+  const sections = scans.map((s, i) => ({ name: sectionPaths[i], before: s.xml, after: s.xml }))
+  let dropped: Set<string>
   try {
     for (let i = 0; i < scans.length; i++) {
       if (sectionSplices[i].length === 0) continue
@@ -237,9 +239,10 @@ export async function patchHwpx(
       // 손대지 않은 문단의 캐시까지 지우면 자체 조판이 없는 뷰어가 쪽 전체를 다시 짜 깨진다 (changedLinesegRemovalSplices).
       // 삭제된 행(<hp:tr>) 범위 안의 linesegarray는 삭제 splice에 포함되므로 제외
       sectionSplices[i].push(...changedLinesegRemovalSplices(scans[i].xml, sectionSplices[i]))
-      const newXml = applySplices(scans[i].xml, sectionSplices[i])
-      replacements.set(sectionPaths[i], encoder.encode(newXml))
+      sections[i].after = applySplices(scans[i].xml, sectionSplices[i])
+      replacements.set(sectionPaths[i], encoder.encode(sections[i].after))
     }
+    dropped = await droppedPictures(zip, sections, replacements)
     // header.xml 변경 — 문단→표 변환으로 셀 테두리 borderFill이 주입된 경우만
     // 행 추가가 만든 테두리 변형도 같은 header 에 덧붙인다
     if (tableInsert && (tableInsert.headerSplices.length > 0 || borders?.added().length || charBook?.added())) {
@@ -254,15 +257,15 @@ export async function patchHwpx(
   const warnings: string[] = []
   // 패치본 재파싱은 한 번만: 미리보기 글과 검증이 같이 쓴다(미리보기 글 엔트리는 파서가 읽지 않는다). 원본 구조 그대로(keep)라
   // 미리보기 글도 한글처럼 표를 행마다 칸 글로 쓴다. 종전엔 미리보기용 기본 출력 파싱을 따로 해 큰 표 문서에서 시간이 두 배였다
-  let reparsed: Promise<{ markdown: string; blocks: IRBlock[] }> | undefined
+  let reparsed: ReturnType<typeof parseHwpxDocument> | undefined
   const reparse = (d: Uint8Array) => (reparsed ??= parseHwpxDocument(u8ToArrayBuffer(d), { layoutTables: "keep", keepTrailingEmptyCols }))
   if (replacements.size === 0) {
     data = new Uint8Array(original) // Buffer.slice는 view라 명시적 복사
   } else {
     try {
       // 미리보기 글(Preview/PrvText.txt) — 고친 본문으로 다시 쓴다. 고치기 전 글(지운 개인정보 포함)이 남지 않게 (#248)
-      data = await refreshHwpxPreview(zip, original, replacements, patchZipEntries(original, replacements, undefined, swapped.renames), warnings, swapped.renames,
-        async d => (await reparse(d)).blocks)
+      data = await refreshHwpxPreview(zip, original, replacements, patchZipEntries(original, replacements, undefined, swapped.renames, dropped), warnings, swapped.renames,
+        async d => (await reparse(d)).blocks, dropped)
     } catch (err) {
       return { success: false, applied: 0, skipped, error: `ZIP 재조립 실패: ${err instanceof Error ? err.message : String(err)}` }
     }
@@ -272,11 +275,11 @@ export async function patchHwpx(
   //    편집 마크다운. 무결성이 깨졌으면 패처 결함이라 깨진 파일을 내보내지 않는다
   let verification: DiffResult | undefined
   if (options?.verify !== false) {
-    const issues = replacements.size > 0 ? checkPatchIntegrity(original, data, replacements, edited, swapped.renames) : []
+    const issues = replacements.size > 0 ? checkPatchIntegrity(original, data, replacements, edited, swapped.renames, dropped) : []
     if (issues.length) return { success: false, applied, skipped, error: `패치본 무결성 검사 실패 — 패치 중단: ${issues.join("; ")}` }
     try {
       const got = joinBoxLines(splitMarkdownUnits((await reparse(data)).markdown), boxed).map(breaksShown)
-      const want = filledBoxesAsText(editedUnits).map(breaksShown)
+      const want = filledBoxesAsText(renumberImages(editedUnits, origParsed.images, (await reparse(data)).images)).map(breaksShown)
       verification = diffUnitLists(got, want)
       dropPlacementNotes(skipped, verification)
       noteMovedParas(skipped, got, want, added)

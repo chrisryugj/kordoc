@@ -22,6 +22,32 @@ export interface HwpxSwapResult {
 const ATTR = (tag: string, name: string): string | undefined => tag.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1]
 const sameExt = (a: string, b: string): boolean => a.replace(/^jpeg$/, "jpg") === b.replace(/^jpeg$/, "jpg")
 
+/**
+ * 지운 행에만 있던 그림: ZIP 에서 뺄 파일과 고친 content.hpf. 남겨 두면 지운 사진이 파일 안에 그대로 있고, 어디에도 안 쓰인 그림이라
+ * 다시 읽을 때 문서 끝에 나왔다. 머리말·배경 등 다른 곳에서 부르는 그림은 둔다
+ */
+export async function droppedPictures(zip: JSZip, sections: Array<{ name: string; before: string; after: string }>, replacements: Map<string, Uint8Array>): Promise<Set<string>> {
+  const refs = (xmls: string[]) => new Set(xmls.flatMap(x => [...x.matchAll(/\bbinaryItemIDRef="([^"]+)"/g)].map(m => m[1])))
+  const kept = refs(sections.map(s => s.after)), gone = [...refs(sections.map(s => s.before))].filter(id => !kept.has(id)), files = new Set<string>()
+  const hpfName = zip.file(/(?:^|\/)content\.hpf$/i)[0]?.name
+  if (!gone.length || !hpfName) return files
+  const others: string[] = []
+  for (const f of zip.file(/\.xml$/i)) if (!sections.some(s => s.name === f.name)) others.push(await readZipEntry(f, "text"))
+  const elsewhere = refs(others), swapped = replacements.get(hpfName)
+  let hpf = swapped ? new TextDecoder().decode(swapped) : await readZipEntry(zip.file(hpfName)!, "text")
+  const items = [...hpf.matchAll(/<opf:item\b[^>]*?(?:\/>|>\s*<\/opf:item>)/g)].map(m => ({ tag: m[0], id: ATTR(m[0], "id"), href: ATTR(m[0], "href") }))
+  for (const id of gone) {
+    const item = items.find(i => i.id === id)
+    if (!item?.href || elsewhere.has(id) || items.some(i => i !== item && i.href === item.href)) continue
+    const file = zip.file(item.href)
+    if (!file || replacements.has(file.name)) continue
+    files.add(file.name)
+    hpf = hpf.replace(item.tag, "")
+  }
+  if (files.size) replacements.set(hpfName, new TextEncoder().encode(hpf))
+  return files
+}
+
 export async function applyHwpxImageSwaps(args: {
   swaps: ImageSwap[]
   zip: JSZip

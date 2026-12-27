@@ -9,6 +9,7 @@
 
 import { Cur, type RecNode, type ParamSet, readParamSet, subSet, el, escText, color, pick, bit, bits, BORDER_TYPES } from "./util.js"
 import { fillBrushXml } from "./header.js"
+import { TAG_BORDER_FILL, TAG_SHAPE_COMPONENT } from "../record.js"
 import { TAG, paragraphsXml } from "./section.js"
 import { type ConvertContext, type ObjCommon, readObjCommon, objHeadAttrs, objPlacementXml, subListAttrs, listGroups, captionXml } from "./controls.js"
 
@@ -57,6 +58,17 @@ function readComponent(node: RecNode): Component {
   for (let i = 0; i < pairs; i++) rendering += matrix("hc:scaMatrix") + matrix("hc:rotMatrix")
   c.skip(96 * (n - pairs))
   return { kind, offsetX, offsetY, groupLevel, orgW, orgH, curW, curH, flip, angle, cx, cy, rendering: `<hp:renderingInfo>${rendering}</hp:renderingInfo>`, rest: c }
+}
+
+/** 테두리/배경(BORDER_FILL)이나 도형(SHAPE_COMPONENT)의 채우기가 쓰는 BinData 번호. 없으면 0 */
+export function fillPicture(tagId: number, data: Buffer): number {
+  let c: Cur
+  if (tagId === TAG_BORDER_FILL) (c = new Cur(data)).skip(32)
+  else if (tagId === TAG_SHAPE_COMPONENT && /^(?:nil|cer|lle|cra|lop|ruc)\$/.test(data.toString("latin1", 0, 4))) (c = readComponent({ rec: { data } } as RecNode).rest).skip(13)
+  else return 0
+  let id = 0
+  fillBrushXml(c, v => { id = v; return "" })
+  return id
 }
 
 /** offset · orgSz · curSz(원래 크기와 같은 축은 0) · flip · rotationInfo · renderingInfo */

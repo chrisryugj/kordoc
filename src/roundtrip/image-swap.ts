@@ -5,6 +5,7 @@
  * 같은 그림 데이터를 문서 여러 곳에서 부르면(로고 반복 등) 한 곳만 바꿀 수 없어 건너뛴다.
  */
 
+import type { ExtractedImage } from "../types.js"
 import type { MdUnit } from "./markdown-units.js"
 import type { AlignedPair } from "./markdown-units.js"
 import { probeImageSize } from "../hwpx/gen-image.js"
@@ -66,6 +67,15 @@ function restoreLines(lines: string[], f: (s: string) => string): string[] {
 export function settleSwapName(edited: MdUnit[], swap: ImageSwap, ext: string): void {
   const f = (s: string) => mapNth(s, (k, url) => (k === swap.nth ? url.replace(/\.[A-Za-z0-9]+$/, `.${ext}`) : null))
   edited[swap.ei] = { ...edited[swap.ei], raw: f(edited[swap.ei].raw), lines: restoreLines(edited[swap.ei].lines, f) }
+}
+
+/** 그림을 지우면 남은 그림의 이름(순번)이 당겨진다: 편집본의 이름을 같은 그림 자료의 다시 읽은 이름으로. 검증용 */
+export function renumberImages(units: MdUnit[], before: ExtractedImage[] = [], after: ExtractedImage[] = []): MdUnit[] {
+  const now = new Map(after.map(i => [i.source, i.filename]))
+  const names = new Map(before.map(i => [i.filename, (i.source && now.get(i.source)) || i.filename]))
+  if ([...names].every(([a, b]) => a === b)) return units
+  const f = (s: string) => s.replace(/image_\d{3,}\.\w+/g, n => names.get(n) ?? n)
+  return units.map(u => ({ ...u, raw: f(u.raw), lines: u.lines.map(f) }))
 }
 
 /** 원본 마크다운에서 그 그림 이름을 부르는 수 (본문·표 칸) */

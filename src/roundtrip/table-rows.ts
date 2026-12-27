@@ -8,8 +8,8 @@
  * 세로로 합친 묶음 안의 행이면 편집본의 rowspan 대로 합친 칸의 rowSpan·height 도 고친다.
  *
  * 보수적 게이트(전부 통과해야 행 연산 수행, 실패 시 표 전체 skip):
- * 고친 뒤의 격자에 겹치거나 빈 자리가 있으면(rowspan 을 안 고친 편집) 미지원, 삭제/템플릿 행에
- * 개체(중첩표·이미지·수식·필드)가 있으면 미지원, 셀 주소 표기 혼재 미지원.
+ * 고친 뒤의 격자에 겹치거나 빈 자리가 있으면(rowspan 을 안 고친 편집) 미지원, 새 행에 그림·중첩표를 넣는 것과
+ * 머리말·쪽 번호 정의가 든 행 삭제 미지원, 셀 주소 표기 혼재 미지원.
  */
 
 import type { IRTable } from "../types.js"
@@ -48,11 +48,32 @@ export interface RowOpsInput {
   patchMatched: (oi: number, ei: number, moved: boolean) => number
 }
 
-/** 행에 복제/삭제 불가능한 개체가 있는지 — 중첩표·그림·수식·글상자·필드·ctrl */
-const ROW_OBJECT_RE = /<(?:[A-Za-z0-9_]+:)?(?:tbl|pic|equation|ole|container|shape|drawingObject|drawText|video|chart|fieldBegin|fieldEnd|ctrl)\b/
+/** 행이 아니라 쪽·구역에 걸리는 정의(머리말·꼬리말·쪽 번호). 칸 안의 단 정의는 그 칸에만 걸린다. 행과 함께 지우면 문서의 다른 쪽이 바뀐다 */
+const PAGE_CTRL_RE = /<(?:\w+:)?(?:header|footer|pageNum|newNum|pageHiding|secPr)\b/
 
-/** 글을 hp:t 밖에 둔 개체(양식 개체·글자 겹치기·덧말·글맵시): 행을 복제하면 옛 글이 새 행에 함께 간다. 지우는 행에는 있어도 된다 */
-const ROW_TEXT_OBJECT_RE = /<(?:[A-Za-z0-9_]+:)?(?:checkBtn|radioBtn|btn|comboBox|edit|compose|dutmal|textart)\b/
+/** 행에 글이 아닌 것(중첩표·그림·필드·양식 개체)이 있는지 */
+const ROW_OBJECT_RE = /<(?:\w+:)?(?:tbl|pic|equation|ole|container|rect|ellipse|line|arc|polygon|curve|connectLine|textart|video|chart|ctrl|checkBtn|radioBtn|btn|comboBox|listBox|scrollBar|edit|compose|dutmal)\b/
+
+/** 행에서 글(hp:t)만 남긴다: 개체를 복제하면 옛 그림·표·글이 새 행에 함께 간다. 태그가 안 맞으면 null */
+function withoutObjects(xml: string): string | null {
+  let out = "", from = 0
+  const run = /<(?:\w+:)?run\b(?:"[^"]*"|'[^']*'|[^>"'])*>/g
+  for (let m = run.exec(xml); m; m = run.exec(xml)) {
+    if (m[0].endsWith("/>")) continue
+    let at = run.lastIndex
+    for (;;) {
+      at = xml.indexOf("<", at)
+      if (at < 0) return null
+      if (xml[at + 1] === "/") break
+      const end = findElementEnd(xml, at)
+      if (end < 0) return null
+      if (!/^<(?:\w+:)?t[\s/>]/.test(xml.slice(at, at + 40))) { out += xml.slice(from, at); from = end }
+      at = end
+    }
+    run.lastIndex = at
+  }
+  return out + xml.slice(from)
+}
 
 /** 태그 하나를 quote-aware로 읽는 sticky 정규식 (속성 값 내 '>' 안전) */
 const TAG_AT_RE = /<[A-Za-z0-9_:]+(?:"[^"]*"|'[^']*'|[^>"'])*>/y
@@ -126,11 +147,12 @@ export function patchTableRows(input: RowOpsInput): number {
     })
   }
 
-  // ── 삭제 행 게이트: 개체 포함 금지 ──
+  // ── 삭제 행 게이트: 쪽·구역 정의와 다른 행에 걸친 필드는 함께 지우지 않는다 ──
+  const rowXml = (r: number) => xml.slice(scanTable.rowRanges[r].start, scanTable.rowRanges[r].end)
   for (const d of dels) {
-    const rr = scanTable.rowRanges[d.oi!]
-    if (ROW_OBJECT_RE.test(xml.slice(rr.start, rr.end))) {
-      return skip("TABLE_ROW_CHANGE", `표 ${d.oi! + 1}행에 개체(중첩표/이미지/필드) 포함 — 행 삭제 미지원`)
+    const row = rowXml(d.oi!)
+    if (PAGE_CTRL_RE.test(row) || row.split("fieldBegin ").length !== row.split("fieldEnd ").length) {
+      return skip("TABLE_ROW_CHANGE", `표 ${d.oi! + 1}행에 머리말·쪽 번호 정의나 다른 행에 걸친 필드 포함 — 행 삭제 미지원`)
     }
   }
 
@@ -139,9 +161,7 @@ export function patchTableRows(input: RowOpsInput): number {
   const gridCols = Math.max(...allCells.map(c => c.colAddr! + c.colSpan))
   /** 새 칸들(starts 열에서 시작)을 template 행에 맞춘다. 그 행을 본뜰 수 없으면 까닭 */
   const fitRow = (template: number, made: InsertCell[], starts: number[]): InsertCell[] | string => {
-    const tmplCells = scanTable.rows[template], rr = scanTable.rowRanges[template]
-    const tmplXml = xml.slice(rr.start, rr.end)
-    if (ROW_OBJECT_RE.test(tmplXml) || ROW_TEXT_OBJECT_RE.test(tmplXml)) return "서식 기준 행에 개체(중첩표/이미지/필드) 포함 — 행 추가 미지원"
+    const tmplCells = scanTable.rows[template]
     // 파서는 오른쪽 끝의 빈 열을 뺀다: 그 열의 칸은 빈칸으로 두고, 합친 폭은 남은 열까지만 맞댄다
     const shown = tmplCells.filter(c => c.colAddr! < table.cols)
     if (made.length !== shown.length) return `삽입 행 셀 수(${made.length}) ≠ 기준 행 셀 수(${shown.length}) — 미지원`
@@ -157,6 +177,8 @@ export function patchTableRows(input: RowOpsInput): number {
         : irCell && newRowHeads(irCell.text, tmpl.paragraphs.map(shownText), cell)) }
     })
   }
+  const plainRow: boolean[] = []
+  const plain = (r: number) => plainRow[r] ??= !ROW_OBJECT_RE.test(rowXml(r))
   interface InsertPlan { entry: SeqEntry; template: number; cells: InsertCell[] }
   const insertPlans: InsertPlan[] = []
   for (const ins of inss) {
@@ -165,7 +187,9 @@ export function patchTableRows(input: RowOpsInput): number {
     const order = templateOrder(ins.insertAt!, kept), starts = rowStarts(moved, ins.ei!, made)
     const fits = (k: number) => typeof fitRow(k, made, starts) !== "string"
     // 세로 합치기까지 같은 행이 먼저다: 묶음의 첫 행은 첫 행을, 안쪽 행은 안쪽 행을 본뜬다
-    const template = order.find(k => scanTable.rows[k].every((c, i) => c.rowSpan === (made[i]?.rowSpan ?? 1)) && fits(k)) ?? order.find(fits) ?? order[0]
+    // 새 행은 글만 본뜨므로, 그림이나 안쪽 표가 든 행은 다른 행이 없을 때만 본뜬다
+    const alike = (k: number) => scanTable.rows[k].every((c, i) => c.rowSpan === (made[i]?.rowSpan ?? 1))
+    const template = order.find(k => alike(k) && fits(k) && plain(k)) ?? order.find(k => fits(k) && plain(k)) ?? order.find(k => alike(k) && fits(k)) ?? order.find(fits) ?? order[0]
     const cells = fitRow(template, made, starts)
     if (typeof cells === "string") return skip("TABLE_ROW_CHANGE", spans && !moved && allCells.some(c => c.rowSpan > 1) ? ROWSPAN_SKIP : cells)
     if (cells.some(c => c.lines.some(rereadsDifferent))) return skip("WHITESPACE_UNSTABLE", REREAD_SKIP)
@@ -332,7 +356,9 @@ function buildRowFragment(
   finalRow: number, hasExplicitAddr: boolean, ctx: TablePatchCtx, shown: (c: number) => number, heightOf: (rows: number) => number,
 ): string | null {
   const rr = scanTable.rowRanges[template]
-  let wrapped = FRAG_OPEN + xml.slice(rr.start, rr.end) + FRAG_CLOSE
+  const tmpl = withoutObjects(xml.slice(rr.start, rr.end))
+  if (tmpl === null) return null
+  let wrapped = FRAG_OPEN + tmpl + FRAG_CLOSE
   const rowOf = (x: string) => scanSectionXml(x, 0).tables[0]?.rows[0]
   let row = rowOf(wrapped)
   if (!row || row.length !== cells.length) return null
@@ -463,12 +489,16 @@ function zoneSplice(xml: string, scanTable: ScanTable, rows: NewRow[]): SpliceEd
 
 // ─── 복제 행 테두리 ───────────────────────────────────
 
-const TC_BF_RE = /<hp:tc\b[^>]*?\bborderFillIDRef="(\d+)"/g
+const TC_BF_RE = /<(\/?)hp:tbl\b|<hp:tc\b[^>]*?\bborderFillIDRef="(\d+)"/g
 
-/** 행 XML 안 셀 여는 태그의 borderFillIDRef 값 위치 (행 시작 기준) */
+/** 행 XML 안 셀 여는 태그의 borderFillIDRef 값 위치 (행 시작 기준, 중첩표의 칸은 뺀다) */
 function cellBorderRefs(rowXml: string): Array<{ id: number; at: number; len: number }> {
   const out: Array<{ id: number; at: number; len: number }> = []
-  for (const m of rowXml.matchAll(TC_BF_RE)) out.push({ id: +m[1], at: m.index! + m[0].length - m[1].length - 1, len: m[1].length })
+  let depth = 0
+  for (const m of rowXml.matchAll(TC_BF_RE)) {
+    if (m[2] === undefined) depth += m[1] ? -1 : 1
+    else if (!depth) out.push({ id: +m[2], at: m.index! + m[0].length - m[2].length - 1, len: m[2].length })
+  }
   return out
 }
 
@@ -479,16 +509,16 @@ function cellBorderRefs(rowXml: string): Array<{ id: number; at: number; len: nu
  */
 function rowBorders(xml: string, scanTable: ScanTable, borders: BorderVariants) {
   const rows = scanTable.rowRanges.map(rr => xml.slice(rr.start, rr.end))
-  const refs = rows.map(r => (ROW_OBJECT_RE.test(r) ? null : cellBorderRefs(r)))
+  const refs = rows.map(cellBorderRefs)
   const last = rows.length - 1
   const inner = (template: number, ci: number): string | undefined => {
-    const n = refs[template]?.length ?? 0
+    const n = refs[template].length
     for (let r = 2; r < rows.length; r++) {
-      const id = refs[r]?.length === n ? refs[r]![ci].id : undefined
+      const id = refs[r].length === n ? refs[r][ci].id : undefined
       const top = id !== undefined ? borders.sides(id)?.top : undefined
       if (top) return top
     }
-    const own = borders.sides(refs[template]![ci].id)
+    const own = borders.sides(refs[template][ci].id)
     if (!own) return undefined
     if (template < last) return own.bottom
     return n < 2 ? undefined : ci < n - 1 ? own.right : own.left
@@ -497,22 +527,20 @@ function rowBorders(xml: string, scanTable: ScanTable, borders: BorderVariants) 
     inserted(fragment: string, template: number, isLast: boolean): string {
       const tmpl = refs[template]
       const cells = cellBorderRefs(fragment)
-      if (!tmpl || cells.length !== tmpl.length) return fragment
+      if (cells.length !== tmpl.length) return fragment
       let out = fragment
       for (let ci = cells.length - 1; ci >= 0; ci--) {
         const h = inner(template, ci)
         if (!h) continue
-        const outer = isLast ? (refs[last]?.length === cells.length ? borders.sides(refs[last]![ci].id)?.bottom : undefined) ?? h : h
+        const outer = isLast ? (refs[last].length === cells.length ? borders.sides(refs[last][ci].id)?.bottom : undefined) ?? h : h
         const id = borders.variant(cells[ci].id, { top: h, bottom: outer })
         out = out.slice(0, cells[ci].at) + id + out.slice(cells[ci].at + cells[ci].len)
       }
       return out
     },
     unlast(row: number): SpliceEdit[] {
-      const own = refs[row]
-      if (!own) return []
       const base = scanTable.rowRanges[row].start
-      return own.flatMap((c, ci) => {
+      return refs[row].flatMap((c, ci) => {
         const h = inner(row, ci)
         const id = h ? borders.variant(c.id, { bottom: h }) : c.id
         return id === c.id ? [] : [{ start: base + c.at, end: base + c.at + c.len, replacement: String(id) }]

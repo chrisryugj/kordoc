@@ -180,8 +180,11 @@ export function patchZipEntries(
   additions?: Map<string, Uint8Array>,
   /** 교체 엔트리의 새 이름 (원래 이름 → 새 이름). patch 그림 교체에서 확장자가 바뀔 때 */
   renames?: Map<string, string>,
+  /** 뺄 엔트리 이름. patch 가 지운 행의 그림 파일 */
+  removals?: ReadonlySet<string>,
 ): Uint8Array {
-  const { entries, cdOffset, eocdOffset } = parseCentralDirectory(original)
+  const { entries: all, cdOffset, eocdOffset } = parseCentralDirectory(original)
+  const entries = removals?.size ? all.filter(e => !removals.has(e.name)) : all
   const view = new DataView(original.buffer, original.byteOffset, original.byteLength)
 
   for (const name of replacements.keys()) {
@@ -198,7 +201,7 @@ export function patchZipEntries(
   }
 
   // 로컬 레코드 순서 = 원본 로컬 오프셋 순서 (mimetype 첫 엔트리 보존)
-  const byLocal = [...entries].sort((a, b) => a.localOffset - b.localOffset)
+  const byLocal = [...all].sort((a, b) => a.localOffset - b.localOffset)
   const segments: Uint8Array[] = []
   const newLocalOffset = new Map<CdEntry, number>()
   const newMeta = new Map<CdEntry, { crc: number; compSize: number; uncompSize: number; flags: number }>()
@@ -207,6 +210,7 @@ export function patchZipEntries(
   for (let i = 0; i < byLocal.length; i++) {
     const e = byLocal[i]
     const segEnd = i + 1 < byLocal.length ? byLocal[i + 1].localOffset : cdOffset
+    if (removals?.has(e.name)) continue
     newLocalOffset.set(e, offset)
 
     const newData = replacements.get(e.name)
@@ -322,12 +326,13 @@ export function patchZipEntries(
   }
   const newCdSize = offset - newCdOffset
 
-  // EOCD — 원본 복사 후 CD 오프셋/크기 패치 (신규 엔트리만큼 카운트 증가)
+  // EOCD — 원본 복사 후 CD 오프셋/크기 패치 (더하고 뺀 엔트리만큼 카운트 고침)
   const eocd = copyBytes(original, eocdOffset)
   const eview = new DataView(eocd.buffer, eocd.byteOffset, eocd.byteLength)
-  if (added.length > 0) {
-    eview.setUint16(8, view.getUint16(eocdOffset + 8, true) + added.length, true)
-    eview.setUint16(10, view.getUint16(eocdOffset + 10, true) + added.length, true)
+  const net = added.length + entries.length - all.length
+  if (net !== 0) {
+    eview.setUint16(8, view.getUint16(eocdOffset + 8, true) + net, true)
+    eview.setUint16(10, view.getUint16(eocdOffset + 10, true) + net, true)
   }
   eview.setUint32(12, newCdSize, true)
   eview.setUint32(16, newCdOffset, true)

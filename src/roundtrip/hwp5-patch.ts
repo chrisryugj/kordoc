@@ -45,8 +45,8 @@ import { EMPHASIS_NOTE } from "./table-patch.js"
 import { hwpCharBook, type HwpCharBook } from "./hwp5-char-shape.js"
 import { replaceOleStream, renameOleStream } from "./ole-surgeon.js"
 import { assertCfbLibraryInput, findCfb } from "../hwp5/cfb-read.js"
-import { takeImageSwaps } from "./image-swap.js"
-import { applyHwp5ImageSwaps } from "./image-swap-hwp5.js"
+import { renumberImages, takeImageSwaps } from "./image-swap.js"
+import { applyHwp5ImageSwaps, blankDroppedPictures } from "./image-swap-hwp5.js"
 import { acceptTrackedDeletes } from "./hwp5-track-accept.js"
 import { resolveParaMappings, resolveTableMappings } from "./hwp5-edit-map.js"
 import { type PatchCtx5, modifyUnit5 } from "./hwp5-edit-apply.js"
@@ -683,8 +683,8 @@ export async function patchHwp(
         const content = compressed ? compressWithTail(newStream) : newStream
         out = replaceOleStream(out, sectionPaths[i], content)
       }
-      // 그림 교체: BinData 스트림 내용, 형식이 바뀌면 이름(같은 길이 확장자)
-      for (const st of swapped.streams) {
+      // 그림 교체(BinData 스트림 내용, 형식이 바뀌면 이름)와 지운 행의 그림 비우기
+      for (const st of [...swapped.streams, ...blankDroppedPictures({ sections: scans, docInfo: docInfoRead, docCompressed: compressed, names: (cfb.FileIndex ?? []).map(e => e?.name ?? "") })]) {
         out = replaceOleStream(out, st.path, st.content)
         if (st.rename) out = renameOleStream(out, st.path, st.rename)
       }
@@ -728,7 +728,7 @@ export async function patchHwp(
   if (options?.verify !== false) {
     try {
       reparsed ??= parseHwp5Document(Buffer.from(data), { layoutTables: "keep", keepTrailingEmptyCols })
-      const got = joinBoxLines(splitMarkdownUnits(reparsed.markdown), boxed).map(breaksShown), want = filledBoxesAsText(editedUnits).map(breaksShown)
+      const got = joinBoxLines(splitMarkdownUnits(reparsed.markdown), boxed).map(breaksShown), want = filledBoxesAsText(renumberImages(editedUnits, origParsed.images, reparsed.images)).map(breaksShown)
       verification = diffUnitLists(got, want)
       dropPlacementNotes(skipped, verification)
       noteMovedParas(skipped, got, want, added)

@@ -17,7 +17,7 @@ import { flagsPerChar, styledInline, trimStyled } from "./inline-edit.js"
 import type { HwpCharBook } from "./hwp5-char-shape.js"
 import type { ScanCell5, ScanTable5, SectionScan5 } from "./hwp5-patch.js"
 
-const TAG_PARA_HEADER = 0x42, TAG_LIST_HEADER = 0x48
+const TAG_PARA_HEADER = 0x42, TAG_CTRL_HEADER = 0x47, TAG_LIST_HEADER = 0x48
 const LAST = 0x80000000
 
 /** 칸 레코드 끝(칸 머리 다음부터 그 칸 문단 묶음 끝까지) */
@@ -25,6 +25,9 @@ function cellEnd(scan: SectionScan5, cell: ScanCell5): number {
   const last = cell.paras[cell.paras.length - 1]
   return last ? groupEnd(scan, last.headerIdx) : cell.listHeaderIdx + 1
 }
+
+/** 행이 아니라 쪽·구역에 걸리는 정의(머리말·꼬리말·쪽 번호 위치·새 번호·감추기·구역). 행과 함께 지우면 문서의 다른 쪽이 바뀐다 */
+const PAGE_CTRL = new Set(["head", "foot", "pgnp", "nwno", "pghd", "secd"])
 
 export interface RowsResult { applied: number; pairs: Array<[number, number]> }
 
@@ -72,10 +75,12 @@ export function stageRowOps(scan: SectionScan5, table: ScanTable5, ops: RowOp[],
   /** 행 r 을 새 행으로 본뜰 수 있는가: 파서가 낸 칸의 자리와 합친 폭이 새 행과 같다 */
   const fits = (r: number, row: Span[], starts: number[]): boolean => {
     const shown = rowCells(r).filter(x => x.col < shownCols)
-    return !holdsTable(r) && shown.length === row.length && shown.length > 0 && shown.every((x, i) => x.col === starts[i] && Math.min(x.cs, shownCols - x.col) === row[i].colSpan)
+    return shown.length === row.length && shown.length > 0 && shown.every((x, i) => x.col === starts[i] && Math.min(x.cs, shownCols - x.col) === row[i].colSpan)
   }
-  /** 안쪽 표가 든 행은 본뜨거나 지우지 않는다 */
-  const holdsTable = (r: number) => rowCells(r).some(x => x.cell.tables.length > 0)
+  /** 행 r 의 컨트롤(그림·안쪽 표·필드·쪽 정의) 이름 */
+  const ctrlsOf: string[][] = []
+  const ctrls = (r: number) => ctrlsOf[r] ??= rowCells(r).flatMap(x => records.slice(x.cell.listHeaderIdx, cellEnd(scan, x.cell))
+    .flatMap(rec => rec.tagId === TAG_CTRL_HEADER && rec.data.length >= 4 ? [String.fromCharCode(...[...rec.data.subarray(0, 4)].reverse())] : []))
   const allRows = Array.from({ length: rows }, (_, r) => r)
   // 확인 — 지우는 행·본뜨는 행
   let prev = -1
@@ -89,11 +94,13 @@ export function stageRowOps(scan: SectionScan5, table: ScanTable5, ops: RowOp[],
       }
       prev = op.o; tpls.push(null); newRows.push({ orig: op.o }); continue
     }
-    if (op.kind === "del") { if (holdsTable(op.o)) return null; prev = op.o; tpls.push(null); continue }
+    if (op.kind === "del") { if (ctrls(op.o).some(id => PAGE_CTRL.has(id))) return null; prev = op.o; tpls.push(null); continue }
     const row = made(op), starts = rowStarts(spans?.moved ?? null, op.e, row)
     const order = templateOrder(prev + 1, allRows), able = (r: number) => fits(r, row, starts)
     // 세로 합치기까지 같은 행이 먼저다: 묶음의 첫 행은 첫 행을, 안쪽 행은 안쪽 행을 본뜬다
-    const tpl = order.find(r => rowCells(r).every((x, i) => x.rs === (row[i]?.rowSpan ?? 1)) && able(r)) ?? order.find(able)
+    // 새 행은 글만 본뜨므로, 그림이나 안쪽 표가 든 행은 다른 행이 없을 때만 본뜬다
+    const alike = (r: number) => rowCells(r).every((x, i) => x.rs === (row[i]?.rowSpan ?? 1)), plain = (r: number) => !ctrls(r).length
+    const tpl = order.find(r => alike(r) && able(r) && plain(r)) ?? order.find(r => able(r) && plain(r)) ?? order.find(r => alike(r) && able(r)) ?? order.find(able)
     if (tpl === undefined || op.lines.some(ls => ls.some(t => NEW_TEXT_CTRL.test(t)))) return null
     tpls.push(tpl)
     newRows.push({ tpl })
