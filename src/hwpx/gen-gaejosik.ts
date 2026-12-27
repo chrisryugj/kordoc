@@ -7,7 +7,7 @@ import { type ResolvedGongmun } from "./gongmun.js"
 import { TOC_GEOM, formatGaejosikDate, gaejosikSizes, coverGeom, chapterGeom, tocBannerGeom, bodyTitleGeom, GAEJOSIK_BASE_WIDTH } from "./gaejosik.js"
 import { simulateWrap, measureTextWidth, faceClassForGen } from "./text-metrics.js"
 import { GJ_TABLE_ID_BASE } from "./geometry.js"
-import { type MdBlock, generateRuns, inlinePlain } from "./md-runs.js"
+import { type MdBlock, generateRuns, inlinePlain, decodeCharRefs } from "./md-runs.js"
 import { fitParagraph } from "./fit-line.js"
 import { polishGongmunText } from "./gongmun-typo.js"
 import { leadsWithDate } from "../shared/numbering.js"
@@ -311,7 +311,7 @@ export interface GaejosikExtraChars { sectionNum: number; caption: number; unit:
 /** 원고에 절 띠·캡션·단위 줄이 있는지 — 없으면 추가 글자 모양을 내지 않는다(기존 산출물 불변) */
 export function gaejosikNeedsExtraChars(blocks: MdBlock[]): boolean {
   return blocks.some((b) => (b.type === "heading" && b.level === 3 && gjSection((b.text || "").trim()))
-    || (b.type === "paragraph" && (GJ_CAPTION_RE.test((b.text || "").trim()) || GJ_UNIT_RE.test((b.text || "").trim()))))
+    || (b.type === "paragraph" && (GJ_CAPTION_RE.test(decodeCharRefs(b.text || "").trim()) || GJ_UNIT_RE.test((b.text || "").trim()))))
 }
 
 /**
