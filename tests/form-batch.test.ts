@@ -10,6 +10,8 @@ import { join } from "node:path"
 import { parseCsv, readRoster, rosterFileNames, fillRoster } from "../src/form/batch.js"
 import { registerFormTools } from "../src/mcp/tools-form.js"
 import { markdownToHwpx, parse } from "../src/index.js"
+import { inlineCell, makeXlsx } from "./review46-ooxml.js"
+import { label, makeXls, rec } from "./review51-xls.js"
 
 const enc = (s: string): ArrayBuffer => { const b = new TextEncoder().encode(s); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer }
 
@@ -23,6 +25,46 @@ test("readRoster: 열 이름 + 사람 행, 빈 행은 건너뛰고 칸 수는 �
   assert.deepEqual(r.columns, ["성명", "과정"])
   assert.deepEqual(r.rows, [["김하늘", "AI 기초"], ["이바다", ""]])
   await assert.rejects(readRoster(enc("성명\n"), ".csv"), /사람 행|표를 찾지/)
+})
+
+/** 명단 칸 [행][열] → XLSX. links 는 칸에 건 하이퍼링크(칸 주소 → 링크 주소) */
+async function xlsxRoster(cells: string[][], links: Record<string, string>): Promise<ArrayBuffer> {
+  const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
+  const rows = cells.map((row, r) => `<row r="${r + 1}">${row.map((v, c) => inlineCell(`${"ABCD"[c]}${r + 1}`, xml(v))).join("")}</row>`).join("")
+  const refs = Object.entries(links)
+  const buf = await makeXlsx([{ name: "명단", rows, tail: `<hyperlinks>${refs.map(([ref], i) => `<hyperlink ref="${ref}" r:id="rId${i + 1}"/>`).join("")}</hyperlinks>` }], {
+    files: { "xl/worksheets/_rels/sheet1.xml.rels": `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${refs.map(([, target], i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${target}" TargetMode="External"/>`).join("")}</Relationships>` },
+  })
+  return Uint8Array.from(buf).buffer
+}
+
+test("readRoster: 링크 걸린 이메일과 $ 가 든 XLSX·XLS 명단은 같은 CSV 명단과 값이 같다", async () => {
+  const cells = [["성명", "이메일", "참가비($)"], ["홍길동", "hong@example.com", "$1,000"]]
+  const csv = await readRoster(enc('성명,이메일,참가비($)\n홍길동,hong@example.com,"$1,000"\n'), ".csv")
+  assert.deepEqual(csv, { columns: cells[0], rows: [cells[1]] })
+  assert.deepEqual(await readRoster(await xlsxRoster(cells, { B2: "mailto:hong@example.com" }), ".xlsx"), csv)
+
+  // HLink(0x01B8): ref8(B2) · hlinkClsid · 판 2 · 플래그(문자열로 저장한 모니커 0x101) · 글자 수(끝 NUL 포함) · 주소
+  const url = "mailto:hong@example.com\0", head = Buffer.alloc(36)
+  ;[1, 1, 1, 1].forEach((v, i) => head.writeUInt16LE(v, i * 2))
+  Buffer.from("d0c9ea79f9bace118c8200aa004ba90b", "hex").copy(head, 8)
+  ;[2, 0x101, url.length].forEach((v, i) => head.writeUInt32LE(v, 24 + i * 4))
+  const xls = makeXls([{ name: "명단", records: [...cells.flatMap((row, r) => row.map((v, c) => label(r, c, v))), rec(0x01b8, Buffer.concat([head, Buffer.from(url, "utf16le")]))] }])
+  const parsed = await parse(xls)
+  assert.ok(parsed.success && parsed.markdown.includes("](mailto:hong@example.com)"), "XLS 견본에 링크가 걸려 있어야 한다")
+  assert.deepEqual(await readRoster(xls, ".xls"), csv)
+})
+
+test("readRoster: XLSX 링크 칸은 보이는 글만, 사람이 적은 대괄호·역슬래시·태그 모양 글은 그대로", async () => {
+  const cells = [
+    ["성명", "누리집", "비고"],
+    ["가", "기관 [본부]", "[공지] 안내"],
+    ["나", "", "[별표 1](제3조 관련)"],
+    ["다", "", "C:\\_자료\\$x\\"],
+    ["라", "", "H<sub>2 a\\<b &#91;"],
+  ]
+  const r = await readRoster(await xlsxRoster(cells, { B2: "https://example.com/a(1)?b=$2" }), ".xlsx")
+  assert.deepEqual([r.columns, ...r.rows], cells)
 })
 
 test("rosterFileNames: 기본은 성명 열, 틀의 {열}, 못 쓰는 글자 · 빈 이름 · 겹치는 이름", () => {

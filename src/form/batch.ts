@@ -5,7 +5,7 @@
  */
 
 import { parse } from "../parse.js"
-import { KordocError } from "../utils.js"
+import { KordocError, unescapeLinkLabel } from "../utils.js"
 import { decodeText } from "../shared/input-file.js"
 import { fillHwpx, type HwpxFillResult } from "./filler-hwpx.js"
 import type { FillInput } from "./match.js"
@@ -43,10 +43,22 @@ export function parseCsv(text: string): string[][] {
   return rows
 }
 
+/** 칸 전체가 링크 하나인 글 "[글](주소)" (xlsx/sheet-links 가 입히는 꼴, 주소는 sanitizeHref 를 거친 것) */
+const CELL_LINK = /^\[([^[\]]*)\]\((?:https?:|mailto:|tel:|#)[^()\s<>"'`]*\)$/i
+
+/**
+ * 파서의 칸 글 → 엑셀에 보이는 글: 링크는 글만, \$ 는 $, \<sub> 는 <sub>. 파서가 넣은 표기만 되돌린다. unescapeGfm 은 사람이 적은
+ * 역슬래시("C:\_자료")까지 지운다. 종전엔 이메일이 "[주소](mailto:주소)" 로, $1,000 이 "\$1,000" 으로 채워졌다
+ */
+function shownText(text: string): string {
+  const link = CELL_LINK.exec(text)
+  return (link ? unescapeLinkLabel(link[1]) : text).replace(/\\(?=\$|<\/?(?:u|sup|sub)>)/g, "")
+}
+
 /** 첫 표(2행 이상) — 시트 제목 문단 등은 건너뛴다 */
 function firstTable(blocks: IRBlock[]): string[][] | undefined {
   for (const b of blocks) {
-    if (b.type === "table" && b.table && b.table.rows >= 2) return b.table.cells.map(r => r.map(c => c.text))
+    if (b.type === "table" && b.table && b.table.rows >= 2) return b.table.cells.map(r => r.map(c => shownText(c.text)))
   }
   return undefined
 }
