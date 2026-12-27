@@ -23,7 +23,7 @@ import { depthCutWarning } from "../shared/xml.js"
 import { excelObjects } from "../shared/excel-object.js"
 import { applyCoreProperties } from "../shared/core-props.js"
 import { openOoxml } from "../shared/ooxml-package.js"
-import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, joinDeletedParagraphs, matchesLocal, parseXml } from "./xml.js"
+import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, joinDeletedParagraphs, MARKER_RE, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
 import { formFieldValue, HIDDEN_RUN_RE, markStyleHidden, parseFootnotes } from "./inline.js"
 import { collectTextboxParagraphs, endSection, nestBulletItems, parseParagraph, parseTable } from "./blocks.js"
@@ -80,6 +80,10 @@ function splitTextParagraph(p: Element, leading: number): Element[] | undefined 
   let current = pieces[0]
   for (const el of effectiveChildElements(p)) {
     if (matchesLocal(el, "pPr")) { current.appendChild(el.cloneNode(true)); continue }
+    // 책갈피·맞춤법 표지·메모 범위는 글도 자리도 없다. 종전엔 이런 표지가 하나만 있어도 가르지 않아 다른 쪽 글이 함께 나왔다
+    if (MARKER_RE.test(el.localName)) continue
+    // 쪽 표지를 품지 않은 링크는 통째로 한 조각에 든다
+    if (matchesLocal(el, "hyperlink") && !findElements(el, "lastRenderedPageBreak").length) { current.appendChild(el.cloneNode(true)); continue }
     if (!matchesLocal(el, "r")) return
     const children = effectiveChildElements(el)
     const style = children.find(c => matchesLocal(c, "rPr"))
