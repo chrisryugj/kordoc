@@ -344,8 +344,16 @@ function patchHtmlTableRows(
       return cells
     },
     shownBits: (oi, c) => shownBits(htmlCellInnerToLines(replica[oi].cells[c].inner, literal).lines.join("\n")),
-    patchMatched: (oi, ei) => patchHtmlRowPair(table, scanTable, replica, editedRows, oi, ei, ctx, skip, depth),
+    spans: { orig: replica.map(row => row.cells), edited: editedRows.map(row => row.cells) },
+    patchMatched: (oi, ei, moved) => moved
+      ? patchHtmlRowPair(table, scanTable, replica, [likeRowSpans(replica[oi], editedRows[ei])], oi, 0, ctx, skip, depth)
+      : patchHtmlRowPair(table, scanTable, replica, editedRows, oi, ei, ctx, skip, depth),
   })
+}
+
+/** 행을 더하고 빼며 이미 옮긴 rowspan 을 원래 값으로 둔 편집 행 */
+export function likeRowSpans(orig: HtmlRowInfo, edited: HtmlRowInfo): HtmlRowInfo {
+  return { ...edited, cells: edited.cells.map((cell, c) => ({ ...cell, rowSpan: orig.cells[c].rowSpan })) }
 }
 
 /** 셀 내 중첩표 k번째 IRTable/ScanTable 쌍을 찾아 재귀 패치 */

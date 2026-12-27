@@ -102,6 +102,8 @@ export interface ScanCell {
   tables: ScanTable[]
   /** <hp:cellAddr> 태그 범위 (자기닫힘=태그 전체, 펼친형=여는 태그) — rowAddr 재작성용 */
   addrTagRange?: { start: number; end: number }
+  /** <hp:cellSpan> 태그 범위: rowSpan 재작성용 */
+  spanTagRange?: { start: number; end: number }
   /** <hp:tc name="…"> — kordoc 생성기의 왕복 마커(`__kordoc_h1` 등) 판독용 */
   name?: string
   /** 글상자를 뺀 칸 글. 스캔이 채우지 않고 filler-hwpx 가 처음 볼 때 적어 둔다 */
@@ -469,6 +471,7 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
           const rs = parseInt(getAttr(attrsRaw, "rowSpan") || "1", 10)
           cell.colSpan = isNaN(cs) || cs < 1 ? 1 : cs
           cell.rowSpan = isNaN(rs) || rs < 1 ? 1 : rs
+          cell.spanTagRange = { start: m.index, end: m.index + full.length }
         }
       }
       continue
@@ -562,6 +565,7 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
           const rs = parseInt(getAttr(attrsRaw, "rowSpan") || "1", 10)
           cell.colSpan = isNaN(cs) || cs < 1 ? 1 : cs
           cell.rowSpan = isNaN(rs) || rs < 1 ? 1 : rs
+          cell.spanTagRange = { start: m.index, end: contentStart }
         }
       }
     } else if (local === "header" || local === "footer") {

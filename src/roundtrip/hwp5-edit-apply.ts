@@ -13,11 +13,12 @@ import { noteObjectMove, planCellEdit, skipObjectMove, type CellPlan } from "./c
 import { besideBox, cellBox5, skipBoxPara } from "./check-box.js"
 import { cellHeads, headedCellEdit, newRowHeads, noteHeads, type CellHeads } from "./cell-heads.js"
 import { stageTableRows, stageRowOps, rowOpsFromPairs, type RowTemplate } from "./hwp5-table-rows.js"
+import { movedStarts, ROWSPAN_SKIP } from "./row-order.js"
 import { findRuns, keptRestyled, knownFlags, planRunEdits, prepareFallback, sameCellText, styledText, type CellEdit, type StyledText } from "./text-fallback.js"
 import { alignUnits, looseRaw, normForMatch, rereadsDifferent, REREAD_SKIP, parseGfmTable, summarize, isInlineColumnTable, oneCellLines, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, literalMarks, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, isNotedLine, notelessCellLines, NOTED_LINES_SKIP, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
 import { markBreaks, breaksToLines } from "../table/break-marks.js"
 import { CELL_BR, hasNonTextMarkup, MD_LINK } from "../table/md-escape.js"
-import { cellMarkdown, patchColumnCells, stripCellTokens, extractCellTokens, extractImgTags, cellStyledLines, cellEmphasisMissed, cellLineRestyled, cellLinesRestyled, matchesOutsideNested, notelessCell, notelessText, oneCellChunk, CELL_COMPLEX_SKIP, EMPHASIS_NOTE, STYLE_ONLY_SKIP } from "./table-patch.js"
+import { cellMarkdown, patchColumnCells, stripCellTokens, extractCellTokens, extractImgTags, likeRowSpans, cellStyledLines, cellEmphasisMissed, cellLineRestyled, cellLinesRestyled, matchesOutsideNested, notelessCell, notelessText, oneCellChunk, CELL_COMPLEX_SKIP, EMPHASIS_NOTE, STYLE_ONLY_SKIP } from "./table-patch.js"
 import { cellLineStyles, type HwpCharBook, type HwpInsertStyle } from "./hwp5-char-shape.js"
 import { styledInline, flagsPerChar, restyledKept } from "./inline-edit.js"
 import { stageParaPatch } from "./hwp5-para-stage.js"
@@ -490,25 +491,24 @@ function patchHtmlCells5Raw(
   if (!editedRows) return skip("EDIT_FORMAT", "편집된 HTML 표 파싱 실패")
   let applied = 0
   if (editedRows.length !== replica.length) {
-    // 행 더하기·빼기 — 사본 행 번호가 소스맵 행 번호와 같은 표만. 새 행은 세로로 합친 칸 없이 글 칸
+    // 행 더하기·빼기 — 사본 행 번호가 소스맵 행 번호와 같은 표만. 새 행은 글 칸
     const eds = editedRows
     const sameRows = replica.length === scanTable.rows && replica.every((row, r) => row.cells.every(c => c.gridR === r))
     const key = (cells: Array<{ inner: string }>) => cells.map(c => c.inner).join("\u0001")
     const literal = literalMarks(origRaw)
     const plan = sameRows ? rowOpsFromPairs(alignUnits(replica.map(r => key(r.cells)), eds.map(r => key(r.cells))), e => {
-      const row = eds[e].cells
-      if (row.some(c => c.rowSpan !== 1)) return null
-      const lines = row.map(c => htmlCellInnerToLines(c.inner, literal))
+      const lines = eds[e].cells.map(c => htmlCellInnerToLines(c.inner, literal))
       if (lines.some(l => l.hadNonText || l.lines.some(t => MD_LINK.test(t)))) return null
       // 강조 표지는 걷는다 (새 행 PARA_TEXT 에 "**합계**" 가 글자로 들어갔다). 링크는 GFM 새 행과 같이 건너뛴다
       return lines.map(l => l.lines.map(t => styledInline(t).plain))
-    }, ctx.charBook && (e => eds[e].cells.map(c => htmlCellInnerToLines(c.inner, literal).lines)), e => eds[e].cells.map(c => c.colSpan)) : null
+    }, ctx.charBook && (e => eds[e].cells.map(c => htmlCellInnerToLines(c.inner, literal).lines))) : null
+    const orig = replica.map(r => r.cells), edited = eds.map(r => r.cells), moved = plan && movedStarts(orig, edited, table.cols, plan.matched)
     // 첨자·강조 조각은 그 비트의 글자 모양 구간으로 (평문으로 쓰면 "10<sup>4</sup>" 가 "104" 가 됐다)
-    const n = plan ? stageRowOps(ctx.scans[scanTable.sectionIndex], scanTable, plan.ops, ctx.charBook, rowTemplate(table, scanTable, ctx.skipped)) : null
-    if (n === null || !plan) return skip("TABLE_ROW_CHANGE", "표 행 추가/삭제는 미지원 (표 구조 변경)")
+    const n = plan ? stageRowOps(ctx.scans[scanTable.sectionIndex], scanTable, plan.ops, ctx.charBook, rowTemplate(table, scanTable, ctx.skipped), { orig, edited, moved }) : null
+    if (n === null || !plan) return skip("TABLE_ROW_CHANGE", plan && !moved && orig.some(r => r.some(c => c.rowSpan > 1)) ? ROWSPAN_SKIP : "표 행 추가/삭제는 미지원 (표 구조 변경)")
     applied += n
+    editedRows = plan.matched.map(([o, e]) => moved ? likeRowSpans(replica[o], eds[e]) : eds[e])
     replica = plan.matched.map(([o]) => replica[o])
-    editedRows = plan.matched.map(([, e]) => eds[e])
   }
 
   for (let r = 0; r < replica.length; r++) {
