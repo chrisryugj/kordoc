@@ -928,6 +928,7 @@ async function notesText(zip: JSZip, rels: Map<string, Rel>, warnings: ParseWarn
   readNotes.set(file.name, page)
   const tree = findPath(parseXml(await readZipEntry(file, "xml"), warnings, file.name).documentElement, "cSld", "spTree")
   if (tree) spendText(text, xmlTextLength(tree))
+  const { links } = tree ? await readRels(zip, file.name, warnings) : { links: undefined }
   const paras: Para[] = []
   // 새 기능(수식 a14:m 등)이 든 도형은 mc:AlternateContent 로 감싸 저장한다: 슬라이드와 같이 Choice 쪽을 읽는다. 종전엔 노트가 통째로 빠졌다
   const shapes = tree ? elementChildren(tree).flatMap(el => localName(el) === "AlternateContent" ? choiceChildren(el) : [el]) : []
@@ -935,7 +936,7 @@ async function notesText(zip: JSZip, rels: Map<string, Rel>, warnings: ParseWarn
     if (localName(sp) !== "sp") continue
     const txBody = findChildByLocalName(sp, "txBody")
     // 펼침 인자로 넘기지 않는다: 노트 문단 20만 개가 호출 스택을 넘겨 문서 전체가 실패했다
-    if (placeholderType(sp) === "body" && txBody) for (const p of bodyParagraphs(txBody)) paras.push(p)
+    if (placeholderType(sp) === "body" && txBody) for (const p of bodyParagraphs(txBody, links)) paras.push(p)
   }
   if (tree) depthCutWarning(tree, `PPTX ${file.name}`, warnings)
   return notesBody(paras)

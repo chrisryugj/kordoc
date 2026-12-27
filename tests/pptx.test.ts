@@ -43,6 +43,8 @@ interface SlideSpec {
   notesXml?: string
   /** 슬라이드 rels 에 추가할 <Relationship> */
   rels?: string
+  /** 노트 슬라이드 rels 에 추가할 <Relationship> */
+  notesRels?: string
 }
 
 /** 최소 PPTX 생성 — slides 는 발표 순서. 파일 번호는 order 로 뒤섞을 수 있다 */
@@ -75,6 +77,10 @@ ${slides.map((_, i) => `<Relationship Id="rId${i + 10}" Type="${REL}/slide" Targ
     if (s.notes !== undefined || s.notesXml !== undefined) {
       rels += `<Relationship Id="rIdN" Type="${REL}/notesSlide" Target="../notesSlides/notesSlide${n}.xml"/>`
       zip.file(`ppt/notesSlides/notesSlide${n}.xml`, slide(sp("sldImg", "") + sp("body", s.notesXml ?? para(s.notes!))))
+      if (s.notesRels !== undefined) {
+        zip.file(`ppt/notesSlides/_rels/notesSlide${n}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${s.notesRels}</Relationships>`)
+      }
     }
     zip.file(`ppt/slides/_rels/slide${n}.xml.rels`, `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`)
@@ -331,6 +337,22 @@ describe("PPTX 파서", () => {
     assert.equal(result.success, true)
     if (!result.success) return
     assert.equal(result.blocks.find(b => b.quote)?.text, "발표자 노트:\n\n- 가\n- 나")
+  })
+
+  it("발표자 노트의 외부 하이퍼링크를 [글](주소)로 보존하고 위험 스킴은 평문으로 둔다", async () => {
+    const linked = `<a:p><a:r><a:t>출처: </a:t></a:r>`
+      + `<a:r><a:rPr><a:hlinkClick r:id="rId1"/></a:rPr><a:t>참고 </a:t></a:r>`
+      + `<a:r><a:rPr><a:hlinkClick r:id="rId1"/></a:rPr><a:t>자료</a:t></a:r>`
+      + `<a:r><a:t> 및 </a:t></a:r>`
+      + `<a:r><a:rPr><a:hlinkClick r:id="rId2"/></a:rPr><a:t>차단</a:t></a:r></a:p>`
+    const notesRels = `<Relationship Id="rId1" Type="${REL}/hyperlink" Target="https://example.com/spec" TargetMode="External"/>`
+      + `<Relationship Id="rId2" Type="${REL}/hyperlink" Target="javascript:alert(1)" TargetMode="External"/>`
+    const buffer = await createPptx([{ xml: slide(sp("title", para("개요"))), notesXml: linked, notesRels }])
+    const result = await parse(buffer)
+    assert.equal(result.success, true)
+    if (!result.success) return
+    assert.equal(result.blocks.find(b => b.quote)?.text, "발표자 노트: 출처: [참고 자료](https://example.com/spec) 및 차단")
+    assert.ok(result.markdown.includes("> 발표자 노트: 출처: [참고 자료](https://example.com/spec) 및 차단"))
   })
 
   it('show="false"인 슬라이드의 제목과 노트는 제외하고 원래 쪽 번호는 유지한다', async () => {
