@@ -15,10 +15,10 @@ function utf16z(d: Buffer, start: number, end: number): string {
   return z < 0 ? s : s.slice(0, z)
 }
 
-/** HLink 레코드 → 왼쪽 위 칸과 바깥 주소(거르기 전), 주소 문서 안 위치(location). 바깥 주소가 없거나 잘린 레코드면 null */
-export function decodeHLink(d: Buffer): { row: number; col: number; url: string; location?: string } | null {
+/** HLink 레코드 → 링크를 건 칸 범위와 바깥 주소(거르기 전), 주소 문서 안 위치(location). 바깥 주소가 없거나 잘린 레코드면 null */
+export function decodeHLink(d: Buffer): { row: number; col: number; endRow: number; endCol: number; url: string; location?: string } | null {
   if (d.length < 32) return null
-  const row = d.readUInt16LE(0), col = d.readUInt16LE(4)
+  const row = d.readUInt16LE(0), endRow = d.readUInt16LE(2), col = d.readUInt16LE(4), endCol = d.readUInt16LE(6)
   let at = 24
   if (d.readUInt32LE(at) !== 2) return null  // streamVersion MUST 2
   const flags = d.readUInt32LE(at + 4)
@@ -51,7 +51,7 @@ export function decodeHLink(d: Buffer): { row: number; col: number; url: string;
   // hlstmfHasLocationStr: 모니커 뒤 location 은 그 주소 문서 안 위치(XLSX location 과 같다). 잘렸으면 링크를 내지 않는다
   const location = flags & 0x08 ? hstr() : undefined
   if (location === null) return null
-  return { row, col, url, ...(location ? { location } : {}) }
+  return { row, col, endRow, endCol, url, ...(location ? { location } : {}) }
 }
 
 /** 연산자 토큰이 스택에서 꺼내는 수: 0x03(PtgAdd)~0x11(PtgRange)은 둘, 0x12(PtgUplus)~0x14(PtgPercent)는 하나. [MS-XLS] 2.5.198.25 */

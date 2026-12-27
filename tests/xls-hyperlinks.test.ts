@@ -1,6 +1,6 @@
 /**
  * XLS 칸 하이퍼링크: [MS-XLS] 2.4.140 HLink(0x01B8) = ref8(Ref8U) · hlinkClsid(16) · hyperlink([MS-OSHARED] 2.3.7.1 Hyperlink Object).
- * 바깥 주소(URL 모니커·문자열로 저장한 모니커)가 있는 링크는 XLSX 칸 링크와 같은 "[글](주소)" 로, 범위 링크는 왼쪽 위 칸에만 입힌다.
+ * 바깥 주소(URL 모니커·문자열로 저장한 모니커)가 있는 링크는 XLSX 칸 링크와 같은 "[글](주소)" 로, 범위 링크는 범위 안 글 있는 칸마다 입힌다.
  * 같은 문서 안 위치만 있는 링크·파일 모니커는 바깥 주소가 아니라 글 그대로(XLSX 와 같다)
  */
 
@@ -84,10 +84,11 @@ describe("XLS 칸 하이퍼링크(HLink)", () => {
     assert.match(out, /\[가기\]\(http:\/\/example\.org\/\)/)
   })
 
-  it("범위 링크는 왼쪽 위 칸에만, 숫자 칸에도 입힌다", async () => {
+  it("범위 링크는 범위 안 글 있는 칸마다, 숫자 칸에도 입힌다", async () => {
     const out = await md([label(0, 0, "a"), label(0, 1, "b"), number(1, 0, 42), label(1, 1, "옆"), hlink(1, 1, 0, 1, { url: "https://example.com/" })])
     assert.match(out, /\[42\]\(https:\/\/example\.com\/\)/)
-    assert.doesNotMatch(out, /\[옆\]/)
+    assert.match(out, /\[옆\]\(https:\/\/example\.com\/\)/)
+    assert.doesNotMatch(out, /\[[ab]\]/)
   })
 
   it("문서 안 위치만 있는 링크·파일 모니커·허용하지 않는 스킴은 글 그대로", async () => {
