@@ -355,6 +355,26 @@ describe("PPTX 파서", () => {
     assert.ok(result.markdown.includes("> 발표자 노트: 출처: [참고 자료](https://example.com/spec) 및 차단"))
   })
 
+  it("노트나 슬라이드의 관계 파일이 비었거나 XML 이 아니어도 글은 내고 경고한다. 발표 순서를 정하는 관계는 실패로 알린다", async () => {
+    const linked = `<a:p><a:r><a:rPr><a:hlinkClick r:id="rId1"/></a:rPr><a:t>자료</a:t></a:r></a:p>`
+    const buffer = await createPptx([{ xml: slide(sp("title", para("개요"))), notesXml: linked, notesRels: "" }])
+    const broken = async (path: string, body: string) => {
+      const zip = await JSZip.loadAsync(buffer)
+      assert.ok(zip.file(path), path)
+      zip.file(path, body)
+      return parse(await zip.generateAsync({ type: "arraybuffer" }))
+    }
+    for (const body of ["", "\u0001zz"]) {
+      const notes = await broken("ppt/notesSlides/_rels/notesSlide1.xml.rels", body)
+      assert.ok(notes.success && notes.markdown.includes("> 발표자 노트: 자료"), JSON.stringify(notes))
+      assert.ok(notes.warnings?.some(w => w.code === "PARTIAL_PARSE" && w.message.includes("notesSlide1.xml.rels")))
+      const slideRels = await broken("ppt/slides/_rels/slide1.xml.rels", body)
+      assert.ok(slideRels.success && slideRels.markdown.includes("개요"), JSON.stringify(slideRels))
+      assert.ok(slideRels.warnings?.some(w => w.code === "PARTIAL_PARSE" && w.message.includes("slide1.xml.rels")))
+      assert.equal((await broken("ppt/_rels/presentation.xml.rels", body)).success, false)
+    }
+  })
+
   it('show="false"인 슬라이드의 제목과 노트는 제외하고 원래 쪽 번호는 유지한다', async () => {
     const result = await parse(await createPptx([
       { xml: slide(sp("title", para("첫 장")), ' show="true"') },

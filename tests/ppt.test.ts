@@ -87,6 +87,8 @@ interface Slide {
   /** 슬라이드 목록 글 [textType, 글, StyleTextPropAtom, 뒤에 붙일 레코드]:도형의 ref 가 가리킨다 */
   outline?: [number, string, Buffer?, Buffer[]?][]
   notes?: string
+  /** 노트 글 뒤에 둘 레코드(링크 범위 등) */
+  notesAfter?: Buffer[]
   hidden?: boolean
   /** 슬라이드 꼬리표 그릇(SlideProgTagsContainer)에 담을 레코드 */
   tags?: Buffer
@@ -151,7 +153,7 @@ function buildStream(slides: Slide[], opts: StreamOpts = {}): Built {
   }
   const notesRec = (i: number) => box(0x03f0, [
     rec(0x03f1, u32(slideIds[i], 0), 1),
-    drawing([shape({ ph: 0x0b }), shape({ ph: 0x0c, text: [2, slides[i].notes!] })]),
+    drawing([shape({ ph: 0x0b }), shape({ ph: 0x0c, text: [2, slides[i].notes!], ...(slides[i].notesAfter ? { after: slides[i].notesAfter } : {}) })]),
   ])
 
   const parts: Buffer[] = []
@@ -706,6 +708,11 @@ describe("PPT 글 링크", () => {
   it("슬라이드 목록 글(개체 틀)의 링크도 읽는다", async () => {
     const r = await md([{ shapes: [shape({ ph: 1, ref: 0 })], outline: [[BODY, "첫 항목\r참고 사이트", undefined, [interactive(1), textRange(8, 11)]]] }], undefined, { hyperlinks })
     assert.ok(r.markdown.includes("- 참고 [사이트](https://a.example/x_%281%29)"), r.markdown)
+  })
+
+  it("발표자 노트의 링크도 [글](주소) 로, 허용하지 않는 주소는 글만 (PPTX 와 같다)", async () => {
+    const r = await md([{ shapes: [shape({ text: [OTHER, "본문"] })], notes: "출처: 참고 자료\r차단", notesAfter: [interactive(1), textRange(4, 9), interactive(3), textRange(10, 12)] }], undefined, { hyperlinks })
+    assert.equal(r.markdown.trim(), "본문\n\n> 발표자 노트: 출처: [참고 자료](https://a.example/x_%281%29)\n> \n> 차단")
   })
 
   it("링크가 아닌 것은 글 그대로: 올리면 할 일·슬라이드 건너뛰기·허용하지 않는 주소·목록에 없는 번호·바깥 개체 목록이 없는 문서", async () => {

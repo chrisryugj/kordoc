@@ -21,7 +21,7 @@
  * Symbol 글꼴: 글자 run 의 symbolFontRef(없으면 fontRef) → FontCollection 이름이 Symbol 이면 U+F0xx 를 Symbol 글꼴표로.
  * 워드아트: 글상자 없는 도형의 속성표 gtextUNICODE → 문단.
  * 그림: 그림 도형의 pib → 문서 BStore → Pictures 스트림의 BLIP 을 그리는 차례 그대로 image 블록으로, 설명(imageAlt)은 속성표 wzDescription(pictures.ts).
- * 글 링크: 글 뒤 누르면 할 일(주소 열기)·글 범위 짝 → 문서 바깥 개체 목록의 링크 주소, PPTX 와 같은 "[글](주소)"(발표자 노트는 PPTX 처럼 글만).
+ * 글 링크: 글 뒤 누르면 할 일(주소 열기)·글 범위 짝 → 문서 바깥 개체 목록의 링크 주소, PPTX 와 같은 "[글](주소)"(발표자 노트도).
  * 표: 그룹 도형의 tableProperties fIsTable → 칸 사각형(OfficeArtChildAnchor) 모서리로 격자, 덮는 칸은 병합(PPTX 와 같은 buildTable).
  * 메모: 슬라이드 꼬리표 "___PPT10" 의 Comment10Container → 결과 memos(붙은 글은 PPTX 옛 메모처럼 슬라이드 제목).
  * 읽는 순서: 기본은 그리는 순서, pptxOrder "position" 이면 도형 자리로 PPTX 와 같은 자르기(order.ts).
@@ -739,7 +739,7 @@ export async function parsePptDocument(buffer: ArrayBuffer, options?: ParseOptio
       else pushShape(s, page, blocks, inherited, slideNumber)
     }
     // 노트의 글머리·번호는 문단이 정한 것만(PPTX 와 같다):마스터 양식은 보지 않는다
-    const body = (notes.get(entry.slideId) ?? []).flatMap(s => paragraphs(s.text, s.styles, slideNumber))
+    const body = (notes.get(entry.slideId) ?? []).flatMap(s => paragraphs(s.text, s.styles, slideNumber, s.links))
     for (const p of body) if (p.autoNum && p.bullet === "unordered") p.bullet = "ordered"
     const text = notesBody(body)
     if (text) blocks.push({ type: "paragraph", text, quote: true, preserveWhitespace: true, pageNumber: page })

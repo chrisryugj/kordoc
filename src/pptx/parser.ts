@@ -137,7 +137,17 @@ async function readRels(zip: JSZip, part: string, warnings?: ParseWarning[]): Pr
   const dir = slash >= 0 ? part.slice(0, slash) : ""
   const file = zip.file(`${dir ? dir + "/" : ""}_rels/${part.slice(slash + 1)}.rels`)
   if (!file) return { rels, links }
-  const doc = parseXml(await readZipEntry(file, "xml"), warnings, file.name)
+  const xml = await readZipEntry(file, "xml")
+  let doc: Document
+  try {
+    doc = parseXml(xml, warnings, file.name)
+  } catch (err) {
+    // 비었거나 XML 이 아닌 관계 파일 하나로 문서 전체가 실패했다: 링크·그림만 빼고 글은 낸다(DOCX 와 같다).
+    // 발표 순서를 정하는 관계는 그대로 실패로 알린다 — 없으면 모든 장이 빠진 빈 결과가 성공으로 나간다
+    if (part === "ppt/presentation.xml") throw err
+    warnings?.push({ code: "PARTIAL_PARSE", message: `PPTX 관계(${file.name}) 읽기 실패, 링크·그림 생략: ${err instanceof Error ? err.message : String(err)}` })
+    return { rels, links }
+  }
   for (const rel of childrenByLocalName(doc.documentElement, "Relationship")) {
     const id = getAttr(rel, "Id")
     const target = getAttr(rel, "Target")
