@@ -596,6 +596,31 @@ describe("DOCX 하이퍼링크 (손실 수정)", () => {
     assert.ok(result.markdown.includes("[필드링크](https://example.com/field)"), `markdown: ${result.markdown}`)
   })
 
+  it("필드코드 HYPERLINK 의 따옴표 없는 주소·책갈피 → [text](url)", async () => {
+    const shown = async (instr: string) => {
+      const code = instr.replace(/&/g, "&amp;").replace(/"/g, "&quot;")
+      const run = (xml: string) => `<w:r>${xml}</w:r>`
+      const complex = run(`<w:fldChar w:fldCharType="begin"/>`) + run(`<w:instrText xml:space="preserve"> ${code} </w:instrText>`)
+        + run(`<w:fldChar w:fldCharType="separate"/>`) + run("<w:t>링크</w:t>") + run(`<w:fldChar w:fldCharType="end"/>`)
+      const simple = `<w:fldSimple w:instr=" ${code} ">${run("<w:t>링크</w:t>")}</w:fldSimple>`
+      const result = await parse(await createDocx(`<w:p>${complex}</w:p><w:p>${simple}</w:p>`))
+      assert.ok(result.success)
+      const [a, b] = result.markdown.trim().split("\n\n")
+      assert.equal(a, b, instr)
+      return a
+    }
+    assert.equal(await shown(`HYPERLINK http://www.example.com/`), "[링크](http://www.example.com/)")
+    assert.equal(await shown(`HYPERLINK https://example.com/a?b=1&c=2 \\o "도움말 글"`), "[링크](https://example.com/a?b=1&c=2)")
+    // 종전엔 바깥 주소를 잃고 이 문서 안 책갈피(#sec)로 가는 링크가 됐다
+    assert.equal(await shown(`HYPERLINK https://example.com/page \\l "sec"`), "[링크](https://example.com/page#sec)")
+    assert.equal(await shown(`HYPERLINK "https://example.com/page" \\l sec`), "[링크](https://example.com/page#sec)")
+    assert.equal(await shown(`HYPERLINK \\l _Toc1 \\h`), "[링크](#_Toc1)")
+    // 스위치와 따옴표 안 글은 주소·책갈피가 아니다
+    assert.equal(await shown(`HYPERLINK \\t _blank`), "링크")
+    assert.equal(await shown(`HYPERLINK "https://example.com/" \\o "앞 \\l 뒤"`), "[링크](https://example.com/)")
+    assert.equal(await shown(`HYPERLINK javascript:alert(1)`), "링크")
+  })
+
   it("내부 앵커 하이퍼링크(w:anchor) → [text](#anchor)", async () => {
     const buffer = await createDocx(
       `<w:p><w:hyperlink w:anchor="_Toc123"><w:r><w:t>목차항목</w:t></w:r></w:hyperlink></w:p>`,
