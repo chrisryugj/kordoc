@@ -272,6 +272,23 @@ describe("PPTX 파서", () => {
     assert.equal(result.blocks.find(b => b.type === "table")?.pageNumber, 1)
   })
 
+  it("병합 연속 칸을 hMerge·vMerge=\"true\" 로 적어도 가려진 칸 글을 내지 않는다", async () => {
+    const tc = (text: string, attrs = "") => `<a:tc${attrs}><a:txBody><a:bodyPr/>${para(text)}</a:txBody></a:tc>`
+    const table = (on: string, off: string) => `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="t"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm/>`
+      + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblGrid><a:gridCol w="1"/><a:gridCol w="1"/><a:gridCol w="1"/></a:tblGrid>`
+      + `<a:tr h="1">${tc("부서", ` rowSpan="2"`)}${tc("1분기", ` gridSpan="2"`)}${tc("1분기", ` hMerge="${on}"`)}</a:tr>`
+      + `<a:tr h="1">${tc("부서", ` vMerge="${on}"`)}${tc("계획", ` hMerge="${off}"`)}${tc("실적", ` vMerge="${off}"`)}</a:tr>`
+      + `</a:tbl></a:graphicData></a:graphic></p:graphicFrame>`
+    for (const [on, off] of [["1", "0"], ["true", "false"]]) {
+      const result = await parse(await createPptx([{ xml: slide(table(on, off)) }]))
+      assert.ok(result.success)
+      const t = result.blocks.find(b => b.type === "table")?.table
+      assert.ok(t)
+      assert.deepEqual(t.cells.map(row => row.map(c => c.text)), [["부서", "1분기", ""], ["", "계획", "실적"]], on)
+      assert.deepEqual([t.cells[0][0].rowSpan, t.cells[0][1].colSpan], [2, 2], on)
+    }
+  })
+
   it("발표자 노트는 그 쪽 끝의 인용 문단이 된다", async () => {
     const buffer = await createPptx([{ xml: slide(sp("title", para("일정 안내"))), notes: "질의응답 시간을 10분 확보" }])
     const result = await parse(buffer)
