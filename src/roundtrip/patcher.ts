@@ -18,7 +18,7 @@ import JSZip from "jszip"
 import { parseHwpxDocument } from "../hwpx/parser.js"
 import { blocksToMarkdown, isEmptyColumnTable } from "../table/builder.js"
 import { normalizedSimilarity } from "../diff/text-diff.js"
-import type { ExtractedImage, IRBlock, IRTable, PatchOptions, PatchResult, PatchSkip, PatchSkipCode, DiffResult, BlockDiff } from "../types.js"
+import type { ExtractedImage, IRBlock, PatchOptions, PatchResult, PatchSkip, PatchSkipCode, DiffResult, BlockDiff } from "../types.js"
 import type { SkipFn, SkipWhy } from "./skip-why.js"
 import {
   scanSectionXml, buildParagraphSplices, markerRunSplices, applySplices, changedLinesegRemovalSplices, findElementEnd,
@@ -35,6 +35,7 @@ import { markBreaks, breaksToLines, sameLines } from "../table/break-marks.js"
 import { CELL_BR } from "../table/md-escape.js"
 import { maskMath, sameMaths } from "../math-span.js"
 import { patchGfmTable, patchHtmlTable, patchTextChunkTable, EMPHASIS_NOTE, STYLE_ONLY_SKIP } from "./table-patch.js"
+import { mergedTablesAsRead, tightTable } from "./table-form.js"
 import { appendBorderFills, createBorderVariants, type BorderVariants } from "./border-variants.js"
 import { collectMaxNumericId, injectCellBorderFill, buildTableParagraphXml } from "./table-insert.js"
 import { resolveSectionEntryNames } from "./hwpx-entries.js"
@@ -278,8 +279,8 @@ export async function patchHwpx(
     const issues = replacements.size > 0 ? checkPatchIntegrity(original, data, replacements, edited, swapped.renames, dropped) : []
     if (issues.length) return { success: false, applied, skipped, error: `패치본 무결성 검사 실패 — 패치 중단: ${issues.join("; ")}` }
     try {
-      const got = joinBoxLines(splitMarkdownUnits((await reparse(data)).markdown), boxed).map(breaksShown)
-      const want = filledBoxesAsText(renumberImages(editedUnits, origParsed.images, (await reparse(data)).images)).map(breaksShown)
+      const got = mergedTablesAsRead(joinBoxLines(splitMarkdownUnits((await reparse(data)).markdown), boxed)).map(breaksShown)
+      const want = mergedTablesAsRead(renumberImages(editedUnits, origParsed.images, (await reparse(data)).images)).map(breaksShown)
       verification = diffUnitLists(got, want)
       dropPlacementNotes(skipped, verification)
       noteMovedParas(skipped, got, want, added)
@@ -799,7 +800,7 @@ function textUnitInline(raw: string, block: IRBlock, sep = " "): string {
 // ─── 검증 diff ───────────────────────────────────────
 
 /** 검증 비교용: 강제 줄바꿈은 편집본이 <br>, 다시 읽은 글이 줄이라 줄로 맞춘다 (글자 "\<br>" 는 그대로) */
-export const breaksShown = (u: MdUnit): MdUnit => ({ ...u, raw: u.raw.replace(CELL_BR, "\n") })
+export const breaksShown = (u: MdUnit): MdUnit => ({ ...u, raw: (u.kind === "html-table" ? tightTable(u.raw) : u.raw).replace(CELL_BR, "\n") })
 
 /** 유닛 목록 diff → DiffResult (검증 리포트용) */
 export function diffUnitLists(a: MdUnit[], b: MdUnit[]): DiffResult {
@@ -826,19 +827,6 @@ export function diffUnitLists(a: MdUnit[], b: MdUnit[]): DiffResult {
     }
   }
   return { stats, diffs }
-}
-
-/** 글을 채운 1열 HTML 표(빈 입력 상자)를 다시 읽을 때 나오는 글 유닛으로 — 상자는 비어 있을 때만 표로 나온다. 유닛 수는 그대로 */
-export function filledBoxesAsText(units: MdUnit[]): MdUnit[] {
-  return units.map(u => {
-    const rows = u.kind === "html-table" ? parseHtmlTable(u.raw) : null
-    if (!rows?.length || rows.some(r => r.cells.length !== 1 || r.cells[0].colSpan > 1 || r.cells[0].rowSpan > 1)) return u
-    const cells = rows.map(r => htmlCellInnerToLines(r.cells[0].inner))
-    if (cells.some(c => c.hadNonText)) return u
-    const table: IRTable = { rows: rows.length, cols: 1, hasHeader: false, cells: cells.map(c => [{ text: c.lines.join("\n"), colSpan: 1, rowSpan: 1 }]) }
-    const text = splitMarkdownUnits(blocksToMarkdown([{ type: "table", table }]))
-    return text.length === 1 ? text[0] : u
-  })
 }
 
 function unitToBlock(u: MdUnit): IRBlock {

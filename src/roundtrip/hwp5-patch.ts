@@ -31,7 +31,8 @@ import {
   FLAG_COMPRESSED, FLAG_ENCRYPTED, FLAG_DISTRIBUTION, FLAG_DRM, FLAG_TRACK_CHANGES,
 } from "../hwp5/record.js"
 import type { ExtractedImage, IRBlock, PatchOptions, PatchResult, PatchSkip, DiffResult } from "../types.js"
-import { breaksShown, diffUnitLists, filledBoxesAsText, patchHwpx, patchInput, fallbackText } from "./patcher.js"
+import { breaksShown, diffUnitLists, patchHwpx, patchInput, fallbackText } from "./patcher.js"
+import { mergedTablesAsRead } from "./table-form.js"
 import { boxPictures, buildOrigUnits, joinSplitBoxes, type OrigUnit } from "./block-map.js"
 import { previewTextFromBlocks, PREVIEW_IMAGE_NOTE } from "./preview-text.js"
 import { fixTopLevelLastMark } from "./hwp5-cell-lines.js"
@@ -728,7 +729,7 @@ export async function patchHwp(
   if (options?.verify !== false) {
     try {
       reparsed ??= parseHwp5Document(Buffer.from(data), { layoutTables: "keep", keepTrailingEmptyCols })
-      const got = joinBoxLines(splitMarkdownUnits(reparsed.markdown), boxed).map(breaksShown), want = filledBoxesAsText(renumberImages(editedUnits, origParsed.images, reparsed.images)).map(breaksShown)
+      const got = mergedTablesAsRead(joinBoxLines(splitMarkdownUnits(reparsed.markdown), boxed)).map(breaksShown), want = mergedTablesAsRead(renumberImages(editedUnits, origParsed.images, reparsed.images)).map(breaksShown)
       verification = diffUnitLists(got, want)
       dropPlacementNotes(skipped, verification)
       noteMovedParas(skipped, got, want, added)
