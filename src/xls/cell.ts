@@ -69,7 +69,7 @@ export interface RawSheet {
   capped?: boolean
   /** 병합이 표 칸 상한에 닿아 뒤 병합을 담지 않았다 */
   mergesCapped?: boolean
-  /** 칸 하이퍼링크(HLink): 범위의 왼쪽 위 칸과 거르기 전 바깥 주소, 레코드 차례대로 */
+  /** 칸 하이퍼링크(HLink): 링크를 건 칸 범위와 거르기 전 바깥 주소, 레코드 차례대로 */
   links?: SheetLink[]
 }
 
@@ -356,7 +356,7 @@ export function extractSheetCells(
       case OP_HLINK: {
         // 칸 하이퍼링크: 칸 읽기와 같은 걸음에서 모은다(링크 칸은 칸 상한 안만 쓰이므로 링크도 그 수까지)
         const l = links.length < MAX_TABLE_CELLS ? decodeHLink(rec.data) : null
-        if (l && l.col < BIFF8_COLS) links.push({ row: l.row, col: l.col, target: l.url, ...(l.location ? { location: l.location } : {}) })
+        if (l && l.col < BIFF8_COLS) links.push({ row: l.row, col: l.col, endRow: l.endRow, endCol: l.endCol, target: l.url, ...(l.location ? { location: l.location } : {}) })
         break
       }
       // 보이지 않는 글(xlsx/invisible.ts): 숨긴 행·열과, 흰 글자를 보이게 하는 칠(조건부 서식의 범위, 시트 배경 그림)

@@ -71,38 +71,70 @@ export async function applySheetLinks(
   for (const el of links) {
     const rid = getAttr(el, "id")
     const target = rid ? rels.get(rid)?.target : undefined
-    const at = cellAt(getAttr(el, "ref") ?? "")
+    const [first, last] = (getAttr(el, "ref") ?? "").split(":")
+    const at = cellAt(first), end = last ? cellAt(last) : null
     // r:id 와 함께 든 location 은 그 대상 문서 안 위치다(ECMA-376 §18.3.1.47). location 만 있는 링크는 이 문서 안이라 그대로 둔다
     const location = getAttr(el, "location")
-    if (target && at) found.push({ row: at[0], col: at[1], target, ...(location ? { location } : {}) })
+    if (target && at) found.push({ row: at[0], col: at[1], ...(end ? { endRow: end[0], endCol: end[1] } : {}), target, ...(location ? { location } : {}) })
   }
   // 한 칸에 둘 다 있으면 칸에 건 <hyperlink> 를 쓴다(linkSheetCells 는 같은 칸의 첫 링크만 입힌다)
   for (const l of formulaLinks) found.push(l)
   return linkSheetCells(rows, found)
 }
 
-/** 칸 링크 하나: 칸(0 기준 행·열)과 거르기 전 주소, 그 주소 문서 안 위치(XLSX location·XLS HLink location) */
-export interface SheetLink { row: number; col: number; target: string; location?: string }
+/** 칸 링크 하나: 왼쪽 위 칸(0 기준 행·열)과 범위에 걸었으면 오른쪽 아래 칸, 거르기 전 주소, 그 주소 문서 안 위치(XLSX location·XLS HLink location) */
+export interface SheetLink { row: number; col: number; endRow?: number; endCol?: number; target: string; location?: string }
+
+/** 범위 링크를 펼치며 보는 칸 수와 새로 만드는 칸 글자 수(칸 글 + 주소)의 시트 상한. 시트 전체에 건 링크 수천 개나 긴 주소·긴 공유 문자열이
+ *  수십만 칸에 되풀이되는 것을 막는다. 칸 글도 센다: 같은 공유 문자열을 가리키는 칸들은 링크를 입히면 저마다 사본이 된다.
+ *  넘으면 그 뒤 범위 링크는 왼쪽 위 칸에만 입힌다 */
+const MAX_RANGE_VISITS = 2_000_000
+const MAX_RANGE_CHARS = 4_000_000
 
 /**
  * 칸 링크를 rows(행 → 열별 글)에 "[글](주소)" 로 입힌다. XLSX·XLS 가 같이 쓴다. 주소는 sanitizeHref 로 거르고(허용 스킴이 아니면 평문),
- * 글 없는 칸은 건너뛰며, 같은 칸에 링크가 둘이면 첫 것만. 입힌 칸 수
+ * 글 없는 칸은 건너뛰며, 같은 칸에 링크가 둘이면 첫 것만. 여러 칸을 고르고 건 링크는 범위 하나로 저장된다(ECMA-376 §18.3.1.47 의 ref,
+ * [MS-XLS] 2.4.140 의 ref8): 엑셀에서는 그 안 어느 칸을 눌러도 열리니 글 있는 칸마다 입힌다. 입힌 칸 수
  */
 export function linkSheetCells(rows: Map<number, string[]>, links: SheetLink[]): number {
-  let n = 0
   // 이미 링크를 입힌 칸(같은 칸에 hyperlink 가 둘이면 첫 것만). 종전엔 "[" 로 시작하는 칸 글을 입힌 칸으로 보고 링크를 버렸다
   const linked = new Set<string>()
+  let visits = MAX_RANGE_VISITS, chars = MAX_RANGE_CHARS
   for (const l of links) {
     // 위치는 주소 뒤 #위치 로. 주소에 이미 # 조각이 있으면 그 조각을 둔다
     const loc = l.location?.replace(/^#/, "")
     const href = sanitizeHref(loc && !l.target.includes("#") ? `${l.target}#${loc}` : l.target)
     if (!href) continue
-    const row = rows.get(l.row), text = row?.[l.col]
-    if (!row || !text || linked.has(`${l.row},${l.col}`)) continue
-    linked.add(`${l.row},${l.col}`)
-    // 라벨의 [·] 는 문자 참조로(ODT 링크와 같다). 그대로 두면 "a]b" 가 링크를 "[a]" 에서 닫았다
-    row[l.col] = `[${escapeLinkLabel(text)}](${href})`
-    n++
+    const put = (r: number, c: number): void => {
+      const row = rows.get(r), text = row?.[c]
+      if (!row || !text || linked.has(`${r},${c}`)) return
+      linked.add(`${r},${c}`)
+      // 라벨의 [·] 는 문자 참조로(ODT 링크와 같다). 그대로 두면 "a]b" 가 링크를 "[a]" 에서 닫았다
+      row[c] = `[${escapeLinkLabel(text)}](${href})`
+    }
+    put(l.row, l.col)
+    const endRow = l.endRow ?? l.row, endCol = l.endCol ?? l.col
+    if (endRow <= l.row && endCol <= l.col) continue
+    const fill = (r: number): void => {
+      visits--
+      const to = Math.min(endCol, (rows.get(r)?.length ?? 0) - 1)
+      for (let c = l.col; c <= to && visits > 0 && chars > 0; c++, visits--) {
+        const text = rows.get(r)![c]
+        if (!text || linked.has(`${r},${c}`)) continue
+        chars -= text.length + href.length // 만들기 전에 센다
+        if (chars > 0) put(r, c)
+      }
+    }
+    // 범위의 행과 시트에 있는 행 가운데 적은 쪽을 훑는다(열 전체에 건 링크는 백만 행이다). 상한은 행마다 일하기 전에 본다
+    if (endRow - l.row < rows.size) {
+      for (let r = l.row; r <= endRow && visits > 0 && chars > 0; r++) fill(r)
+    } else {
+      for (const r of rows.keys()) {
+        if (visits <= 0 || chars <= 0) break
+        if (r >= l.row && r <= endRow) fill(r)
+        else visits--
+      }
+    }
   }
-  return n
+  return linked.size
 }
