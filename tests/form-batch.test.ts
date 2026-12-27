@@ -67,6 +67,45 @@ test("readRoster: XLSX 링크 칸은 보이는 글만, 사람이 적은 대괄�
   assert.deepEqual([r.columns, ...r.rows], cells)
 })
 
+/** 칸 안 글자 일부에 위·아래첨자를 건 명단: 태그 꼴로 적은 글을 엑셀 서식 조각(r)으로 바꾼다 */
+async function scriptRoster(cells: string[][]): Promise<ArrayBuffer> {
+  const cell = (ref: string, v: string) => `<c r="${ref}" t="inlineStr"><is>${v.split(/(<su[bp]>[^<]*<\/su[bp]>)/).filter(Boolean).map(p => {
+    const m = /^<(su[bp])>([^<]*)</.exec(p)
+    return `<r>${m ? `<rPr><vertAlign val="${m[1] === "sup" ? "superscript" : "subscript"}"/></rPr>` : ""}<t xml:space="preserve">${m ? m[2] : p}</t></r>`
+  }).join("")}</is></c>`
+  const buf = await makeXlsx([{ name: "명단", rows: cells.map((row, r) => `<row r="${r + 1}">${row.map((v, c) => cell(`${"ABCDEF"[c]}${r + 1}`, v)).join("")}</row>`).join("") }])
+  return Uint8Array.from(buf).buffer
+}
+
+test("readRoster: 위·아래첨자 칸은 엑셀에 보이는 대로, 첨자 문자가 없으면 수가 달라지지 않게", async () => {
+  const roster = await scriptRoster([
+    ["성명", "면적(m<sup>2</sup>)", "농도", "계수", "순위", "비율"],
+    ["가", "10m<sup>2</sup>", "CO<sub>2</sub> 5ppm", "3×10<sup>-4</sup>", "1<sup>st</sup>", "1,172<sup>50%</sup>"],
+    ["나", "33", "H<sub>n</sub>", "10<sup>−3</sup>", "주<sup>1)</sup>", "x<sup>2</sup>y<sup>3</sup>"],
+  ])
+  const parsed = await parse(roster.slice(0))
+  assert.ok(parsed.success && parsed.markdown.includes("10m<sup>2</sup>"), "견본에 첨자가 걸려 있어야 한다")
+  const r = await readRoster(roster, ".xlsx")
+  assert.deepEqual([r.columns, ...r.rows], [
+    ["성명", "면적(m²)", "농도", "계수", "순위", "비율"],
+    ["가", "10m²", "CO₂ 5ppm", "3×10⁻⁴", "1st", "1,172^(50%)"],
+    ["나", "33", "Hn", "10⁻³", "주¹⁾", "x²y³"],
+  ])
+})
+
+test("fillRoster: 열 이름의 ㎡·m²·위첨자 2·m2 는 서식 이름표와 표기가 달라도 같은 칸을 채운다", async () => {
+  for (const label of ["면적(m<sup>2</sup>)", "면적(m²)", "면적(㎡)", "면적(m2)"]) {
+    const form = await markdownToHwpx(`| 성명 |  |\n|---|---|\n| ${label} |  |\n`)
+    for (const col of ["면적(m<sup>2</sup>)", "면적(㎡)", "면적(m2)"]) {
+      const roster = await readRoster(await scriptRoster([["성명", col], ["가", "33.5"]]), ".xlsx")
+      await fillRoster(form, roster, {}, async ({ result }) => {
+        const p = await parse(result.buffer)
+        assert.ok(p.success && p.markdown.includes("33.5"), `${label} ← ${col}`)
+      })
+    }
+  }
+})
+
 test("rosterFileNames: 기본은 성명 열, 틀의 {열}, 못 쓰는 글자 · 빈 이름 · 겹치는 이름", () => {
   const roster = { columns: ["번호", "성명"], rows: [["1", "김하늘"], ["2", "a/b:c"], ["3", ""], ["4", "김하늘"]] }
   assert.deepEqual(rosterFileNames(roster), ["김하늘", "a_b_c", "003", "김하늘_2"])

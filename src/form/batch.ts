@@ -9,6 +9,8 @@ import { KordocError, unescapeLinkLabel } from "../utils.js"
 import { decodeText } from "../shared/input-file.js"
 import { fillHwpx, type HwpxFillResult } from "./filler-hwpx.js"
 import type { FillInput } from "./match.js"
+import { SUB, SUP } from "../render/equation-text.js"
+import { plainScripts } from "../script-tags.js"
 import type { IRBlock } from "../types.js"
 
 export interface Roster {
@@ -46,13 +48,30 @@ export function parseCsv(text: string): string[][] {
 /** 칸 전체가 링크 하나인 글 "[글](주소)" (xlsx/sheet-links 가 입히는 꼴, 주소는 sanitizeHref 를 거친 것) */
 const CELL_LINK = /^\[([^[\]]*)\]\((?:https?:|mailto:|tel:|#)[^()\s<>"'`]*\)$/i
 
+/** 파서가 넣은 첨자 표지. 앞뒤 글자는 걷었을 때 수가 이어지는지 보려고 읽는다 */
+const SCRIPT_TAG = /(?<!\\)<(sup|sub)>([^<\n]*)<\/\1>/g
+
 /**
- * 파서의 칸 글 → 엑셀에 보이는 글: 링크는 글만, \$ 는 $, \<sub> 는 <sub>. 파서가 넣은 표기만 되돌린다. unescapeGfm 은 사람이 적은
+ * 첨자 표지 → 첨자 문자("10m<sup>2</sup>" → "10m²", "CO<sub>2</sub>" → "CO₂"). 첨자 문자가 없는 글은 태그만 걷고("1<sup>st</sup>" → "1st"),
+ * 걷으면 옆의 수와 이어지는 것은 ^ 로 가른다("1,172<sup>50%</sup>" → "1,172^(50%)"). 종전엔 태그가 글자로 찍혔다
+ */
+function shownScripts(text: string): string {
+  return text.replace(SCRIPT_TAG, (tag, kind: string, body: string, at: number) => {
+    const map = kind === "sup" ? SUP : SUB
+    const chars = [...body.replace(/[−–]/g, "-")].map(c => map[c])
+    if (chars.every(Boolean)) return chars.join("")
+    const joins = /\d$/.test(text.slice(0, at)) && /^[-−–]?\d/.test(body) || /\d$/.test(body) && /^\d/.test(text.slice(at + tag.length))
+    return joins ? plainScripts(tag) : body
+  })
+}
+
+/**
+ * 파서의 칸 글 → 엑셀에 보이는 글: 링크는 글만, 첨자는 첨자 문자로, \$ 는 $, \<sub> 는 <sub>. 파서가 넣은 표기만 되돌린다. unescapeGfm 은 사람이 적은
  * 역슬래시("C:\_자료")까지 지운다. 종전엔 이메일이 "[주소](mailto:주소)" 로, $1,000 이 "\$1,000" 으로 채워졌다
  */
 function shownText(text: string): string {
   const link = CELL_LINK.exec(text)
-  return (link ? unescapeLinkLabel(link[1]) : text).replace(/\\(?=\$|<\/?(?:u|sup|sub)>)/g, "")
+  return shownScripts(link ? unescapeLinkLabel(link[1]) : text).replace(/\\(?=\$|<\/?(?:u|sup|sub)>)/g, "")
 }
 
 /** 첫 표(2행 이상) — 시트 제목 문단 등은 건너뛴다 */

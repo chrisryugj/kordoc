@@ -274,8 +274,9 @@ export function isForeignLabel(text: string, values: ValueCursor): boolean {
 /** 라벨 정규화 — 콜론/공백/특수문자 제거, 비교용 */
 export function normalizeLabel(label: string): string {
   // 첨자 태그(<sup>·<sub>, 파서가 칸 글에 넣음)는 걷는다 — 이름표 "면적(m<sup>2</sup>)" 가 입력 키 "면적(m2)" 와 맞게
-  // 원문 글자 태그 꼴(IR 표기 "m\<sup>2\</sup>")도 같게 걷는다
-  return label.trim().replace(/\\?<\/?su[bp]>/g, "").replace(/[:：\s()（）·]/g, "")
+  // 원문 글자 태그 꼴(IR 표기 "m\<sup>2\</sup>")도 같게 걷는다. 첨자 문자와 단위 글자(²·㎡·㎏)도 풀어 적은 것과 같게 본다:
+  // 엑셀 열 이름 "면적(㎡)" 이 서식의 "면적(m²)" 칸을 채우지 못했다
+  return label.trim().replace(/\\?<\/?su[bp]>/g, "").replace(/[²³¹⁰⁴-⁹₀-₉㍱-㏟]/g, c => c.normalize("NFKC")).replace(/[:：\s()（）·]/g, "")
 }
 
 /** 칸 이름 끝의 괄호 설명을 뗀 정규화 이름 (「성명(법인명 또는 사업자명)」 → 「성명」). 괄호 설명이 없거나 떼면 비면 undefined */
