@@ -37,9 +37,11 @@ const relsPathOf = (part: string) => {
 export async function readRels(zip: JSZip, part: string): Promise<Array<{ id: string; type: string; target: string; external: boolean }>> {
   const file = zip.file(relsPathOf(part))
   if (!file) return []
+  // 압축 해제 상한을 넘거나 깨진 엔트리의 오류는 삼키지 않는다: 시트를 못 읽었다는 경고가 된다
+  const xml = stripDtd(await readZipEntry(file, "xml"))
   let root: Element
   try {
-    root = new DOMParser().parseFromString(stripDtd(await readZipEntry(file, "xml")), "text/xml").documentElement as unknown as Element
+    root = new DOMParser().parseFromString(xml, "text/xml").documentElement as unknown as Element
   } catch {
     return [] // XML 이 아닌 관계 파트: 관계가 없는 것과 같다. 시트 글은 그대로 낸다
   }

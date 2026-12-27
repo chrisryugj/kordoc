@@ -53,10 +53,12 @@ export function hyperlinkFormula(formula: string): { target: string; label?: str
 /** 시트 XML 의 <hyperlinks> 안 <hyperlink> 요소. 칸 자료(sheetData)까지 DOM 으로 만들지 않게 그 구간만 잘라 읽는다 */
 function hyperlinkElements(sheetXml: string): Element[] {
   const tail = sheetXml.slice(Math.max(0, sheetXml.lastIndexOf("sheetData>")))
-  const from = tail.search(/<(?:[\w.-]+:)?hyperlinks[\s>]/)
-  const end = /<\/(?:[\w.-]+:)?hyperlinks\s*>/.exec(from < 0 ? "" : tail.slice(from))
-  if (!end) return []
-  const doc = new DOMParser().parseFromString(tail.slice(from, from + end.index + end[0].length), "text/xml")
+  const open = /<(?:[\w.-]+:)?hyperlinks(?:\s[^<>]*)?>/.exec(tail)
+  if (!open) return []
+  const rest = tail.slice(open.index + open[0].length)
+  // 닫는 태그가 없는 깨진 시트는 남은 끝까지 본다
+  const end = rest.search(/<\/(?:[\w.-]+:)?(?:hyperlinks|worksheet)\s*>/)
+  const doc = new DOMParser().parseFromString(`<x>${end < 0 ? rest : rest.slice(0, end)}</x>`, "text/xml")
   return childrenByLocalName(doc.documentElement as unknown as Element, "hyperlink")
 }
 
