@@ -216,6 +216,29 @@ function fieldUrlFromInstr(instr: string): string | null {
  *  (HWPX 쪽 번호 컨트롤과 같은 정책). 코퍼스 docx 머리글·바닥글 PAGE 18개, 본문 0개 — PAGEREF(목차 쪽 참조)는 대상 아님 */
 const PAGE_FIELD_RE = /^\s*(?:PAGE|NUMPAGES|SECTIONPAGES)\b/i
 
+/**
+ * 파트(머리글·바닥글)에 쪽 번호 필드가 있는가. 지시부(w:instrText)는 실행 여럿으로 나뉘어 저장되기도 해("PA" + "GE") 필드 표지(w:fldChar) 사이를
+ * 이어서 본다(collectInline 이 표시값을 뺄 때와 같은 판정). XML 글에서 "w:instrText" 를 찾던 정규식은 나뉜 지시부와 다른 이름공간 접두사를 놓쳐
+ * "- 3 -" 의 숫자만 빠진 "- -" 가 본문에 남았다
+ */
+export function hasPageNumberField(part: Document): boolean {
+  let instr = ""
+  const stack: Array<{ list: ArrayLike<Node>; i: number }> = [{ list: part.childNodes as unknown as ArrayLike<Node>, i: 0 }]
+  while (stack.length) {
+    const top = stack[stack.length - 1]
+    if (top.i >= top.list.length) { stack.pop(); continue }
+    const el = top.list[top.i++] as Element
+    if (el.nodeType !== 1) continue
+    if (matchesLocal(el, "fldSimple") && PAGE_FIELD_RE.test(getAttr(el, "instr") ?? "")) return true
+    if (matchesLocal(el, "fldChar")) {
+      if (PAGE_FIELD_RE.test(instr)) return true
+      instr = ""
+    } else if (matchesLocal(el, "instrText")) instr += el.textContent ?? ""
+    else stack.push({ list: el.childNodes as unknown as ArrayLike<Node>, i: 0 })
+  }
+  return PAGE_FIELD_RE.test(instr)
+}
+
 /** 표시 텍스트를 안전한 href로 감싸 마크다운 인라인 링크 생성 (스킴 미허용 시 평문) */
 function makeLink(text: string, rawHref: string | null | undefined): string {
   if (!text) return ""

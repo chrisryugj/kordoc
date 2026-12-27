@@ -25,7 +25,7 @@ import { applyCoreProperties } from "../shared/core-props.js"
 import { openOoxml } from "../shared/ooxml-package.js"
 import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, joinDeletedParagraphs, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
-import { formFieldValue, HIDDEN_RUN_RE, markStyleHidden, parseFootnotes } from "./inline.js"
+import { formFieldValue, hasPageNumberField, HIDDEN_RUN_RE, markStyleHidden, parseFootnotes } from "./inline.js"
 import { collectTextboxParagraphs, endSection, nestBulletItems, parseParagraph, parseTable } from "./blocks.js"
 import {
   MEDIA_PART_RE, NEVER_READ_RE, buildImageMap, emitParagraphGraphics, emitParagraphImages, imageAltOf, loadExcelObjects, loadGraphicParts, xmlPartFile,
@@ -192,7 +192,7 @@ async function parseHeaderFooterBlocks(
     }
     depthCutWarning(partDoc, `DOCX ${path}`, warnings)
     // 쪽 번호 크롬 — 쪽 번호 필드가 있고 남은 글에 문자가 없으면("－ii－"·"- 7 -" → "－－"·"- -") 통째로 뺀다 (HWPX hasPageAutoNum 과 같은 판정)
-    const hasPageField = /(?:w:instr="|<w:instrText[^>]*>)\s*(?:PAGE|NUMPAGES|SECTIONPAGES)\b/i.test(xml)
+    const hasPageField = hasPageNumberField(partDoc)
     if (hasPageField && !found.some(b => /\p{L}/u.test(b.text ?? "") || b.table)) continue
     for (const b of found) {
       const key = b.table ? JSON.stringify(b.table.cells.map(r => r.map(c => c.text))) : b.text ?? ""
