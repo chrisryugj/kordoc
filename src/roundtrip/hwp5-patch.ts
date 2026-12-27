@@ -41,6 +41,7 @@ import { newLinks, noteTextLinks } from "./link-fields.js"
 import { anchorAfter, anchorAfterHost, topParaOf, ownPictures, newBlockText, deleteBodyPara, addBodyPara, type BodyAnchor } from "./hwp5-body-paras.js"
 import { detectFormat } from "../detect.js"
 import { splitMarkdownUnits, joinBoxLines, looseRaw, alignUnitsEx, alignImageNames, summarize, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, coarsePairDoubtful, COARSE_PAIR_SKIP } from "./markdown-units.js"
+import { readCharRefs } from "./char-refs.js"
 import { sameLines } from "../table/break-marks.js"
 import { EMPHASIS_NOTE } from "./table-patch.js"
 import { hwpCharBook, type HwpCharBook } from "./hwp5-char-shape.js"
@@ -459,7 +460,7 @@ export async function patchHwp(
   try {
     const trimmed = parseHwp5Document(originalBuf, { layoutTables: "keep" })
     // parse() 가 바꾼 그림 확장자(BMP → PNG 등)는 원본 이름으로 — 그림 블록이 "바뀜"으로 건너뛰지 않게
-    editedMarkdown = alignImageNames(editedMarkdown, trimmed.markdown)
+    editedMarkdown = readCharRefs(alignImageNames(editedMarkdown, trimmed.markdown), trimmed.markdown)
     // 편집본 표가 모두 끝 빈 열을 자른 추출의 표 모양이면 보존 추출을 따로 파싱하지 않는다 (HWPX patcher 와 같다)
     const wide = tableShapesKnown(trimmed.markdown, editedMarkdown) ? null
       : parseHwp5Document(originalBuf, { layoutTables: "keep", keepTrailingEmptyCols: true })

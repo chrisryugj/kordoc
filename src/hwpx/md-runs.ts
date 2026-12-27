@@ -38,6 +38,11 @@ export function decodeCharRefs(text: string, mark = ""): string {
   })
 }
 
+/** 문자 참조가 든 맨 주소는 renderHtml 이 끊는 곳까지다: "https://a.kr&nbsp;참고" 의 참조는 주소 밖이라 풀고, 주소 안에서 시작한 것은 끝에 있어도 글자다 */
+export function bareUrlEnd(url: string): number {
+  return url.search(CHAR_REF_RE) < 0 ? url.length : mdIt.linkify.matchAtStart(url)?.lastIndex ?? url.length
+}
+
 // ─── 인라인 문서 컨텍스트 — 하이퍼링크·각주 (v4.5.0) ──
 //
 // markdownToHwpx가 문서 시작에 beginInlineDoc으로 열고 끝에 endInlineDoc으로 닫는다.
@@ -630,8 +635,7 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
     if (auto) return `[${literal(auto)}](${literal(auto)})`
     if (!url || !isGfmUrl(url, s, at + url.length)) return m
     // GFM 이 링크 밖으로 빼는 끝 문자는 돌려준다: "**문의: www.ntis.go.kr**" 의 닫는 ** 까지 주소로 가려 두 표지가 글자로 찍혔다
-    // 문자 참조가 든 주소는 renderHtml 이 끊는 곳(end)까지다: "https://a.kr&nbsp;참고" 의 참조는 주소 밖이라 풀고, 주소 안에서 시작한 것은 끝에 있어도 글자다
-    const end = url.search(CHAR_REF_RE) < 0 ? url.length : mdIt.linkify.matchAtStart(url)?.lastIndex ?? url.length
+    const end = bareUrlEnd(url)
     const n = Math.min(gfmUrlEnd(url), end)
     return literal(url.slice(0, n)) + url.slice(n).replace(CHAR_REF_RE, (ref, i: number) => n + i < end ? literal(ref) : ref)
   })

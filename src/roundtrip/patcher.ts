@@ -31,6 +31,7 @@ import { stripHeadMarker, stripShownHeadMarker, scriptSpans,
   alignUnits, alignUnitsEx, alignImageNames, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, removeNoteMarks, NOTE_TEXT_UNSUPPORTED,
   coarsePairDoubtful, COARSE_PAIR_SKIP, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP, type MdUnit,
 } from "./markdown-units.js"
+import { readCharRefs } from "./char-refs.js"
 import { markBreaks, breaksToLines, sameLines } from "../table/break-marks.js"
 import { CELL_BR } from "../table/md-escape.js"
 import { maskMath, sameMaths } from "../math-span.js"
@@ -109,7 +110,7 @@ export async function patchHwpx(
   try {
     const trimmed = await parseHwpxDocument(u8ToArrayBuffer(original), { layoutTables: "keep" })
     // parse() 가 바꾼 그림 확장자(BMP → PNG 등)는 원본 이름으로 — 그림 블록이 "바뀜"으로 건너뛰지 않게
-    editedMarkdown = alignImageNames(editedMarkdown, trimmed.markdown)
+    editedMarkdown = readCharRefs(alignImageNames(editedMarkdown, trimmed.markdown), trimmed.markdown)
     // 편집본 표가 모두 끝 빈 열을 자른 추출의 표 모양이면 보존 추출과 견줄 것이 없다. 큰 표 문서를 한 번 더 파싱하지 않는다
     const wide = tableShapesKnown(trimmed.markdown, editedMarkdown) ? null
       : await parseHwpxDocument(u8ToArrayBuffer(original), { layoutTables: "keep", keepTrailingEmptyCols: true })
