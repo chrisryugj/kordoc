@@ -219,8 +219,12 @@ it("GPU 가 켜진 뒤 CPU 워커가 고장 나면 CPU 가 맡은 줄만 실패�
   process.env.KORDOC_TEST_CPU_DOWN = file + ".고장"
   const pool = new OrtPool(pathToFileURL(file).href, true)
   try {
-    await Promise.all(Array.from({ length: 60 }, (_, k) => pool.read(model, line(k), false)))
-    while (!pool.ready) await delay(10)
+    // GPU 는 읽었거나 기다리는 줄이 48개가 되면 열린다. 워커 여덟이 두 줄씩 가져간 줄은 치지 않아, 60줄이면 늦게 뜬 워커가 있을 때 열리지 않은 채 끝났다
+    await Promise.all(Array.from({ length: 100 }, (_, k) => pool.read(model, line(k), false)))
+    for (let waited = 0; !pool.ready; waited += 10) {
+      assert.ok(waited < 30_000, "GPU 가 켜지지 않았다")
+      await delay(10)
+    }
     writeFileSync(file + ".고장", "")
     const outs = await Promise.allSettled(Array.from({ length: 200 }, (_, k) => pool.read(model, line(k), k % 50 === 0)))
     outs.forEach((o, k) => {
