@@ -20,6 +20,10 @@ test("배포 메타데이터와 플러그인이 kordoc v4로 일치", () => {
   const chatgpt = json("plugins/chatgpt/kordoc/plugin.json")
   assert.equal(chatgpt.version, pkg.version)
   assert.match(chatgpt.extensions["com.openai"].publication.release_notes, new RegExp("^Updates the skill to kordoc " + pkg.version.replaceAll(".", "\\.") + "\\. "))
+  // 디렉터리에 공개된 묶음: 이름이 바뀌거나 앱 참조가 들어가면 포털이 받지 않는다
+  const listed = json("plugins/chatgpt/kordoc-documents/plugin.json")
+  assert.deepEqual([listed.name, listed.version, listed.extensions["com.openai"].apps], ["kordoc-documents", pkg.version, undefined])
+  assert.ok(readFileSync(join(root, "plugins/chatgpt/kordoc-documents/skills/kordoc/SKILL.md"), "utf-8").includes(`npx -y kordoc@${pkg.version}`))
   for (const preset of ["기안문", "보고서", "계획서", "통지", "회의록", "개조식", "보도자료"]) {
     assert.ok(skill.includes(`\`${preset}\``), `플러그인 문서에 ${preset} 프리셋`)
   }

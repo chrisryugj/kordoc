@@ -5,6 +5,7 @@
 //  3. server.json 의 version·packages[0].version ← package.json version (MCP 레지스트리)
 //  4. plugins/kordoc/skills/kordoc/SKILL.md 의 npx 고정 버전(kordoc@X.Y.Z) ← package.json version
 //  5. ChatGPT 제출본 plugins/chatgpt/kordoc/: plugin.json version ← package.json, skills/kordoc/SKILL.md ← 4의 SKILL.md 사본
+//     공개된 판 plugins/chatgpt/kordoc-documents/: plugin.json version, SKILL.md 의 npx 고정 버전 ← package.json
 //
 // 사용: node scripts/sync-meta.mjs          → 드리프트를 실제로 고침
 //       node scripts/sync-meta.mjs --check  → 드리프트 있으면 exit 1 (prepublishOnly 게이트용)
@@ -91,6 +92,17 @@ if (gptPlugin.version !== pkg.version) {
     writeFileSync(gptPluginPath, gptPluginRaw.replace(`"version": "${gptPlugin.version}"`, `"version": "${pkg.version}"`))
     console.log(`✓ ChatGPT plugin.json version ${gptPlugin.version} → ${pkg.version}`)
   }
+}
+// 디렉터리에 공개된 판(원격 검사 도구 + 짧은 스킬). 위의 kordoc 은 공개한 적 없는 스킬 전용 초안이다
+for (const [file, from, to] of [
+  ["plugin.json", /"version": "[^"]+"/, `"version": "${pkg.version}"`],
+  ["skills/kordoc/SKILL.md", /kordoc@\d+\.\d+\.\d+/, `kordoc@${pkg.version}`],
+]) {
+  const path = join(root, "plugins/chatgpt/kordoc-documents", file), raw = readFileSync(path, "utf8"), next = raw.replace(from, to)
+  if (next === raw) continue
+  drift++
+  if (checkOnly) console.error(`✗ plugins/chatgpt/kordoc-documents/${file} 버전 ≠ package.json ${pkg.version}`)
+  else writeFileSync(path, next)
 }
 // Claude ships only the skill. Keep the local MCP launcher in the Codex bundle.
 for (const target of ["chatgpt", "codex"]) {

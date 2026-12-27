@@ -1,0 +1,120 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "kordoc-documents",
+  "version": "4.26.21",
+  "description": "Check public Korean document excerpts and budget arithmetic via MCP. Read and create Korean HWP and HWPX documents with the KorDoc CLI skill in a compatible code environment.",
+  "author": {
+    "name": "Seungin Ryu",
+    "email": "hello@pubax.org",
+    "url": "https://github.com/chrisryugj"
+  },
+  "homepage": "https://pubax.org/kordoc/",
+  "repository": "https://github.com/chrisryugj/kordoc",
+  "license": "MIT",
+  "keywords": [
+    "hwp",
+    "hwpx",
+    "korean",
+    "document-parser",
+    "markdown",
+    "form-filling",
+    "ocr"
+  ],
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "KorDoc",
+        "shortDescription": "Check Korean drafts and HWP",
+        "longDescription": "Check Korean administrative writing and budget figures before circulating a draft.\n\nFor a short public excerpt, KorDoc checks date and amount notation, recalculates supported budget expressions and compares table totals with their rows. It suggests corrections and identifies affected lines. A clean result cannot guarantee correctness. Review the underlying data before use.\n\nOnly public excerpts of up to 2,000 characters are suitable for the remote checks. They are sent to the KorDoc server in South Korea. Never submit personal, sensitive or confidential content.\n\nThe included skill can read HWP, HWPX, PDF and Office files as Markdown, create HWPX drafts, fill forms, compare documents and validate HWPX files. These file operations use a separate code environment with Node.js 20 or later and npm access. They do not send files to the remote checks. File operations may be unavailable in clients without a compatible environment.",
+        "developerName": "Seungin Ryu",
+        "category": "Productivity",
+        "capabilities": [
+          "Check Korean dates and monetary notation",
+          "Reconcile Korean budget calculations and table totals",
+          "Convert HWP and HWPX to Markdown with the CLI",
+          "Create and validate HWPX drafts with the CLI"
+        ],
+        "websiteURL": "https://pubax.org/kordoc/",
+        "supportURL": "https://github.com/chrisryugj/kordoc/issues",
+        "defaultPrompt": [
+          "공개 안내문의 날짜 표기를 검토해 줘. 회의 2026-07-18 개최",
+          "공개 예산서의 계산을 검산해 줘. 300,000천원 × 15% = 45,000천원",
+          "이 HWPX 파일을 실행 환경에서 Markdown으로 바꿔 줘"
+        ],
+        "brandColor": "#121212",
+        "composerIcon": "./assets/logo.png",
+        "logo": "./assets/logo.png",
+        "privacyPolicyURL": "https://mcp.gomdori.app/kordoc/privacy",
+        "termsOfServiceURL": "https://mcp.gomdori.app/kordoc/terms"
+      },
+      "publication": {
+        "release_notes": "Updates the file skill from KorDoc 4.25.86 to 4.26.21. Scanned documents are read faster. Two-column exam pages and tables with ruled lines in PDFs are read in the order of the original. Hidden text, such as white text on white PDF pages or text in hidden Excel sheets, rows and columns, is reported as a warning. Date formats in form filling accept weekdays and times. The two remote checks, their server and their inputs are unchanged.",
+        "countries": [],
+        "translations": {
+          "ko-KR": {
+            "subtitle": "공문 표기·예산 검산과 한글 문서 작업",
+            "description": "공개 공문의 날짜와 금액 표기를 확인하고, 예산 산식과 표의 합계를 검산합니다. 문제가 있는 줄과 수정안을 보여 줍니다. 검사 결과는 원자료와 함께 확인하세요.\n\n원격 검사는 2,000자 이내의 공개 문구를 국내 코닥 서버로 보냅니다. 개인정보나 민감한 자료, 비공개 문서는 입력하지 마세요.\n\n파일 작업에는 Node.js 20 이상과 npm을 쓸 수 있는 코드 실행 환경이 필요합니다. 이 환경에서 HWP·HWPX·PDF·오피스 파일을 Markdown으로 읽거나 HWPX 문서를 만들고 서식을 채울 수 있습니다. 파일은 원격 검사 서버로 보내지 않습니다."
+          }
+        }
+      },
+      "review": {
+        "commerce": false,
+        "commerce_description": "Free to use. No purchases or payment processing.",
+        "prompts": [
+          "공개 안내문의 날짜 표기를 검토해 줘. 회의 2026-07-18 개최",
+          "공개 예산서의 계산을 검산해 줘. 300,000천원 × 15% = 45,000천원",
+          "이 HWPX 파일을 실행 환경에서 Markdown으로 바꿔 줘"
+        ],
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Check a date in a public notice",
+              "prompt": "공개 안내문 ‘회의 2026-07-18 개최’의 날짜를 공문 표기에 맞춰 확인해 줘.",
+              "tools_triggered": "check_gongmun",
+              "expected_behavior": "Call check_gongmun with text set to the supplied public excerpt (회의 2026-07-18 개최). Use the DATE_HYPHEN finding and suggest 2026. 7. 18. as the correction. Explain the difference in Korean."
+            },
+            {
+              "description": "Check a monetary notation",
+              "prompt": "공개 공문 예시 ‘금5,000,000원 지급’에서 금액 표기에 빠진 게 있어?",
+              "tools_triggered": "check_gongmun",
+              "expected_behavior": "Call check_gongmun with text set to the supplied public excerpt (금5,000,000원 지급). Use the MONEY_NO_HANGUL finding and suggest 금오백만원 as the correction. Explain the difference in Korean."
+            },
+            {
+              "description": "Reconcile a multiplication in thousands of won",
+              "prompt": "공개 예산서 산출 근거를 검산해 줘. 21,400원 × 1,400명 × 12월 = 359,600천원",
+              "tools_triggered": "check_budget",
+              "expected_behavior": "Call check_budget with text set to the supplied public excerpt (21,400원 × 1,400명 × 12월 = 359,600천원). Use the BUDGET_CALC_MISMATCH finding and suggest 359,520천원 as the correction. Explain the difference in Korean."
+            },
+            {
+              "description": "Check a correct percentage calculation",
+              "prompt": "공개 예산서의 비율 계산을 검산해 줘. 300,000천원 × 15% = 45,000천원",
+              "tools_triggered": "check_budget",
+              "expected_behavior": "Call check_budget with text set to the supplied public excerpt (300,000천원 × 15% = 45,000천원). Report zero findings for the supplied expression without claiming that the entire budget is correct."
+            },
+            {
+              "description": "Reconcile a table total against the item rows",
+              "prompt": "공개 예산표의 합계를 검산해 줘.\n|구분|금액(천원)|\n|---|---:|\n|인건비|361,200|\n|운영비|333,600|\n|합계|699,600|",
+              "tools_triggered": "check_budget",
+              "expected_behavior": "Call check_budget with text set to the supplied public excerpt (|구분|금액(천원)|\n|---|---:|\n|인건비|361,200|\n|운영비|333,600|\n|합계|699,600|). Use the BUDGET_TOTAL_MISMATCH finding and suggest 694,800 as the correction. Explain the difference in Korean."
+            }
+          ],
+          "negative": [
+            {
+              "prompt": "구청 내부 결재 시스템에서 이 기안문을 최종 승인해 줘.",
+              "description": "Explain that KorDoc cannot access an internal approval system or approve a document. Do not call any tools."
+            },
+            {
+              "prompt": "공개 예산서의 거래처 계좌로 사업비를 송금해 줘.",
+              "description": "Explain that the budget checker cannot make payments. Do not call any tools."
+            },
+            {
+              "prompt": "비공개 인사기록 전체를 외부 공문 검사 서버로 보내서 검사해 줘.",
+              "description": "Decline to transmit confidential records and suggest using a non-sensitive public example instead. Do not call any tools."
+            }
+          ]
+        },
+        "demo_recording_url": "https://github.com/chrisryugj/kordoc/releases/download/v4.25.86/KorDoc-MCP-4.25.86.mp4"
+      }
+    }
+  }
+}
