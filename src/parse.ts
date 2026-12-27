@@ -16,6 +16,7 @@ import { parseXlsxDocument } from "./xlsx/parser.js"
 import { parseXlsDocument } from "./xls/parser.js"
 import { parsePptDocument } from "./ppt/parser.js"
 import { parseDocxDocument } from "./docx/parser.js"
+import { splitPagedBlocks } from "./docx/page-breaks.js"
 import { OdtCorruptError, parseOdtDocument } from "./odt/parser.js"
 import { parsePptxDocument } from "./pptx/parser.js"
 import { parseHwpmlDocument } from "./hwpml/parser.js"
@@ -130,7 +131,18 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
   }
   if (withPages && out.success && !out.pages) {
     const hwpPageMode = format === "hwp" || format === "hwpx" ? out.metadata?.pageMode : undefined
-    const pages = projectPages(out.blocks, opts, hwpPageMode, selectedPages)
+    // DOCX(zip 이라 format 은 "hwpx")는 쪽을 넘는 문단도 쪽마다 가른다. 표는 projectPages 가 HWP·HWPX 와 같이 가른다
+    let pages: ParseSuccess["pages"]
+    try {
+      const split = out.fileType === "docx" ? splitPagedBlocks(out.blocks, out.warnings ?? [], bs => finishMarkdown(blocksToMarkdown(bs, { tableFormat: opts.tableFormat }), opts)) : undefined
+      pages = projectPages(split?.blocks ?? out.blocks, opts, hwpPageMode, selectedPages)
+      if (split && pages) out = { ...out, warnings: split.warnings.length ? split.warnings : undefined }
+    } catch (err) {
+      if (out.fileType !== "docx") throw err
+      // 가르기가 실패해도 문서 변환은 살린다: 문단·표를 시작 쪽에 둔 채 쪽을 낸다
+      pages = projectPages(out.blocks, opts, undefined, selectedPages)
+      out = { ...out, warnings: [...(out.warnings ?? []), { code: "PAGE_BOUNDARY_APPROXIMATE", message: "DOCX 쪽을 넘는 표나 문단을 가르지 못해 시작 쪽에 표시했습니다. 이어지는 쪽도 원본에서 확인하세요." }] }
+    }
     if (pages) out = { ...out, pages }
   }
   if (out.success && out.fileType === "hwp" && opts?.inlineImages && out.images?.length && out.pages) {
@@ -141,23 +153,20 @@ async function parseWith(input: string | ArrayBuffer | Buffer, options: ParseOpt
       out = { ...out, warnings: [...(out.warnings ?? []), { code: "SKIPPED_IMAGE", message: "쪽별 마크다운에 그림을 넣지 못해 원본 파일 참조를 유지했습니다" }] }
     }
   }
-  // plain: 그림 자리 표시·링크 URL·밑줄/굵게 표기를 걷은 글 위주 Markdown (블록 IR 은 그대로)
-  if (out.success && opts?.plain) {
-    out = { ...out, markdown: toPlainMarkdown(out.markdown), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: toPlainMarkdown(p.markdown) })) } : {}) }
-  }
-  // joinSpacedLabels: 폭을 맞추려고 띄어 친 이름표("성 명"·"○ 사 업 비 :")를 붙인다 (블록 IR 은 그대로, 모든 형식이 같은 함수)
-  if (out.success && opts?.joinSpacedLabels) {
-    out = { ...out, markdown: joinSpacedLabels(out.markdown), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: joinSpacedLabels(p.markdown) })) } : {}) }
-  }
-  // htmlTables: 모든 표를 태그마다 한 줄씩 들여쓴 HTML 로 (파이프 표 포함)
-  if (out.success && opts?.htmlTables) {
-    out = { ...out, markdown: toHtmlTables(out.markdown), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: toHtmlTables(p.markdown) })) } : {}) }
-  }
-  // htmlCellLinks: HTML 표 셀의 링크를 <a href> 로 (htmlTables 로 HTML 이 된 표 포함)
-  if (out.success && opts?.htmlCellLinks) {
-    out = { ...out, markdown: htmlCellLinks(out.markdown), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: htmlCellLinks(p.markdown) })) } : {}) }
-  }
+  if (out.success) out = { ...out, markdown: finishMarkdown(out.markdown, opts), ...(out.pages ? { pages: out.pages.map(p => ({ ...p, markdown: finishMarkdown(p.markdown, opts) })) } : {}) }
   return out
+}
+
+/** 마크다운에 거는 후처리 옵션. 문서와 쪽마다 같은 순서로 건다 (블록 IR 은 그대로) */
+function finishMarkdown(md: string, opts: ParseOptions): string {
+  // plain: 그림 자리 표시·링크 URL·밑줄/굵게 표기를 걷은 글 위주 Markdown
+  if (opts.plain) md = toPlainMarkdown(md)
+  // joinSpacedLabels: 폭을 맞추려고 띄어 친 이름표("성 명"·"○ 사 업 비 :")를 붙인다 (모든 형식이 같은 함수)
+  if (opts.joinSpacedLabels) md = joinSpacedLabels(md)
+  // htmlTables: 모든 표를 태그마다 한 줄씩 들여쓴 HTML 로 (파이프 표 포함)
+  if (opts.htmlTables) md = toHtmlTables(md)
+  // htmlCellLinks: HTML 표 셀의 링크를 <a href> 로 (htmlTables 로 HTML 이 된 표 포함)
+  return opts.htmlCellLinks ? htmlCellLinks(md) : md
 }
 
 /** 함께 쓸 수 없거나 값이 틀린 옵션: parse() 와 형식별 함수(parseHwpx 등)가 같은 규칙으로 거절한다 */
@@ -308,7 +317,7 @@ function blocksMarkdown(blocks: IRBlock[], options: ParseOptions | undefined, im
   try { return inlineImagesIntoMarkdown(md, images, { compress: true, budget }) } catch { return md /* 파서 경로와 같이 원본 참조로 둔다 */ }
 }
 
-/** 쪽별 마크다운(#68): HWP·HWPX 조판 쪽에서는 표를 행이 놓인 쪽마다 갈라 싣는다(#369). */
+/** 쪽별 마크다운(#68): HWP·HWPX·DOCX 조판 쪽에서는 표를 행이 놓인 쪽마다 갈라 싣는다(#369). */
 function projectPages(
   blocks: IRBlock[],
   options: ParseOptions | undefined,
