@@ -842,6 +842,11 @@ export interface BlockDiff {
   cellDiffs?: CellDiff[][]
   /** 유사도 (0-1) */
   similarity?: number
+  /**
+   * 본문 밖 글이면 그 종류: 메모(`"memo"`) 또는 한글 숨은 설명(`"hiddenComment"`). 이때 before·after 는 문서의 블록이 아니라
+   * "[메모] 메모 글 「붙은 글」"·"[숨은 설명] 글" 을 담은 문단이다. `compare` 만 내고, 본문 블록 뒤에 온다
+   */
+  source?: "memo" | "hiddenComment"
 }
 
 export interface CellDiff {

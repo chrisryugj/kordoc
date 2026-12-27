@@ -1,6 +1,6 @@
 /** 비교 결과를 글로 보일 때 바뀐 자리가 보이게 하는 도우미 (CLI compare·MCP compare_documents 공용) */
 
-import type { CellDiff } from "../types.js"
+import type { BlockDiff, CellDiff } from "../types.js"
 import { cutIndex } from "../utils.js"
 
 /** 바뀐 자리 앞에 함께 보일 글자 수 */
@@ -12,7 +12,9 @@ const CELL_LINES = 40
 const flat = (s: string | undefined): string => (s ?? "").replace(/\s+/g, " ").trim()
 
 /** 보이는 글이 같은데 바뀐 블록에 붙이는 말 (CLI·MCP 같이) */
-export const SAME_TEXT_NOTE = "(글은 같고 그림이나 단계·링크·각주·강조·합친 칸 같은 꾸밈이 바뀜)"
+export const sameTextNote = ({ source }: BlockDiff): string => source === "memo"
+  ? "(메모 글은 같고 붙은 자리가 바뀜)"
+  : "(글은 같고 그림이나 단계·링크·각주·강조·합친 칸 같은 꾸밈이 바뀜)"
 
 /** 이전·이후 글을 max 자로 줄이되 처음 달라지는 자리가 들게 한다. 앞에서만 자르면 긴 문단의 뒤쪽 변경이 두 글에서 같아 보였다 */
 export function changedExcerpts(before: string, after: string, max: number): [string, string] {

@@ -250,6 +250,8 @@ export interface SectionShared {
   tocTexts: Set<string>
   /** 메모(fieldBegin type=MEMO) — 문서 순서 (#180). seen 은 같은 문단을 두 번 읽을 때 겹치지 않게 */
   memos: { list: MemoNote[]; seen: WeakSet<Element> }
+  /** 숨은 설명 요소 → 글 (문서 순서, 같은 문단을 두 번 읽어도 하나). 받을 곳(shared/hidden-comments.ts)이 있을 때만 */
+  hiddenComments?: Map<Element, string>
   /** 차트·OLE 대체 갈래와 차트 쪽 위치를 판독한다 */
   chartCases?: true
   /** 차트 파트(chart, chartIDRef 예: "Chart/chart1.xml")·OLE 개체(binaryItemIDRef 예: "ole1") → 차트·엑셀 개체 표 블록. 원본은 파서가

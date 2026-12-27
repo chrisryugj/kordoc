@@ -36,6 +36,7 @@ export { parseSection, createHwp5DocState, hasRealStrike, hasRealUnderline, type
 
 import { locateMemoBlocks } from "../memo-notes.js"
 import { reportInvisible } from "../invisible-text.js"
+import { hiddenComments, type HiddenCommentOptions } from "../shared/hidden-comments.js"
 import { extractHwp5Metadata } from "./summary-info.js"
 import { detectHwp5Headings } from "./headings.js"
 export { summaryInfoMetadata } from "./summary-info.js"
@@ -295,7 +296,7 @@ export function readHwp5BinData(c: Hwp5Container, releaseRaw = false, budget?: B
 
 /** budget 은 그림 인라인(inlineImages)이 쓰는 문서 그림 화소 예산(parse 가 문서마다 하나).
  *  probe: reflowPages 로 렌더러가 그린 쪽(parseHwp 가 섹션 근사 결과를 보고 다시 읽을 때) */
-export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget?: PixelBudget, probe?: PageProbe): InternalParseResult {
+export function parseHwp5Document(buffer: Buffer, options?: ParseOptions & HiddenCommentOptions, budget?: PixelBudget, probe?: PageProbe): InternalParseResult {
   const c = openHwp5Container(buffer, options)
   const { cfb, lenientCfb, compressed, encrypted, findStream, warnings } = c
 
@@ -369,6 +370,8 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
   doc.keepTrailingEmptyCols = options?.keepTrailingEmptyCols
   doc.includeFieldPlaceholders = options?.includeFieldPlaceholders
   doc.imageAlt = options?.imageAlt
+  const hiddenSink = options?.[hiddenComments]
+  if (hiddenSink) doc.hiddenComments = new Map()
   doc.trackChanges = (c.header.flags & FLAG_TRACK_CHANGES) !== 0
   // OLE 개체(차트·엑셀): BinData 는 개체를 처음 만날 때 한 번만 읽는다
   const oleData = new Map<number, Buffer | undefined>()
@@ -525,6 +528,7 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions, budget
     }
   }
   const memos = doc.memos.length ? locateMemoBlocks(flatBlocks, doc.memos, warnings) : undefined
+  if (hiddenSink) hiddenSink.texts = [...doc.hiddenComments!.values()]
   reportInvisible(doc.invisible.log, flatBlocks, warnings, { pages: pageFilter ?? undefined })
   let chartSource: ReturnType<typeof prepareChartRenderSource> | undefined
   if (renderCharts) {

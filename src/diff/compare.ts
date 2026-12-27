@@ -6,8 +6,9 @@ import { detectPreciseFormat } from "../detect.js"
 import { blocksToMarkdown, flattenStructuredListItems } from "../table/builder.js"
 import { normalize, normalizedSimilarity, similarity, similarityCost, textProfile, similarityUpperBound, type TextProfile } from "./text-diff.js"
 import { alignSequences } from "./align.js"
-import { KordocError } from "../utils.js"
-import type { IRBlock, IRTable, IRCell, DiffResult, BlockDiff, CellDiff, DiffChangeType, ExtractedImage, FileType, ParseOptions } from "../types.js"
+import { KordocError, cutIndex } from "../utils.js"
+import { hiddenComments, type HiddenComments, type HiddenCommentOptions } from "../shared/hidden-comments.js"
+import type { IRBlock, IRTable, IRCell, DiffResult, BlockDiff, CellDiff, DiffChangeType, ExtractedImage, FileType, MemoNote, ParseOptions } from "../types.js"
 
 /** 유사도 임계값 — 이 이상이면 modified, 미만이면 removed+added */
 const SIMILARITY_THRESHOLD = 0.4
@@ -25,7 +26,8 @@ const SHOWN_ONCE_RE = /개체 표는 처음 자리에만 냈습니다$/
  * 크로스 포맷 지원 — HWP vs HWPX 비교 가능 (IR 레벨).
  * 두 문서 형식이 같으면 본문 밖 자료(차트·SmartArt·끼운 엑셀 개체, 시트 그림)도 견준다: parse 기본값은 이것을 내지 않아
  * 차트 값만 바뀐 문서를 모두 같다고 냈다. 형식이 다르면 차트를 읽는 정도가 달라(PDF 는 읽지 않고, HWP 와 HWPX 는 같은 차트의 종류를
- * 다르게 읽기도 한다) 가짜 바뀜이 나므로 뺀다. `charts: false`·`xlsxImages: false`·`images: false` 를 주면 따른다
+ * 다르게 읽기도 한다) 가짜 바뀜이 나므로 뺀다. `charts: false`·`xlsxImages: false`·`images: false` 를 주면 따른다.
+ * 메모와 한글 숨은 설명은 형식이 같거나 HWP ↔ HWPX 일 때 견주어 본문 diffs 뒤에 낸다. `memos: false` 면 뺀다
  */
 export async function compare(
   bufferA: ArrayBuffer,
@@ -35,7 +37,9 @@ export async function compare(
   const sameFormat = await detectPreciseFormat(bufferA) === await detectPreciseFormat(bufferB)
   // 비교는 쪽 정보를 쓰지 않는다: 줄 캐시 없는 문서를 다시 짜 그리지 않는다(reflowPages 를 주면 따른다)
   const parseOptions: ParseOptions = { reflowPages: false, charts: sameFormat, xlsxImages: sameFormat, ...options }
-  const [resultA, resultB] = await Promise.all([parse(bufferA, parseOptions), parse(bufferB, parseOptions)])
+  const hiddenA: HiddenComments = { texts: [] }, hiddenB: HiddenComments = { texts: [] }
+  const read = (buffer: ArrayBuffer, sink: HiddenComments) => parse(buffer, { ...parseOptions, [hiddenComments]: sink } as ParseOptions & HiddenCommentOptions)
+  const [resultA, resultB] = await Promise.all([read(bufferA, hiddenA), read(bufferB, hiddenB)])
 
   // KordocError 라야 MCP·CLI 가 까닭(암호 문서 안내 등)을 그대로 보인다(일반 Error 는 "문서 처리 중 오류" 로 뭉개졌다)
   if (!resultA.success) throw new KordocError(`문서A 파싱 실패: ${resultA.error}`)
@@ -48,15 +52,28 @@ export async function compare(
 
   // 강조·인용·그림 설명은 형식마다 읽는 정도가 달라(PDF 는 굵게를 다르게 읽고 인용·그림 설명이 없다) 형식이 같을 때만 견준다
   const sameType = resultA.fileType === resultB.fileType
-  return diffBlocks(resultA.blocks, resultB.blocks, {
+  const samePlaces = sameType || (isHangul(resultA.fileType) && isHangul(resultB.fileType))
+  const body = diffBlocks(resultA.blocks, resultB.blocks, {
     markup: sameType,
-    captions: sameType || (isHangul(resultA.fileType) && isHangul(resultB.fileType)),
+    captions: samePlaces,
     // 형식을 바꾸면 그림을 다시 인코딩하기도 하고, PDF 는 만든 프로그램마다 같은 그림을 다르게 압축한다
     images: sameType && resultA.fileType !== "pdf" ? [resultA.images ?? [], resultB.images ?? []] : undefined,
   })
+  // 메모를 읽지 않는 형식(PDF 등)이나 붙은 글을 다르게 잡는 형식끼리(DOCX ↔ HWPX 등)는 가짜 바뀜이 난다
+  // 손상된 ZIP 을 복구하거나 한글을 띄워 읽은 HWPX 는 본문 글만 있어 메모가 있었는지 모른다
+  const bodyOnly = [resultA, resultB].some(r => r.warnings?.some(w => w.code === "BROKEN_ZIP_RECOVERY" || w.code === "DRM_COM_FALLBACK"))
+  if (!samePlaces || bodyOnly || options?.memos === false) return body
+  const settled = settledBlocks(body)
+  // memos 는 쪽 범위 밖 것도 담는다. 범위를 주면 읽은 블록에 붙은 메모만 보고, 자리를 모르는 숨은 설명은 뺀다
+  const ranged = options?.pages !== undefined
+  const asides = ({ memos = [], blocks }: { memos?: MemoNote[]; blocks: IRBlock[] }) => memos.filter(m => !ranged || m.blockIndex !== undefined)
+    .map(m => memoAside(m, sameType && settled(blocks, m)))
+  const memos = diffAsides("memo", asides(resultA), asides(resultB))
+  const hidden = ranged ? [] : [diffAsides("hiddenComment", hiddenA.texts.map(hiddenAside), hiddenB.texts.map(hiddenAside))]
+  return [memos, ...hidden].reduce(joinDiffs, body)
 }
 
-/** 표 캡션을 같은 모양으로 읽는 두 형식 */
+/** 표 캡션과 메모를 같은 모양으로 읽는 두 형식 */
 const isHangul = (type: FileType): boolean => type === "hwp" || type === "hwpx"
 
 /** diffBlocks 옵션 */
@@ -243,6 +260,88 @@ interface ComparisonBlock {
   norm: string
   dims: number | undefined
   textless: boolean
+}
+
+// ─── 본문 밖 글: 메모·숨은 설명 ─────────────────────
+
+/** 메모에 붙여 보일 붙은 글의 글자 수 */
+const ANCHOR_CHARS = 40
+
+/** 본문 밖 글 하나. key 가 같으면 같은 글, norm 은 유사도를 잴 글, shown 은 결과에 보일 글 */
+interface Aside { key: string; norm: string; shown: string }
+
+/**
+ * 메모 하나. 작성자·시각·번호는 견주지 않는다: 글이 아니고, 문서에서 개인정보를 지우거나 메모를 다시 넣으면 글은 그대로인데 모두 바뀐다.
+ * place 면 붙은 자리(문단 글과 그 앞 공백 아닌 글자 수)도 견준다: 글이 같은 메모를 다른 곳으로 옮긴 문서를 같다고 하지 않게.
+ * 글이 같은 다른 문단·칸으로 옮긴 것은 알 수 없다(MemoNote 에 칸 주소가 없다)
+ */
+function memoAside(m: MemoNote, place: boolean): Aside {
+  const norm = normalize(m.text), anchor = normalize(m.anchor), end = cutIndex(anchor, ANCHOR_CHARS)
+  const shown = `[메모] ${m.text}${anchor ? ` 「${anchor.slice(0, end)}${end < anchor.length ? "…" : ""}」` : ""}`
+  return { key: place ? `${norm}\u0000${normalize(m.paragraph)}\u0000${m.paragraph.slice(0, m.offset).replace(/\s+/g, "").length}\u0000${anchor}` : norm, norm, shown }
+}
+
+function hiddenAside(text: string): Aside {
+  const norm = normalize(text)
+  return { key: norm, norm, shown: `[숨은 설명] ${text}` }
+}
+
+/**
+ * 메모의 붙은 자리를 견줘도 되는가: 붙은 블록이 두 문서에서 같을 때만. 바뀐 문단에 달린 메모는 붙은 글도 따라 바뀌어 메모까지 바뀐 것으로
+ * 두 번 세게 된다. 블록을 못 찾은 메모(엑셀 빈 칸 등)는 본문이 모두 같을 때만 본다
+ */
+function settledBlocks({ stats, diffs }: DiffResult): (blocks: IRBlock[], memo: MemoNote) => boolean {
+  const same = new Set(diffs.flatMap(d => d.type === "unchanged" ? [d.before, d.after] : []))
+  const all = stats.added + stats.removed + stats.modified === 0
+  return (blocks, { blockIndex }) => blockIndex === undefined ? all : same.has(blocks[blockIndex])
+}
+
+/**
+ * 본문 밖 글끼리의 diff. 글과 자리가 같은 것, 글만 같은 것을 차례와 상관없이 짝짓고(HWP 와 HWPX 는 한 문단의 메모와 그 문단 표 안 메모를
+ * 다른 차례로 읽는다), 남은 글만 유사도로 짝짓는다. 이후 문서 차례로 내고 지운 글은 뒤에 온다
+ */
+function diffAsides(source: NonNullable<BlockDiff["source"]>, a: Aside[], b: Aside[]): DiffResult {
+  const pairOf = new Map<number, { i: number; similarity: number }>(), usedA = new Set<number>()
+  const pairEqual = (field: "key" | "norm", similarity: number): void => {
+    const waiting = new Map<string, number[]>()
+    for (let i = a.length - 1; i >= 0; i--) {
+      if (usedA.has(i)) continue
+      const list = waiting.get(a[i][field])
+      if (list) list.push(i)
+      else waiting.set(a[i][field], [i])
+    }
+    b.forEach((aside, j) => {
+      const i = pairOf.has(j) ? undefined : waiting.get(aside[field])?.pop()
+      if (i === undefined) return
+      pairOf.set(j, { i, similarity })
+      usedA.add(i)
+    })
+  }
+  pairEqual("key", 1)
+  pairEqual("norm", 0.99)
+  const restA = a.map((_, i) => i).filter(i => !usedA.has(i)), restB = b.map((_, j) => j).filter(j => !pairOf.has(j))
+  const budget = { left: SIMILARITY_BUDGET }
+  const scorer = pairScorer(restA.map(i => a[i]), restB.map(j => b[j]), budget)
+  const ids = (length: number, from: number) => Int32Array.from({ length }, (_, k) => from + k)
+  for (const [x, y, similarity] of alignSequences(ids(restA.length, 0), ids(restB.length, restA.length), scorer, () => budget.left > 0)) {
+    pairOf.set(restB[y], { i: restA[x], similarity: Math.min(similarity, 0.99) })
+    usedA.add(restA[x])
+  }
+
+  const block = (aside: Aside): IRBlock => ({ type: "paragraph", text: aside.shown })
+  const diffs = b.map((after, j): BlockDiff => {
+    const pair = pairOf.get(j)
+    if (!pair) return { type: "added", after: block(after), source }
+    return { type: pair.similarity === 1 ? "unchanged" : "modified", before: block(a[pair.i]), after: block(after), similarity: pair.similarity, source }
+  })
+  a.forEach((before, i) => { if (!usedA.has(i)) diffs.push({ type: "removed", before: block(before), source }) })
+  const count = (type: DiffChangeType) => diffs.filter(d => d.type === type).length
+  return { stats: { added: count("added"), removed: count("removed"), modified: count("modified"), unchanged: count("unchanged") }, diffs }
+}
+
+function joinDiffs(x: DiffResult, y: DiffResult): DiffResult {
+  const sum = (k: keyof DiffResult["stats"]) => x.stats[k] + y.stats[k]
+  return { stats: { added: sum("added"), removed: sum("removed"), modified: sum("modified"), unchanged: sum("unchanged") }, diffs: [...x.diffs, ...y.diffs] }
 }
 
 // ─── 쌍 유사도 ──────────────────────────────────────
