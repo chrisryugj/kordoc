@@ -38,6 +38,7 @@ import { buildGongmunSectionV5, usesV5Engine } from "./gen-gongmun.js"
 import { fillTocPages } from "./toc-pages.js"
 import { polishGongmunBlock } from "./gongmun-typo.js"
 import { cleanPastedMarkdown } from "./paste-clean.js"
+import { stripHtmlComments } from "./md-comments.js"
 import { markdownToHwpxFromTemplate } from "./gen-from-template.js"
 
 export { type HwpxTheme } from "./gen-ids.js"
@@ -119,7 +120,7 @@ export async function markdownToHwpx(
   // 인라인 채널(하이퍼링크·각주, v4.5.0) — 각주 정의 걷어내고 문서 컨텍스트 오픈.
   // 섹션 조립이 끝나면 finally에서 닫는다 (모듈 상태 잔류 방지)
   // 생성형 AI 채팅창 붙여넣기 흔적(보이지 않는 글자·인용 표시·이스케이프된 굵게) — 본문에 그대로 남던 것
-  const pasted = cleanPastedMarkdown(markdown)
+  const pasted = cleanPastedMarkdown(stripHtmlComments(markdown))
   if (pasted.removed > 0) options?.warnings?.push(`붙여넣기 흔적 ${pasted.removed}개 정리 (보이지 않는 글자·인용 표시·이스케이프된 굵게)`)
   const { md, defs } = extractFootnoteDefs(pasted.md)
   beginInlineDoc(defs, options?.inlineMath === true, true)
