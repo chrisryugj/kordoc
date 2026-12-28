@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kordoc-documents",
-  "version": "4.26.28",
+  "version": "4.26.29",
   "description": "Check public Korean document excerpts and budget arithmetic via MCP. Read and create Korean HWP and HWPX documents with the KorDoc CLI skill in a compatible code environment.",
   "author": {
     "name": "Seungin Ryu",
@@ -48,7 +48,7 @@
         "termsOfServiceURL": "https://mcp.gomdori.app/kordoc/terms"
       },
       "publication": {
-        "release_notes": "Updates the file skill from KorDoc 4.26.27 to 4.26.28. In scanned documents, body lines under a seal stamp no longer go missing, and security notices or print stamps repeated on every page no longer stay in the text. Form cells whose name ends with a parenthetical can be filled in Markdown and HWPX output too. The two remote checks, their server and their inputs are unchanged.",
+        "release_notes": "Updates the file skill from KorDoc 4.26.27 to 4.26.29. In scanned documents, body lines under a seal stamp no longer go missing, and security notices or print stamps repeated on every page no longer stay in the text. Form cells whose name ends with a parenthetical can be filled in Markdown and HWPX output too. The two remote checks, their server and their inputs are unchanged.",
         "countries": [],
         "translations": {
           "ko-KR": {
