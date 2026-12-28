@@ -291,7 +291,10 @@ await parse(buffer, {                   // 외부 OCR (Claude Vision, Tesseract 
   같은 GPU를 애플의 [MLX](https://github.com/ml-explore/mlx)로 쓰면 줄 인식 계산이 더 빠릅니다. 파이썬 가상 환경에 `pip install mlx`로 설치하고 `KORDOC_MLX_PYTHON`에 그 파이썬의 절대 경로를 줍니다(예: `KORDOC_MLX_PYTHON=/opt/kordoc-mlx/bin/python`). 값을 맞추는 방식은 WebGPU와 같습니다. MLX를 못 쓰면 까닭을 stderr로 알리고 WebGPU로 읽습니다.
   다른 GPU를 쓰려면 `KORDOC_ORT_PROVIDERS=auto`를 설정합니다(OCR·수식·PII 모델 공통). 이때는 워커로 나누지 않고 지정한 EP 하나로 읽습니다. 플랫폼별 GPU EP를 순서대로 시도하고, 모두 실패하면 CPU로 실행합니다 — Windows `dml`→`webgpu`, macOS `webgpu`, Linux x64 `cuda`→`webgpu`, Linux arm64 `cuda`. 직접 고르려면 `cuda,cpu`처럼 EP를 쉼표로 나열합니다. Linux x64 CUDA는 `npm install onnxruntime-node --onnxruntime-node-install=cuda12`로 CUDA EP를 받아야 하고, Linux arm64 공식 바이너리에는 GPU EP가 없습니다. EP에 따라 연산 오차로 인식 결과가 조금 달라질 수 있습니다.
   CPU를 덜 쓰게 하려면 `KORDOC_ORT_THREADS=2`처럼 모델 계산에 쓸 스레드 수를 정합니다(글 OCR 기본은 코어의 80%이고, 더 크게 줘도 8개까지만 씁니다. 스레드마다 모델을 따로 올려 메모리를 씁니다. 수식·PII는 물리 코어 수). 메모리를 줄이려면 맥에서는 `KORDOC_ORT_PROVIDERS=cpu`도 함께 줍니다(GPU를 쓰는 동안은 스레드 수를 줄여도 메모리가 줄지 않습니다). 문서를 여러 프로세스로 나눠 읽거나 다른 작업과 함께 돌릴 때 씁니다. 우선순위를 낮춰 천천히 돌릴 때는 `KORDOC_OCR_PAGE_TIMEOUT_SEC=300`처럼 쪽 하나의 제한 시간을 늘립니다(기본은 글 120초, 수식 60초이고, 넘긴 쪽은 건너뛰고 경고합니다).
-- 텍스트층이 없거나 깨진 쪽만 OCR 하고, 스캔본의 표 구조도 복원합니다.
+- 텍스트층이 없거나 깨진 쪽, 스캔에 다른 프로그램의 OCR 글을 숨은 글자층으로 얹은 쪽만 OCR 하고, 스캔본의 표 구조도 복원합니다.
+  `ocr: true` 가 아니면 숨은 글자층의 글을 그대로 내고 `SCAN_TEXT_LAYER` 로 경고합니다.
+- 스캔에 찍힌 붉은 도장은 붉은 잉크를 빼고 읽어 아래 글을 살립니다. 도장에 새긴 글은 결과에 없습니다(`OCR_STAMP` 경고).
+  도장 자리는 `ocrLines` 의 쪽마다 `stamps` 상자로 받습니다. 그 자리와 겹친 줄은 도장에 가려 잘못 읽었을 수 있습니다.
 - 모델 관리: `kordoc models --status` (폐쇄망은 `--export`/`--import`).
 - HWP·HWPX 본문에 넣은 그림 속 글은 `ocr: true`·`"force"`·함수일 때만 읽어, 그 그림 블록(`![image](image_001.png)`) 바로 뒤에 문단·표로 넣습니다
   (표 칸 안 그림은 그 칸 안에). 기본(`ocr` 미지정)은 원문 글만 내 산출이 바뀌지 않습니다. 가로·세로 24px 미만 장식 그림과 WMF·EMF 는 건너뜁니다.

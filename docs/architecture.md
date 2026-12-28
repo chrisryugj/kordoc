@@ -217,7 +217,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/ocr/ctc-beam.ts` | `ocrLineCandidates`: rec 출력에 CTC prefix beam search 를 돌려 줄의 상위 읽기 후보와 확률을 낸다(빔 32·시점마다 상위 8 클래스). greedy 디코드·줄 글·`confidence` 는 그대로 |
 | `src/ocr/page-images.ts` | `pageImages`: OCR 경로가 읽은 페이지 래스터를 PNG·무손실 WebP 로 모은다. 누적 128MB·래스터 픽셀 합계 10억 상한(렌더링·인코딩 전에 잡는다) |
 | `src/ocr/pdf-ocr.ts` | PDF OCR 브릿지: pdfium 래스터 → 내장 엔진/사용자 프로바이더 → 블록 파이프라인 (좌표는 PDF pt 환산, **pdfium page.number 는 0-based, +1 환산 필수**). 벡터 글자 쪽(`vector_text`)은 기울기 보정 없이 그 쪽 실제 벡터 괘선으로 표 복원. `ocrLines` 쪽 줄은 블록과 함께 돌려준다(래스터 px). 자동 OCR 설정(`noFetch`)은 모델을 받지 않고 캐시 파일을 검증만 해 깨졌으면 "OCR 모델 캐시 손상" 으로 OCR 하지 않는다. 손글씨 다시 읽기는 검출 상자 0 인 쪽(`stats.detected`)을 건너뛰고, 큰 검출 다시 읽기는 det 긴 변 4096 안에서 |
-| `src/ocr/ruling-lines.ts` | 래스터 괘선 감지 — 페이지 픽셀 이진화+런렝스로 표 수평/수직 선 추출 → 선 기반 표 파이프라인 공급 (오탐 방어 3겹: 최소길이 20pt·두께 상한 2.5pt·양측 잉크 포위 제외). 점선 괘선·채움 사각형 변(표 괘선에 맞물린 것만)·흐린 선(잉크 상한 205) |
+| `src/ocr/ruling-lines.ts` | 래스터 괘선 감지 — 페이지 픽셀 이진화+런렝스로 표 수평/수직 선 추출 → 선 기반 표 파이프라인 공급 (오탐 방어 3겹: 최소길이 20pt·두께 상한 2.5pt·양측 잉크 포위 제외). 점선 괘선·채움 사각형 변(표 괘선에 맞물린 것만)·흐린 선(잉크 상한 205)·표 위아랫변의 기운 굵은 선(행 괘선 둘 이상과 양 끝이 같은 것만) |
 | `src/ocr/embedded-image-ocr.ts` | HWP·HWPX 삽입 그림 속 글(#143): `ocr` 가 `true`·`"force"`·함수일 때만 그림 블록 뒤에 image-ocr 결과 블록을 넣음(장식 그림·WMF·EMF 건너뜀, 기본은 산출 불변). 같은 그림 바이트(SHA-256)는 한 번만 읽어 참조마다 사본을 넣고, 서로 다른 그림은 문서당 100개(`MAX_EMBEDDED_OCR_IMAGES`)까지, 넘으면 PARTIAL_PARSE |
 | `src/pdf/formula/pipeline.ts` | 수식 OCR(MFD 검출 + MFR 인식). 세션 셋은 프로세스에서 함께 쓴다(`getFormulaPipeline`, 실패는 기억하지 않음), pdfium 은 `runOnBuffer` 마다 연다. 쪽은 2배율로 그리되 OCR 래스터 상한(`MAX_OCR_PIXELS`) 안으로 줄이고(`downscaled`), 건너뛴 쪽·영역은 `failures` 로 돌려 호출자가 PARTIAL_PARSE 경고로 낸다 |
 | `src/pdf/formula/models.ts` | 모델 받기·검증(OCR·수식·개인정보 모델 공용). `ensureCachedModels`: 프로세스에서 SHA-256 을 확인한 파일(크기·수정 시각)은 다시 해시하지 않고, 같은 파일을 준비하는 호출은 진행 중인 일 하나를 같이 기다린다. 받기 실패는 KordocError "모델 받기 실패(사유)"(호스트 이름까지만, 전체 주소 없음), 받은 바이트 없이 60초면 끊는다 |
@@ -227,7 +227,10 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/ocr/glyph-restore.ts` | 인식 글자열 되살리기 배선(`restoreGlyphs` — CTC 글자와 1:1 배열 한 벌을 도는 단일 패스): 글자 자리(steps)를 박스 픽셀로 옮겨 line-split 모양 판정으로 [ ] → 「」【】, 곧은 따옴표 → ‘“(연도 생략·줄에 하나뿐인 자리만), 숫자 → ①~⑨, 두 글자 사이에서 빠진 · ▲ 「 」 □(`gapGlyphs`, 공백 자리 · 와 0 자리 □ 포함), I·Ⅱ → Ⅰ~Ⅲ(획 수)·"." 로 시작한 제목 줄 앞 로마 숫자, 서식 체크 칸(`checkboxFrames` — 가는 테두리 □·꺾쇠 [ ] 와 안의 표시)을 ☑·□·[√]·[] 로 |
 | `src/ocr/postprocess.ts` | OCR 문자열 후처리: 사전에 없는 공문서 기호 복원(○·△·곧은/굽은 따옴표·○○ 자리표시), 쉼표 숫자 붙임, 떠도는 리더 점 제거, 목차 한 줄 잇기(리더 양쪽·쪽번호 열 맞춤), "(cid:)"·배경 도안 환각 제거 |
 | `src/ocr/crop.ts` | 인식 입력 준비: 밴드 서브 박스 좌표·라인 crop 리사이즈(회전 포함) |
-| `src/ocr/deskew.ts` | 스캔 기울기 보정: 투영 프로파일 제곱합으로 각도 추정, PDF·이미지 경로 공통. 페이지를 겹치는 가로 띠로 나눠 띠마다 각을 재고, 위아래 각이 다르면(원근) 회전 대신 행마다 세로로 밀어 편다(`dewarp`) |
+| `src/ocr/deskew.ts` | 스캔 기울기 보정: 투영 프로파일 제곱합으로 각도 추정, PDF·이미지 경로 공통. 페이지를 겹치는 가로 띠로 나눠 띠마다 각을 재고, 위아래 각이 다르면(원근) 회전 대신 행마다 세로로 밀어 편다(`dewarp`). 눕힌 쪽은 `readUpright` 가 세운 뒤에 잰다 |
+| `src/ocr/stamp.ts` | 붉은 도장(직인·간인): 붉은 덩어리의 크기·테두리·잉크 색으로 찾고(`findStamps`), 읽히는 붉은 글씨를 빼고(`readsAsText`), 도장 자리의 붉은 잉크를 종이 색으로 바꾼 래스터로 읽는다(`withoutStamps`). 결과의 쪽 그림은 원본 |
+| `src/ocr/text-gaps.ts` | 글자 사이 빈 폭: 인식 모델이 빠뜨린 띄어쓰기를 그 줄 자간보다 글자 높이 0.28배 넘게 벌어진 자리에 넣는다(`wordSpaces`) |
+| `src/ocr/side-strip.ts` | 쪽 바깥 8% 띠의 색인 탭·장식 글씨를 본문에서 떼어 쪽 끝 문단 하나로 |
 | `src/shared/offline.ts` | 폐쇄망 게이트 — `KORDOC_OFFLINE` 아웃바운드 킬스위치(`assertNetworkAllowed`), `KORDOC_ROOT` 파일 접근 루트 제한(`assertWithinRoot`, realpath 기준). **새 네트워크 호출은 반드시 여기를 경유** |
 | `src/shared/input-file.ts` | 문서 입력 파일 읽기 `readInputFile`: O_NONBLOCK 으로 열고 연 fd 의 fstat 이 일반 파일이 아니면 오류(/dev/zero·FIFO 는 stat 크기 0), fstat 크기만큼 읽고 더 있으면 상한(500MB) + 1 바이트에서 멈춘다. `parse(경로)`·`fillForm`·`renderDocument`·`extractTables`·parse-worker·CLI(루트 변환과 사용자 파일을 읽는 모든 하위 명령)·MCP `readValidatedFile` 공용. CLI 의 표준 입력 "-" 는 `readInputStdin`(같은 상한). 글 파일(원고·편집본·CSV·JSON)은 `decodeText` 로 푼다(BOM, UTF-8, 아니면 CP949: 완성형 밖 8,822자까지 `shared/cp949.ts`) |
 | `src/shared/write-result.ts` | CLI·watch 의 결과 쓰기 `writeResult`: 같은 폴더의 임시 파일에 다 쓴 뒤 새 결과는 이름을 바꾸고, 있던 결과는 내용만 제자리에 쓴다(확장 속성·ACL·소유자 유지. MCP 는 `mcp/shared.ts` `writeOutputFile`). 그림 저장 `saveImageFiles`, 링크 `linkSavedImages` 와 그 역 `unlinkSavedImages`(patch 입구) |
