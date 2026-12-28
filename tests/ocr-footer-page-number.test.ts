@@ -1,6 +1,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { closingParens, footerInkBox, joinGapLeaders, midBlankRow, placeholderSquares, rowHeadBoxes, rowHeadDashes, rowTailBoxes, valleyRow } from "../src/ocr/engine.js"
+import { tocPageNumber } from "../src/ocr/row-marks.js"
 import { inkStats, stackedGlyphBands } from "../src/ocr/line-split.js"
 
 const W = 400, H = 600
@@ -117,6 +118,13 @@ describe("rowHeadBoxes — 줄 머리 장 번호", () => {
     assert.equal(rowHeadBoxes(page(false), W6, [{ ...row[0], text: "Overview" }]).length, 0)
     assert.equal(rowHeadBoxes(page(false), W6, [...row, { text: "Ⅱ.", x: 58, y: 12, w: 24, h: 24, confidence: 1 }]).length, 0)
   })
+})
+
+describe("tocPageNumber — 목차 줄 끝 쪽 번호", () => {
+  it("p·쪽이 붙은 번호도 받고, p 앞의 l·I 는 1 로 읽는다", () => {
+    assert.deepEqual(["17", "… 17", "17p", "17쪽", "1lp", "lp", "3Ip"].map(tocPageNumber), ["17", "17", "17p", "17쪽", "11p", "", "31p"])
+  })
+  it("낱말과 긴 수는 쪽 번호가 아니다", () => assert.deepEqual(["", "help", "Ilp", "12345", "17호", "2026."].map(tocPageNumber), ["", "", "", "", "", ""]))
 })
 
 describe("joinGapLeaders — 상자 사이 리더로 갈린 목차 줄", () => {

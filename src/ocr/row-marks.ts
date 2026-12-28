@@ -96,6 +96,12 @@ export function rowTailBoxes(rgba: Uint8Array, width: number, items: OcrItem[]):
   })
 }
 
+/** 목차 줄 끝의 쪽 번호("…… 17", "17p", "17쪽"). "p" 가 붙은 수의 1 은 l·I 로 읽히기도 한다("1lp"). 쪽 번호 꼴이 아니면 빈 글 */
+export function tocPageNumber(text: string): string {
+  const m = /^[\s.:·…]*(?:(\d{1,4})|(\d{1,4})\s?(쪽|면)|(?=[lI]{0,2}\d)([\dlI]{1,4})\s?([pP]))$/.exec(text)
+  return !m ? "" : m[1] ?? (m[2] ? m[2] + m[3] : m[4].replace(/[lI]/g, "1") + m[5])
+}
+
 /**
  * 상자 사이 리더로 갈린 목차 줄 — 잡음·흐림 판에서 리더 점이 끊기면 검출기가 [제목] [쪽 번호] 두 상자를 내고, 쪽 번호 열이 클러스터 표를
  * 불러 목차를 열 단위로 섞었다(제안요청서 목차 잡음 판, 원본 판은 리더까지 한 상자라 "제목 … 2"). 숫자만 든 아이템의 같은 줄 왼쪽 이웃과의
@@ -104,7 +110,8 @@ export function rowTailBoxes(rgba: Uint8Array, width: number, items: OcrItem[]):
 export function joinGapLeaders(rgba: Uint8Array, width: number, items: OcrItem[]): OcrItem[] {
   const gone = new Set<OcrItem>()
   for (const num of [...items].sort((a, b) => a.x - b.x)) {
-    if (gone.has(num) || !/^[\s.:·…]*\d{1,4}$/.test(num.text)) continue
+    const no = gone.has(num) ? "" : tocPageNumber(num.text)
+    if (!no) continue
     const left = neighbor(items, gone, num, true)
     if (!left || /…/.test(left.text) || !/[가-힣A-Za-z]/.test(left.text)) continue
     const h = Math.max(left.h, num.h), g0 = left.x + left.w, g1 = num.x
@@ -117,7 +124,7 @@ export function joinGapLeaders(rgba: Uint8Array, width: number, items: OcrItem[]
     // 틈 안에 읽힌 리더 점 조각("·", "…:")은 리더로 지운다
     for (const o of items) if (isLeaderJunk(o) && sameLine(o, num) && o.x >= g0 - 2 && o.x + o.w <= g1 + 2) gone.add(o)
     // 탭으로 잇는다 — 따로 남은 두 아이템도 줄 묶기에서 탭으로 붙었고 텍스트층도 목차 탭 리더를 탭으로 준다. 순서만 바로잡는다
-    absorb(left, num, left.text.trimEnd() + "\t" + num.text.replace(/\D+/, ""), left.x)
+    absorb(left, num, left.text.trimEnd() + "\t" + no, left.x)
     gone.add(num)
   }
   return items.filter(it => !gone.has(it))

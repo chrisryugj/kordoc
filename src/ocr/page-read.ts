@@ -11,7 +11,7 @@ import { restoreGlyphs, ringAsks, ringGlyph, type RingRead, trimInklessEnds } fr
 import { arrowGlyph, edgeTrim, grayCrop, inkBounds, type InkStats, inkStats, leaderRuns, leadingBullet, leadingRing, leadingTriangle, splitRowBands, stackedGlyphBands, tallInkCount, tallInkRuns, valleyBands } from "./line-split.js"
 import { badThousands, DECIMAL_PAIR, NUMBER_PAIR, rereadDecimalPair, rereadNumberText, singleNumberText } from "./number-reread.js"
 import { dropNestedFragments, isDotFragment, joinLeaderItems, restoreBulletItems, restoreSymbols } from "./postprocess.js"
-import { closingParens, footerInkBox, joinGapLeaders, midBlankRow, placeholderSquares, rowHeadBoxes, rowHeadDashes, rowTailBoxes, valleyRow } from "./row-marks.js"
+import { closingParens, footerInkBox, joinGapLeaders, midBlankRow, placeholderSquares, rowHeadBoxes, rowHeadDashes, rowTailBoxes, tocPageNumber, valleyRow } from "./row-marks.js"
 import { findOcrTextGaps, type LetterGaps, measureLetterGaps, rememberOcrTextGaps, spaceItem, wordSpaces } from "./text-gaps.js"
 
 /** 쪽 하나를 읽는 동안: limit 은 받아들일 신뢰도 오차(0 이면 CPU 로만), slack 은 지금까지 읽은 것의 오차 상한(engine-params above) */
@@ -547,7 +547,7 @@ export class PageRead {
       for (const p of parts.sort((a, b) => a.x - b.x)) {
         if (!p.dotsBefore) { text += (text && " ") + p.text; continue }
         text = text.replace(LEADER_TAIL, "")
-        const rest = p.text.replace(LEADER_HEAD, "")
+        const tail = p.text.replace(LEADER_HEAD, ""), rest = tocPageNumber(tail) || tail
         if (rest) text += (text && " ") + "\u2026" + (text && " ") + rest
       }
       if (trailDots) text = text.replace(LEADER_TAIL, "") + " \u2026"

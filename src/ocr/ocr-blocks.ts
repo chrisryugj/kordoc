@@ -12,6 +12,7 @@ import type { IRBlock } from "../types.js"
 import { JOIN_SCORE, type OcrItem } from "./engine-params.js"
 import { chartPlotItems } from "./ocr-chart-axes.js"
 import { splitOcrContactColumns, splitOcrJoinedHeaders, splitOcrNameValueColumns, splitOcrProseRows, splitStackedOcrRows, unframeOcrLayoutTables } from "./ocr-table-repair.js"
+import { sideStrips, stripBlock } from "./side-strip.js"
 import { copyOcrTextGaps, ocrTextGaps, rememberOcrTextGaps } from "./text-gaps.js"
 
 /** pdfjs 연산자 목록 (그래픽만 쓴다 — 괘선·채움·그림 영역) */
@@ -104,6 +105,8 @@ export function ocrItemsToBlocks(
     const chart = chartPlotItems(items)
     if (chart.size) items = items.filter((_, i) => !chart.has(i))
   }
+  const strips = figureRegion ? [] : sideStrips(items, pdfW * scale, pdfH * scale, extraLines?.horizontals, scale)
+  if (strips.length) items = items.filter(it => !strips.some(s => s.includes(it)))
   // 줄마다 아래 끝을 중앙값으로 맞추고, 겹친 이웃 박스는 겹친 구간 가운데서 갈라 낱말 경계(따로 검출된 상자)를 공백으로 남긴다
   const placed = items.map(it => ({ it, text: it.text, x: it.x, right: it.x + it.w, bottom: it.y + it.h, space: false }))
   // 옮긴 상자의 가운데가 칸 경계(세로 괘선과 만나는 가로 괘선)를 넘으면 다른 칸이다. 두 줄 높이 머리 칸("기능")과 한 줄로 묶인 둘째 줄
@@ -175,7 +178,7 @@ export function ocrItemsToBlocks(
   if (figureRegion) return laid
   const blocks = splitOcrProseRows(laid)
   markOcrHeadings(blocks)
-  return blocks
+  return [...blocks, ...strips.map(s => { const b = stripBlock(s, pageNumber, pdfH, scale); return { ...b, text: ocrIrText(b.text!) } })]
 }
 
 /** 번호 붙은 장·절 — 번호 바로 뒤에 붙은 조사("제1절의")는 본문이다. 띄어 쓴 뒤의 첫 글자는 조사가 아니다("제1절 의장의 직권상정") */
