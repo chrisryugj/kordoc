@@ -24,10 +24,10 @@
 import JSZip from "jszip"
 import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, isItemHead, isUnitLabelBeside, singleColumnHeads, isInCellLabelRow, inCellLabel } from "./recognize.js"
 import { processChartRows } from "./process-chart.js"
-import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
+import { keepReason, isBlankSlot, isGroupHeadBelow, isUnitHeadPair, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
-import { normalizeLabel, labelBase, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite } from "./match.js"
+import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
 import type { FormField } from "../types.js"
 
 /** 이름표 칸 안 번호 자리 「(증) 제      호」: 제와 호 사이 빈칸 */
@@ -241,7 +241,7 @@ export async function fillHwpx(
       ({ table: tableNo.get(table)!, row: cell.rowAddr ?? rowIdx, col: cell.colAddr ?? colIdx })
 
     // ── 전략 0: 인셀 패턴 (전략 1보다 먼저 — 어노테이션 보존 순서) ──
-    const patternApplied = new Set<ScanCell>()
+    const patternApplied: PatternFilled<ScanCell> = new Map()
     for (const table of allTables) {
       for (const [ri, row] of table.rows.entries()) {
         for (const [ci, cell] of row.entries()) {
@@ -262,7 +262,7 @@ export async function fillHwpx(
             l.ranges.push(tagged
               ? { start: tagged.raw(s), end: tagged.raw(eo), replacement: newT.slice(s, en).replace(/<\/?su[bp]>/g, "") }
               : { start: s, end: eo, replacement: newT.slice(s, en) })
-            patternApplied.add(cell)
+            notePattern(patternApplied, cell, result.matches.map(m => m.key))
             for (const m of result.matches) {
               l.filledIdx.push(filled.length)
               l.matchKeys.push(m.key)
@@ -451,8 +451,7 @@ export async function fillHwpx(
           if (!normalizedCellLabel) continue
           if (blockedLabels?.has(normalizedCellLabel)) continue
           const matchKey = findMatchingKey(normalizedCellLabel, cursor, labelText)
-          const exactName = matchKey === normalizedCellLabel || matchKey === labelBase(labelText)
-          if (matchKey === undefined) continue
+          if (matchKey === undefined || patternApplied.get(cells[colIdx])?.has(matchKey)) continue
 
           if (fillNumberSlot(table, cells[colIdx], labelText, matchKey, rowIdx, colIdx)) continue
           const valueCell = cells[colIdx + 1] as ScanCell | undefined
@@ -460,7 +459,9 @@ export async function fillHwpx(
           // 하위 라벨 칸("성 명")은 값 자리가 아니다 — 종전엔 "성명" 키를 함께 줄 때만 남의 라벨로 봐(isForeignLabel) 배열 값이 밀렸다 (#145)
           const afterCell = cells[colIdx + 2] as ScanCell | undefined
           if (valueCell && isSubLabelBeside(cells[colIdx].rowSpan, valueText, afterCell && cellLabelText(afterCell))) continue
-          if (!valueCell || allLabels || isForeignLabel(valueText)) {
+          const named = matchKey === normalizedCellLabel || matchKey === labelBase(labelText), explained = named && isExplainedLabel(valueText, cursor)
+          if (explained) kept.push({ key: matchKey, label: labelText, text: valueText, reason: "head", where: "옆", target: targetOf(table, valueCell!, rowIdx, colIdx + 1) })
+          if (!valueCell || allLabels || isForeignLabel(valueText) || explained) {
             fillInLabelCell(table, cells[colIdx], labelText, matchKey, rowIdx, colIdx)
             continue
           }
@@ -478,7 +479,7 @@ export async function fillHwpx(
           const subCells = lc.rowAddr !== undefined && vr !== undefined && vcol !== undefined && vr + valueCell.rowSpan < lc.rowAddr + lc.rowSpan
             ? Array.from({ length: valueCell.colSpan }, (_, k) => table.cellByAnchor.get(`${vr + valueCell.rowSpan},${vcol + k}`)).filter((c): c is ScanCell => !!c)
             : []
-          const reason = keepReason(cellLines(valueCell), !exactName, !!below && below.colSpan === lc.colSpan && isBlankSlot(cellLines(below)), isGroupHeadBelow(subCells.map(cellLabelText)))
+          const reason = keepReason(cellLines(valueCell), !named, !!below && below.colSpan === lc.colSpan && isBlankSlot(cellLines(below)), isGroupHeadBelow(subCells.map(cellLabelText)) || isUnitHeadPair(labelText, valueText))
           if (reason) {
             kept.push({ key: matchKey, label: labelText, text: valueText, reason, where: "옆", target: targetOf(table, valueCell, rowIdx, colIdx + 1) })
             continue

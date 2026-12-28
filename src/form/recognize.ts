@@ -17,6 +17,9 @@ export const LABEL_KEYWORDS = new Set([
 
 /** 키워드가 하나라도 든 글 (isLabelCell). 칸마다 서너 번 보는데 키워드 44개를 하나씩 찾으면 정규식 하나의 12배가 걸렸다 */
 const LABEL_KEYWORD_RE = new RegExp([...LABEL_KEYWORDS].join("|"))
+/** 15자 이하이고 이름 낱말로 끝나는 글("월 임대료 납부 기간"). 한 글자 낱말("반"·"계")은 다른 낱말의 끝이기도 해서 뺀다 */
+const KEYWORD_END_RE = new RegExp(`^(?=.{2,15}$).*(?:${[...LABEL_KEYWORDS].filter(k => k.length > 1).join("|")})$`)
+export const endsWithLabelKeyword = (text: string): boolean => KEYWORD_END_RE.test(text.replace(/\s/g, ""))
 
 /** 콜론 없는 영문 라벨로 인정하는 단어 (한국 공문서 병기 관행) */
 const ENGLISH_LABEL_WORDS = new Set([

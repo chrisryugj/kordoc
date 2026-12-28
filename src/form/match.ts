@@ -1,6 +1,6 @@
 /** 양식 필드 매칭 공용 유틸 — filler.ts, filler-hwpx.ts에서 공유 */
 
-import { LABEL_KEYWORDS, isBlankValue, isDatePlaceholder, isLabelCell, isItemHead, isNameSubLabel } from "./recognize.js"
+import { LABEL_KEYWORDS, isBlankValue, isDatePlaceholder, isLabelCell, isItemHead, isNameSubLabel, endsWithLabelKeyword } from "./recognize.js"
 import type { FormField } from "../types.js"
 import { KordocError } from "../utils.js"
 
@@ -271,6 +271,13 @@ export function isForeignLabel(text: string, values: ValueCursor): boolean {
   return !!n && values.has(n) // 정확 일치만: 접두 매칭이면 값 "수신자 참조" 가 키 "수신자" 의 라벨로 오인된다
 }
 
+/** 이름이 맞은 칸의 옆 칸이 괄호 설명이 있는 다른 이름인가("생년월일(사업자 또는 법인등록번호)"). 길어서 isForeignLabel 에 들지 않아 "성명(법인명)" 값이 옆 칸의
+ *  이름을 덮었다. 첫 괄호 앞이 이름 낱말로 끝나거나 설명을 뗀 이름이 다른 입력 키일 때다("상장번호 알림(제안부문)" 같은 값은 이름 낱말로 끝나지 않는다) */
+export function isExplainedLabel(text: string, values: ValueCursor): boolean {
+  const t = text.trim(), base = labelBase(t)
+  return base !== undefined && !isDatePlaceholder(t) && (endsWithLabelKeyword(t.split(/[(（]/)[0]) || (values.has(base) && isLabelCell(t)))
+}
+
 /** 라벨 정규화 — 콜론/공백/특수문자 제거, 비교용 */
 export function normalizeLabel(label: string): string {
   // 첨자 태그(<sup>·<sub>, 파서가 칸 글에 넣음)는 걷는다 — 이름표 "면적(m<sup>2</sup>)" 가 입력 키 "면적(m2)" 와 맞게
@@ -286,6 +293,14 @@ export function labelBase(raw: string): string | undefined {
   if (!m) return undefined
   const base = normalizeLabel(m[1])
   return base && base !== normalizeLabel(stripped) ? base : undefined
+}
+
+/** 칸마다 칸 안 빈칸(전략 0 "팩스번호(    )")에 값을 쓴 키. 그 칸의 이름으로 옆 칸까지 채우지 않는다: 종전엔 "팩스번호(    ) | /" 의 "/" 도 덮었다 */
+export type PatternFilled<C> = Map<C, Set<string>>
+export function notePattern<C>(filled: PatternFilled<C>, cell: C, keys: string[]): void {
+  const own = filled.get(cell) ?? new Set()
+  for (const k of keys) own.add(k)
+  filled.set(cell, own)
 }
 
 /**

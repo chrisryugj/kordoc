@@ -45,6 +45,12 @@ export function isGroupHeadBelow(subTexts: string[]): boolean {
   return subTexts.length >= 2 && subTexts.every(t => t.trim() !== "" && isLabelCell(t))
 }
 
+/** 이름 끝의 한글 단위 괄호("(명)"·"(억 원)") */
+const UNIT_END_RE = /[(（]\s*(?:단위\s*[:：]\s*)?(?:[십백천만억조]*\s*원|명|개|건|회|대|부|점|가구|세대)\s*[)）]$/
+
+/** 이름표와 옆 칸이 둘 다 단위 괄호로 끝나면 열 머리가 나란히 놓인 것이다("소화기(개) | 단독경보형 감지기(개)"). 옆 칸은 값 자리가 아니다 */
+export const isUnitHeadPair = (label: string, beside: string): boolean => UNIT_END_RE.test(label.trim()) && UNIT_END_RE.test(beside.trim())
+
 /** 덮지 않아 넣지 못한 키를 경고로 알린다. 그 키를 다른 칸에 넣었으면 알리지 않는다 */
 export function settleKept(kept: Kept[], matchedLabels: Set<string>, originalValues: Record<string, FillInput>, warnings: string[]): void {
   if (kept.length === 0) return

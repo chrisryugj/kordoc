@@ -4,8 +4,8 @@ import type { IRBlock, IRCell, IRTable, FormField } from "../types.js"
 import { isLabelCell, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, columnHeaderMap, isUnitLabelBeside, singleColumnHeads, isInCellLabelRow, inCellLabel, gridTexts, coveredGrid } from "./recognize.js"
 import { processChartMap } from "./process-chart.js"
 import { cellTextBlocks, setBlockText, writeCellBlocks } from "./ir-text.js"
-import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
-import { normalizeLabel, labelBase, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite, type ValueSlot } from "./match.js"
+import { keepReason, isBlankSlot, isGroupHeadBelow, isUnitHeadPair, settleKept, type Kept } from "./keep.js"
+import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, isExplainedLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite, type PatternFilled, type ValueSlot } from "./match.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 
@@ -103,7 +103,7 @@ export function fillFormFields(
   const kept: Kept[] = []
 
   // 1) 인셀 패턴 먼저 (체크박스, 괄호 빈칸, 어노테이션) — 전략 2가 덮어쓰기 전에
-  const patternFilledCells = new Set<IRCell>()
+  const patternFilledCells: PatternFilled<IRCell> = new Map()
   for (const [ti, table] of allTables.entries()) {
     for (let r = 0; r < table.rows; r++) {
       for (let c = 0; c < table.cols; c++) {
@@ -116,7 +116,7 @@ export function fillFormFields(
           if (!result) continue
           if (b) setBlockText(b, result.text, true)
           cell.text = b ? cell.text.replace(text.trim(), () => result.text.trim()) : result.text
-          patternFilledCells.add(cell)
+          notePattern(patternFilledCells, cell, result.matches.map(m => m.key))
           for (const m of result.matches) {
             filled.push({ label: m.label, value: m.value, row: r, col: c, key: m.key, target: { table: ti, row: r, col: c } })
           }
@@ -241,7 +241,7 @@ function fillTable(
   values: ValueCursor,
   matchedLabels: Set<string>,
   writeCell: WriteCell,
-  patternFilledCells?: Set<IRCell>,
+  patternFilledCells?: PatternFilled<IRCell>,
   blockedLabels?: Set<string>,
   /** 처리 절차 그림 행(processChartRows): 이름표로도 값 칸으로도 쓰지 않는다 */
   process: Set<number> = new Set(),
@@ -302,8 +302,7 @@ function fillTable(
       if (blockedLabels?.has(normalizedCellLabel)) continue
 
       const matchKey = findMatchingKey(normalizedCellLabel, values, labelCell.text)
-      if (matchKey === undefined) continue
-      const exactName = matchKey === normalizedCellLabel || matchKey === labelBase(labelCell.text)
+      if (matchKey === undefined || patternFilledCells?.get(labelCell)?.has(matchKey)) continue
       if (!values.laterOk(matchKey, valueCell.text)) continue // 스칼라 두 번째 등장은 빈 칸·같은 견본 글만 (서명란·수신자 명단 보호)
       // 덮지 않을 자리: 이름이 앞부분만 같은 칸의 글, 아래가 값 자리인 이름표 옆 머리, 묶음 머리 (52차, filler-hwpx 와 같다)
       const below = covered.has(`${r + labelCell.rowSpan},${c}`) ? undefined : table.cells[r + labelCell.rowSpan]?.[c]
@@ -311,7 +310,8 @@ function fillTable(
       const subTexts = sub < r + labelCell.rowSpan
         ? Array.from({ length: valueCell.colSpan }, (_, k) => vc + k).filter(cc => !covered.has(`${sub},${cc}`) && table.cells[sub]?.[cc]).map(cc => table.cells[sub][cc].text)
         : []
-      const reason = keepReason(valueCell.text.split("\n"), !exactName, !!below && below.colSpan === labelCell.colSpan && isBlankSlot(below.text.split("\n")), isGroupHeadBelow(subTexts))
+      const reason = keepReason(valueCell.text.split("\n"), matchKey !== normalizedCellLabel && matchKey !== labelBase(labelCell.text), !!below && below.colSpan === labelCell.colSpan && isBlankSlot(below.text.split("\n")), isGroupHeadBelow(subTexts) || isUnitHeadPair(labelCell.text, valueCell.text))
+        ?? (isExplainedLabel(valueCell.text, values) ? "head" : undefined)
       if (reason) { kept.push({ key: matchKey, label: labelCell.text, text: valueCell.text, reason, where: "옆", target: { table: tableIndex, row: r, col: vc } }); continue }
 
       const newValue = values.consume(matchKey)
