@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kordoc-documents",
-  "version": "4.26.26",
+  "version": "4.26.27",
   "description": "Check public Korean document excerpts and budget arithmetic via MCP. Read and create Korean HWP and HWPX documents with the KorDoc CLI skill in a compatible code environment.",
   "author": {
     "name": "Seungin Ryu",
@@ -48,7 +48,7 @@
         "termsOfServiceURL": "https://mcp.gomdori.app/kordoc/terms"
       },
       "publication": {
-        "release_notes": "Updates the file skill from KorDoc 4.26.25 to 4.26.26. Korean documents made from Markdown no longer show link titles, the asterisks around bold links, HTML comments or quote marks as text, and reference links become links. Code blocks inside lists and quotes stay code. Comparing two files also reports changes in memos. More pages scanned sideways are recognized. The two remote checks, their server and their inputs are unchanged.",
+        "release_notes": "Updates the file skill from KorDoc 4.26.26 to 4.26.27. Scanned comparison tables and job descriptions come out as tables instead of loose lines, and cells with underlined text are no longer split at every line. HWP files with several sections keep the memo text of earlier sections. The two remote checks, their server and their inputs are unchanged.",
         "countries": [],
         "translations": {
           "ko-KR": {
