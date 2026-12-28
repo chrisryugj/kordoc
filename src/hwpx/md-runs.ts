@@ -256,6 +256,8 @@ function captionText(inner: string): string {
 /** 바로 아래 "---" 가 있어도 제목이 아닌 줄: 정렬 지시·그림·참고(※)·항목 부호로 시작하거나 문장("…다.", "끝.")·날짜("2026. 12. 14.")로 끝나는 줄 */
 const NOT_TITLE_RE = /^(?:<(?:center|right)>|!\[[^\]]*\]\(|[※＊□■○●◎◦ㅇ▪▸⇒☞])|[가-힣\d)\]][.。]$|\d\.\s*\([월화수목금토일]\)$/
 
+/** 네 칸 넘게(또는 탭으로) 들여 쓴 코드 블록 여는 줄 */
+const DEEP_FENCE_RE = /^( {4,}|[ \t]*\t[ \t]*)(`{3,}|~{3,})([^`]*)$/
 /** 인용 표지: 겹친 것까지 한 번에. ">= 90점" 은 부등호다 */
 const QUOTE_MARK_RE = /^(?:\s*>(?!=))+/
 
@@ -282,6 +284,8 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
   let inBunim = false
   // HTML 표 닫힘 판정표: 처음 <table 줄을 만날 때 한 번 만든다
   let tableDepth: TableDepthIndex | null = null
+  // 여기서부터 끝까지 닫는 줄이 없는 코드 블록 표지: 줄마다 다시 훑지 않는다
+  const unclosed = new Set<string>()
 
   while (i < lines.length) {
     const line = lines[i]
@@ -336,6 +340,19 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
 
     // 코드블록
     const fenceMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/)
+    // 목록 항목 아래로 더 들여 쓴 블록("- 항목" 다음 4칸): 닫는 표지가 있을 때만. 종전엔 표지와 코드가 문단 글로 찍혔다
+    const deep = fenceMatch ? null : DEEP_FENCE_RE.exec(line)
+    if (deep && !unclosed.has(deep[2])) {
+      let end = i + 1
+      while (end < lines.length && !lines[end].trimStart().startsWith(deep[2])) end++
+      if (end < lines.length) {
+        const indent = new RegExp(`^[ \\t]{0,${deep[1].length}}`)
+        blocks.push({ type: "code_block", text: lines.slice(i + 1, end).map(l => l.replace(indent, "")).join("\n"), lang: deep[3].trim() })
+        i = end + 1
+        continue
+      }
+      unclosed.add(deep[2])
+    }
     if (fenceMatch) {
       const fence = fenceMatch[1]
       const lang = fenceMatch[2].trim()
@@ -423,14 +440,20 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
     if (QUOTE_MARK_RE.test(line)) {
       const quoteLines: string[] = []
       while (i < lines.length && QUOTE_MARK_RE.test(lines[i])) {
-        quoteLines.push(lines[i].replace(QUOTE_MARK_RE, "").trim())
+        quoteLines.push(lines[i].replace(QUOTE_MARK_RE, "").replace(/^ /, ""))
         i++
       }
       let joined: string[] = []
-      for (const ql of quoteLines) {
-        if (ql) { joined.push(ql); continue }
+      for (let q = 0; q < quoteLines.length; q++) {
+        const ql = quoteLines[q].trim(), code = /^(`{3,}|~{3,})([^`]*)$/.exec(ql)
+        const end = code ? quoteLines.findIndex((l, k) => k > q && l.trimStart().startsWith(code[1])) : -1
+        if (ql && end < 0) { joined.push(ql); continue }
         if (joined.length) blocks.push({ type: "blockquote", text: joined.join("\n") })
         joined = []
+        if (end > 0) { // 인용 안의 코드 블록
+          blocks.push({ type: "code_block", text: quoteLines.slice(q + 1, end).join("\n"), lang: code![2].trim() })
+          q = end
+        }
       }
       if (joined.length) blocks.push({ type: "blockquote", text: joined.join("\n") })
       continue
