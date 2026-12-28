@@ -105,7 +105,7 @@ if (result.success) {
 | `tableFormat` | `--table-format gfm` | `"gfm"`: 모든 표를 HTML 없이 GFM 파이프 표로(세로 병합 칸은 덮인 행마다 같은 값, 가로 병합 칸은 시작 칸에만 값). 셀 안 표는 부모 표 뒤 독립 표로 꺼내고 관계를 `<!-- <table id="t2" parent_id="t1" /> -->` 표지로 남김(RAG 색인용, `htmlTables: true` 와 함께 못 씀). 모든 칸이 머리 칸인 행이 맨 위부터 두 줄 이상이면 표 윗줄 표지에 `header_rows="2"` 처럼 그 수를 적음(모든 행이 머리 칸인 표는 제외). 다른 값은 `success: false` 로 거절 |
 | `password` | `--password` | 열기 암호 문서(HWPX·HWP3·HWP5, 한컴 DRM 은 해당 없음) |
 | `tables` | `--no-tables` | `false` 면 PDF 표 감지 끔(테두리 상자가 표로 잡혀 순서가 뒤집히는 2단 시험지 등) |
-| `removeHeaderFooter` | `--no-header-footer` | PDF 머리글/바닥글 제거(기본 켬, 3쪽 이상) |
+| `removeHeaderFooter` | `--no-header-footer` | PDF 머리글/바닥글 제거(기본 켬, 3쪽 이상). 끄면 지우지 않고 그 블록에 `running: "header"` 또는 `"footer"` 를 적음 |
 | `layoutTables` | `--keep-layout-tables` | 테두리 안 보이는 틀 표 처리. 기본 `"visual"`: 보이는 대로(틀은 글, 선이 보이는 부분만 표, 칸으로 조립한 분수는 수식). `"keep"`: 원본 표 구조 그대로(`patch` 로 되돌릴 편집본은 이것으로). 이미 표로 읽은 것을 어떻게 낼지만 정하고, 무엇을 표로 읽을지는 바꾸지 않는다. PDF 에서 선 없이 글 자리만 맞춘 두 열 배치(왼쪽 "1)" "2)" 번호·이름표, 오른쪽 글)는 두 값이 같은 판정이다. 오른쪽 글이 20자 안이면 표이고, 48자를 넘거나 21~48자인데 줄 간격이 24pt 와 글자 크기 2.8배 중 큰 값을 넘으면 표가 아닌 줄 글이다. 왼쪽이 "1)" 부터 차례로 느는 번호면 그 줄 글은 목록 항목이 되고, 번호와 글 사이가 글자 크기 3배 안인 번호 목록은 글이 짧아도 목록이다. 목록 항목은 번호와 설명을 한 줄에 두고 사이에 탭을 남긴다(`blocks` 글과 Markdown 모두, #387). 이 배치를 표 블록으로 내는 옵션은 없다 |
 | `keepTrailingEmptyCols` | `--keep-empty-cols` | 표 오른쪽 끝 빈 열(서식 입력란) 보존. HWPX·HWP 5.x 는 통째로 빈 한 칸 입력 상자(1열 표)도 HTML 표로 낸다 — `patch` 는 편집본이 이 추출에서 나왔는지 표 모양으로 알아서 맞춘다 |
 | `keepEmptyParagraphs` | `--keep-empty-paragraphs` | 빈 문단 보존 — 원문 문단 수 = 줄 수(HWPX) |

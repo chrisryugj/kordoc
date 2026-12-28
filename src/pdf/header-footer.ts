@@ -10,6 +10,7 @@ import type { IRBlock, ParseWarning } from "../types.js"
 import type { PageNotes } from "./footnotes.js"
 import { maxOf, minOf } from "./large-arrays.js"
 import { runningNumbers, numberRowsAtOneHeight } from "./running-numbers.js"
+import { lineShape, unifyOcrLines } from "./running-ocr.js"
 
 /** 등장마다 바뀌는 숫자 자리가 낱말에 붙지 않았나 — 쪽 번호 "- 3 -"·"DCT Technology Inc. 5"·내려받기 도장 "김유진 / 2026…7 /" 은 떨어져 있고,
  *  첨부 이름표 "<붙임2>"·"<별지 서식 제3호>" 의 서식 번호는 낱말에 붙어 있다 */
@@ -34,6 +35,8 @@ const UNIT_NOTE = /[([<〔]\s*단\s*위\s*[:：][^\n]{0,40}[)\]>〕]\s*$/
 /** 이 비율보다 적은 쪽에 되풀이된 줄은 문서 전체의 머리글이 아니라 구간 줄이다. PDF 2,111건에서 지워지고 본문에 없던 줄은 13% 이하(103가지)와
  *  38% 이상(25가지)으로 나뉜다 */
 const SECTION_SHARE = 0.2
+/** 출력물에 찍은 날짜와 초까지의 시각("○○○ / 기획부 / 2026-07-11 10:21:01"). 문서의 글이 아니고 출력한 사람 이름이 든다 */
+const PRINTED_AT = /\d{4}\s*[-./]\s*\d{1,2}\s*[-./]\s*\d{1,2}\.?\s*\d{1,2}:\d{2}:\d{2}/
 /** 연락처 줄("체육과 담당자 ○○○(☏1234)") */
 const CONTACT = /[☏☎]/
 
@@ -76,6 +79,14 @@ function lineSet(blocks: IRBlock[]): Set<string> {
   return new Set(texts.flatMap(t => t.split("\n").map(squeeze)))
 }
 
+/** 쪽 위아래 띠 훑기에 더 주고받는 것 */
+export interface RunningScan {
+  /** OCR 로 읽은 쪽. 쪽마다 조금씩 다르게 읽힌 같은 줄을 한 줄로 본다 */
+  ocrPages?: ReadonlySet<number>
+  /** 머리글·바닥글로 본 블록을 담는다. 문서에 한 번 남기는 것도 든다 */
+  found?: Map<IRBlock, "header" | "footer">
+}
+
 /**
  * 머리글/바닥글 감지 — 텍스트 반복 패턴 (숫자 normalization).
  *
@@ -93,9 +104,10 @@ export function removeHeaderFooterBlocks(
   tables = false,
   context: IRBlock[] = [],
   own = blocks.length,
+  scan: RunningScan = {},
 ): number[] {
   if (context.length && !tables) {
-    const removed = removeHeaderFooterBlocks([...blocks, ...context], pageHeights, [], notes, false, [], blocks.length)
+    const removed = removeHeaderFooterBlocks([...blocks, ...context], pageHeights, [], notes, false, [], blocks.length, scan)
       .filter(index => index < blocks.length)
     if (removed.length) warnings.push({ message: `${removed.length}개 머리글/바닥글 요소 제거됨`, code: "HIDDEN_TEXT_FILTERED" })
     return removed
@@ -139,6 +151,7 @@ export function removeHeaderFooterBlocks(
 
   for (const entries of [topEntries, bottomEntries]) {
     if (entries.length === 0) continue
+    if (scan.ocrPages?.size) unifyOcrLines(entries, scan.ocrPages, maxOf([...pageHeights.values()]) * 0.015)
 
     // (1) 텍스트 반복 패턴
     const patternCount = new Map<string, number>()
@@ -211,7 +224,7 @@ export function removeHeaderFooterBlocks(
       edge.set(e.text, (top ? Math.min : Math.max)(edge.get(e.text) ?? e.page, e.page))
     }
     const keptSection = (e: ZoneEntry): boolean => {
-      if (tables || (e.text.match(/\p{L}/gu)?.length ?? 0) < 2) return false
+      if (tables || (e.text.match(/\p{L}/gu)?.length ?? 0) < 2 || PRINTED_AT.test(e.text)) return false
       const pages = textPages.get(e.text)!
       if (pages.size < MIN_REPEAT) return false // 숫자가 쪽마다 바뀌는 꼴
       // 담당자가 쪽마다 다른 문서에서는 이어진 쪽의 같은 담당자도 그 쪽 사업의 내용이다. 같은 줄에서 따로 떨어진 부서·팀장 블록도 같다
@@ -240,7 +253,7 @@ export function removeHeaderFooterBlocks(
       // 표 위 단위 줄도 표 내용이다(가계동향조사 표 8개가 "(단위: %)" 를 잃었다). 한 표가 여러 쪽에 걸쳐 쪽마다 다시 찍은 줄, 곧 앞쪽에도 같은
       // 줄이 있고 위에 그 쪽 표의 제목이 없는 줄만 지운다. 첫 쪽에는 남는다(예산서는 회계마다 천원·백만원으로 다르다)
       const unit = top && !tables ? UNIT_NOTE.exec(e.text)?.[0] : undefined
-      if (unit ? !unitAt.has(`${e.page - 1} ${unit}`) || titled(cb) : keptSection(e)) continue
+      if (unit && (!unitAt.has(`${e.page - 1} ${unit}`) || titled(cb))) continue
       let sharesLine = false
       for (let bi = 0; bi < blocks.length; bi++) {
         if (bi === e.blockIdx) continue
@@ -251,7 +264,9 @@ export function removeHeaderFooterBlocks(
         const overlap = Math.min(cb.y + cb.height, o.bbox.y + o.bbox.height) - Math.max(cb.y, o.bbox.y)
         if (overlap >= cb.height * 0.5) { sharesLine = true; break }
       }
-      if (!sharesLine) removeSet.add(e.blockIdx)
+      if (sharesLine) continue
+      scan.found?.set(cand, top ? "header" : "footer")
+      if (unit || !keptSection(e)) removeSet.add(e.blockIdx)
     }
   }
 
@@ -290,14 +305,18 @@ const pageNumberAtEnd = (key: string): boolean => (key.match(/#/g) ?? []).length
 /**
  * 큰 블록에 흡수된 바닥글 걷기 — 쪽 테두리 틀 안 바닥글("DCT Technology Inc. 26")은 쪽 높이 문단의 끝 줄이 되거나 쪽 끝까지 내려온 표의 끝
  * 행으로 붙어 띠 판정(removeHeaderFooterBlocks)을 비켜 갔다(hwp3-sample11 37쪽). 다른 쪽에서 따로 선 블록으로 지운 꼴(runningLinePatterns)만,
- * 쪽 아래 12% 띠까지 닿은 문단의 끝 줄과 표의 끝 행에서, 그 쪽 번호가 맞을 때만 걷는다. 표 행은 병합 칸이 걸치지 않을 때만
+ * 쪽 아래 12% 띠까지 닿은 문단의 끝 줄과 표의 끝 행에서, 그 쪽 번호가 맞을 때만 걷는다. 표 행은 병합 칸이 걸치지 않을 때만.
+ * OCR 쪽은 표 끝 행의 칸이 모두 바닥글("- 13 -" | 출력자 표식)일 때도 걷는다. 도장 테두리와 쪽 테두리가 표 괘선으로 잡힌 마지막 쪽이 그랬다 (#500)
  */
-export function stripAbsorbedRunningLines(blocks: IRBlock[], pageHeights: Map<number, number>, running: Map<string, number>): IRBlock[] {
-  if (!running.size) return blocks
+export function stripAbsorbedRunningLines(blocks: IRBlock[], pageHeights: Map<number, number>, running: Map<string, number>, { ocrPages, found }: RunningScan = {}): IRBlock[] {
+  const scanned = new Set([...(found ?? [])].filter(([b, at]) => at === "footer" && ocrPages?.has(b.pageNumber!)).map(([b]) => lineShape(b.text ?? "")))
+  if (!running.size && !scanned.size) return blocks
   const matches = (line: string, page: number): boolean => {
     const offset = running.get(runningKey(line))
     return offset !== undefined && page - +(line.match(/\d+/g) ?? []).pop()! === offset
   }
+  const footerCells = (cells: string[], page: number): boolean =>
+    !!ocrPages?.has(page) && cells.some(c => /\p{L}/u.test(c)) && cells.every(c => scanned.has(lineShape(c)) && (/\p{L}/u.test(c) || /^\s*[-–—]/.test(c)))
   const out: IRBlock[] = []
   for (const b of blocks) {
     const ph = b.bbox && b.pageNumber ? pageHeights.get(b.bbox.page) || pageHeights.get(b.pageNumber) : undefined
@@ -313,7 +332,8 @@ export function stripAbsorbedRunningLines(blocks: IRBlock[], pageHeights: Map<nu
       }
     } else if (b.type === "table" && b.table && b.table.cells.length) {
       const t = b.table, last = t.cells.length - 1
-      if (matches(t.cells[last].map(c => c.text.trim()).filter(Boolean).join(" "), b.pageNumber) &&
+      const cells = t.cells[last].map(c => c.text.trim()).filter(Boolean)
+      if ((matches(cells.join(" "), b.pageNumber) || footerCells(cells, b.pageNumber)) &&
           !t.cells.slice(0, last).some((row, i) => row.some(c => i + (c.rowSpan || 1) - 1 >= last))) {
         t.cells.pop()
         if (!t.cells.length) continue

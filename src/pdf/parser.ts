@@ -30,6 +30,7 @@ import { computePageQuality, summarizeDocumentQuality, textLayerUsable, type Pag
 import { scanVectorGlyphs, ocrVectorOps } from "./vector-glyphs.js"
 import { type NormItem, type PdfTextItem, normalizeItems, filterHiddenText } from "./text-line.js"
 import { extractPageBlocksWithLines, type PageCarry } from "./page-blocks.js"
+import type { RunningScan } from "./header-footer.js"
 import { WrapLexicon, joinPageBreakWraps, splitPageBreakWraps } from "./line-wrap.js"
 import { mergeCrossPageTables } from "./table-parts.js"
 import { splitPageTables } from "./table-pages.js"
@@ -858,8 +859,13 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     }
 
     // 머리글/바닥글 필터링 (기본 ON — 명시적 false일 때만 비활성화)
-    if (options?.removeHeaderFooter !== false && (parsedPageCount >= 3 || headerContext.length)) {
-      const removed = removeHeaderFooterBlocks(blocks, pageHeights, warnings, noteMarks, false, headerContext)
+    const scan: RunningScan = { ocrPages: ocrDone, found: new Map() }
+    if (options?.removeHeaderFooter === false && parsedPageCount >= 3) {
+      // 지우지 않고 표시만 한다 (IRBlock.running)
+      removeHeaderFooterBlocks(blocks, pageHeights, [], noteMarks, false, [], blocks.length, scan)
+      for (const [b, at] of scan.found!) b.running = at
+    } else if (options?.removeHeaderFooter !== false && (parsedPageCount >= 3 || headerContext.length)) {
+      const removed = removeHeaderFooterBlocks(blocks, pageHeights, warnings, noteMarks, false, headerContext, blocks.length, scan)
       const running = runningLinePatterns(removed.map(ri => blocks[ri]), pageHeights)
       // 필터링된 블록 제거. removed 는 오름차순·중복 없음이라 한 번 훑어 앞으로 당긴다
       if (removed.length > 0) {
@@ -869,7 +875,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         blocks.length = w
       }
       // 쪽 높이 문단·쪽 끝까지 내려온 표에 흡수된 같은 머리·바닥글
-      const stripped = stripAbsorbedRunningLines(blocks, pageHeights, running)
+      const stripped = stripAbsorbedRunningLines(blocks, pageHeights, running, scan)
       if (stripped !== blocks) { blocks.length = 0; pushAll(blocks, stripped) }
       // 쪽 옆 띠의 장·절 색인 탭(좌우 바깥 띠에 되풀이되는 짧은 글)
       const kept = removeSideTabs(blocks, pageWidths)
@@ -899,7 +905,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     // 후행 빈 열 정리 — HWP 계열 표 빌더와 같은 규칙 (병합 뒤: 쪽마다 같은 열 구조일 때 이어 붙인 다음)
     if (!options?.keepTrailingEmptyCols) trimTrailingEmptyTableCols(blocks)
     // 쪽 넘김으로 꺾인 본문 문단 잇기 — 머리말·꼬리말 제거 뒤, 쪽 끝 그림 주입 전 (line-wrap.ts)
-    joinPageBreakWraps(blocks, wrapLexicon)
+    joinPageBreakWraps(blocks, wrapLexicon, scan.found)
 
     await flushPdfImages(imageState, warnings, pageImageBlocks, extractedImages)
     // 추출 이미지 참조를 페이지 말미 위치에 주입 (표 병합 뒤 — 인접성 보존)

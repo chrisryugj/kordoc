@@ -623,7 +623,7 @@ const JOIN_HEAD_CHARS = 2000
  * 쪽 본문 오른끝은 그 쪽 문단 블록 오른끝의 최댓값. 이은 문단은 앞 쪽 소속으로 남는다 (제자리 수정) —
  * 쪽별 마크다운은 splitPageBreakWraps 로 다시 갈라 뒤 쪽 몫을 뒤 쪽에 둔다
  */
-export function joinPageBreakWraps(blocks: IRBlock[], lex?: WrapLexicon): void {
+export function joinPageBreakWraps(blocks: IRBlock[], lex?: WrapLexicon, running?: ReadonlyMap<IRBlock, unknown>): void {
   const pageRight = new Map<number, number>()
   for (const b of blocks) {
     if (b.type !== "paragraph" || !b.bbox || !b.pageNumber) continue
@@ -648,6 +648,8 @@ export function joinPageBreakWraps(blocks: IRBlock[], lex?: WrapLexicon): void {
     const note = i >= 2 && footnoteBetween(blocks[i - 2], blocks[i - 1], b, next, lex) ? blocks[i - 1] : null
     const a = note ? blocks[i - 2] : blocks[i - 1]
     if (!a.pageNumber || b.pageNumber !== a.pageNumber + 1 || !a.text || !b.text) continue
+    // 남긴 머리글·바닥글은 본문과도, 이웃 쪽의 바닥글·머리글과도 한 문단이 아니다 (#500)
+    if (running?.has(a) || running?.has(b)) continue
     if ((a.type !== "paragraph" && a.type !== "list") || b.type !== "paragraph") continue
     const last = a.bbox && PARA_LAST_LINE.get(a.bbox), fs = last ? last.fontSize : 0
     // 중·일문은 줄 끝 문장부호를 판 밖으로 한 자 매달아(，。、) 쪽 오른끝이 그만큼 늘어 있다 — 한글 없는 중·일문 끝줄은 1em 더 봐 준다

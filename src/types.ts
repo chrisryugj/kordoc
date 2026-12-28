@@ -83,6 +83,11 @@ export interface IRBlock {
    * 마크다운 변환이 2칸/단계 선행 공백을 방출해 재생성 시 depth가 복원된다
    */
   listDepth?: number
+  /**
+   * 쪽 위·아래 띠에서 쪽마다 되풀이되는 머리글·바닥글로 본 블록 (선택, PDF 세 쪽 이상). `removeHeaderFooter: false` 로 남겼을 때만 적는다.
+   * 글이 쪽마다 조금씩 다르게 읽힌 스캔 쪽(OCR)과 쪽 번호도 든다. 표 칸에 섞여 읽힌 줄은 적지 못한다
+   */
+  running?: "header" | "footer"
   /** 글이 없는 문단의 체크형 글머리표 상자("☐"·"☑")만 낸 문단 (선택, HWPX·HWP 5.x). 상자는 문단 모양이 찍어 문서에 그 글자가 없다 */
   headOnly?: boolean
   /**
@@ -350,7 +355,7 @@ export interface ParseOptions {
   /** 취소 신호: `parse()` 가 쪽(PDF·OCR)·구역(HWP·HWPX)·시트(XLS·XLSX) 사이와 파싱 앞뒤에 보고, 취소되면 `signal.reason` 으로
    *  거부한다(결과 객체를 돌려주지 않는다). 형식별 함수(`parseHwpx` 등)는 보지 않는다. 수식 OCR 한 쪽 안처럼 쪽 사이가 아닌 일은 그 일이 끝난 뒤 멈춘다 */
   signal?: AbortSignal
-  /** PDF 머리글/바닥글 자동 제거 */
+  /** PDF 머리글/바닥글 자동 제거. false 면 지우지 않고 그 블록에 `running` 을 적는다 */
   removeHeaderFooter?: boolean
   /**
    * 위·아래첨자를 인라인 HTML `<sup>`·`<sub>` 로 표기 — 평문으로 펴면 "10⁴ m²" 가 "104 m2", "x_i" 가 "xi" 로 값이 바뀐다.
