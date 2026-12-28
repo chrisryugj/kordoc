@@ -34,8 +34,10 @@ export interface Hwp5DocState {
   includeFieldPlaceholders?: boolean
   /** 그림 개체 설명문을 그림 블록 alt 로 — ParseOptions.imageAlt */
   imageAlt?: boolean
-  /** 메모 (#180) — 붙은 글은 문단을 읽을 때, 메모 글은 구역 끝 메모 목록에서 채운다 */
+  /** 메모 (#180) — 붙은 글은 문단을 읽을 때, 메모 글은 마지막 구역 끝 메모 목록에서 채운다 */
   memos: MemoNote[]
+  /** 제 구역 끝 목록에 번호가 없는 메모 — 구역을 다 읽은 뒤 마지막 구역 목록에서 채운다 */
+  unlistedMemos: MemoNote[]
   /** 숨은 설명 컨트롤 → 글 (문서 순서, 같은 문단을 두 번 읽어도 하나). 받을 곳(shared/hidden-comments.ts)이 있을 때만 */
   hiddenComments?: Map<Buffer, string>
   /** OLE 개체 BinData storageId → 차트 표·엑셀 개체 표 블록. 파서가 BinData 를 읽어 채운다(없으면 개체를 건너뛴다) */
@@ -68,6 +70,7 @@ export function createHwp5DocState(): Hwp5DocState {
     headerBlocks: [],
     footerBlocks: [],
     memos: [],
+    unlistedMemos: [],
     tableBudget: newTableCellBudget(),
     invisible: { log: invisibleLog(), seen: new Set() },
   }
@@ -138,7 +141,7 @@ export interface ParsedCtrl {
   href?: string
   /** 미기입 누름틀(%clk, 속성 bit 15 = 0)의 안내문 — 본문 run 에 같은 글이 있으면 값이 아니다 */
   guide?: string
-  /** 메모('%unk' 필드 "MEMO/모양/번호/시각 하위/상위/작성자/") — 메모 글은 구역 끝 목록 (#180) */
+  /** 메모('%unk' 필드 "MEMO/모양/번호/시각 하위/상위/작성자/") — 메모 글은 마지막 구역 끝 목록 (#180) */
   memo?: Pick<MemoNote, "number" | "author" | "createdAt">
   /** resolver 중복 매칭 방지 */
   resolved?: boolean

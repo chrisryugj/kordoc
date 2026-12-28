@@ -24,6 +24,8 @@ export interface ConvertContext {
   linkedParas: Map<number, RecNode[]>
   /** 지금 구역의 메모 글(구역 끝 MEMO_LIST 번호 → LIST_HEADER 묶음) — 메모 필드가 제 번호 글을 subList 로 쓴다 */
   memos: Map<number, { head: RecNode; paras: RecNode[]; expanded?: boolean }>
+  /** 마지막 구역의 메모 글 — 한글은 문서의 메모 글을 모두 여기 둔다. 제 구역에 없는 번호를 찾는다 */
+  lastMemos: ConvertContext["memos"]
   /** 지금까지 쓴 변경 추적 구간 수 — 구간 표시 Id */
   trackMarks: number
   /** 차트 OLE(BIN_DATA 순번) → 차트 파트 경로, 차트가 아니면 null */

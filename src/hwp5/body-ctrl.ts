@@ -73,9 +73,10 @@ export function normalizeCtrlId(raw: number): number {
 
 /**
  * 메모 글 — 구역 마지막 문단 밑의 메모 목록(MEMO_LIST 번호 → 크기 없는 LIST_HEADER → 문단들)에서 번호로 찾아 채운다 (#180,
- * HWP→HWPX 변환기 sectionXml 과 같은 읽기)
+ * HWP→HWPX 변환기 memoGroups 와 같은 읽기). records 는 목록이 든 구역: 한글은 문서의 메모 목록을 모두 마지막 구역에 둔다.
+ * 목록에 번호가 없는 메모를 돌려준다
  */
-export function fillMemoTexts(records: HwpRecord[], memos: MemoNote[], ctx: Hwp5Ctx): void {
+export function fillMemoTexts(records: HwpRecord[], memos: MemoNote[]): MemoNote[] {
   const texts = new Map<number, string>()
   for (let i = 0; i < records.length; i++) {
     if (records[i].tagId !== TAG_MEMO_LIST || records[i].data.length < 4) continue
@@ -94,6 +95,7 @@ export function fillMemoTexts(records: HwpRecord[], memos: MemoNote[], ctx: Hwp5
     texts.set(num, paras.join("\n"))
   }
   for (const m of memos) if (m.number !== undefined && texts.has(m.number)) m.text = texts.get(m.number)!
+  return memos.filter(m => m.number === undefined || !texts.has(m.number))
 }
 
 /** WCHAR 1글자 읽기 (0이면 빈 문자열) */
