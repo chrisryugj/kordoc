@@ -5,7 +5,7 @@ import { isLabelCell, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, colum
 import { processChartMap } from "./process-chart.js"
 import { cellTextBlocks, setBlockText, writeCellBlocks } from "./ir-text.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, settleKept, type Kept } from "./keep.js"
-import { normalizeLabel, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite, type ValueSlot } from "./match.js"
+import { normalizeLabel, labelBase, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite, type ValueSlot } from "./match.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 
@@ -301,8 +301,9 @@ function fillTable(
       if (!normalizedCellLabel) continue
       if (blockedLabels?.has(normalizedCellLabel)) continue
 
-      const matchKey = findMatchingKey(normalizedCellLabel, values)
+      const matchKey = findMatchingKey(normalizedCellLabel, values, labelCell.text)
       if (matchKey === undefined) continue
+      const exactName = matchKey === normalizedCellLabel || matchKey === labelBase(labelCell.text)
       if (!values.laterOk(matchKey, valueCell.text)) continue // 스칼라 두 번째 등장은 빈 칸·같은 견본 글만 (서명란·수신자 명단 보호)
       // 덮지 않을 자리: 이름이 앞부분만 같은 칸의 글, 아래가 값 자리인 이름표 옆 머리, 묶음 머리 (52차, filler-hwpx 와 같다)
       const below = covered.has(`${r + labelCell.rowSpan},${c}`) ? undefined : table.cells[r + labelCell.rowSpan]?.[c]
@@ -310,7 +311,7 @@ function fillTable(
       const subTexts = sub < r + labelCell.rowSpan
         ? Array.from({ length: valueCell.colSpan }, (_, k) => vc + k).filter(cc => !covered.has(`${sub},${cc}`) && table.cells[sub]?.[cc]).map(cc => table.cells[sub][cc].text)
         : []
-      const reason = keepReason(valueCell.text.split("\n"), matchKey !== normalizedCellLabel, !!below && below.colSpan === labelCell.colSpan && isBlankSlot(below.text.split("\n")), isGroupHeadBelow(subTexts))
+      const reason = keepReason(valueCell.text.split("\n"), !exactName, !!below && below.colSpan === labelCell.colSpan && isBlankSlot(below.text.split("\n")), isGroupHeadBelow(subTexts))
       if (reason) { kept.push({ key: matchKey, label: labelCell.text, text: valueCell.text, reason, where: "옆", target: { table: tableIndex, row: r, col: vc } }); continue }
 
       const newValue = values.consume(matchKey)
@@ -345,12 +346,12 @@ function fillTable(
         if (!valueCell || !headerCell) continue
         const headerLabel = normalizeLabel(headerCell.text)
         if (!headerLabel || blockedLabels?.has(headerLabel)) continue
-        const matchKey = findMatchingKey(headerLabel, values)
+        const matchKey = findMatchingKey(headerLabel, values, headerCell.text)
         if (matchKey === undefined || (matchKey !== headerLabel && exactHeads.has(matchKey))) continue
         if (!values.isArray(matchKey) && (matchedLabels.has(matchKey) || scalarSeen.has(c))) continue
         if (!values.isArray(matchKey)) scalarSeen.add(c)
         if (isForeignLabel(valueCell.text, values)) continue
-        const why = keepReason(valueCell.text.split("\n"), matchKey !== headerLabel)
+        const why = keepReason(valueCell.text.split("\n"), matchKey !== headerLabel && matchKey !== labelBase(headerCell.text))
         if (why) { kept.push({ key: matchKey, label: headerCell.text, text: valueCell.text, reason: why, where: "아래", target: { table: tableIndex, row: r, col: c } }); continue }
         const newValue = values.consume(matchKey)
         if (newValue === undefined) continue // 배열 값 소진
@@ -383,12 +384,12 @@ function fillTable(
         if (!headerCell || !valueCell) continue
         const headerLabel = normalizeLabel(headerCell.text)
         if (blockedLabels?.has(headerLabel)) continue
-        const matchKey = findMatchingKey(headerLabel, values)
+        const matchKey = findMatchingKey(headerLabel, values, headerCell.text)
         if (matchKey === undefined || (matchKey !== headerLabel && exactHeads.has(matchKey))) continue
         // 스칼라: 첫 데이터 행만(기존 동작). 배열: 행마다 다음 값 소진(명부형 표)
         if (!values.isArray(matchKey) && matchedLabels.has(matchKey)) continue
         if (isForeignLabel(valueCell.text, values)) continue
-        const why = keepReason(valueCell.text.split("\n"), matchKey !== headerLabel)
+        const why = keepReason(valueCell.text.split("\n"), matchKey !== headerLabel && matchKey !== labelBase(headerCell.text))
         if (why) { kept.push({ key: matchKey, label: headerCell.text, text: valueCell.text, reason: why, where: "아래", target: { table: tableIndex, row: r, col: c } }); continue }
 
         const newValue = values.consume(matchKey)
@@ -422,12 +423,12 @@ function fillSingleColumn(
     if (!headCell || process.has(h)) continue
     const label = normalizeLabel(headCell.text)
     if (!label || blockedLabels?.has(label)) continue
-    const matchKey = findMatchingKey(label, values)
+    const matchKey = findMatchingKey(label, values, headCell.text)
     if (matchKey === undefined) continue
     for (let r = h + 1; r < table.rows && !heads.has(r) && !process.has(r); r++) {
       const cell = table.cells[r]?.[0]
       if (!cell || (!values.isArray(matchKey) && matchedLabels.has(matchKey))) break
-      const why = keepReason(cell.text.split("\n"), matchKey !== label)
+      const why = keepReason(cell.text.split("\n"), matchKey !== label && matchKey !== labelBase(headCell.text))
       if (why) { kept.push({ key: matchKey, label: headCell.text, text: cell.text, reason: why, where: "아래", target: { table: tableIndex, row: r, col: 0 } }); break }
       if (!isBlankSlot(cell.text.split("\n"))) break
       const v = values.consume(matchKey)
