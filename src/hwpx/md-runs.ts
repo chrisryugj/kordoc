@@ -693,7 +693,8 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
       } else {
         const anchor = m[2] ? unescapeLinkLabel(m[2]) : m[3] // 파서가 낸 라벨의 &#91;·&#93; 는 [·] 로 (escapeLinkLabel)
         // 대상 안 이스케이프(\( \_ …)는 센티널로 가려져 있다: 글자로 되살린 뒤 주소로 (센티널째 살균하면 "A_0B1" 이 됐다)
-        const href = sanitizeHref(decodeCharRefs(m[3]).replace(/\x00(\d+)\x00/g, (_, k: string) => literals[+k] ?? "").trim()) ?? undefined
+        // 주소 뒤 제목(` "설명"`)과 꺾쇠(<주소>)는 주소가 아니다: 그림 참조와 같은 규칙으로 먼저 뗀다
+        const href = sanitizeHref(decodeCharRefs(imageRefUrl(m[3])).replace(/\x00(\d+)\x00/g, (_, k: string) => literals[+k] ?? "").trim()) ?? undefined
         const sub = emphasisSpans(anchor)
         if (href) for (const s of sub) s.href = href
         spans.push(...sub)
