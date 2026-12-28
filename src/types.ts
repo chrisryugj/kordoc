@@ -567,6 +567,8 @@ export type WarningCode =
   | "OCR_FAILED"
   | "OCR_APPLIED"
   | "OCR_LOW_CONF"
+  /** 붉은 도장(직인·간인)이 찍힌 자리를 붉은 잉크를 빼고 읽었다. 도장 글은 결과에 없다 (쪽마다 하나) */
+  | "OCR_STAMP"
   | "COM_EMPTY"
   | "DRM_COM_FALLBACK"
   /** 조판 캐시 없는 섹션 단위 필터(#66) 또는 표 내부 경계 누락 가능성(#369, page부터 근사) */
@@ -709,6 +711,8 @@ export interface OcrPageLines {
   dewarp?: { cx: number; knots: Array<[number, number]> }
   /** 텍스트층이 있는 쪽이라 그림 영역만 읽었다 — 원본 PDF 좌표를 유지하고 deskewAngle은 0, 그 영역 안 줄만 담긴다 */
   regionsOnly?: true
+  /** 붉은 잉크를 빼고 읽은 도장 자리(여유를 조금 둔 상자). 겹친 줄은 도장에 가려 잘못 읽었을 수 있다 */
+  stamps?: Array<{ x: number; y: number; w: number; h: number }>
   /** 위→아래, 왼→오른 순 */
   lines: OcrLine[]
 }

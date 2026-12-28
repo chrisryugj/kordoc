@@ -109,7 +109,7 @@ export async function parseImageDocument(
   // 수식 OCR 은 래스터 하나를 늘 1쪽으로 적는다 — 읽던 쪽으로 고친다
   warnings.push(...formula.map(w => ({ ...w, page, message: w.message.replace(/^페이지 1 /, `페이지 ${page} `) })), ...lossWarnings(read.stats, page))
   const out = {
-    warnings, lines: config.lines && pageLines(page, read.width, read.height, scale, read.angle, items, read.stats.dropped, false, read.dewarp, read.filtered),
+    warnings, lines: config.lines && pageLines(page, read.width, read.height, scale, read.angle, items, read.stats.dropped, false, read.dewarp, read.filtered, read.stats.stamps),
     ...(options?.pageImages && { raster: { data: read.rgba, width: read.width, height: read.height } }),
   }
   if (items.length === 0) {

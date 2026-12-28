@@ -16,6 +16,7 @@
  * 투영이 뚜렷이 뾰족하면 회전 대신
  * 행마다 (x − cx)·tanθ(y) 만큼 세로로 밀어 글줄을 편다. θ(y) 는 뚜렷한 띠 각을 잇는 구간 직선, 바깥은 끝 띠 각 그대로.
  */
+import type { Box } from "./crop.js"
 
 /** 추정 범위 (°) — 이보다 큰 회전은 기울기가 아니라 방향 문제 (범위 밖) */
 const MAX_SKEW_DEG = 5
@@ -323,6 +324,12 @@ export function deskewPage(rgba: Uint8Array, width: number, height: number): { r
   return { ...from, rgba: dewarpRows(from.rgba, width, height, best.f), dewarp: best.f }
 }
 
+/** deskewPage 가 한 쪽에 한 보정을 같은 크기의 다른 래스터(도장·워터마크를 뺀 입력, 원본)에 똑같이 한다 */
+export function deskewLike({ angle, dewarp }: { angle: number; dewarp?: SkewField }, rgba: Uint8Array, width: number, height: number): Uint8Array {
+  const turned = angle ? rotateRgba(rgba, width, height, angle) : rgba
+  return dewarp ? dewarpRows(turned, width, height, dewarp) : turned
+}
+
 /**
  * 쪽을 4분의 1 바퀴 돌린 래스터 — 가로·세로가 바뀐다(180 은 그대로). 각은 인식 crop(lineCrop)과 같은 뜻(90 = 반시계, 270 = 시계)
  */
@@ -334,6 +341,12 @@ export function rotateQuarter(rgba: Uint8Array, width: number, height: number, r
     for (let y = top; y < height && y < top + 16; y++) to[start + x * dx + y * dy] = from[y * width + x]
   }
   return rot === 180 ? { rgba: out, width, height } : { rgba: out, width: height, height: width }
+}
+
+/** rotateQuarter 로 돌린 래스터에서 상자의 자리. width·height 는 돌리기 전 */
+export function turnBox({ x, y, w, h }: Box, width: number, height: number, rot: 90 | 180 | 270): Box {
+  if (rot === 180) return { x: width - x - w, y: height - y - h, w, h }
+  return rot === 90 ? { x: y, y: width - x - w, w: h, h: w } : { x: height - y - h, y: x, w: h, h: w }
 }
 
 /** 워터마크 보정이 없으면 원본과 인식 입력이 같은 버퍼다. 한 번만 돌리고 그 관계를 유지한다. */

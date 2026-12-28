@@ -156,7 +156,7 @@ export async function ocrOnePage(
   // 벡터 글자·그림 영역 쪽은 PDF 원본 좌표를 유지한다. 회전하면 벡터 괘선·영역 경계 및
   // 원본 래스터를 잘라 읽는 closerReads와 좌표계가 달라져 줄 선택·병합이 어긋난다.
   const straight = vectorOps || regions ? { rgba, angle: 0 } : deskewPage(rgba, width, height)
-  const upright = { ...straight, width, height, scale: height / pdfH, turnedScale: width / pdfW, regions: !!regions, vector: !!vectorOps }
+  const upright = { ...straight, width, height, scale: height / pdfH, turnedScale: width / pdfW, regions: !!regions, vector: !!vectorOps, bgr: true }
   const { read, chosen } = regions ? await readRegions(engine!, config, upright, regions, pdfH, closer ? full : undefined) : { read: await readUpright(engine!, config, upright, filter), chosen: [] }
   const { items, stats, ruling, scale, angle } = read, [w, h] = read.turned ? [pdfH, pdfW] : [pdfW, pdfH]
   warnings.push(...lossWarnings(stats, pageNo, `페이지 ${pageNo}: `))
@@ -186,7 +186,7 @@ export async function ocrOnePage(
   if (wantRaster) swapRedBlue(read.rgba)
   return {
     blocks,
-    ...(config.lines && { lines: pageLines(pageNo, read.width, read.height, scale, angle, kept, stats.dropped, !!regions, read.dewarp, read.filtered) }),
+    ...(config.lines && { lines: pageLines(pageNo, read.width, read.height, scale, angle, kept, stats.dropped, !!regions, read.dewarp, read.filtered, stats.stamps) }),
     ...(wantRaster && { raster: { data: read.rgba, width: read.width, height: read.height, transformed: read.rgba !== rgba } }),
   }
 }

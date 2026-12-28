@@ -4,13 +4,15 @@
  */
 
 import { CloseCall, DEFAULT_OCR_TUNING, DET_MAX_LONG_SIDE, forgetDetections, getOcrEngine, type OcrEngine, type OcrItem, type OcrPageStats, type OcrTuning, type PageRecognizer } from "./engine.js"
+import type { Box } from "./crop.js"
 import type { CellRule, RowRule } from "./page-read.js"
-import { rotateOcrPage, verticalsStraightened } from "./deskew.js"
+import { deskewLike, deskewPage, rotateOcrPage, turnBox, verticalsStraightened } from "./deskew.js"
 import { rescueEmptyCells } from "./empty-cell-rescue.js"
 import { ModelFetchGate } from "./fetch-gate.js"
 import { DEFAULT_OCR_MODELS, ensureOcrModelsFor, handwritingFallbackModels, type OcrModelSelection, resolveOcrModels, unreadyOcrModels } from "./models.js"
 import { validateOcrOptions } from "./options.js"
 import { detectRulingLines, type RulingLines } from "./ruling-lines.js"
+import { findStamps, readsAsText, stampInk, withoutStamps } from "./stamp.js"
 import { rereadStackedCells } from "./stacked-cell-lines.js"
 import { orderWatermarkRows, restoreWatermarkLeads } from "./watermark-lines.js"
 import type { WatermarkFilter } from "./watermark.js"
@@ -191,12 +193,14 @@ export interface UprightPage {
   /** 그림 영역만 쓸 쪽, 벡터 괘선이 따로 있는 쪽 — PDF 좌표를 지켜야 해서 쪽을 돌리지 않고 괘선 칸도 다시 읽지 않는다 */
   regions?: boolean
   vector?: boolean
+  /** 청·적 순서를 바꾼 래스터다 (PDF 쪽) */
+  bgr?: boolean
   /** 봐줄 신뢰도 오차 (engine OcrTuning.slack) */
   slack?: number
 }
 
 /** 쪽을 읽은 결과 — 눕힌 쪽이면 세운 래스터 기준이다 */
-export interface UprightRead extends Omit<UprightPage, "turnedScale" | "regions" | "vector"> {
+export interface UprightRead extends Omit<UprightPage, "turnedScale" | "regions" | "vector" | "bgr"> {
   items: OcrItem[]
   stats: OcrPageStats
   ruling?: RulingLines
@@ -210,7 +214,11 @@ export interface UprightRead extends Omit<UprightPage, "turnedScale" | "regions"
 /** 바로 세운 래스터 하나를 읽는다: 괘선 → 인식 → (눕힌 쪽이면 세워 다시) → 검출이 놓친 칸 */
 export async function readUpright(engine: PageRecognizer, config: Readonly<BuiltinOcrConfig>, page: UprightPage, filter?: WatermarkFilter, flipProbe = false): Promise<UprightRead> {
   let { rgba, width, height, dewarp, scale } = page
-  const { regions, vector, angle } = page, whole = !regions && !vector, { postprocess } = config.tuning, stats: OcrPageStats = { droppedLowConf: 0, ...(config.lines === "all" && { dropped: [] }) }
+  let { angle } = page
+  const { regions, vector } = page, whole = !regions && !vector, { postprocess } = config.tuning, stats: OcrPageStats = { droppedLowConf: 0, ...(config.lines === "all" && { dropped: [] }) }
+  const stamped = whole && postprocess ? await stampFree(engine, config, page) : undefined
+  let shown = rgba
+  if (stamped) { rgba = stamped.rgba; stats.stamps = stamped.stamps }
   const slopeTolerant = angle === 0 && verticalsStraightened(dewarp, height)
   let ruling = vector ? undefined : detectRulingLines(rgba, width, height, scale, { slopeTolerant })
   // 그림 영역만 읽는 쪽은 표 행 경계 보강선(isolated)을 뺀다 — 도해 상자·화살표 선이 행 경계로 잡혀 이름표 읽기 순서가 흔들렸다(ODL 055 팜유 흐름도)
@@ -228,7 +236,12 @@ export async function readUpright(engine: PageRecognizer, config: Readonly<Built
   // 가로 표를 눕혀 찍은 쪽 — 래스터를 세워 괘선부터 다시 읽는다(좌표·블록 상자는 세운 쪽 기준)
   const turned = !!stats.pageRotation
   if (stats.pageRotation) {
-    ({ rgba, input, width, height } = rotateOcrPage(rgba, input, width, height, stats.pageRotation))
+    const rot = stats.pageRotation, [w, h] = [width, height]
+    if (stamped) {
+      shown = rotateOcrPage(shown, shown, w, h, rot).rgba
+      stats.stamps = stamped.stamps.map(b => turnBox(b, w, h, rot))
+    }
+    ;({ rgba, input, width, height } = rotateOcrPage(rgba, input, width, height, rot))
     scale = page.turnedScale
     delete stats.pageRotation
     // 편 기준점은 세우기 전 행 기준이라 세운 래스터 좌표에 맞지 않는다 — 싣지 않는다
@@ -250,14 +263,25 @@ export async function readUpright(engine: PageRecognizer, config: Readonly<Built
   }
   const filtered = input !== rgba && postprocess
   if (filtered) restoreWatermarkLeads(items, rgba, width)
-  return { rgba, width, height, angle, dewarp, scale, items, stats, ruling, tuning, turned, filtered }
+  return { rgba: stamped ? shown : rgba, width, height, angle, dewarp, scale, items, stats, ruling, tuning, turned, filtered }
+}
+
+/** 도장이 찍힌 쪽이면 도장 자리의 붉은 잉크를 뺀 래스터 (stamp.ts). 읽히는 붉은 글씨가 걸린 자리는 그대로 둔다 */
+async function stampFree(engine: PageRecognizer, config: Readonly<BuiltinOcrConfig>, { rgba, width, height, scale, bgr }: UprightPage): Promise<{ rgba: Uint8Array; stamps: Box[] } | undefined> {
+  const red = bgr ? 2 : 0, stamps: Box[] = []
+  for (const box of findStamps(rgba, width, height, scale, red)) {
+    const crop = stampInk(rgba, width, height, box, scale, red)
+    if (!readsAsText(await engine.recognizePage(crop.rgba, crop.width, crop.height, { droppedLowConf: 0 }, { ...config.tuning, orientPage: false, slack: 0 }), crop.at)) stamps.push(box)
+  }
+  return stamps.length ? { rgba: withoutStamps(rgba, width, stamps, red), stamps } : undefined
 }
 
 /** 버린 줄과 읽지 않은 상자를 알린다 */
-export function lossWarnings({ droppedLowConf, truncatedBoxes }: OcrPageStats, page: number, label = ""): ParseWarning[] {
+export function lossWarnings({ droppedLowConf, truncatedBoxes, stamps }: OcrPageStats, page: number, label = ""): ParseWarning[] {
   return [
     ...(droppedLowConf > 0 ? [{ page, message: `${label}저신뢰 OCR 라인 ${droppedLowConf}개 폐기 (인식 결손 가능)`, code: "OCR_LOW_CONF" as const }] : []),
     ...(truncatedBoxes ? [{ page, message: `${label}OCR 검출 상자가 너무 많아 ${truncatedBoxes}개는 인식하지 않음 (일부 글 결손)`, code: "PARTIAL_PARSE" as const }] : []),
+    ...(stamps ? [{ page, message: `${label}붉은 도장 자리 ${stamps.length}곳은 붉은 잉크를 빼고 읽음 (도장 글은 결과에 없음)`, code: "OCR_STAMP" as const }] : []),
   ]
 }
 
@@ -294,11 +318,11 @@ export function toOcrLine(it: OcrItem, dropped = false): OcrLine {
 
 /** 쪽 줄 묶음 — 블록에 쓴 줄 + (all) 버린 줄을 위→아래, 왼→오른 순으로 */
 export function pageLines(pageNumber: number, width: number, height: number, scale: number, deskewAngle: number,
-  kept: OcrItem[], dropped: OcrItem[] = [], regionsOnly = false, dewarp?: OcrPageLines["dewarp"], filtered = false): OcrPageLines {
+  kept: OcrItem[], dropped: OcrItem[] = [], regionsOnly = false, dewarp?: OcrPageLines["dewarp"], filtered = false, stamps?: Box[]): OcrPageLines {
   const lines = [...kept.map(it => toOcrLine(it)), ...dropped.map(it => toOcrLine(it, true))]
     .sort((a, b) => (a.box.y - b.box.y) || (a.box.x - b.box.x))
   if (filtered) orderWatermarkRows(lines)
-  return { pageNumber, width, height, scale, deskewAngle, ...(dewarp ? { dewarp } : {}), ...(regionsOnly ? { regionsOnly: true as const } : {}), lines }
+  return { pageNumber, width, height, scale, deskewAngle, ...(dewarp ? { dewarp } : {}), ...(regionsOnly ? { regionsOnly: true as const } : {}), ...(stamps ? { stamps } : {}), lines }
 }
 
 /** 위아래 끝이 모두 가로 괘선에 닿는 세로선 — 표 칸 경계 */

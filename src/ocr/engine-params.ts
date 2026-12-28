@@ -26,6 +26,8 @@ export interface OcrPageStats {
   /** 검출 상자 수(칸·행 경계로 가르기 전). 0 이면 글이 없는 쪽이라 손글씨 rec 로 다시 읽지 않는다(pdf-ocr withHandwritingRec) */
   detected?: number
   truncatedBoxes?: number
+  /** 붉은 잉크를 빼고 읽은 도장 자리 (stamp.ts) */
+  stamps?: Box[]
   /** 주면 저신뢰로 버린 줄을 여기에 모은다 (ocrLines "all") — 없으면 세기만 */
   dropped?: OcrItem[]
   /** 신뢰도의 오차 상한 — worst 는 가장 나쁜 줄의 것, each 는 읽은 신뢰도마다의 것(GPU 로 읽은 줄이 있을 때). 쪽 신뢰도끼리 견줄 때 쓴다 */
