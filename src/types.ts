@@ -306,7 +306,7 @@ export interface ParseOptions {
    *    않고 NEEDS_OCR·SKIPPED_IMAGE 경고만.
    *  - `false`: 끈다.
    *  - `true`: 내장 엔진(PP-OCRv5 korean, ~18MB 자동 다운로드)으로 OCR 필요 판정
-   *    페이지만 인식 (스캔 페이지·글꼴 매핑 깨진 페이지). 정상 페이지는 파싱 결과 유지.
+   *    페이지만 인식 (스캔 페이지·글꼴 매핑 깨진 페이지·스캔에 다른 프로그램의 OCR 글을 숨은 글자층으로 얹은 페이지). 정상 페이지는 파싱 결과 유지.
    *  - `"force"`: 전 페이지를 내장 엔진으로 강제 OCR.
    *  - 함수: 사용자 제공 OcrProvider (Claude Vision·Tesseract 등) — 판정은 `true`와 동일. OCR 할 쪽은 쪽 전체를, 텍스트층이 멀쩡한 쪽의
    *    글 없는 그림은 그림 영역마다 잘라 PNG 로 넘기고 결과를 그 그림 자리(표 칸 안 그림이면 그 칸 안)에 넣는다. */
@@ -569,6 +569,8 @@ export type WarningCode =
   | "OCR_LOW_CONF"
   /** 붉은 도장(직인·간인)이 찍힌 자리를 붉은 잉크를 빼고 읽었다. 도장 글은 결과에 없다 (쪽마다 하나) */
   | "OCR_STAMP"
+  /** 스캔 그림에 다른 프로그램의 OCR 글이 숨은 글자층으로 얹힌 쪽을 그 글자층 그대로 냈다. 오독이 있을 수 있고 `ocr: true` 면 그림에서 다시 읽는다 (문서에 하나) */
+  | "SCAN_TEXT_LAYER"
   | "COM_EMPTY"
   | "DRM_COM_FALLBACK"
   /** 조판 캐시 없는 섹션 단위 필터(#66) 또는 표 내부 경계 누락 가능성(#369, page부터 근사) */

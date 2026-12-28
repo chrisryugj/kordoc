@@ -18,6 +18,9 @@ const GROUND_SPOTS = 9, GROUND_MIN = 4
 /** 흰 글자 자리를 칠·보이는 글자와 견주는 수 상한(쪽 하나). 넘으면 그 쪽의 흰 글자는 알리지 않는다: 칠 수만 개와 흰 글 수만 줄을 함께 적은 쪽 */
 const MAX_GROUND_TESTS = 20_000_000
 
+/** 스캔에 얹은 글자층으로 보는 조건: 그리지 않는 글자가 보이는 글자(쪽 번호·표시 문구)의 이 배수를 넘고, 그림 하나가 쪽 넓이의 이 비율을 넘게 덮는다 */
+const SCAN_LAYER_MIN = 9, SCAN_IMAGE_MIN = 0.7
+
 /** 그린 자리가 이어지는 한 줄. up: 글자의 위쪽 벡터(글자 크기만큼), glyphs: 흰 글자 줄의 글자 사건 자리 */
 interface FaintLine { text: string; reason: InvisibleReason; x: number; y: number; endX: number; endY: number; up: [number, number]; goesOn: boolean; glyphs: number[] }
 
@@ -110,12 +113,13 @@ function effectCopies(ev: ArrayLike<number>, lines: FaintLine[]): Set<FaintLine>
 
 /**
  * 쪽(1부터) 하나의 보이지 않는 글을 줄마다 모은다. 줄은 블록과 같은 좌표(세운 쪽, 왼쪽 아래 원점)로 적는다.
- * isShape: 글자가 아니라 양식 개체의 상자 조각을 그리는 글꼴인가(글꼴 열쇠로 묻는다, symbol-fonts.ts)
+ * isShape: 글자가 아니라 양식 개체의 상자 조각을 그리는 글꼴인가(글꼴 열쇠로 묻는다, symbol-fonts.ts).
+ * 쪽을 덮는 그림 위에 그리지 않는 글자만 얹은 쪽(스캔에 다른 프로그램의 OCR 글을 붙인 것)이면 true 를 돌려준다
  */
-export function notePdfInvisible(log: InvisibleLog, { events: ev, strings, view, turn }: HayroTextPage, page: number, isShape: (font: string) => boolean): void {
+export function notePdfInvisible(log: InvisibleLog, { events: ev, strings, view, turn }: HayroTextPage, page: number, isShape: (font: string) => boolean): boolean {
   const lines: FaintLine[] = [], images: ImageRegion[] = [], fonts: string[] = []
   // seen: 보이는 글자가 있는 쪽인가. apart: 마지막 줄 뒤에 보이는 글이 나왔다
-  let seen = false, apart = true, mask = 0, font = ""
+  let seen = false, apart = true, mask = 0, font = "", drawn = 0, hidden = 0
   for (let i = 0; i < ev.length; i += eventLength(ev, i)) {
     const type = ev[i]
     if (type === EV.SMASK_BEGIN) mask++
@@ -131,6 +135,7 @@ export function notePdfInvisible(log: InvisibleLog, { events: ev, strings, view,
     const cp = ev[i + 1]!, text = cp > 0 && cp < 0x110000 ? String.fromCodePoint(cp) : cp < 0 ? strings[-cp - 1] ?? "" : ""
     const reason = glyphInvisibility(ev, i), last = lines[lines.length - 1]
     if ((!reason || reason === "size") && text.trim()) seen = true
+    if (text.trim()) { if (reason === "mode") hidden++; else drawn++ }
     if (!reason) { if (text.trim()) apart = true; continue }
     const x = ev[i + 7]!, y = ev[i + 8]!, size = Math.hypot(ev[i + 5]!, ev[i + 6]!) * 1000, gap = last ? Math.hypot(x - last.endX, y - last.endY) : Infinity
     if (last && !apart && last.reason === reason && gap <= size * 1.5) last.text += (gap > size * 0.2 ? " " : "") + text
@@ -154,4 +159,5 @@ export function notePdfInvisible(log: InvisibleLog, { events: ev, strings, view,
     const at = turn ? turnedTransform([1, 0, 0, 1, l.x, l.y], turn) : [1, 0, 0, 1, l.x - view[0]!, l.y - view[1]!]
     addInvisible(log, { text: l.text, reason: l.reason, page, context: l.text, para: log.paras++, at: { x: at[4]!, y: at[5]! }, goesOn })
   }
+  return hidden > drawn * SCAN_LAYER_MIN && images.some(r => area(r) >= (view[2]! - view[0]!) * (view[3]! - view[1]!) * SCAN_IMAGE_MIN)
 }

@@ -189,11 +189,11 @@ function parserGaps(list: readonly ParseWarning[], format: string): { unscanned:
   for (const w of list) {
     const gap = w.code === "NEEDS_OCR" || w.code === "OCR_FAILED" || w.code === "UNSUPPORTED_ELEMENT"
       || ((w.code === "PARTIAL_PARSE" || w.code === "TRUNCATED_TABLE") && !NO_TEXT_LOST_RE.test(w.message))
-    if (!gap && w.code !== "SKIPPED_IMAGE" && w.code !== "HIDDEN_TEXT_FILTERED" && w.code !== "PARTIAL_PARSE" && w.code !== "MALFORMED_XML") continue
+    if (!gap && w.code !== "SKIPPED_IMAGE" && w.code !== "HIDDEN_TEXT_FILTERED" && w.code !== "PARTIAL_PARSE" && w.code !== "MALFORMED_XML" && w.code !== "SCAN_TEXT_LAYER") continue
     if (w.code === "NEEDS_OCR") ocr = true
     // 다시 파싱하라는 안내(ocr: true·charts)는 가리기에 없는 옵션이라 뺀다
     const text = w.code === "NEEDS_OCR" ? `글자를 읽지 못한 쪽: ${w.message.split(/: (?:OCR|텍스트 레이어)/)[0]}`
-      : w.message.replace(/ \(\d+쪽[^)]*charts[^)]*\)$/, "").replace(/\(그림\/차트\/도장 내용 누락 가능.*\)/, "(그림 속 글자는 검사하지 못함)")
+      : w.message.replace(/\. ocr: true .*$/, "").replace(/ \(\d+쪽[^)]*charts[^)]*\)$/, "").replace(/\(그림\/차트\/도장 내용 누락 가능.*\)/, "(그림 속 글자는 검사하지 못함)")
     const g = groups.get(text) ?? { gap, pages: [] }
     groups.set(text, g)
     if (w.page !== undefined && (format === "pdf" || format === "pptx") && !g.pages.includes(w.page)) g.pages.push(w.page)

@@ -113,11 +113,11 @@ const YIELD_EVERY_MS = 50
 const MIN_TEXT_PER_PAGE = 10
 
 /** 블록 글의 공백(스페이스·탭·줄바꿈) 뺀 글자 수, 표는 칸 글까지. 쪽 품질(computePageQuality)의 textChars 와 같은 셈 */
-function nonSpaceChars(blocks: IRBlock[]): number {
+function nonSpaceChars(blocks: IRBlock[], skip = /[ \t\n\r]/g): number {
   let n = 0
   for (const b of blocks) {
-    n += (b.text ?? "").replace(/[ \t\n\r]/g, "").length
-    if (b.type === "table" && b.table) for (const row of b.table.cells) for (const c of row) n += (c.text ?? "").replace(/[ \t\n\r]/g, "").length
+    n += (b.text ?? "").replace(skip, "").length
+    if (b.type === "table" && b.table) for (const row of b.table.cells) for (const c of row) n += (c.text ?? "").replace(skip, "").length
   }
   return n
 }
@@ -223,6 +223,8 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     const faceNames = new Map<string, string>()
     // 큰 이미지가 있는 페이지 (needsOcr 경고 노이즈 필터 + SKIPPED_IMAGE)
     const pagesWithLargeImage = new Set<number>()
+    /** 쪽을 덮는 스캔 그림에 다른 프로그램의 OCR 글을 숨은 글자로 얹은 쪽 */
+    const scanLayerPages = new Set<number>()
     // 텍스트 없는 큰 이미지 영역: page → count
     const skippedImagePages = new Map<number, number>()
     const uncoveredImageRegions = new Map<number, ImageRegion[]>()
@@ -302,7 +304,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         if (page.emptyContent) emptyPages.push(i)
         if (page.offPage && !page.items.length) offPagePages.push(i)
         if (page.aborted) warnings.push({ page: i, message: `페이지 ${i} 내용 스트림이 읽을 수 없는 피연산자·연산자에서 끝나 뒷부분을 읽지 않았습니다`, code: "PARTIAL_PARSE" })
-        if (page.faint) notePdfInvisible(invisible, page, i, n => isFormShapeFont(fontObj(n)?.name))
+        if (page.faint && notePdfInvisible(invisible, page, i, n => isFormShapeFont(fontObj(n)?.name))) scanLayerPages.add(i)
         if (page.decodeLimits) bombPages.add(i)
         if (page.decodeLimits) warnings.push({ page: i, message: `페이지 ${i}: 스트림 ${page.decodeLimits}개가 풀면 ${MAX_CONTENT_BYTES / 1048576}MB 를 넘어 읽지 않았습니다 (압축 폭탄 의심)`, code: "PARTIAL_PARSE" })
         if (page.clippedGlyphTexts) warnings.push({ page: i, message: `페이지 ${i}: 글리프 ${page.clippedGlyphTexts}개의 유니코드 매김(ToUnicode)이 ${MAX_GLYPH_TEXT}자를 넘어 앞 ${MAX_GLYPH_TEXT}자만 읽었습니다`, code: "PARTIAL_PARSE" })
@@ -681,6 +683,9 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
           if (autoOcr && pq.ocrReason !== "low_text" && pq.ocrReason !== "vector_text") continue
           targets.add(pq.page)
         }
+        // 스캔에 얹힌 글자층은 원본이 아니라 다른 프로그램이 읽은 글이다. 글자가 정상 비율로 들어 있어도 오독("청i珪구")과 뒤섞인 순서가 많아
+        // OCR 을 켠 호출은 그림에서 다시 읽는다(#488)
+        if (allRegions) for (const p of scanLayerPages) targets.add(p)
         for (const p of ocrRegions.keys()) targets.add(p)
       }
       // 압축 폭탄 의심 쪽(문서를 열 때 걸렸으면 문서 전체)은 OCR 하지 않는다: pdfium 은 풀린 크기 상한 없이 그 스트림을 다 푼다
@@ -695,7 +700,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
           const mode = typeof options?.ocr === "function" ? options.ocr : ("builtin" as const)
           // 텍스트층이 멀쩡한 쪽은 그림 영역만 읽는다 (쪽 전체를 갈아 끼우는 쪽 — 스캔·깨진 텍스트층 — 은 쪽 전체)
           const regionPages = new Map([...ocrRegions].filter(([p]) =>
-            options?.ocr !== "force" && !isImageBased && !pageQuality.find(q => q.page === p)?.needsOcr))
+            options?.ocr !== "force" && !isImageBased && !scanLayerPages.has(p) && !pageQuality.find(q => q.page === p)?.needsOcr))
           const { builtinOcrConfig } = await import("../ocr/pdf-ocr.js")
           // 자동 OCR 은 모델을 받지 않는다: 캐시 파일을 SHA-256 으로 검증만 하고 깨졌으면 OCR 실행 불가로 둔다
           const ocrConfig = autoOcr ? { ...builtinOcrConfig(options), noFetch: true as const } : builtinOcrConfig(options)
@@ -707,6 +712,14 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
             for (const [p, obs] of ocrPageBlocks) {
               const pq = pageQuality.find(q => q.page === p)
               const needsOcr = pq?.needsOcr
+              // 스캔에 얹힌 글자층보다 글자·숫자를 절반도 못 읽었으면 글자층을 둔다(목차 점선 "●●●"은 세지 않는다)
+              if (options?.ocr !== "force" && !isImageBased && !needsOcr && scanLayerPages.has(p)) {
+                const marks = /[^\p{L}\p{N}]/gu
+                if (nonSpaceChars(obs, marks) * 2 < nonSpaceChars(blocks.filter(b => b.pageNumber === p), marks)) { textKept.add(p); continue }
+                replacePages.add(p)
+                ocrDone.add(p)
+                continue
+              }
               if (options?.ocr === "force" || isImageBased || needsOcr) {
                 // 텍스트층 글자가 멀쩡히 있는 쪽(글자가 적어 low_text 나 이미지 기반 문서로 잡혔다)은 OCR 이 더 많이 읽었을 때만 바꾼다.
                 // OCR 첫 줄에 그대로 되풀이된 표시 문구는 본문 글자 수에서 뺀다. 표시 문구만 읽은 쪽은 실패다.
@@ -822,6 +835,13 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         })
       }
     }
+
+    const layerLeft = isImageBased ? [] : [...scanLayerPages].filter(p => !ocrDone.has(p) && !pageQuality.find(q => q.page === p)?.needsOcr)
+    if (layerLeft.length) warnings.push({
+      page: layerLeft[0],
+      message: `스캔 그림에 다른 프로그램의 OCR 글이 숨은 글자층으로 얹힌 쪽 ${layerLeft.length}개(${layerLeft.slice(0, 10).join(", ")}${layerLeft.length > 10 ? " …" : ""}쪽): 그 글자층을 그대로 냈으며 오독이 있을 수 있습니다${ocrRequested ? "" : ". ocr: true (CLI --ocr-mode on) 로 다시 파싱하면 그림에서 읽습니다"}`,
+      code: "SCAN_TEXT_LAYER",
+    })
 
     // 텍스트 없는 큰 이미지 영역 경고 — 그림/차트/도장 무음 누락 가시화
     // (문서 전체가 이미지 기반이면 위의 NEEDS_OCR 단일 경고로 충분)

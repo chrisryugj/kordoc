@@ -344,6 +344,25 @@ describe("PDF 보이지 않는 글", () => {
     assert.ok(r.blocks.every(b => !b.invisibleText || /Ignore|Answer/.test(b.text ?? "")))
   })
 
+  it("쪽을 덮는 스캔 그림에 얹은 글 층은 SCAN_TEXT_LAYER 로 알리고, OCR 을 켜면 그 쪽을 그림에서 다시 읽는다", async () => {
+    const image = "q 612 0 0 792 0 0 cm /Im1 Do Q ", words = "Text recognized by another program and pasted over the scanned page"
+    const layer = text(60, 700, words, 12, 3) + text(60, 680, "second line of the pasted text layer", 12, 3)
+    const codes = (w?: ParseWarning[]) => (w ?? []).map(x => x.code).filter(c => c === "SCAN_TEXT_LAYER" || c === "OCR_APPLIED")
+    assert.deepEqual(codes((await read(image + layer + text(60, 100, "- 7 -"))).warnings), ["SCAN_TEXT_LAYER"])
+    assert.deepEqual(codes((await read(image + text(60, 700, words))).warnings), [], "보이는 글자를 그림 위에 쓴 쪽")
+    assert.deepEqual(codes((await read(`q 300 0 0 200 60 500 cm /Im1 Do Q ${layer}`)).warnings), [], "쪽을 덮지 않는 그림")
+    const withOcr = async (answer: string) => {
+      const r = await parse(pdf(image + layer), { ocr: async () => answer })
+      assert.equal(r.success, true)
+      return r.success ? { text: r.markdown, codes: codes(r.warnings) } : assert.fail()
+    }
+    const reread = "The page as it is printed on the scanned paper, read again from the picture by the caller"
+    assert.deepEqual(await withOcr(reread), { text: reread, codes: ["OCR_APPLIED"] })
+    const kept = await withOcr("noise")
+    assert.match(kept.text, /Text recognized by another program/)
+    assert.deepEqual(kept.codes, ["SCAN_TEXT_LAYER"], "절반도 못 읽었으면 글 층을 둔다")
+  })
+
   it("스캔 쪽 그림 위의 OCR 글 층과, 보이는 글자가 없는 쪽의 글 층은 알리지 않는다", async () => {
     const layer = text(60, 700, "Text recognized by OCR", 12, 3) + text(60, 680, "second recognized line", 12, 3)
     assert.deepEqual(marks((await read(`q 612 0 0 792 0 0 cm /Im1 Do Q ${layer}${text(60, 100, "Stamp 7")}`)).blocks), [])
