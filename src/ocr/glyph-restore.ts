@@ -320,12 +320,14 @@ function circled(line: Line) {
 }
 
 /** 원문자 고리의 옆 획을 괄호로 한 번 더 읽은 것 — "①사용자는" → "①)사용자는", "②사용자는" → "(②)사용자는" (단체협약 스캔, #499). 고리 옆에
- *  괄호 조각이 따로 있으면("(①)") 그대로 둔다 */
+ *  괄호 조각이 따로 있거나("(①)") 고리 하나만 싸지 않는 짝이면("(Ⅱ-1-①)") 그대로 둔다 */
 function ringBrackets({ chars, at, cx, ink }: Line) {
+  const open = (part: string[], mark: string, other: string) => part.filter(c => c === mark).length > part.filter(c => c === other).length
   chars.forEach((c, i) => {
     if (!/^[①-⑳]$/.test(c)) return
-    if (at(i + 1) === ")" && !bracketBeside(...ink, cx(i), 1)) chars[i + 1] = ""
-    if (at(i - 1) === "(" && !bracketBeside(...ink, cx(i), -1)) chars[i - 1] = ""
+    const wrapped = at(i - 1) === "(" ? 1 : 0, closed = at(i + 1) === ")" ? 1 : 0
+    if (closed && !open(chars.slice(0, i - wrapped), "(", ")") && !bracketBeside(...ink, cx(i), 1)) chars[i + 1] = ""
+    if (wrapped && !open(chars.slice(i + 1 + closed), ")", "(") && !bracketBeside(...ink, cx(i), -1)) chars[i - 1] = ""
   })
 }
 

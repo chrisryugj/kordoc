@@ -169,13 +169,15 @@ export function circledAt(gray: Uint8Array, w: number, h: number, ink: InkStats,
   return xs.map((_, k) => owners.includes(k) || !!joined[k])
 }
 
-/** x 를 품은 고리 바로 옆(side: 왼쪽 -1, 오른쪽 1)에 괄호만큼 길고 좁은 조각이 있나. 없으면 고리의 옆 획을 괄호로 읽은 것이다 */
+/** x 를 품은 고리 바로 옆(side: 왼쪽 -1, 오른쪽 1)에 괄호만큼 길고 좁은 조각이 있나. 없으면 고리의 옆 획을 괄호로 읽은 것이다. 괄호의 휜 끝은
+ *  고리 상자와 조금 겹치고(33px 글자에서 3px), 고리나 옆 글자에 닿으면 한 성분이 된다. 폭이 높이보다 넓은 고리와 줄 높이만 한 옆 조각은 괄호가
+ *  들었을 수 있어 있다고 본다. 가짜 괄호 뒤의 조각은 첫소리("사" 의 ㅅ)라 줄 높이의 0.65배를 넘지 않았다 */
 export const bracketBeside = onLine(({ pieces, charH }, x: number, side: -1 | 1) => {
   const [ring] = pieces.filter(c => c.x0 <= x && x <= c.x1 && c.ch >= charH * 0.55).sort((a, b) => b.cw - a.cw)
-  if (!ring) return true
+  if (!ring || ring.cw > ring.ch * 1.1) return true
   const gap = (c: Piece) => side > 0 ? c.x0 - ring.x1 : ring.x0 - c.x1
-  const [next] = pieces.filter(c => c !== ring && !within(c, ring) && gap(c) >= -2).sort((a, b) => gap(a) - gap(b))
-  return !!next && gap(next) <= charH * 0.6 && next.ch >= charH * 0.6 && next.cw <= next.ch * 0.45
+  const [next] = pieces.filter(c => c !== ring && !within(c, ring) && gap(c) >= -charH * 0.15).sort((a, b) => gap(a) - gap(b))
+  return !!next && gap(next) <= charH * 0.6 && next.ch >= charH * 0.6 && (next.cw <= next.ch * 0.45 || next.ch >= charH * 0.85)
 })
 
 /** 숫자가 고리에 닿아 한 성분이 된 원문자: 둥근 성분(글자 높이 70% 이상, 가로세로 0.85~1.18배, 맨 윗줄과
