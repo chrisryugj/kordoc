@@ -256,6 +256,9 @@ function captionText(inner: string): string {
 /** 바로 아래 "---" 가 있어도 제목이 아닌 줄: 정렬 지시·그림·참고(※)·항목 부호로 시작하거나 문장("…다.", "끝.")·날짜("2026. 12. 14.")로 끝나는 줄 */
 const NOT_TITLE_RE = /^(?:<(?:center|right)>|!\[[^\]]*\]\(|[※＊□■○●◎◦ㅇ▪▸⇒☞])|[가-힣\d)\]][.。]$|\d\.\s*\([월화수목금토일]\)$/
 
+/** 인용 표지: 겹친 것까지 한 번에 */
+const QUOTE_MARK_RE = /^(?:\s*>)+/
+
 /** 문서 첫 줄 "---" 부터 닫는 "---" 까지가 YAML 머리말(첫 줄이 영문 키: 값, 나머지는 키·들여 쓴 줄·목록)이면 그 다음 줄 번호, 아니면 0.
  * 한글 키("일시: …")와, 키 없이 제목(#)·목록·들여 쓴 글뿐인 것은 구분선 사이에 쓴 본문이라 남긴다 */
 function frontMatterEnd(lines: string[]): number {
@@ -415,10 +418,12 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
     // 인용문 — 공백줄 없는 연속 > 라인은 한 블록으로 조인(개행 결합 — 줄 경계 보존),
     // 빈 > 줄에서만 분리. 개조식 프리셋에서 줄마다 ※ 참고로 쪼개지는 것 방지 (v4.0.5).
     // 렌더가 분기: 실측 프리셋은 ※ 1문단(공백 결합), 기본은 줄별 문단(종전 시각 유지)
-    if (line.trimStart().startsWith("> ")) {
+    // 표지 뒤 빈칸은 없어도 되고(">인용"), 들여 쓴 줄과 겹친 표지("> > 글"·">> 글")도 인용이다(CommonMark). 종전엔 표지가 글자로 찍혔다.
+    // 글자 "\>" 는 이스케이프라 걸리지 않는다. 겹 인용은 단을 따로 그리지 않고 한 인용으로 둔다
+    if (QUOTE_MARK_RE.test(line)) {
       const quoteLines: string[] = []
-      while (i < lines.length && (lines[i].trimStart().startsWith("> ") || lines[i].trimStart().startsWith(">"))) {
-        quoteLines.push(lines[i].replace(/^>\s?/, "").trim())
+      while (i < lines.length && QUOTE_MARK_RE.test(lines[i])) {
+        quoteLines.push(lines[i].replace(QUOTE_MARK_RE, "").trim())
         i++
       }
       let joined: string[] = []
