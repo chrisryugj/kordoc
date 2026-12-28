@@ -49,7 +49,7 @@ export function opensEmphasis(s: string, i: number, j: number): boolean {
     NEXT_MASKED_NAME.lastIndex = j
     return !(next === "-" && /\d/.test(prev)) && !NEXT_MASKED_NAME.test(s)
   }
-  const punct = PUNCT_CHAR.test(next)
+  const punct = PUNCT_CHAR.test(next) || (next === "\x00" && s[j + 1] === "l") // 떼어 둔 링크·코드의 첫 글자는 "[" 나 "`" 다
   if (j - i === 3) return !punct
   if (!punct && !WORD_CHAR.test(next)) return true
   VARIABLE_THEN_STAR.lastIndex = j

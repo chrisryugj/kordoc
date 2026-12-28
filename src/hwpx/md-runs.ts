@@ -256,8 +256,8 @@ function captionText(inner: string): string {
 /** 바로 아래 "---" 가 있어도 제목이 아닌 줄: 정렬 지시·그림·참고(※)·항목 부호로 시작하거나 문장("…다.", "끝.")·날짜("2026. 12. 14.")로 끝나는 줄 */
 const NOT_TITLE_RE = /^(?:<(?:center|right)>|!\[[^\]]*\]\(|[※＊□■○●◎◦ㅇ▪▸⇒☞])|[가-힣\d)\]][.。]$|\d\.\s*\([월화수목금토일]\)$/
 
-/** 인용 표지: 겹친 것까지 한 번에 */
-const QUOTE_MARK_RE = /^(?:\s*>)+/
+/** 인용 표지: 겹친 것까지 한 번에. ">= 90점" 은 부등호다 */
+const QUOTE_MARK_RE = /^(?:\s*>(?!=))+/
 
 /** 문서 첫 줄 "---" 부터 닫는 "---" 까지가 YAML 머리말(첫 줄이 영문 키: 값, 나머지는 키·들여 쓴 줄·목록)이면 그 다음 줄 번호, 아니면 0.
  * 한글 키("일시: …")와, 키 없이 제목(#)·목록·들여 쓴 글뿐인 것은 구분선 사이에 쓴 본문이라 남긴다 */
@@ -590,8 +590,8 @@ function splitScriptSpans(spans: InlineSpan[]): InlineSpan[] {
 // ("[^" 4만 번에 4.3초). 각주 이름도 같다
 export const LINK_DEST = String.raw`[^()]*(?:\([^()]*\)[^()]*)*`
 const LINK_RE = new RegExp(String.raw`\[\^([^[\]\s]+)\]|\[([^[\]]*)\]\((${LINK_DEST})\)`, "g")
-/** 코드 구간을 먼저 잡는다: 코드 속 "[글](주소)"·"[^1]" 는 글자다 */
-const CODE_OR_LINK_RE = new RegExp("`[^`]+`|" + LINK_RE.source, "g")
+/** 코드 구간을 먼저 잡는다: 코드 속 "[글](주소)"·"[^1]" 는 글자다. 백틱을 품은 코드는 두 개로 감싼다(`` `a` ``) */
+const CODE_OR_LINK_RE = new RegExp("(?<!`)``(?!`)[^`]+(?:`[^`]+)*``(?!`)|`[^`]+`|" + LINK_RE.source, "g")
 const PLAIN_LINK_RE = new RegExp(String.raw`\[([^[\]]*)\]\((${LINK_DEST})\)`, "g")
 /** 그림 참조 `![alt](대상)` 정규식 본문: 잡기 묶음 1 = alt */
 export const MD_IMAGE_SRC = String.raw`!\[([^[\]]*)\]\(${LINK_DEST}\)`
@@ -599,7 +599,7 @@ export const IMAGE_RE = new RegExp(MD_IMAGE_SRC, "g")
 const BARE_URL_IN_MARKDOWN = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + "\\)|<(https?:\\/\\/[^\\s<>\\x00]*)>|(" + BARE_URL + ")", "gi")
 const STARS_IN_MARKDOWN = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + "\\)|(\\*{3,})", "g")
 const INLINE_MATH_REGEX = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + String.raw`\)|(?<!\$)\$(?![\s$])([^$\n]*?[^\s$])\$(?![\d$])`, "g")
-/** 수식·그림·링크 센티널 \x00mN\x00·\x00pN\x00·\x00lN\x00 — 앞 이스케이프 센티널(\x00N\x00)의 닫는 \x00 에 'mN' 글이 이어진 꼴은 제외 */
+/** 수식·그림·링크(코드 구간도) 센티널 \x00mN\x00·\x00pN\x00·\x00lN\x00 — 앞 이스케이프 센티널(\x00N\x00)의 닫는 \x00 에 'mN' 글이 이어진 꼴은 제외 */
 const MATH_SENTINEL = /(?<!\x00[mpl]?\d+)\x00m(\d+)\x00/
 const PIC_SENTINEL = /(?<!\x00[mpl]?\d+)\x00p(\d+)\x00/
 const LINK_SENTINEL = /(?<!\x00[mpl]?\d+)\x00l(\d+)\x00/
@@ -686,16 +686,20 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
   if (inlineDoc) {
     // 링크·각주 채널 (v4.5.0): [text](url)은 href span 그룹으로, [^id]는 note span으로.
     // 센티널 \x00lN\x00 로 떼어 두고 문단 전체의 강조를 읽은 뒤 되꽂는다(수식·그림과 같다). 링크마다 글을 갈라 강조를 따로 읽던 때는
-    // "**[공고문](주소)**" 의 두 ** 가 짝을 못 찾아 글자로 찍혔다. 되꽂을 때 바깥 강조를 물려준다
+    // "**[공고문](주소)**" 의 두 ** 가 짝을 못 찾아 글자로 찍혔다. 되꽂을 때 바깥 강조를 물려준다.
+    // 코드 구간도 함께 떼어 둔다: 코드 속 별이 바깥 강조와 짝을 이루면 백틱 짝이 문단 끝까지 어긋났다("**가 `a**b` 나**")
     const links: InlineSpan[][] = []
     const masked = text.replace(CODE_OR_LINK_RE, (m: string, id: string | undefined, label: string, dest: string) => {
-      if (m[0] === "`") return m
+      if (m[0] === "`") {
+        const code = m[1] === "`" ? m.slice(2, -2).replace(/^ (.*\S.*) $/s, "$1") : m.slice(1, -1)
+        return `\x00l${links.push([{ text: code, bold: false, italic: false, code: true }]) - 1}\x00`
+      }
       if (id !== undefined) {
         const def = inlineDoc!.inNote ? undefined : inlineDoc!.footnotes.get(id)
         if (def === undefined) return m // 정의 없는 마커: 글자 그대로
         return `\x00l${links.push([{ text: "", bold: false, italic: false, code: false, note: def }]) - 1}\x00`
       }
-      const anchor = label ? unescapeLinkLabel(label) : dest // 파서가 낸 라벨의 &#91;·&#93; 는 [·] 로 (escapeLinkLabel)
+      const anchor = label ? unescapeLinkLabel(label) : imageRefUrl(dest) // 파서가 낸 라벨의 &#91;·&#93; 는 [·] 로 (escapeLinkLabel)
       // 대상 안 이스케이프(\( \_ …)는 센티널로 가려져 있다: 글자로 되살린 뒤 주소로 (센티널째 살균하면 "A_0B1" 이 됐다)
       // 주소 뒤 제목(` "설명"`)과 꺾쇠(<주소>)는 주소가 아니다: 그림 참조와 같은 규칙으로 먼저 뗀다
       const href = sanitizeHref(decodeCharRefs(imageRefUrl(dest)).replace(/\x00(\d+)\x00/g, (_, k: string) => literals[+k] ?? "").trim()) ?? undefined
@@ -703,9 +707,9 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
       if (href) for (const s of sub) s.href = href
       return `\x00l${links.push(sub) - 1}\x00`
     })
-    spans = emphasisSpans(masked)
+    spans = emphasisSpans(masked.replace(/`/g, literal)) // 짝 없는 백틱은 글자다
     if (links.length > 0) {
-      spans = spans.flatMap(span => span.code || !LINK_SENTINEL.test(span.text) ? [span] : span.text.split(LINK_SENTINEL).flatMap((part, k): InlineSpan[] =>
+      spans = spans.flatMap(span => !LINK_SENTINEL.test(span.text) ? [span] : span.text.split(LINK_SENTINEL).flatMap((part, k): InlineSpan[] =>
         k % 2 ? links[+part].map(s => ({ ...s, bold: s.bold || (span.bold && !s.code), italic: s.italic || (span.italic && !s.code) })) : part ? [{ ...span, text: part }] : []))
     }
     if (spans.length === 0) spans.push({ text, bold: false, italic: false, code: false })

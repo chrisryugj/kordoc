@@ -61,6 +61,18 @@ describe("markdownToHwpx 링크를 감싼 강조", () => {
     assert.equal(await text("[^없음] 과 **굵게**"), "[^없음] 과 굵게")
   })
 
+  it("굵은 글 속 코드에 별이 있어도 뒤따르는 링크 글과 코드 짝이 어긋나지 않는다", async () => {
+    const [[bold], [code], [normal]] = await runs("**굵게**`코드` 보통")
+    assert.deepEqual(await runs("**가 `a**b` 나** 다 `마` [글](https://a.kr/x) 바 `사` 끝"),
+      [[bold, "가 "], [code, "a**b"], [bold, " 나"], [normal, " 다 "], [code, "마"], [normal, " "], [normal, "글"], [normal, " 바 "], [code, "사"], [normal, " 끝"]])
+    assert.deepEqual(await runs("앞 ``a ` [글](https://a.kr)`` 와 `` `b` `` 뒤 ` 끝"), [[normal, "앞 "], [code, "a ` [글](https://a.kr)"], [normal, " 와 "], [code, "`b`"], [normal, " 뒤 ` 끝"]])
+  })
+
+  it("낱말에 붙은 별은 링크나 코드 앞에서도 강조를 열지 않는다", async () => {
+    for (const md of ["4대*[도입](https://a.kr), 단가* 적용", "4대*`도입`, 단가* 적용"])
+      assert.equal((await runs(md)).map(r => r[1]).join(""), "4대*도입, 단가* 적용")
+  })
+
   it("링크·그림 바로 뒤 글자가 내부 표지처럼 보여도 그대로 낸다", async () => {
     const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64")
     const out = await runs("가 ![x](a.png)l5\\* [글](https://a.kr)l7\\* \\*l9\\* $x$p3\\*", { images: { "a.png": png }, inlineMath: true })

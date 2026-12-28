@@ -24,11 +24,11 @@ export function stripHtmlComments(md: string): string {
   for (let i = 0; i < n; i++) {
     let line = lines[i]
     if (fence !== null) {
-      if (line.replace(/^ {0,3}/, "").startsWith(fence)) fence = null
+      if (line.replace(/^[ \t>]*/, "").startsWith(fence)) fence = null
       out.push(line)
       continue
     }
-    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    const open = /^[ \t>]*(`{3,}|~{3,})/.exec(line) // 목록·인용 안에 들여 쓴 코드 블록도
     if (open) { fence = open[1]; out.push(line); continue }
 
     const kept: string[] = []

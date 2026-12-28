@@ -29,7 +29,7 @@ export function inlineReferenceLinks(md: string): string {
     const key = labelKey(m[1]), href = sanitizeHref(imageRefUrl(m[2]))
     const def = defs.get(key)
     if (def) def.lines.push(i) // 같은 라벨은 처음 정의가 이긴다
-    else if (key && href) defs.set(key, { href, lines: [i] })
+    else if (key && href) defs.set(key, { href: href.replace(/\|/g, "%7C"), lines: [i] }) // "|" 는 표 칸을 가른다
   })
   if (!defs.size) return md
   const isDef = new Set([...defs.values()].flatMap(d => d.lines))
@@ -56,7 +56,9 @@ export function inlineReferenceLinks(md: string): string {
       const def = defs.get(key)
       if (!def) continue
       used.add(key)
-      kept += `${line.slice(from, m.index)}${bang}[${text}](${def.href})`
+      // 숫자만 든 "[1]" 은 대괄호째 링크로: 벗기면 "매출 30[1]" 이 "매출 301" 로 찍힌다
+      const shown = label === undefined && !bang && /^\d+$/.test(text) ? `&#91;${text}&#93;` : text
+      kept += `${line.slice(from, m.index)}${bang}[${shown}](${def.href})`
       from = REF_RE.lastIndex
     }
     return from ? kept + line.slice(from) : line
@@ -72,10 +74,10 @@ function proseLines(lines: string[]): boolean[] {
   let table = 0
   return lines.map(line => {
     if (fence !== null) {
-      if (line.replace(/^ {0,3}/, "").startsWith(fence)) fence = null
+      if (line.replace(/^[ \t>]*/, "").startsWith(fence)) fence = null
       return false
     }
-    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    const open = /^[ \t>]*(`{3,}|~{3,})/.exec(line) // 목록·인용 안에 들여 쓴 코드 블록도
     if (open) { fence = open[1]; return false }
     const inTable = table > 0
     const opens = (line.match(/<table[\s>]/gi) ?? []).length

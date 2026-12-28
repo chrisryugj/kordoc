@@ -54,6 +54,10 @@ describe("markdownToHwpx HTML 주석", () => {
     assert.doesNotMatch(r.markdown, /!--|메모|수치 확인/)
   })
 
+  it("목록과 인용 안에 들여 쓴 코드 블록의 주석도 글자다", () => {
+    for (const md of ["- 목록\n\n    ```html\n    <!-- 남김 -->\n    ```", "> ~~~\n> <!-- 남김 -->\n> ~~~"]) assert.equal(stripHtmlComments(`${md}\n<!-- 메모 -->`), `${md}\n`)
+  })
+
   it("파서가 낸 글자 \"<!--\" 와 표 관계 표지: 글자는 남고 표지는 걷힌다", async () => {
     const first = await parse(await markdownToHwpx("글자 \\<!-- 그대로 --> 끝"))
     assert.ok(first.success)

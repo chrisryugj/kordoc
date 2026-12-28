@@ -28,6 +28,7 @@ describe("마크다운 인용 표지", () => {
   it("이스케이프한 표지와 글 가운데 부등호는 글자다", () => {
     assert.deepEqual(quotes("\\> 글자\n\n가 > 나"), [["paragraph", "\\> 글자"], ["paragraph", "가 > 나"]])
     assert.deepEqual(quotes("> \\> 글자"), [["blockquote", "\\> 글자"]])
+    assert.deepEqual(quotes(">= 90점 이상"), [["paragraph", ">= 90점 이상"]])
   })
 
   it("HWPX 로 만들어 다시 읽어도 표지가 글자로 나오지 않는다", async () => {

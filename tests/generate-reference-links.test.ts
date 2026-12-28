@@ -8,10 +8,13 @@ import { budget } from "./time-budget.js"
 
 const D = "\n\n[1]: https://a.kr/x \"제목\"\n[둘째 자료]: <https://b.kr/가 나>\n"
 
+/** 숫자만 든 참조는 대괄호째 링크가 된다 */
+const ONE = "[&#91;1&#93;](https://a.kr/x)"
+
 describe("inlineReferenceLinks", () => {
   it("세 가지 참조 꼴을 글 속 링크로 바꾸고 쓴 정의 줄을 걷는다", () => {
     assert.equal(inlineReferenceLinks(`[공고문][1], [둘째  자료][], [1]${D}`),
-      "[공고문](https://a.kr/x), [둘째  자료](https://b.kr/가%20나), [1](https://a.kr/x)\n\n")
+      "[공고문](https://a.kr/x), [둘째  자료](https://b.kr/가%20나), [&#91;1&#93;](https://a.kr/x)\n\n")
     assert.equal(inlineReferenceLinks("![그림][A]\n\n[a]: https://a.kr/(1).png"), "![그림](https://a.kr/%281%29.png)\n")
     assert.equal(inlineReferenceLinks("[글][1][글][1]\n\n[1]: https://a.kr\n[1]: https://b.kr"), "[글](https://a.kr)[글](https://a.kr)\n")
   })
@@ -23,9 +26,9 @@ describe("inlineReferenceLinks", () => {
 
   it("코드·이스케이프·글 속 링크·HTML 표 안은 그대로다", () => {
     const keep = "`[1]` ``a ` [1]`` \\[1] [글](https://c.kr) [1](https://c.kr) [1]: 글"
-    assert.equal(inlineReferenceLinks(`${keep} [1]${D}`).split("\n")[0], `${keep} [1](https://a.kr/x)`)
-    for (const block of ["```\n[1]\n[1]: https://z.kr\n```", "<table>\n<tr><td>[1]</td></tr>\n</table>"])
-      assert.ok(inlineReferenceLinks(`${block}\n\n[1]${D}`).startsWith(`${block}\n\n[1](https://a.kr/x)`))
+    assert.equal(inlineReferenceLinks(`${keep} [1]${D}`).split("\n")[0], `${keep} ${ONE}`)
+    for (const block of ["```\n[1]\n[1]: https://z.kr\n```", "<table>\n<tr><td>[1]</td></tr>\n</table>", "- 목록\n\n    ```js\n    arr[1]\n    ```", "> ~~~\n> arr[1]\n> ~~~"])
+      assert.ok(inlineReferenceLinks(`${block}\n\n[1]${D}`).startsWith(`${block}\n\n${ONE}`), block)
   })
 
   it("표지가 많아도 글 길이에 비례한다", () => {
@@ -46,6 +49,13 @@ describe("markdownToHwpx 참조 링크", () => {
       assert.equal(r.markdown.match(/\[공고문\]\(https:\/\/a\.kr\/x\)/g)?.length, 2)
       assert.doesNotMatch(r.markdown, /\]\[|제목"/)
     }
+  })
+
+  it("숫자 참조는 앞 숫자와 이어 읽히지 않게 대괄호를 남기고, 주소의 | 는 표 칸을 가르지 않는다", async () => {
+    const r = await parse(await markdownToHwpx("매출 30[1]\n\n| 곳 | 값 |\n| --- | --- |\n| [글][2] | 1 |\n\n[1]: https://a.kr/x\n[2]: https://a.kr/?a=1|b=2"))
+    assert.ok(r.success)
+    assert.match(r.markdown, /매출 30\[&#91;1&#93;\]\(https:\/\/a\.kr\/x\)/)
+    assert.match(r.markdown, /\| \[글\]\(https:\/\/a\.kr\/\?a=1%7Cb=2\) \| 1 \|/)
   })
 
   it("견본 모드는 글만 남긴다", async () => {
