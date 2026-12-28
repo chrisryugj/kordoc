@@ -6,7 +6,7 @@
 
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
-import { markdownToHwpx, parseHwpx, fillFormFields, fillHwpx, blocksToMarkdown } from "../src/index.js"
+import { markdownToHwpx, parse, parseHwpx, fillForm, fillFormFields, fillHwpx, fillWithUniqueGuard, blocksToMarkdown } from "../src/index.js"
 
 // 라벨이 colspan=2로 병합된 신청서형 표 — 값 열이 전부 비면 파서가 후행 열을
 // 트리밍해 값 셀 자체가 사라지므로, 교체 대상 플레이스홀더 텍스트를 둔다
@@ -111,5 +111,171 @@ describe("IR filler: 병합 플레이스홀더 유실 차단", () => {
     for (const f of r.ir.filled) {
       assert.ok(r.irMarkdown.includes(f.value), `filled 값 "${f.value}"이 렌더에 존재`)
     }
+  })
+})
+
+describe("채우기 경로 동등성: 끝 괄호 설명 라벨 (labelBase)", () => {
+  async function runFormBoth(md: string, values: Record<string, string>) {
+    const buffer = await makeHwpx(md)
+    const parsed = await parse(buffer, { keepTrailingEmptyCols: true, layoutTables: "keep", reflowPages: false })
+    assert.ok(parsed.success)
+    const ir = fillFormFields(parsed.blocks, values)
+    const hx = await fillHwpx(buffer, values)
+    const pairs = (f: { label: string; value: string }[]) => f.map(x => `${x.label}=${x.value}`)
+    return { ir, hx, buffer, irPairs: pairs(ir.filled), hxPairs: pairs(hx.filled) }
+  }
+
+  it("전략 1(인접 라벨-값): 긴 괄호 설명 라벨 매칭과 기존 값 재채우기에서 두 경로가 일치한다", async () => {
+    const md = [
+      "<table>",
+      "<tr><td>성명(법인명 또는 사업자명)</td><td></td></tr>",
+      "<tr><td>주소(연락처)</td><td></td></tr>",
+      "<tr><td>생년월일(법인등록번호)</td><td></td></tr>",
+      "<tr><td>대표자(성명)</td><td>홍길동</td></tr>",
+      "</table>",
+    ].join("\n")
+    const values = {
+      성명: "주식회사 가온",
+      주소: "서울특별시 종로구 세종대로 1",
+      생년월일: "110111-1234567",
+      대표자: "김하늘",
+    }
+
+    const r = await runFormBoth(md, values)
+    assert.deepEqual(r.irPairs, r.hxPairs)
+    assert.deepEqual(r.ir.unmatched, [])
+    assert.deepEqual(r.hx.unmatched, [])
+    assert.equal(r.ir.warnings, undefined)
+    assert.equal(r.hx.warnings, undefined)
+
+    // 공개 fillForm 경로(markdown·hwpx 출력 vs hwpx-preserve) 동등성 확인
+    const mdOut = await fillForm(r.buffer, values, "markdown")
+    const hwpxOut = await fillForm(r.buffer, values, "hwpx")
+    const pxOut = await fillForm(r.buffer, values, "hwpx-preserve")
+    assert.deepEqual(mdOut.fill.unmatched, [])
+    assert.deepEqual(hwpxOut.fill.unmatched, [])
+    assert.deepEqual(pxOut.fill.unmatched, [])
+    assert.equal(mdOut.fill.warnings, undefined)
+    assert.equal(hwpxOut.fill.warnings, undefined)
+    assert.ok(typeof mdOut.output === "string" && mdOut.output.includes("김하늘") && !mdOut.output.includes("홍길동"))
+    const hwpxReparsed = await parseHwpx(hwpxOut.output as ArrayBuffer)
+    assert.ok(hwpxReparsed.success && hwpxReparsed.markdown.includes("주식회사 가온") && hwpxReparsed.markdown.includes("김하늘"))
+  })
+
+  it("줄바꿈이 포함된 괄호 설명 라벨 셀에서도 두 경로가 일치한다", async () => {
+    const md = [
+      "<table>",
+      "<tr><td>사업자<br>등록번호(법인등록번호)</td><td></td></tr>",
+      "<tr><td>신청인<br>성명(한글)</td><td>박지훈</td></tr>",
+      "</table>",
+    ].join("\n")
+    const values = { 사업자등록번호: "123-45-67890", 신청인성명: "이서연" }
+    const r = await runFormBoth(md, values)
+    assert.deepEqual(r.ir.unmatched, [])
+    assert.deepEqual(r.hx.unmatched, [])
+    assert.equal(r.ir.warnings, undefined)
+    assert.equal(r.hx.warnings, undefined)
+    assert.deepEqual(r.ir.filled.map(f => f.value), r.hx.filled.map(f => f.value))
+    assert.deepEqual(r.ir.filled.map(f => f.value), ["123-45-67890", "이서연"])
+  })
+
+  it("전략 2(첫 행 열 머리): 괄호 설명 열 머리 매칭·재채우기와 정확 일치 열 우선이 일치한다", async () => {
+    const md = [
+      "<table>",
+      "<tr><th>성명(한글)</th><th>상호(법인명)</th><th>업종(종목)</th></tr>",
+      "<tr><td></td><td>기존상호</td><td>기존업종</td></tr>",
+      "</table>",
+    ].join("\n")
+    const r = await runFormBoth(md, { 성명: "이서연", 상호: "나래상사", 업종: "소프트웨어" })
+    assert.deepEqual(r.irPairs, r.hxPairs)
+    assert.deepEqual(r.ir.unmatched, [])
+    assert.equal(r.ir.warnings, undefined)
+    assert.equal(r.hx.warnings, undefined)
+
+    // 같은 머리 행에 정확 일치 열("성명")이 있으면 괄호 설명 열("성명(법인명)")보다 우선한다
+    const exactPrecedenceMd = [
+      "<table>",
+      "<tr><th>성명</th><th>성명(법인명)</th></tr>",
+      "<tr><td></td><td></td></tr>",
+      "</table>",
+    ].join("\n")
+    const exact = await runFormBoth(exactPrecedenceMd, { 성명: "박지훈" })
+    assert.deepEqual(exact.irPairs, exact.hxPairs)
+    assert.deepEqual(exact.irPairs, ["성명=박지훈"])
+  })
+
+  it("전략 2b(표 가운데 열 머리): 괄호 설명 열 머리 매칭과 재채우기에서 두 경로가 일치한다", async () => {
+    const md = [
+      "<table>",
+      "<tr><td>접수번호</td><td>2026-001</td><td>비고</td></tr>",
+      "<tr><td>성명(한글)</td><td>생년월일(법인등록번호)</td><td>대표자(성명)</td></tr>",
+      "<tr><td></td><td></td><td>기존대표</td></tr>",
+      "</table>",
+    ].join("\n")
+    const r = await runFormBoth(md, { 성명: "최민수", 생년월일: "1990-05-01", 대표자: "김가온" })
+    assert.deepEqual(r.irPairs, r.hxPairs)
+    assert.deepEqual(r.ir.unmatched, [])
+    assert.equal(r.ir.warnings, undefined)
+    assert.equal(r.hx.warnings, undefined)
+  })
+
+  it("1열 표: 괄호 설명 이름표 아래 빈 행 매칭과 뒤 비어 있지 않은 행에서 두 경로가 일치한다", async () => {
+    const md = [
+      "<table>",
+      "<tr><td>사유(변경내용)</td></tr>",
+      "<tr><td></td></tr>",
+      "</table>",
+    ].join("\n")
+    const r = await runFormBoth(md, { 사유: "사업장 소재지 변경" })
+    assert.deepEqual(r.irPairs, r.hxPairs)
+    assert.deepEqual(r.ir.unmatched, [])
+    assert.equal(r.ir.warnings, undefined)
+
+    // 1열 표 배열 값 소진 중 뒤 행에 기존 글이 있어도 labelBase 일치에 fuzzy 경고를 내지 않는다
+    const trailingMd = [
+      "<table>",
+      "<tr><td>사유(변경내용)</td></tr>",
+      "<tr><td></td></tr>",
+      "<tr><td>기존 안내문</td></tr>",
+      "</table>",
+    ].join("\n")
+    const buf = await makeHwpx(trailingMd)
+    const parsed = await parse(buf, { keepTrailingEmptyCols: true, layoutTables: "keep", reflowPages: false })
+    assert.ok(parsed.success)
+    const irArr = fillFormFields(parsed.blocks, { 사유: ["첫째 사유", "둘째 사유"] })
+    assert.deepEqual(irArr.filled.map(f => f.value), ["첫째 사유"])
+    assert.ok(!irArr.warnings?.some(w => w.includes("이름이 앞부분만 같은 칸")), JSON.stringify(irArr.warnings))
+  })
+
+  it("fillWithUniqueGuard: 정확 일치 칸과 괄호 설명 칸이 함께 있으면 정확 일치 칸만 채운다 (두 경로)", async () => {
+    const md = [
+      "<table>",
+      "<tr><td>성명</td><td></td></tr>",
+      "<tr><td>성명(법인명)</td><td></td></tr>",
+      "</table>",
+    ].join("\n")
+    const buffer = await makeHwpx(md)
+    const parsed = await parse(buffer, { keepTrailingEmptyCols: true, layoutTables: "keep", reflowPages: false })
+    assert.ok(parsed.success)
+    const ir = await fillWithUniqueGuard({ 성명: "홍길동" }, (v, b) => fillFormFields(parsed.blocks, v, b))
+    const hx = await fillWithUniqueGuard({ 성명: "홍길동" }, (v, b) => fillHwpx(buffer, v, b))
+    assert.deepEqual(ir.rejected, [])
+    assert.deepEqual(hx.rejected, [])
+    assert.deepEqual(ir.filled.map(f => `${f.label}=${f.value}`), ["성명=홍길동"])
+    assert.deepEqual(hx.filled.map(f => `${f.label}=${f.value}`), ["성명=홍길동"])
+  })
+
+  it("괄호 설명이 아닌 일반 접두사 매칭은 기존 글 보호(fuzzy 경고)를 유지한다", async () => {
+    const md = [
+      "<table>",
+      "<tr><td>신고인</td><td>주소 (전화번호·휴대전화 번호)</td></tr>",
+      "</table>",
+    ].join("\n")
+    const r = await runFormBoth(md, { 신고: "2026-12-28" })
+    assert.deepEqual(r.irPairs, r.hxPairs)
+    assert.deepEqual(r.ir.unmatched, ["신고"])
+    assert.deepEqual(r.hx.unmatched, ["신고"])
+    assert.ok(r.ir.warnings?.some(w => w.includes("이름이 앞부분만 같은 칸")))
+    assert.ok(r.hx.warnings?.some(w => w.includes("이름이 앞부분만 같은 칸")))
   })
 })

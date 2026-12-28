@@ -282,7 +282,7 @@ export function normalizeLabel(label: string): string {
 /** 칸 이름 끝의 괄호 설명을 뗀 정규화 이름 (「성명(법인명 또는 사업자명)」 → 「성명」). 괄호 설명이 없거나 떼면 비면 undefined */
 export function labelBase(raw: string): string | undefined {
   const stripped = raw.replace(/<\/?su[bp]>/g, "").trim().replace(/[:：]\s*$/, "")
-  const m = /^(.+?)\s*[(（][^()（）]*[)）]$/.exec(stripped)
+  const m = /^(.+?)\s*[(（][^()（）]*[)）]$/s.exec(stripped)
   if (!m) return undefined
   const base = normalizeLabel(m[1])
   return base && base !== normalizeLabel(stripped) ? base : undefined
