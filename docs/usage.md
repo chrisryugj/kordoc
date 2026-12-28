@@ -590,6 +590,7 @@ npx kordoc watch ./문서 --webhook https://api/hook  # 웹훅 알림
 - `lint` 에 HWPX·HWP·PDF 등 문서를 주면 본문을 파싱해 검사합니다. 파싱한 글은 연속 공백이 접히고 원문 굵게가 `**` 로
   옮겨지므로 "끝."·붙임 2타와 강조 남발 규칙은 원고(md/txt)에서만 봅니다. `--numbers`·`--styles` 결과는 확인 목록이라 exit 코드에 영향이 없습니다.
 - `generate` 는 생성형 AI 채팅창에서 붙여 넣은 흔적(보이지 않는 글자·`【…†…】` 인용 표시·이스케이프된 `\*\*굵게\*\*`)을 정리하고 경고로 알립니다.
+- `generate` 는 원고의 HTML 주석(`<!-- … -->`)을 본문에 넣지 않습니다(글자로 쓰려면 `\<!--`). 참조 링크(`[글][1]` 과 `[1]: 주소`)는 링크로 넣고 부른 정의 줄은 뺍니다. 주소가 링크 꼴이 아니거나 부른 곳이 없는 정의 줄은 본문으로 둡니다.
 - HWPX `patch` 는 결과를 바이트·구조로도 검사합니다(교체하지 않은 엔트리 그대로·교체한 XML 엄격 파싱·글만 고친 섹션의 태그 보존). 깨지면 파일을 내지 않고 실패합니다. `--no-verify` 면 재파싱 검증과 함께 건너뜁니다(HWP 5.x 패치는 해당 없음).
 - 파일을 쓰는 명령(변환 `-o`·`-d`, `to-hwpx`, `render`, `render-worker`, `crop`, `tables`, `seal`, `memo`, `patch`, `fill`, `generate`, `profile`, `pack build`(견본), `redact`)은 출력이 입력 파일과 같은 파일이면(대소문자만 다른 이름·하드 링크·심볼릭 링크 포함) 쓰지 않고 실패합니다.
 - `to-hwpx --json` 은 실패도 stdout 에 JSON 으로 냅니다. 파일 하나면 `{"success": false, "input", "error", "code"}` 와 exit 2, 여러 파일·폴더면 요약 JSON 의 실패 항목에 `error`·`code` 를 싣고 exit 1 입니다. 변환 경고는 `--json` 이어도 stderr 에 보이고 JSON `warnings` 에 실립니다.
