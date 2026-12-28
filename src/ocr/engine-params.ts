@@ -2,6 +2,7 @@
 
 import type { Box } from "./crop.js"
 import type { OcrChar, OcrLineCandidate } from "../types.js"
+import type { LetterGaps } from "./text-gaps.js"
 
 /** OCR 인식 결과 한 줄 — 좌표는 입력 이미지 픽셀 (top-left origin, y down) */
 export interface OcrItem {
@@ -186,7 +187,7 @@ interface SharpChain {
 }
 
 /** 목차 리더로 가른 검출 박스 — 조각마다 읽은 글을 모아 한 아이템으로 합친다. trailDots: 리더로 끝난다 */
-export interface LeaderLine { box: Box; parts: Array<{ x: number; text: string; dotsBefore: boolean; confidence: number }>; trailDots: boolean }
+export interface LeaderLine { box: Box; parts: Array<{ x: number; text: string; dotsBefore: boolean; confidence: number; gaps?: LetterGaps }>; trailDots: boolean }
 
 /** 인식 대상 한 줄 — rot 는 crop 회전(90=반시계, 270=시계). join: 이 조각이 든 리더 줄, dotsBefore: 앞에 리더가 있었는지,
  *  trimDots: crop 이 뒤 리더 점을 물었는지(결과 끝 점을 지운다) */

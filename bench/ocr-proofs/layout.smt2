@@ -203,7 +203,7 @@
 ; @src src/ocr/ocr-table-repair.ts | ["", text]
 ; @src src/ocr/ocr-table-repair.ts | return [text.slice(0, n), text.slice(n).trim()]
 ; @src src/ocr/ocr-table-repair.ts | splitColumn(t, c, 1, a => {
-; @src src/ocr/ocr-table-repair.ts | [m[1], m[2], contact]
+; @src src/ocr/ocr-table-repair.ts | [m[1], bare(m[2]), contact]
 ; @src src/ocr/ocr-table-repair.ts | splitColumn(t, c, 2, a => contactParts(a.cell.text))
 (push)
 (declare-const cols Int) (declare-const k Int) (declare-const texts Int) (declare-const split Bool) (declare-const row Int)

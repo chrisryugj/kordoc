@@ -28,6 +28,17 @@ describe("OCR 마지막 머리 행의 붙은 열 머리 (splitOcrJoinedHeaders)"
     assert.equal(b.table!.cells[0][1].colSpan, 2)
   })
 
+  it("아래 하위 머리가 연도뿐이면 낱말 수가 열 수와 같아도 한 머리다", () => {
+    const b = table([
+      [c("구분"), c("출생기준 한국인 부모", 3), c(""), c("")],
+      [c(""), c("2021"), c("2022"), c("2023")],
+      [c("출생아"), c("245.5"), c("235.7"), c("217.0")],
+      [c("성비"), c("105.0"), c("104.7"), c("105.1")],
+    ])
+    splitOcrJoinedHeaders([b])
+    assert.deepEqual([b.table!.cells[0][1].text, b.table!.cells[0][1].colSpan], ["출생기준 한국인 부모", 3])
+  })
+
   it("두 줄로 쌓인 묶음 머리 \"행위자 / 비율\" 은 아래 하위 머리가 연도라 숫자 행으로 보여도 그대로", () => {
     const b = table([
       [c("구분"), c("행위자\n비율", 2), c("")],

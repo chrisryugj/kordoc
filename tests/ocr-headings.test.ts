@@ -15,6 +15,15 @@ it("marks a large single-line short text as a heading (보고서 장·절 제목
   assert.deepEqual(blocks.filter(b => b.type === "heading").map(b => [b.text, b.level]), [["제4장 실증분석", 1], ["제1절 분석방법", 2]])
 })
 
+it("본문 크기는 띄어쓰기를 얼마나 읽었는지와 상관없이 같다", () => {
+  const run = (spaced: boolean) => {
+    const tight = body.replace(/ /g, ""), blocks = [p("숲길을 지나 다다른", 17, 700), p(spaced ? [...tight].join(" ") : tight, 12, 500, 120), p(`${tight}${tight.slice(0, 9)}`, 14, 300, 120)]
+    markOcrHeadings(blocks)
+    return blocks.filter(b => b.type === "heading").length
+  }
+  assert.equal(run(true), run(false))
+})
+
 it("keeps sentences, numbers, multi-line blocks and too-small sizes as paragraphs", () => {
   const blocks = [p("결과는 다음과 같다.", 20, 700), p("2,345", 20, 680), p("세 줄로 꺾인 큰 글", 20, 650, 70), p("조금 큰 글", 14, 600), p(body, 12, 500, 120), p(body, 12, 300, 120)]
   markOcrHeadings(blocks)

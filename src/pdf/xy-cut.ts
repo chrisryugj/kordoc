@@ -222,13 +222,13 @@ function splitsMarkerColumn(items: NormItem[], cutX: number): boolean {
   let prev = 0
   for (const l of left) {
     const m = MARKER_ITEM.exec(l.text.trim())
-    if (!m || prev && Number(m[1]) !== prev + 1 || !right.some(r => Math.abs(r.y - l.y) <= l.fontSize * 0.5)) return false
-    prev = Number(m[1])
+    if (!m || prev && Number(m[1] ?? m[2]) !== prev + 1 || !right.some(r => Math.abs(r.y - l.y) <= l.fontSize * 0.5)) return false
+    prev = Number(m[1] ?? m[2])
   }
   return true
 }
 
-const MARKER_ITEM = /^(\d{1,3})\)$/
+const MARKER_ITEM = /^(?:(\d{1,3})\)|\[(\d{4})\])$/
 
 /**
  * 짝지은 줄. 양쪽에 글이 있는 줄마다 오른쪽 글이 화살표나 쌍점으로 시작하면 두 단이 아니라 "앞말 → 뒷말"·"이름 : 값" 한 줄씩이다. 나누면 앞말이

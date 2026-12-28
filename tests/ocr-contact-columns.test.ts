@@ -23,6 +23,12 @@ describe("OCR 연락처 열 가르기 (splitOcrContactColumns)", () => {
     assert.ok(t.cells.every(row => row.length === 6))
   })
 
+  it("이름 안에 빈칸이 든 칸도 나누고 이름은 붙인다", () => {
+    const b = table([[c("책임자"), c("팀장 홍길동 (044-000-1234)")], [c("담당자"), c("주무관 성춘 향 (044-000-1235)")]])
+    splitOcrContactColumns([b])
+    assert.deepEqual(b.table!.cells.map(row => row.map(x => x.text)), [["책임자", "팀장", "홍길동", "(044-000-1234)"], ["담당자", "주무관", "성춘향", "(044-000-1235)"]])
+  })
+
   it("꼴이 아닌 칸이 많으면 그대로", () => {
     const b = table([
       [c("구분"), c("내용")],

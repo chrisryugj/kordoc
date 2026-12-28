@@ -190,7 +190,7 @@ const CHAPTER_MARK = /^(?:제\s*\d+\s*[장절편부]|chapter\s*\d+|part\s*\d+)$/
  */
 export function markOcrHeadings(blocks: IRBlock[]): void {
   const sized = blocks.filter(b => b.type === "paragraph" && b.text && b.style?.fontSize)
-  const sizes = sized.map(b => [b.style!.fontSize!, b.text!.length]).sort((a, b) => a[0] - b[0]), total = sizes.reduce((n, [, w]) => n + w, 0)
+  const sizes = sized.map(b => [b.style!.fontSize!, b.text!.replace(/\s/g, "").length]).sort((a, b) => a[0] - b[0]), total = sizes.reduce((n, [, w]) => n + w, 0)
   if (total < 100) return
   let seen = 0
   const [body] = sizes.find(([, w]) => (seen += w) >= total / 2)!

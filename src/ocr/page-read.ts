@@ -12,7 +12,7 @@ import { arrowGlyph, edgeTrim, grayCrop, inkBounds, type InkStats, inkStats, lea
 import { badThousands, DECIMAL_PAIR, NUMBER_PAIR, rereadDecimalPair, rereadNumberText, singleNumberText } from "./number-reread.js"
 import { dropNestedFragments, isDotFragment, joinLeaderItems, restoreBulletItems, restoreSymbols } from "./postprocess.js"
 import { closingParens, footerInkBox, joinGapLeaders, midBlankRow, placeholderSquares, rowHeadBoxes, rowHeadDashes, rowTailBoxes, valleyRow } from "./row-marks.js"
-import { findOcrTextGaps, rememberOcrTextGaps } from "./text-gaps.js"
+import { findOcrTextGaps, type LetterGaps, measureLetterGaps, rememberOcrTextGaps, spaceItem, wordSpaces } from "./text-gaps.js"
 
 /** 쪽 하나를 읽는 동안: limit 은 받아들일 신뢰도 오차(0 이면 CPU 로만), slack 은 지금까지 읽은 것의 오차 상한(engine-params above) */
 export interface Reading { limit: number; slack: number; each: Map<number, number> }
@@ -61,6 +61,8 @@ export class PageRead {
   private items: OcrItem[] = []
   /** 아이템을 읽은 검출 상자 (그대로 읽은 줄만) — 숫자·두 줄 상자를 다시 읽을 때 쓴다 */
   private boxOf = new Map<OcrItem, Box>()
+  /** 아이템의 글자 사이 빈 폭 — 모델이 빠뜨린 띄어쓰기를 찾을 때 쓴다 */
+  private gapsOf = new Map<OcrItem, LetterGaps>()
   private looks = new WeakMap<Box, { gray: Uint8Array; ink: InkStats }>()
   /** 쪽 한 줄 높이 — 모르면 0 */
   private lineH = 0
@@ -82,6 +84,18 @@ export class PageRead {
     if (!this.tuning.tightBoxes) return { text, ...b, confidence }
     const { gray, ink } = this.look(b), t = inkBounds(gray, b.w, b.h, ink)
     return { text, x: b.x + t.x0, y: b.y + t.y0, w: t.x1 - t.x0, h: t.y1 - t.y0, confidence }
+  }
+
+  private letterGaps(b: Box, r: Pick<LineRead, "text" | "steps" | "stepPx">): LetterGaps | undefined {
+    const { gray, ink } = this.look(b)
+    return this.tuning.postprocess ? measureLetterGaps(gray, b, ink, r.text, r.steps, r.stepPx) : undefined
+  }
+
+  /** 갈라 다시 읽은 줄 */
+  private reread(text: string, b: Box, r: LineRead): OcrItem {
+    const it = this.item(text, b, r.confidence), gaps = this.letterGaps(b, r)
+    if (gaps) this.gapsOf.set(it, gaps)
+    return it
   }
 
   private async readBoxes(boxes: Box[], stretch?: number): Promise<Array<LineRead | null>> {
@@ -170,13 +184,17 @@ export class PageRead {
       const sure = confidence >= tuning.textScore || (restored.ring && text.trim() === "◎")
       if (join && sure) {
         if (job.trimDots) text = text.replace(LEADER_TAIL, "")
-        if (text) join.parts.push({ x: box.x, text, dotsBefore: job.dotsBefore === true, confidence })
+        if (text) join.parts.push({ x: box.x, text, dotsBefore: job.dotsBefore === true, confidence, gaps: this.letterGaps(box, { text: restored.read, steps: restored.steps, stepPx: r.stepPx }) })
         continue
       }
       const item = this.item(text, box, confidence)
       if (!join) extras.set(item, { text, candidates: r.candidates, chars: r.charScores && job.rot === 0 ? lineChars(r.text, r.steps, r.charScores, box.x, r.stepPx, item) : null })
       if (sure) {
-        if (job.rot === 0) rememberOcrTextGaps(item, findOcrTextGaps(rgba, width, box, restored.read, text, restored.steps, r.stepPx))
+        if (job.rot === 0) {
+          rememberOcrTextGaps(item, findOcrTextGaps(rgba, width, box, restored.read, text, restored.steps, r.stepPx))
+          const gaps = this.letterGaps(box, { text: restored.read, steps: restored.steps, stepPx: r.stepPx })
+          if (gaps) this.gapsOf.set(item, gaps)
+        }
         if (job.rot === 0 && !job.keep) this.boxOf.set(item, box)
         this.items.push(item)
         continue
@@ -212,7 +230,19 @@ export class PageRead {
         stats?.dropped?.splice(stats.dropped.indexOf(dropped), 1)
       }
     }
-    this.joinLeaders(new Set(jobs.flatMap(j => j.join ?? [])))
+    const leaders = new Set(jobs.flatMap(j => j.join ?? []))
+    // 띄어쓰기는 갈라 다시 읽기를 마친 뒤, 조각을 잇기 전에 넣는다
+    const own = [...this.gapsOf.values(), ...[...leaders].flatMap(l => l.parts.flatMap(p => p.gaps ?? []))].flatMap(g => g.own ?? []), usual = own.length ? middle(own) : undefined
+    for (const it of this.items) {
+      const gaps = this.gapsOf.get(it), extra = extras.get(it), spaces = gaps ? wordSpaces(gaps, it.text, usual) : []
+      if (!spaces.length) continue
+      const same = extra?.text === it.text, chars = extra?.chars && joinChars(extra.chars, it.text), spaced = { text: it.text, ...(chars && { chars }) }
+      spaceItem(spaced, spaces)
+      spaceItem(it, spaces)
+      if (extra) extras.set(it, { ...extra, text: same ? it.text : extra.text, chars: spaced.chars })
+    }
+    for (const p of [...leaders].flatMap(l => l.parts)) if (p.gaps) spaceItem(p, wordSpaces(p.gaps, p.text, usual))
+    this.joinLeaders(leaders)
     if (tuning.postprocess) await this.addMarks()
     for (const it of this.items) if (extras.has(it)) attach(it)
     return this.items.sort((a, b) => (a.y - b.y) || (a.x - b.x))
@@ -423,7 +453,7 @@ export class PageRead {
       const need = Math.max(it.confidence + 0.1, 0.85), out: OcrItem[] = []
       for (const [i, box] of parts.entries()) {
         const r = reads[i]
-        if (r && !above(need, r.confidence, this.page) && r.text.trim()) out.push(this.item(this.clean(box, r), box, r.confidence))
+        if (r && !above(need, r.confidence, this.page) && r.text.trim()) out.push(this.reread(this.clean(box, r), box, r))
         // 확신 못 한 조각은 그 자리를 다른 아이템이 반 넘게 덮을 때만 버린다 — 앞뒤 줄 글자 끝자락을 또 읽은 조각이다
         else if (!this.covered(box, it)) return []
       }
@@ -436,7 +466,7 @@ export class PageRead {
     await this.resplit((it, b) => it.confidence < WEAK_LINE_SCORE ? this.valleySplit(b) : null, (it, parts, reads) => {
       const sure = reads.flatMap(r => r && r.confidence >= RETRY_SCORE && r.text.trim() ? [r] : [])
       if (sure.length < parts.length || above(it.confidence + 0.15, sure.reduce((s, r) => s + r.confidence, 0) / sure.length, this.page)) return []
-      return parts.map((box, i) => this.item(this.clean(box, sure[i]), box, sure[i].confidence))
+      return parts.map((box, i) => this.reread(this.clean(box, sure[i]), box, sure[i]))
     })
   }
 
@@ -495,7 +525,7 @@ export class PageRead {
       if ((text.match(/[\p{L}\p{N}]/gu) ?? []).length < 2) return
       // 골짜기로 가른 띠는 겹치는 줄에 이미 든 글이면 버린다. 띠가 이웃 줄 낱말("간식")을 다시 읽어 두 번 들어갔다(수능 국어 표)
       if (valleyed.has(box) && items.some(o => shared(box, o) && squash(o.text).includes(squash(text)))) return
-      const it = this.item(text, box, r.confidence)
+      const it = this.reread(text, box, r)
       if (!this.repeated(it)) items.push(it)
     })
     const free = stacks.filter(st => !this.covered(st.box)), glyphs = await this.readGroups(free.map(st => st.parts))

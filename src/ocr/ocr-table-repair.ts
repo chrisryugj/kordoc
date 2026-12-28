@@ -129,11 +129,12 @@ export const splitOcrNameValueColumns = eachTable(t => {
   })
 })
 
-/** 직급(한글 5자 안) · 이름(한글 2~4자) · 전화나 메일. OCR 이 메일 안에 넣은 공백("ckpar k0916@korea.kr")은 지운다 — 메일 주소엔 공백이 없다 */
+/** 직급(한글 5자 안) · 이름(한글 2~4자) · 전화나 메일. OCR 이 메일("ckpar k0916@korea.kr")과 이름("홍길 동") 안에 넣은 공백은 지운다 */
 function contactParts(text: string): Parts {
-  const m = /^([가-힣](?:\s*[가-힣]){0,4})\s+([가-힣]{2,4})\s*([^가-힣\s][^가-힣]{5,48})$/.exec(text.trim())
+  const m = /^([가-힣](?:\s*[가-힣]){0,4})\s+([가-힣]{2,4})\s*([^가-힣\s][^가-힣]{5,48})$/.exec(text.trim()) ??
+    /^([가-힣]{2,5})\s+([가-힣](?:\s?[가-힣]){1,3})\s*([^가-힣\s][^가-힣]{5,48})$/.exec(text.trim())
   const contact = m?.[3].includes("@") ? bare(m[3]) : m?.[3] ?? ""
-  return m && /^\(?(?:0\d{1,3}\)?[-\s]?\d{3,4}-\d{4}|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)\)?$/.test(contact) ? [m[1], m[2], contact] : null
+  return m && /^\(?(?:0\d{1,3}\)?[-\s]?\d{3,4}-\d{4}|[\w.+-]+@[\w-]+(?:\.[\w-]+)+)\)?$/.test(contact) ? [m[1], bare(m[2]), contact] : null
 }
 
 /**
@@ -152,14 +153,14 @@ const NUMBER = /^[-+−△▲▽▼]?[\d.,]+[%p]?$|^[-–—]$|^\([-+−△▲�
 /**
  * 열마다 따로인 머리 칸("도심 | 도시클러스터")을 검출기가 한 상자로 읽어 두 열에 걸친 칸 하나가 된다. 바로 아래가 숫자 값 행인 머리 행에서, k 열에
  * 걸친 칸의 글이 낱말(한글 2자+) 정확히 k 개이고 그 열들의 아래 칸 대부분(80%+)이 숫자면 낱말마다 한 칸으로 나눈다. 묶음 머리("전년대비")는 아래에
- * 하위 머리 행이 있어 마지막 머리 행이 아니다. 두 줄로 쌓인 글("행위자 / 비율")은 옆으로 나란한 두 머리가 아니라 한 머리라 가르지 않는다: 아래 하위
- * 머리가 연도("2019 | 2024")면 숫자 행으로 보여 여기까지 온다
+ * 하위 머리 행이 있어 마지막 머리 행이 아니다. 하위 머리가 연도뿐인 행("2021 | 2022 | 2023")도 값 행이 아니다: 세 열에 걸친 "출생기준 한국인 부모" 가
+ * 세 칸이 됐다. 두 줄로 쌓인 글("행위자 / 비율")은 옆으로 나란한 두 머리가 아니라 한 머리라 가르지 않는다
  */
 export const splitOcrJoinedHeaders = eachTable(t => {
   const anchors = anchorsOf(t)
   const mostlyNumbers = (share: number, inside: (a: Anchor) => boolean) => {
     const texts = anchors.filter(inside).map(a => bare(a.cell.text)).filter(Boolean)
-    return texts.length > 1 && texts.filter(s => NUMBER.test(s)).length >= texts.length * share
+    return texts.length > 1 && texts.filter(s => NUMBER.test(s)).length >= texts.length * share && !texts.every(s => /^(?:19|20)\d{2}$/.test(s))
   }
   // 첫 숫자 행 바로 위가 마지막 머리 행
   const first = t.cells.findIndex((_, r) => mostlyNumbers(0.5, a => a.r <= r && r < a.r + a.rs))
