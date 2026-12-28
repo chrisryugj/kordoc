@@ -303,6 +303,18 @@ function runXml(charShape: number, toks: Tok[], tcId?: number): string {
   return (open + out + "</hp:run>").replace(`${open}</hp:run>`, el("hp:run", runAttrs))
 }
 
+/** 메모 글 — 구역 끝(마지막 문단의 자식) MEMO_LIST(번호 DWORD) 뒤 LIST_HEADER(크기 정보 없음) 와 문단 */
+export function memoGroups(top: RecNode[]): ConvertContext["memos"] {
+  const out: ConvertContext["memos"] = new Map()
+  let memo = -1
+  for (const k of top.filter(n => n.rec.tagId === TAG.PARA_HEADER).at(-1)?.kids ?? []) {
+    if (k.rec.tagId === TAG.MEMO_LIST) memo = k.rec.data.length >= 4 ? k.rec.data.readUInt32LE(0) : -1
+    else if (k.rec.tagId === TAG.LIST_HEADER) { if (memo >= 0 && k.rec.data.length < 20) out.set(memo, { head: k, paras: [] }); else memo = -1 }
+    else if (k.rec.tagId === TAG.PARA_HEADER && memo >= 0) out.get(memo)?.paras.push(k)
+  }
+  return out
+}
+
 /** 섹션 레코드 트리 → sectionN.xml */
 export function sectionXml(top: RecNode[], ctx: ConvertContext): string {
   // 확장 바탕쪽(마지막 쪽·임의 쪽)은 구역 끝 — 마지막 문단 뒤 수준 1 LIST_HEADER 와 문단(트리에선 그 문단의 자식)이다. 글 폭·높이가
@@ -310,14 +322,7 @@ export function sectionXml(top: RecNode[], ctx: ConvertContext): string {
   const last = top.filter(n => n.rec.tagId === TAG.PARA_HEADER).at(-1)
   ctx.tailMasters = last ? listGroups(last.kids).filter(g => g.head.rec.data.length >= 20 && (g.head.rec.data.readUInt32LE(8) || g.head.rec.data.readUInt32LE(12))) : []
   ctx.linkedParas = splitLinkedBoxes(top)
-  // 메모 글 — 구역 끝 MEMO_LIST(번호 DWORD) 뒤 LIST_HEADER(크기 정보 없음) 와 문단
-  ctx.memos = new Map()
-  let memo = -1
-  for (const k of last?.kids ?? []) {
-    if (k.rec.tagId === TAG.MEMO_LIST) memo = k.rec.data.length >= 4 ? k.rec.data.readUInt32LE(0) : -1
-    else if (k.rec.tagId === TAG.LIST_HEADER) { if (memo >= 0 && k.rec.data.length < 20) ctx.memos.set(memo, { head: k, paras: [] }); else memo = -1 }
-    else if (k.rec.tagId === TAG.PARA_HEADER && memo >= 0) ctx.memos.get(memo)?.paras.push(k)
-  }
+  ctx.memos = memoGroups(top)
   return XML_DECL + `<hs:sec ${NS}>` + paragraphsXml(top, ctx) + "</hs:sec>"
 }
 

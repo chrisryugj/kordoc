@@ -69,7 +69,7 @@ export interface FieldState { stack: Array<{ id: number; fieldid: number }> }
 
 
 /**
- * 메모 — HWP 는 '%unk' 필드에 "MEMO/모양/번호/생성 시각 하위/상위/작성자/" 명령을 두고 글은 구역 끝 메모 목록에 둔다. HWPX 는 MEMO 필드
+ * 메모 — HWP 는 '%unk' 필드에 "MEMO/모양/번호/생성 시각 하위/상위/작성자/" 명령을 두고 글은 마지막 구역 끝 메모 목록에 둔다. HWPX 는 MEMO 필드
  * ('%%me') 매개변수와 subList 로 쓴다
  */
 function memoFieldXml(id: number, a: number, prop: number, command: string, ctx: ConvertContext): string {
@@ -78,7 +78,7 @@ function memoFieldXml(id: number, a: number, prop: number, command: string, ctx:
   const items = [`<hp:integerParam name="Prop">${prop}</hp:integerParam>`, str("Command", command), str("ID", `memo${n}`),
     `<hp:integerParam name="Number">${n}</hp:integerParam>`, str("Author", author), str("MemoShapeIDRef", shape),
     str("CreateDateTime", fileTime(Number(low) >>> 0, Number(high) >>> 0))]
-  const g = ctx.memos.get(n)
+  const g = ctx.memos.get(n) ?? ctx.lastMemos.get(n)
   // 메모 글은 번호마다 한 번만 펼친다. 이미 펼쳤거나 펼치는 중인 번호(메모 글이 제 번호를 다시 가리킴)는 빈 subList. 메모마다 다음
   // 메모를 두 번 가리키는 16단 사슬(3.5KB)이 구역 XML 64MB 였고, 자기 참조는 호출 스택을 넘겼다
   const fresh = g !== undefined && !g.expanded

@@ -13,7 +13,7 @@ import { isHwp5TableCtrl } from "../table-ids.js"
 import { zipHwpxParts, type HwpxPart } from "./zip-out.js"
 import { recordTree, Cur, el, esc, type Rec } from "./util.js"
 import { headerXml, docProps, paraShapeIds, printInfoXml, XML_DECL, NS } from "./header.js"
-import { sectionXml } from "./section.js"
+import { memoGroups, sectionXml } from "./section.js"
 import type { ConvertContext } from "./controls.js"
 import { VERSION, KordocError } from "../../utils.js"
 import type { ParseWarning } from "../../types.js"
@@ -220,6 +220,7 @@ export function hwpToHwpxParts(input: Uint8Array | ArrayBuffer, options?: HwpToH
     if (!r) refs.set(binId, (r = { id: `${kind}${refs.size + 1}`, kind }))
     return r.id
   }
+  const lastTree = recordTree((sections.at(-1) ?? []) as Rec[])
   const ctx: ConvertContext = {
     memoShapes: docInfo.filter(r => r.tagId === TAG_MEMO_SHAPE).length,
     paraIds: paraShapeIds(docInfo),
@@ -227,6 +228,7 @@ export function hwpToHwpxParts(input: Uint8Array | ArrayBuffer, options?: HwpToH
     masterPages: [],
     tailMasters: [],
     memos: new Map(),
+    lastMemos: memoGroups(lastTree),
     linkedParas: new Map(),
     trackMarks: 0,
     chartOf(binId) {
@@ -256,7 +258,7 @@ export function hwpToHwpxParts(input: Uint8Array | ArrayBuffer, options?: HwpToH
   sections.forEach((recs, i) => {
     const name = `Contents/section${i}.xml`
     const mp0 = ctx.masterPages.length
-    parts.set(name, sectionXml(recordTree((recs ?? []) as Rec[]), ctx))
+    parts.set(name, sectionXml(i === sections.length - 1 ? lastTree : recordTree((recs ?? []) as Rec[]), ctx))
     // 구역의 바탕쪽은 매니페스트에서 그 구역 앞에 둔다(한글 저장 꼴)
     for (let k = mp0; k < ctx.masterPages.length; k++) {
       parts.set(`Contents/masterpage${k}.xml`, ctx.masterPages[k])

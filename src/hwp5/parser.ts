@@ -28,6 +28,7 @@ import { hwp5ProbeSize, hwp5RenderedPages } from "./page-reflow-fallback.js"
 import type { PageProbe } from "../render/page-probe.js"
 import { indexHwp5Tables } from "./table-ids.js"
 import { parseSection, createHwp5DocState } from "./body.js"
+import { fillMemoTexts } from "./body-ctrl.js"
 import { oleHoldsChart, oleObjectBlocks } from "./ole-chart.js"
 import { MAX_SHEET_TEXT, type SheetTextBudget } from "../xlsx/sheet-blocks.js"
 import { clearSectionOleReferences, hwp5OleAnchorPages, hwp5OleControls, suppressDeletedChartReferences } from "./chart-render-source.js"
@@ -455,6 +456,9 @@ export function parseHwp5Document(buffer: Buffer, options?: ParseOptions & Hidde
       pageBase += detect.pages
     }
   }
+  // 문서의 메모 글은 모두 마지막 구역 끝에 있다(HWP 5.0 명세 3.3): 제 구역 목록에 없는 앞 구역 메모를 거기서 채운다
+  const lastSection = sectionRecords.at(-1)
+  if (doc.unlistedMemos.length && lastSection) fillMemoTexts(lastSection, doc.unlistedMemos)
   if (uncertainFrom != null) warnings.push(tablePageWarning(uncertainFrom))
   if (cacheGapFrom != null) warnings.push(tableCacheWarning(cacheGapFrom))
   if (unsizedFrom != null) warnings.push(tableUnsizedWarning(unsizedFrom))

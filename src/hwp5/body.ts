@@ -68,7 +68,7 @@ export function parseSection(
   ctx.ground = ctx.pageGround = pageGround(records, docInfo?.fills)
   const memoStart = ctx.doc.memos.length
   const blocks = parseParagraphList(records, 0, records.length, ctx)
-  if (ctx.doc.memos.length > memoStart) fillMemoTexts(records, ctx.doc.memos.slice(memoStart), ctx)
+  if (ctx.doc.memos.length > memoStart) ctx.doc.unlistedMemos = ctx.doc.unlistedMemos.concat(fillMemoTexts(records, ctx.doc.memos.slice(memoStart)))
   return blocks
 }
 
