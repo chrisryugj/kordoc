@@ -6,7 +6,7 @@
 import type { OcrChar, OcrLineCandidate } from "../types.js"
 import { bandBoxes, type Box, splitBoxAtCellRules, splitBoxAtRowRules } from "./crop.js"
 import { type CharScore, joinChars, lineChars, median } from "./engine-decode.js"
-import { above, DET_MAX_BOXES, DET_MIN_SIZE, FLIP_MIN_BOXES, FLIP_WIDE_RATIO, KEEP_MARGIN, LEADER_CONTEXT, LEADER_MIN_DOTS, type LeaderLine, type LineJob, LOW_MARK_SCORE, MARK_GLYPH, MIN_INK_RATIO, MULTI_LINE_RATIO, NUMBER_STRETCH, type OcrItem, type OcrPageStats, type OcrTuning, ORIENT_GAIN, ORIENT_MIN_BOXES, ORIENT_MIN_CONF, ORIENT_SAMPLE, ORIENT_TALL_SHARE, RETRY_SCORE, ROTATE_RATIO, SOLE_BAND_RATIO, STACK_WORD_GAP, TALL_LINE_RATIO, TALL_LINE_SCORE, TALL_RATIO, WEAK_LINE_SCORE } from "./engine-params.js"
+import { above, DET_MAX_BOXES, DET_MIN_SIZE, FLIP_MIN_BOXES, FLIP_WIDE_RATIO, KEEP_MARGIN, LEADER_CONTEXT, LEADER_MIN_DOTS, type LeaderLine, type LineJob, LOW_MARK_SCORE, MARK_GLYPH, MIN_INK_RATIO, MULTI_LINE_RATIO, NUMBER_STRETCH, type OcrItem, type OcrPageStats, type OcrTuning, ORIENT_GAIN, ORIENT_MIN_TALL, ORIENT_MIN_CONF, ORIENT_SAMPLE, ORIENT_TALL_OVER_WIDE, RETRY_SCORE, ROTATE_RATIO, SOLE_BAND_RATIO, STACK_WORD_GAP, TALL_LINE_RATIO, TALL_LINE_SCORE, TALL_RATIO, WEAK_LINE_SCORE } from "./engine-params.js"
 import { restoreGlyphs, ringAsks, ringGlyph, type RingRead, trimInklessEnds } from "./glyph-restore.js"
 import { arrowGlyph, edgeTrim, grayCrop, inkBounds, type InkStats, inkStats, leaderRuns, leadingBullet, leadingRing, leadingTriangle, splitRowBands, stackedGlyphBands, tallInkCount, tallInkRuns, valleyBands } from "./line-split.js"
 import { badThousands, DECIMAL_PAIR, NUMBER_PAIR, rereadDecimalPair, rereadNumberText, singleNumberText } from "./number-reread.js"
@@ -147,7 +147,7 @@ export class PageRead {
       return above(b, a, page) ? turns[1] : turns[0]
     }
     const tall = boxes.filter(b => b.h >= b.w * TALL_RATIO), wide = boxes.filter(b => b.w >= b.h * FLIP_WIDE_RATIO)
-    return (tuning.orientPage && boxes.length >= ORIENT_MIN_BOXES && tall.length >= boxes.length * ORIENT_TALL_SHARE
+    return (tuning.orientPage && tall.length >= ORIENT_MIN_TALL && tall.length >= boxes.filter(b => b.w >= b.h * TALL_RATIO).length * ORIENT_TALL_OVER_WIDE
       ? await better(tall.sort((a, b) => b.h - a.h).slice(0, ORIENT_SAMPLE), [90, 270]) : undefined)
       ?? (tuning.flipProbe && wide.length >= FLIP_MIN_BOXES ? await better(wide.sort((a, b) => b.w - a.w).slice(0, ORIENT_SAMPLE), [180]) : undefined)
   }

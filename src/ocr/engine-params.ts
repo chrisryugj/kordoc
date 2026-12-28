@@ -121,9 +121,9 @@ export const TALL_RATIO = 1.5
 export const SOLE_BAND_RATIO = 0.7
 /** 밴드로 갈라지지 않는 키 큰 박스 중 이 비율 이상은 90° 회전 글자 후보 */
 export const ROTATE_RATIO = 3
-/** 눕힌 쪽 판정 — 검출 상자가 이만큼 이상이고 그 가운데 키 큰(TALL_RATIO) 상자가 이 비율 이상일 때만 본다 */
-export const ORIENT_MIN_BOXES = 20
-export const ORIENT_TALL_SHARE = 0.6
+/** 눕힌 쪽 판정 — 키 큰(TALL_RATIO) 상자가 이만큼 이상이고 가로로 긴 상자의 이 배수 이상일 때만 본다. 네모난 상자(숫자 한둘·글머리표)는 방향을 말해 주지 않아 빼고 견준다 */
+export const ORIENT_MIN_TALL = 4
+export const ORIENT_TALL_OVER_WIDE = 2
 /** 방향을 가릴 표본 상자 수 — 키 큰 순 */
 export const ORIENT_SAMPLE = 12
 /** 돌려 읽은 표본 평균 신뢰도 하한, 그대로 읽은 것보다 앞서야 할 차 */
