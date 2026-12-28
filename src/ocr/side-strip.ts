@@ -2,10 +2,13 @@
 
 import type { LineSegment } from "../pdf/line-types.js"
 import type { IRBlock } from "../types.js"
+import type { Box } from "./crop.js"
 import type { OcrItem } from "./engine-params.js"
 
 /** 띠의 안쪽 경계 — 쪽 폭의 이만큼 바깥에 통째로 든 글만 본다. A4 에서 17mm 라 본문 글줄이 닿지 않는다 */
 const STRIP = 0.08
+/** 쪽 양옆 띠 안에 통째로 든 상자인가 */
+export const inSideStrip = (b: Box, width: number): boolean => b.x + b.w <= width * STRIP || b.x >= width * (1 - STRIP)
 /** 띠로 볼 최소 글 수와 세로 길이(쪽 높이 비) */
 const MIN_ITEMS = 3, MIN_SPAN = 0.4
 /** 또렷하게 읽은 띠의 확신(중앙값) */

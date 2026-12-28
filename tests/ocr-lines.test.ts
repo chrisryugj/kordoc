@@ -32,6 +32,7 @@ import {
   ALL_OCR_MODELS, DEFAULT_OCR_MODELS, OCR_DET_MODEL, OCR_HANDWRITING_FALLBACK_REC_MODEL, OCR_HANDWRITING_REC_DICT, OCR_HANDWRITING_REC_MODEL, OCR_REC_DICT, OCR_REC_MODEL, OCR_SERVER_DET_MODEL, OCR_V6_MEDIUM_DET_MODEL,
   getOcrModelStatus, ocrModelPath, ocrSelectionKey, parseCharacterDict, resolveOcrModels,
 } from "../src/ocr/models.js"
+import type { OcrItem } from "../src/ocr/engine-params.js"
 import { DEFAULT_BUILTIN_OCR, builtinOcrConfig, pageLines, recognizeOcrPage } from "../src/ocr/pdf-ocr.js"
 import { DEFAULT_OCR_TUNING } from "../src/ocr/engine.js"
 import { rotateRgba } from "../src/ocr/deskew.js"
@@ -366,6 +367,26 @@ describe("저신뢰로 버린 줄이 많은 쪽은 큰 검출로 다시 읽기 (
     calls = []
     await recognizeOcrPage(engine({ 960: { conf: 0.85, n: 200, dropped: 20 } }, calls), config, config.tuning, data, 4, 4, { droppedLowConf: 0 })
     assert.deepEqual(calls, [960], "버린 줄 20 은 전체 220 의 9% — 다시 읽지 않는다")
+  })
+
+  it("버린 줄이 쪽 양옆 띠(테두리 장식 글씨)에 몰렸으면 다시 읽지 않고, 본문에서 버렸으면 다시 읽는다. 버린 줄 목록은 달라고 할 때만 싣는다", async () => {
+    const W = 100, read = async (x: number, want: boolean) => {
+      const calls: number[] = [], stats: { droppedLowConf: number; dropped?: OcrItem[] } = { droppedLowConf: 0, ...(want && { dropped: [] }) }
+      const fake = { recognizePage: async (_d: unknown, _w: number, _h: number, own: typeof stats, t: { detLongSide: number }) => {
+        calls.push(t.detLongSide)
+        own.dropped!.push(...Array.from({ length: 20 }, (_, i) => ({ text: "의", x, y: i * 20, w: 3, h: 9, confidence: 0.2 })))
+        own.droppedLowConf = 20
+        return Array.from({ length: 40 }, (_, i) => ({ text: "본문", x: 20, y: i * 20, w: 60, h: 9, confidence: 0.95 }))
+      } } as never
+      await recognizeOcrPage(fake, config, config.tuning, new Uint8Array(4 * W * 4), W, 4, stats)
+      return { calls, stats }
+    }
+    for (const x of [2, 95]) {
+      const { calls, stats } = await read(x, false)
+      assert.deepEqual([calls, stats], [[960], { droppedLowConf: 20 }], `x ${x}`)
+    }
+    assert.deepEqual((await read(50, false)).calls, [960, 1600])
+    assert.equal((await read(2, true)).stats.dropped?.length, 20)
   })
 })
 

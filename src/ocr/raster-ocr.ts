@@ -12,6 +12,7 @@ import { ModelFetchGate } from "./fetch-gate.js"
 import { DEFAULT_OCR_MODELS, ensureOcrModelsFor, handwritingFallbackModels, type OcrModelSelection, resolveOcrModels, unreadyOcrModels } from "./models.js"
 import { validateOcrOptions } from "./options.js"
 import { detectRulingLines, type RulingLines } from "./ruling-lines.js"
+import { inSideStrip } from "./side-strip.js"
 import { findStamps, readsAsText, stampInk, withoutStamps } from "./stamp.js"
 import { rereadStackedCells } from "./stacked-cell-lines.js"
 import { orderWatermarkRows, restoreWatermarkLeads } from "./watermark-lines.js"
@@ -118,12 +119,14 @@ export async function recognizeOcrPage(
   rgba: Uint8Array, width: number, height: number, stats: OcrPageStats, cellRules?: CellRule[], rowRules?: RowRule[],
 ): Promise<OcrItem[]> {
   const read = async (by: PageRecognizer, t: Readonly<OcrTuning>): Promise<Read> => {
-    const own: OcrPageStats = { droppedLowConf: 0, ...(stats.dropped && { dropped: [] }) }
+    const own: OcrPageStats = { droppedLowConf: 0, dropped: [] }
     return { items: await by.recognizePage(rgba, width, height, own, t, cellRules, rowRules), stats: own }
   }
   const best = async (t: Readonly<OcrTuning>): Promise<Read> => {
     const once = async (u: Readonly<OcrTuning>) => withHandwritingRec(await read(engine, u), config, by => read(by, u))
-    const first = await once(t), { pageRotation, droppedLowConf: lost } = first.stats
+    // 테두리 장식 글씨와 색인 탭은 다시 읽어도 본문이 나아지지 않는다: 양옆 띠에서 버린 줄은 뺀다(국립공원공단 단체협약 41쪽 중 13쪽을 두 번 읽었다)
+    const lostIn = ({ stats: { droppedLowConf, dropped } }: Read) => droppedLowConf - dropped!.filter(it => inSideStrip(it, width)).length
+    const first = await once(t), { pageRotation } = first.stats, lost = lostIn(first)
     // 검출 상자 여럿이 저신뢰로 버려진 쪽 — 검출 크기를 5/3 배로 키워 다시 읽고(손글씨 rec 판정까지) 버린 줄이 줄고 확신도가 오르면 그것을
     // 쓴다. 하늘 수채화 바탕 손편지(640×920)는 960 검출에서 글줄이 획 조각으로 갈려 124줄 중 66줄을 버려 CER .51 이었고, 1600 검출 +
     // 손글씨 rec 면 버린 줄 0·CER .15. 검출 크기를 늘 키우면 손글씨 쪽 다수가 나빠졌다(1280 일괄 반려) — KoOCR 손글씨 108쪽 중 버린 줄
@@ -131,10 +134,11 @@ export async function recognizeOcrPage(
     // 큰 검출도 det 긴 변 상한(4096) 안에서. ocrDetLongSide 4096 에 5/3 을 곱하면 6827(검출 입력 3290만 화소)이었다. 이미 상한이면 다시 읽지 않는다
     if (!t.redetect || pageRotation || t.detLongSide >= DET_MAX_LONG_SIDE || lost < REDETECT.minDropped || lost < (first.items.length + lost) * REDETECT.minShare) return first
     const big = await once({ ...t, detLongSide: Math.min(DET_MAX_LONG_SIDE, Math.round(t.detLongSide * REDETECT.scale)) })
-    return !big.stats.pageRotation && big.stats.droppedLowConf < lost && aboveMean(meanConfidence(big.items), meanConfidence(first.items), first, big) ? big : first
+    return !big.stats.pageRotation && lostIn(big) < lost && aboveMean(meanConfidence(big.items), meanConfidence(first.items), first, big) ? big : first
   }
   forgetDetections(rgba)
   const { items, stats: own } = await settled(slack => best({ ...tuning, slack }), tuning.slack)
+  if (!stats.dropped) delete own.dropped
   Object.assign(stats, own)
   return items
 }
@@ -280,7 +284,9 @@ async function stampFree(engine: PageRecognizer, config: Readonly<BuiltinOcrConf
   const red = bgr ? 2 : 0, stamps: Box[] = []
   for (const box of findStamps(rgba, width, height, scale, red)) {
     const crop = stampInk(rgba, width, height, box, scale, red)
-    if (!readsAsText(await engine.recognizePage(crop.rgba, crop.width, crop.height, { droppedLowConf: 0 }, { ...config.tuning, orientPage: false, slack: 0 }), crop.at)) stamps.push(box)
+    // 조각은 키우지 않고 검출한다: 쪽의 검출 크기로 키우면 도장마다 0.2초가 더 들고, 직인의 획을 "100" 으로 읽거나 서식의 "인" 을 놓쳤다
+    const detLongSide = Math.min(config.tuning.detLongSide, Math.max(crop.width, crop.height))
+    if (!readsAsText(await engine.recognizePage(crop.rgba, crop.width, crop.height, { droppedLowConf: 0 }, { ...config.tuning, detLongSide, orientPage: false, slack: 0 }), crop.at)) stamps.push(box)
   }
   return stamps.length ? { rgba: withoutStamps(rgba, width, stamps, red), stamps } : undefined
 }

@@ -105,4 +105,12 @@ describe("readUpright: 도장이 찍힌 쪽", () => {
       assert.deepEqual([red[0], stats.stamps], [true, undefined], text)
     }
   })
+  it("도장 조각은 검출할 때 키우지 않는다 (쪽을 읽는 크기는 그대로)", async () => {
+    const sides: Array<[number, number, number]> = []
+    const engine = { recognizePage: async (_: Uint8Array, w: number, h: number, __: OcrPageStats, t: { detLongSide: number }) => { sides.push([w, h, t.detLongSide]); return [] } } as unknown as PageRecognizer
+    await readUpright(engine, config, { rgba: new Sheet().stamp(900, 300).rgba, width: W, height: H, angle: 0, scale: SCALE, turnedScale: SCALE })
+    const [[w, h, crop], page] = sides
+    assert.ok(w < W && Math.max(w, h) < config.tuning.detLongSide, `${w}x${h}`)
+    assert.deepEqual([crop, page[2]], [Math.max(w, h), config.tuning.detLongSide])
+  })
 })
