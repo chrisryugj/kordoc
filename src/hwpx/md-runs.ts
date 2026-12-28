@@ -594,9 +594,10 @@ export const IMAGE_RE = new RegExp(MD_IMAGE_SRC, "g")
 const BARE_URL_IN_MARKDOWN = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + "\\)|<(https?:\\/\\/[^\\s<>\\x00]*)>|(" + BARE_URL + ")", "gi")
 const STARS_IN_MARKDOWN = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + "\\)|(\\*{3,})", "g")
 const INLINE_MATH_REGEX = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + String.raw`\)|(?<!\$)\$(?![\s$])([^$\n]*?[^\s$])\$(?![\d$])`, "g")
-/** 수식·그림 센티널 \x00mN\x00·\x00pN\x00 — 앞 이스케이프 센티널(\x00N\x00)의 닫는 \x00 에 'mN' 글이 이어진 꼴은 제외 */
-const MATH_SENTINEL = /(?<!\x00\d+)\x00m(\d+)\x00/
-const PIC_SENTINEL = /(?<!\x00\d+)\x00p(\d+)\x00/
+/** 수식·그림·링크 센티널 \x00mN\x00·\x00pN\x00·\x00lN\x00 — 앞 이스케이프 센티널(\x00N\x00)의 닫는 \x00 에 'mN' 글이 이어진 꼴은 제외 */
+const MATH_SENTINEL = /(?<!\x00[mpl]?\d+)\x00m(\d+)\x00/
+const PIC_SENTINEL = /(?<!\x00[mpl]?\d+)\x00p(\d+)\x00/
+const LINK_SENTINEL = /(?<!\x00[mpl]?\d+)\x00l(\d+)\x00/
 
 /** 첨자 태그 한 쌍. 안쪽 글에 꺾쇠가 있어도 된다("<sup><시행령 제2조></sup>") */
 const SCRIPT_TAG = /(?<!\\)<(sup|sub)>([^<]*(?:<(?!\/?su[pb]>)[^<]*)*)<\/\1>/g
@@ -678,30 +679,30 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
 
   let spans: InlineSpan[]
   if (inlineDoc) {
-    // 링크·각주 채널 (v4.5.0) — [text](url)은 href span 그룹으로, [^id]는 note span으로.
-    // 세그먼트 단위로 강조를 파싱하므로 링크 경계를 걸치는 강조(**a [b](u)**)는 리터럴 유지.
-    spans = []
-    let last = 0
-    for (const m of text.matchAll(CODE_OR_LINK_RE)) {
-      if (m[0][0] === "`") continue
-      const idx = m.index!
-      if (idx > last) spans.push(...emphasisSpans(text.slice(last, idx)))
-      if (m[1] !== undefined) {
-        const def = inlineDoc.inNote ? undefined : inlineDoc.footnotes.get(m[1])
-        if (def !== undefined) spans.push({ text: "", bold: false, italic: false, code: false, note: def })
-        else spans.push(...emphasisSpans(m[0])) // 정의 없는 마커 — 리터럴 보존
-      } else {
-        const anchor = m[2] ? unescapeLinkLabel(m[2]) : m[3] // 파서가 낸 라벨의 &#91;·&#93; 는 [·] 로 (escapeLinkLabel)
-        // 대상 안 이스케이프(\( \_ …)는 센티널로 가려져 있다: 글자로 되살린 뒤 주소로 (센티널째 살균하면 "A_0B1" 이 됐다)
-        // 주소 뒤 제목(` "설명"`)과 꺾쇠(<주소>)는 주소가 아니다: 그림 참조와 같은 규칙으로 먼저 뗀다
-        const href = sanitizeHref(decodeCharRefs(imageRefUrl(m[3])).replace(/\x00(\d+)\x00/g, (_, k: string) => literals[+k] ?? "").trim()) ?? undefined
-        const sub = emphasisSpans(anchor)
-        if (href) for (const s of sub) s.href = href
-        spans.push(...sub)
+    // 링크·각주 채널 (v4.5.0): [text](url)은 href span 그룹으로, [^id]는 note span으로.
+    // 센티널 \x00lN\x00 로 떼어 두고 문단 전체의 강조를 읽은 뒤 되꽂는다(수식·그림과 같다). 링크마다 글을 갈라 강조를 따로 읽던 때는
+    // "**[공고문](주소)**" 의 두 ** 가 짝을 못 찾아 글자로 찍혔다. 되꽂을 때 바깥 강조를 물려준다
+    const links: InlineSpan[][] = []
+    const masked = text.replace(CODE_OR_LINK_RE, (m: string, id: string | undefined, label: string, dest: string) => {
+      if (m[0] === "`") return m
+      if (id !== undefined) {
+        const def = inlineDoc!.inNote ? undefined : inlineDoc!.footnotes.get(id)
+        if (def === undefined) return m // 정의 없는 마커: 글자 그대로
+        return `\x00l${links.push([{ text: "", bold: false, italic: false, code: false, note: def }]) - 1}\x00`
       }
-      last = idx + m[0].length
+      const anchor = label ? unescapeLinkLabel(label) : dest // 파서가 낸 라벨의 &#91;·&#93; 는 [·] 로 (escapeLinkLabel)
+      // 대상 안 이스케이프(\( \_ …)는 센티널로 가려져 있다: 글자로 되살린 뒤 주소로 (센티널째 살균하면 "A_0B1" 이 됐다)
+      // 주소 뒤 제목(` "설명"`)과 꺾쇠(<주소>)는 주소가 아니다: 그림 참조와 같은 규칙으로 먼저 뗀다
+      const href = sanitizeHref(decodeCharRefs(imageRefUrl(dest)).replace(/\x00(\d+)\x00/g, (_, k: string) => literals[+k] ?? "").trim()) ?? undefined
+      const sub = emphasisSpans(anchor)
+      if (href) for (const s of sub) s.href = href
+      return `\x00l${links.push(sub) - 1}\x00`
+    })
+    spans = emphasisSpans(masked)
+    if (links.length > 0) {
+      spans = spans.flatMap(span => span.code || !LINK_SENTINEL.test(span.text) ? [span] : span.text.split(LINK_SENTINEL).flatMap((part, k): InlineSpan[] =>
+        k % 2 ? links[+part].map(s => ({ ...s, bold: s.bold || (span.bold && !s.code), italic: s.italic || (span.italic && !s.code) })) : part ? [{ ...span, text: part }] : []))
     }
-    if (last < text.length) spans.push(...emphasisSpans(text.slice(last)))
     if (spans.length === 0) spans.push({ text, bold: false, italic: false, code: false })
   } else {
     // 종전 경로 — 링크는 텍스트만 추출
@@ -746,7 +747,7 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
 /**
  * 줄 전체 굵게의 바깥 ** 가 벗겨진 원고("전담기관**(비영리법인) **지정 등", "전문가****, 공동위원장 위촉")는 짝 없는 ** 가
  * 글자로 찍혔다. 짝을 못 찾은 ** 가 남고, 문단을 ** 로 감싸면 모든 ** 가 짝을 이룰 때만 감싼다(굵게 바깥·보통 안쪽).
- * 각주 표시 "단가** 적용" 처럼 감싸도 짝이 안 맞는 꼴과 링크·각주가 든 문단(강조가 링크 경계를 넘지 못한다)은 그대로
+ * 각주 표시 "단가** 적용" 처럼 감싸도 짝이 안 맞는 꼴과 링크·각주가 든 문단은 그대로
  */
 function rewrapStrippedBold(text: string): string {
   if (!text.includes("**") || text.search(LINK_RE) >= 0 || /^[\s*]|[\s*]$/.test(text)) return text
