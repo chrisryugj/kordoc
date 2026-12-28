@@ -366,6 +366,13 @@ describe("circledAt — 원문자 숫자 (모델이 고리를 버리고 숫자�
     rect(g, w, 2, 6, 18, 34) // 한글 글자 (글자 높이 28)
     assert.deepEqual(circledAt(g, w, h, inkStats(g), [50]), [true])
   })
+  it("작은 글자의 숫자 획이 고리에 닿아도 원문자다, 맞닿은 두 글자(\"0p\")는 아니다", () => {
+    const w = 120, h = 40, g = canvas(w, h)
+    ring(g, w, 20, 20, 13); rect(g, w, 19, 6, 22, 28) // 윗획이 고리 위에 닿은 ①
+    ring(g, w, 58, 16, 8); rect(g, w, 65, 12, 68, 34); ring(g, w, 73, 19, 7) // 0 과 p 가 닿은 조각
+    rect(g, w, 95, 6, 113, 34)
+    assert.deepEqual(circledAt(g, w, h, inkStats(g), [20, 68]), [true, false])
+  })
 })
 
 describe("gapGlyphs — 쉼표에 맞닿은 날짜 끝 마침표", () => {

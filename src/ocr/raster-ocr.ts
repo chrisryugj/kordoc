@@ -244,9 +244,18 @@ export async function readUpright(engine: PageRecognizer, config: Readonly<Built
     ;({ rgba, input, width, height } = rotateOcrPage(rgba, input, width, height, rot))
     scale = page.turnedScale
     delete stats.pageRotation
+    // 눕힌 쪽은 글줄이 세로라 세우기 전에는 기울기를 재지 못한다. 0.4° 기운 채로 읽으면 긴 줄의 상자가 1.5배 높아져 글자가 작게 들어가고
+    // 좁은 숫자가 빠졌다("제51조" → "제5조", 단체협약 #489). 세우기 전에 편 쪽은 다시 펴지 않는다
+    const level = angle || dewarp ? undefined : deskewPage(rgba, width, height)
     // 편 기준점은 세우기 전 행 기준이라 세운 래스터 좌표에 맞지 않는다 — 싣지 않는다
-    dewarp = undefined
-    ruling = detectRulingLines(rgba, width, height, scale)
+    dewarp = level?.dewarp
+    if (level && (level.angle || dewarp)) {
+      angle = level.angle
+      if (stamped) shown = deskewLike(level, shown, width, height)
+      input = input === rgba ? level.rgba : deskewLike(level, input, width, height)
+      rgba = level.rgba
+    }
+    ruling = detectRulingLines(rgba, width, height, scale, { slopeTolerant: angle === 0 && verticalsStraightened(dewarp, height) })
     items = await read({ ...tuning, orientPage: false, flipProbe: false })
   }
   if (ruling && whole && postprocess) {

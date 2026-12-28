@@ -161,12 +161,23 @@ export const romanStems = onLine(({ pieces, charH, join }, prevX: number, nextX:
  * 원문자 숫자 — 사전에 ①~⑨ 가 있어도 모델은 고리를 버리고 숫자만 읽는다(항 번호 "① 문서는 …" → "1문서는").
  * xs(박스 로컬 — 숫자 글자의 CTC 자리)마다 그 자리를 품는 둥근 고리 성분(글자 높이 55% 이상, 가로세로 0.8~1.25배)이 키 35% 이상
  * 성분(숫자)을 안에 두면 원문자다. 네모 친 숫자도 걸린다 — 글자층의 네모 숫자를 ① 로 옮기는 것(shared/pua)과 같다. 괄호 숫자 "(1)" 은
- * 고리가 아니다. 고리마다 가운데에 가장 가까운 글자 하나뿐이다
+ * 고리가 아니다. 고리마다 가운데에 가장 가까운 글자 하나뿐이다. 작은 글자는 숫자 획이 고리에 닿아 한 성분이 되므로("②" 의 윗획) touching 도 본다
  */
 export function circledAt(gray: Uint8Array, w: number, h: number, ink: InkStats, xs: number[]): boolean[] {
   const owners = ringBoxes(gray, w, h, ink).map(r => xs.indexOf(xs.filter(x => between(x, r.x0, r.x1)).sort((a, b) => off(r, a) - off(r, b))[0]))
-  return xs.map((_, k) => owners.includes(k))
+  const joined = owners.length < xs.length || owners.includes(-1) ? touching(gray, w, h, ink, xs) : []
+  return xs.map((_, k) => owners.includes(k) || !!joined[k])
 }
+
+/** 숫자가 고리에 닿아 한 성분이 된 원문자: 둥근 성분(글자 높이 70% 이상, 가로세로 0.85~1.18배, 맨 윗줄과
+ *  맨 아랫줄은 폭의 80% 안이고 가운데)의 가운데에 숫자가 있고, 가운데 40% 줄 대부분이 왼쪽 고리·숫자·오른쪽 고리 세 토막이다. 맞닿은 두 글자("0p")는
+ *  윗줄이 한쪽으로 쏠린다 */
+const touching = onLine(({ pieces, charH }, xs: number[]) => xs.map(x => pieces.some(c => {
+  if (off(c, x) > c.cw * 0.2 || c.ch < charH * 0.7 || !between(c.cw / c.ch, 0.85, 1.18)) return false
+  if ([c.rows[0], c.rows[c.ch - 1]].some(s => s.hi - s.lo + 1 > c.cw * 0.8 || Math.abs((s.lo + s.hi) / 2 - midX(c)) > c.cw * 0.15)) return false
+  const core = c.rows.slice(Math.floor(c.ch * 0.3), Math.ceil(c.ch * 0.7)), edge = c.cw * 0.15
+  return core.filter(s => s.runs.length >= 3 && s.lo <= c.x0 + edge && s.hi >= c.x1 - 1 - edge).length >= core.length * 0.7
+})))
 
 /** 원문자 고리 상자(박스 로컬)와 고리 속 글자 성분을 감싼 상자, 그 글자의 획 꼴(ringJamo) */
 export interface Ring extends Rect { inner: Rect; jamo: string | null }
