@@ -130,12 +130,12 @@ prop("꺾인 글과 산출·재원 내역이 든 행과 한 칸만 쌓인 행은
   ])]))
 }) // a03e8dbd
 
-prop("쪽 절반을 넘는 넷 이하 열의 선택지 격자는 왼쪽 단부터 문단으로 풀리고 다른 표는 그대로다", 80, g => {
+prop("쪽 절반을 넘는 넷 이하 열의 문항 선택지 격자는 왼쪽 단부터 문단으로 풀리고 다른 표는 그대로다", 80, g => {
   const cols = g.int(1, 5), lines = g.int(2, 6), marked = g.int(0, 3), height = g.pick([400, 549, 550, 900])
-  const question = "다음 글을 읽고 물음에 답하시오"
+  const asked = g.int(0, 3) > 0, question = asked ? g.pick(["7. 다음 글에 대한 설명으로 옳은 것은?", "12) 밑줄 친 왕에 대한 설명으로\n옳은 것은? [3점]", "문3) 다음 식을 풀어라"]) : g.pick(["다음 항목 가운데 고르시오", "3. 지원 대상과 범위를 적은 안내"])
   const texts = g.times(lines, r => g.times(cols, c => `${r}-${c} ${r * cols + c < marked ? "①" : ""}${g.word(9)} ${g.word(9)}`))
   const table = boxed(tableOf([wideRow(question, cols), ...texts.map(cells)]), 50, 50, 700, height)
-  if (cols > 4 || height < 550 || marked < 2) return assertKept(blocks => unframeOcrLayoutTables(blocks, 1100), table)
+  if (!asked || cols > 4 || height < 550 || marked < 2) return assertKept(blocks => unframeOcrLayoutTables(blocks, 1100), table)
   const columns = g.times(cols, c => texts.map(row => row[c]))
   assert.deepEqual(textsOf(unframeOcrLayoutTables([table], 1100)), [question, ...columns.flat()])
 }) // c2506960

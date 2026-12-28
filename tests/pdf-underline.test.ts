@@ -165,3 +165,29 @@ describe("wrapUnderlineRuns — <u> 래핑", () => {
     assert.equal(items[0].text, "본문")
   })
 })
+
+// OCR 글상자는 잉크 외곽이라 밑줄이 상자 밑변 언저리(위아래 2pt)에 온다 — 칸 안 여러 줄 밑줄이 행 괘선으로 남아 표가 줄마다 갈렸다 (#497)
+describe("markUnderlineItems — OCR 글", () => {
+  const ocr = (text: string, x: number, y: number, w: number, h = 13): NormItem => ({ ...item(text, x, y, w, h), fontName: "ocr" })
+  const cell = [vline(58, 400, 780), vline(298, 400, 780), vline(538, 400, 780)]
+  const lines = [700, 684, 668, 652]
+
+  it("상자 밑변보다 위에 걸린 밑줄 — 같은 폭이 여러 줄 되풀이돼도 밑줄", () => {
+    const items = lines.map(y => ocr("병원은 조합원의 정당한 활동을", 304, y - 1, 200))
+    assert.equal(markUnderlineItems(items, lines.map(y => hline(304, 504, y)), cell).length, 4)
+    // 글자층 글은 기준선보다 1pt 넘게 위에 있는 선을 밑줄로 보지 않는다
+    assert.equal(markUnderlineItems(lines.map(y => item("병원은 조합원의 정당한 활동을", 304, y - 1.5, 200)), lines.map(y => hline(304, 504, y)), cell).length, 0)
+  })
+
+  it("오른 끝이 칸 세로선에 닿아 찍힌 밑줄 — 왼 끝은 칸 안에서 시작", () => {
+    const rules = lines.map(y => hline(299.5, 538, y))
+    assert.equal(markUnderlineItems(lines.map(y => ocr("하여 니코틴 중독을 일으키는", 301, y + 0.8, 235)), rules, cell).length, 4)
+  })
+
+  it("양끝이 세로선에 닿은 행 괘선과 글에서 떨어진 상자 밑변은 밑줄이 아니다", () => {
+    const rules = lines.map(y => hline(298, 538, y))
+    assert.equal(markUnderlineItems(lines.map(y => ocr("하여 니코틴 중독을 일으키는", 300, y + 0.8, 236)), rules, cell).length, 0)
+    // 그래프 범례 상자: 밑변이 글에서 2.7pt 아래, 오른 끝만 그래프 틀에 닿는다
+    assert.equal(markUnderlineItems([ocr("1985년 2023년", 482, 702.7, 53, 5)], [hline(480, 538, 700)], cell).length, 0)
+  })
+})

@@ -72,6 +72,23 @@ it("keeps forms, short tables and number grids framed", () => {
   for (const b of [form, small]) assert.equal(unframeOcrLayoutTables([b], 1100)[0].type, "table")
 })
 
+it("keeps page-tall ruled tables whose ①② are clause or option marks, not answers (#497 신구 대조표·직무기술서)", () => {
+  const compare = box(table([
+    [c("현 행"), c("합 의")],
+    [c("제11조【교육】\n① 병원은 연 2일의 교육시간을 유급으로 부여한다.\n② (생략)"), c("제11조【교육】\n① 병원은 연 3일의 교육시간을 유급으로 부여한다.\n② (생략)")],
+  ]), 900)
+  const duty = box(table([
+    [c("작업장소"), c("① 실내\n② 실내·외\n③ 실외에서 하는 작업이 대부분인 경우")],
+    [c("드는 힘"), c("① 5kg 이내의 물건을 다룸\n② 5~20kg의 물건을 다룸\n③ 20kg 이상의 물건을 다룸")],
+  ]), 900)
+  // 번호 붙은 항목이어도 묻는 문장이 아니면 문항이 아니다
+  const items = box(table([
+    [c("1. 신청 대상과 지원 범위를 적은 안내문입니다"), c("① 관내 사업장을 둔 중소기업\n② 창업 7년 이내의 기업")],
+    [c("2. 제출 서류와 접수 기간을 적은 안내문입니다"), c("① 사업자등록증 사본\n② 최근 3년 재무제표")],
+  ]), 900)
+  for (const b of [compare, duty, items]) assert.equal(unframeOcrLayoutTables([b], 1100)[0].type, "table")
+})
+
 it("splits a value over its bracketed share into two rows, even when few columns carry shares (구성비 \"539,940 / (17.3)\")", () => {
   const pct = table([[c("연도"), c("전체"), c("확보")], [c("2018년"), c("1,315\n(100.0%)"), c("241\n(18.3%)")]])
   splitStackedOcrRows([pct])

@@ -22,6 +22,12 @@ const UNDER_BELOW_EM = 0.72
 const UNDER_BELOW_MIN_PT = 3.0
 /** baseline 위 허용 (pt, 라운딩) — 다음 줄 텍스트가 위 줄 밑줄에 매칭되는 것 차단 */
 const UNDER_ABOVE_PT = 1.0
+/** OCR 글상자는 잉크 외곽이라 밑줄까지 감싼다: 상자 밑변과 밑줄의 차이 한계 (pt) */
+const UNDER_OCR_BOX_PT = 2.0
+/** 래스터에서 행 괘선은 세로선 위에서 시작한다: 왼 끝이 이보다 떨어져 있으면 칸 안에서 시작한 선 (pt) */
+const UNDER_OCR_RULE_PT = 1.2
+/** OCR 글상자 왼 끝과 밑줄 왼 끝의 차이 한계 (pt) */
+const UNDER_OCR_START_PT = 3.0
 /** 선이 아이템을 덮어야 하는 최소 수평 비율 */
 const UNDER_MIN_OVERLAP_RATIO = 0.6
 /** 선이 매칭 런 union 을 벗어날 수 있는 좌우 여유 (em 배수 / 최소 pt) */
@@ -42,6 +48,9 @@ const UNDER_BOX_PAIR_MIN_EM = 0.5
 const UNDER_BOX_PAIR_MAX_EM = 2.2
 /** 상변 짝 스팬 유사성: 겹침 / 넓은 쪽 폭 (표 하변은 폭이 크게 달라 제외됨) */
 const UNDER_BOX_PAIR_OVERLAP = 0.8
+
+/** 선이 글 바로 밑에 붙었나: 글자층은 기준선 0.5~3pt 아래, OCR 글은 상자 밑변 언저리 */
+const closeUnder = (item: NormItem, y: number) => item.y - y >= (item.fontName === "ocr" ? -UNDER_OCR_BOX_PT : 0.5) && item.y - y <= 3
 
 /**
  * baseline 바로 아래에 밀착한 얇은 수평선을 찾아 해당 아이템에 underline 마킹.
@@ -66,11 +75,8 @@ export function markUnderlineItems(items: NormItem[], horizontals: LineSegment[]
   const tightlyOwned = (line: LineSegment): boolean => {
     const cached = tightOwners.get(line)
     if (cached !== undefined) return cached
-    const owners = nearItems(line.y1 - 1, line.y1 + 4).filter(item => {
-      const below = item.y - line.y1
-      return item.w > 0 && item.text.trim() && below >= 0.5 && below <= 3
-        && Math.min(line.x2, item.x + item.w) > Math.max(line.x1, item.x)
-    }).sort((a, b) => a.x - b.x)
+    const owners = nearItems(line.y1 - UNDER_OCR_BOX_PT - 1, line.y1 + 4).filter(item => item.w > 0 && item.text.trim() && closeUnder(item, line.y1)
+      && Math.min(line.x2, item.x + item.w) > Math.max(line.x1, item.x)).sort((a, b) => a.x - b.x)
     let owned = owners.length > 0
       && (Math.abs(owners[0].x - line.x1) <= UNDER_GRID_EPS
         // A single PDF run can include an un-underlined note marker before the line.
@@ -110,17 +116,17 @@ export function markUnderlineItems(items: NormItem[], horizontals: LineSegment[]
     if (line.lineWidth > UNDER_MAX_THICKNESS) continue
     // 글 조각과 맞는 선만 아래 판정(가로선 수만큼 훑는다)을 한다: 맞는 조각이 없는 선은 판정과 상관없이 밑줄이 아니다
     const matches: NormItem[] = []
-    for (const item of nearItems(line.y1 - UNDER_ABOVE_PT - 1, line.y1 + reach + 1)) {
+    for (const item of nearItems(line.y1 - UNDER_OCR_BOX_PT - 1, line.y1 + reach + 1)) {
       const h = item.h > 0 ? item.h : item.fontSize
       if (h <= 0 || item.w <= 0 || !item.text.trim()) continue
       const below = Math.max(h * UNDER_BELOW_EM, UNDER_BELOW_MIN_PT)
-      if (line.y1 < item.y - below || line.y1 > item.y + UNDER_ABOVE_PT) continue
+      if (line.y1 < item.y - below || line.y1 > item.y + (item.fontName === "ocr" ? UNDER_OCR_BOX_PT : UNDER_ABOVE_PT)) continue
       const overlap = Math.min(line.x2, item.x + item.w) - Math.max(line.x1, item.x)
       if (overlap / item.w < UNDER_MIN_OVERLAP_RATIO) continue
       matches.push(item)
     }
     if (matches.length === 0) continue
-    const enclosed = insideTallCell(line, verticals, 0)
+    const enclosed = insideTallCell(line, verticals, 0) || meetsRightEdgeOnly(line, matches, verticals)
     const spanKey = `${line.x1},${line.x2}`
     let repeated = repeatedSpans.get(spanKey)
     if (repeated === undefined) repeatedSpans.set(spanKey, repeated = isRepeatedSpanRule(line, horizontals))
@@ -136,7 +142,7 @@ export function markUnderlineItems(items: NormItem[], horizontals: LineSegment[]
       covered += m.w
     }
     // 긴 셀의 패딩 안쪽에 끝나는 반복 밑줄은 행 경계가 아니다. 실제 괘선은 셀 변에 닿는다.
-    const inset = enclosed && insideTallCell(line, verticals, maxH)
+    const inset = enclosed && (insideTallCell(line, verticals, maxH) || meetsRightEdgeOnly(line, matches, verticals))
     if (enclosed && !inset && (touchesVertical(line, verticals) || (repeated && !textSeries))) continue
     const pad = Math.max(maxH * UNDER_OWNER_PAD_EM, UNDER_OWNER_PAD_MIN_PT)
     if (line.x1 < x1 - pad || line.x2 > x2 + pad) continue
@@ -177,6 +183,18 @@ function insideTallCell(line: LineSegment, verticals: LineSegment[], em: number)
   return left && right
 }
 
+/**
+ * 칸 오른쪽 끝까지 간 OCR 글 밑줄 — 1~2pt 옆 세로 괘선과 한 선으로 찍혀 오른 끝이 닿는다. 행을 가르는 선은 왼 끝도 세로선에 닿으므로,
+ * 왼 끝이 세로선과 떨어져 글 왼 끝에 맞으면 밑줄이다 (규제영향분석서 신구조문 2x2 가 밑줄마다 갈려 16~20행이 됐다).
+ * 글상자 밑변에서 2pt 넘게 떨어진 선은 상자 변이다 (그래프 범례 상자의 밑변 2.7pt)
+ */
+function meetsRightEdgeOnly(line: LineSegment, matches: NormItem[], verticals: LineSegment[]): boolean {
+  if (matches.some(m => m.fontName !== "ocr" || Math.abs(m.y - line.y1) > UNDER_OCR_BOX_PT) || Math.abs(Math.min(...matches.map(m => m.x)) - line.x1) > UNDER_OCR_START_PT) return false
+  const met = verticals.filter(v => v.x1 >= line.x1 - UNDER_OCR_RULE_PT && v.x1 <= line.x2 + UNDER_GRID_EPS
+    && Math.min(v.y1, v.y2) <= line.y1 + UNDER_GRID_EPS && Math.max(v.y1, v.y2) >= line.y1 - UNDER_GRID_EPS)
+  return met.length > 0 && met.every(v => Math.abs(v.x1 - line.x2) <= UNDER_GRID_EPS)
+}
+
 /** 선의 x-스팬 내에서 선 y 를 지나는(접촉 포함) 수직선 존재 여부 — 표 그리드/폼 박스 판정 */
 function touchesVertical(line: LineSegment, verticals: LineSegment[]): boolean {
   for (const v of verticals) {
@@ -201,9 +219,8 @@ function hasBoxTopPair(line: LineSegment, maxH: number, nearLines: (lo: number, 
     const overlap = Math.min(line.x2, o.x2) - Math.max(line.x1, o.x1)
     if (overlap / Math.max(w, ow) < UNDER_BOX_PAIR_OVERLAP) continue
     // 긴 셀의 위짝도 바로 위 본문에 밀착한 밑줄이면 박스 상변이 아니다. 텍스트 없는 배지 상변은 지킨다.
-    const covered = cellItems?.(o.y1 - 1, o.y1 + 4).reduce((sum, item) => {
-      const below = item.y - o.y1
-      if (below < 0.5 || below > 3 || !item.text.trim()) return sum
+    const covered = cellItems?.(o.y1 - UNDER_OCR_BOX_PT - 1, o.y1 + 4).reduce((sum, item) => {
+      if (!closeUnder(item, o.y1) || !item.text.trim()) return sum
       return sum + Math.max(0, Math.min(o.x2, item.x + item.w) - Math.max(o.x1, item.x))
     }, 0) ?? 0
     if (covered < ow * UNDER_MIN_COVERAGE) return true

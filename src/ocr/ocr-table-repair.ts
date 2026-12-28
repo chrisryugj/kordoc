@@ -177,16 +177,18 @@ export const splitOcrJoinedHeaders = eachTable(t => {
 
 /**
  * 시험지는 문항 상자·단 구분선이 격자가 되어 쪽 전체가 큰 표로 읽힌다(수능 한국사 1쪽 13×3: 왼쪽 문항과 오른쪽 문항이 행마다 섞임). 쪽 높이 절반
- * 넘는 표 가운데 열이 넷 이하이고 채운 칸 글이 대부분 긴 글(숫자 칸 30% 미만, 평균 15자 이상)이고 선택지 부호(①~⑤)가 든 칸이 둘 이상이면 칸 글을
- * 열 우선(왼쪽 단 위→아래, 다음 단)으로 문단으로 푼다. 칸 안 중첩 표는 그 자리에 둔다. 선택지 부호 없는 긴 글 칸은 서식이다(대리인선임허가신청서
- * 안내문 칸 — 표로 남아야 한다)
+ * 넘는 표 가운데 열이 넷 이하이고 채운 칸 글이 대부분 긴 글(숫자 칸 30% 미만, 평균 15자 이상)이고 번호 붙은 문항과 선택지 부호(①~⑤)가 든 칸이
+ * 둘 이상이면 칸 글을 열 우선(왼쪽 단 위→아래, 다음 단)으로 문단으로 푼다. 칸 안 중첩 표는 그 자리에 둔다. 선택지 부호 없는 긴 글 칸은 서식이다
+ * (대리인선임허가신청서 안내문 칸 — 표로 남아야 한다). 문항이 없으면 ①~⑤ 는 조문의 항이나 고르는 항목이다: 단체협약 신구 대조표와 직무기술서가
+ * 열마다 낱줄로 풀렸고(#497), ①~⑤ 가 많은 340쪽에서 문항 없이 풀린 표 30여 개가 모두 진짜 표였다
  */
+const QUESTION = /^(?:문\s*\d{1,2}\s*[.)]|\d{1,2}\s*[.)][^\n]*(?:\n[^\n]*)?\?)/m
 export function unframeOcrLayoutTables(blocks: IRBlock[], pageHeight: number): IRBlock[] {
   return blocks.flatMap(b => {
     const { table: t, bbox } = b
     if (b.type !== "table" || !t || !bbox || bbox.height < pageHeight * 0.5 || t.cols > 4) return [b]
     const cells = anchorsOf(t).sort((x, y) => x.c - y.c).map(a => a.cell), texts = cells.map(cell => cell.text.trim()).filter(Boolean)
-    if (texts.filter(isNumeric).length >= texts.length * 0.3 || texts.join("").length < texts.length * 15 || texts.filter(s => /[①-⑤]/.test(s)).length < 2) return [b]
+    if (texts.filter(isNumeric).length >= texts.length * 0.3 || texts.join("").length < texts.length * 15 || texts.filter(s => /[①-⑤]/.test(s)).length < 2 || !texts.some(s => QUESTION.test(s))) return [b]
     return cells.flatMap((cell): IRBlock[] => {
       const text = cell.text.trim()
       return cell.blocks?.length ? cell.blocks : text ? [{ type: "paragraph", text, pageNumber: b.pageNumber, bbox }] : []

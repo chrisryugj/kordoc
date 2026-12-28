@@ -119,7 +119,7 @@ prop("표 고치기는 어떤 표에서도 바른 나눔을 지키고 글자와 
 }) // layout-17 layout-18 layout-22 layout-23 layout-27 layout-28 layout-31 layout-34 layout-35 layout-37
 
 prop("배치 틀을 풀면 칸마다 한 번씩, 왼쪽 열부터 위에서 아래로 나온다", 150, g => {
-  const rows = g.int(2, 4), cols = g.int(1, 3), tiles = g.pick([...tilings(rows, cols)]), texts = tiles.map((_, i) => `${i} ① ${sentence(g)}`), blocks: IRBlock[] = [{ type: "paragraph", text: texts[1] }]
+  const rows = g.int(2, 4), cols = g.int(1, 3), tiles = g.pick([...tilings(rows, cols)]), texts = tiles.map((_, i) => `${i + 1}. ${g.word(5)} 것은? ① ${sentence(g)}`), blocks: IRBlock[] = [{ type: "paragraph", text: texts[1] }]
   const table = tableOf(rows, cols, tiles, (_, i) => ({ text: texts[i], ...(i === 1 && { blocks }) })), out = unframeOcrLayoutTables([table], 900)
   assert.deepEqual(out.map(b => b.text), tiles.length > 1 ? tiles.map(([r, c], i) => ({ at: c * 9 + r, text: texts[i] })).sort((a, b) => a.at - b.at).map(t => t.text) : [undefined])
 }) // layout-40
