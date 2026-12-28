@@ -21,6 +21,7 @@ import { appendBorderFills, createBorderVariants, type BorderVariants } from "..
 import { parseMarkdownToBlocks, buildPrvText, beginInlineDoc, endInlineDoc, extractFootnoteDefs, parseInlineMarkdown, CHAR_REF_RE, MD_IMAGE_SRC, type MdBlock } from "./md-runs.js"
 import { buildOutline, type OutlineNode } from "./outline.js"
 import { polishGongmunBlock } from "./gongmun-typo.js"
+import { inlineReferenceLinks } from "./md-link-refs.js"
 import { cleanPastedMarkdown } from "./paste-clean.js"
 import { computeColWidths, colRoles, literalMarkdown, placeTotalRow, resolveTotalRow, TOTAL_LABEL_RE, type TotalRowPosition } from "./gen-table.js"
 import { claimTableRows, fitGfmRows, noteFoldedCells, resetTableBudget, takeTableFoldWarning } from "./gen-table-budget.js"
@@ -781,7 +782,7 @@ export async function markdownToHwpxFromTemplate(markdown: string, template: Uin
 
   const pasted = cleanPastedMarkdown(markdown)
   if (pasted.removed > 0) warnings.push(`붙여넣기 흔적 ${pasted.removed}개 정리 (보이지 않는 글자·인용 표시·이스케이프된 굵게)`)
-  const { md, defs } = extractFootnoteDefs(pasted.md)
+  const { md, defs } = extractFootnoteDefs(inlineReferenceLinks(pasted.md))
   if (defs.size) warnings.push(`template: 각주 ${defs.size}개는 견본 모드에서 넣지 않습니다`)
   const parsed = parseMarkdownToBlocks(md).map(polishGongmunBlock)
   const imageOnly = parsed.filter((b) => b.type === "paragraph" && IMAGE_ONLY_RE.test((b.text ?? "").trim()))
