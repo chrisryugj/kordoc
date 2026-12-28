@@ -71,8 +71,11 @@ function inkColor(rgba: Uint8Array, width: number, { x, y, w, h }: Box, at: RedA
   return part(reds, 0.1) >= 105 && tint >= -25 && tint <= 32
 }
 
-/** 도장 자리와 양옆에서 붉은 잉크만 남긴 조각(at: 조각 안 도장 자리). 겹친 본문은 빠지고, 붉은 글씨의 일부가 걸린 것이면 그 줄이 통째로 든다 */
-export function stampInk(rgba: Uint8Array, width: number, height: number, stamp: Box, scale: number, red: RedAt = 0): { rgba: Uint8Array; width: number; height: number; at: Box } {
+/** 붉은 잉크만 남긴 조각과 그 안의 도장 자리 */
+export interface StampInk { rgba: Uint8Array; width: number; height: number; at: Box }
+
+/** 도장 자리와 양옆에서 붉은 잉크만 남긴 조각. 겹친 본문은 빠지고, 붉은 글씨의 일부가 걸린 것이면 그 줄이 통째로 든다 */
+export function stampInk(rgba: Uint8Array, width: number, height: number, stamp: Box, scale: number, red: RedAt = 0): StampInk {
   const mm = scale * 72 / 25.4, side = Math.round(40 * mm), pad = Math.round(4 * mm), x = Math.max(0, stamp.x - side), y = Math.max(0, stamp.y - pad)
   const w = Math.min(width, stamp.x + stamp.w + side) - x, h = Math.min(height, stamp.y + stamp.h + pad) - y, out = new Uint8Array(w * h * 4).fill(255)
   for (let r = 0, q = 0; r < h; r++) for (let c = 0, p = ((y + r) * width + x) * 4; c < w; c++, p += 4, q += 4) {
@@ -81,11 +84,39 @@ export function stampInk(rgba: Uint8Array, width: number, height: number, stamp:
   return { rgba: out, width: w, height: h, at: { ...stamp, x: stamp.x - x, y: stamp.y - y } }
 }
 
-/** 조각에서 읽은 줄 가운데 도장 자리에 걸친 확실한 글이 있으면 도장이 아니라 붉은 글씨다. 실제 도장 43곳은 한글·숫자 두 자 이상을 0.9 넘게 읽은 곳이
- *  없었다. 서식의 도장 표시 "인" 한 글자도 글이다 */
-export const readsAsText = (items: OcrItem[], at: Box): boolean => items.some(it => it.confidence >= 0.9
-  && (it.text.trim() === "인" || (it.text.match(/[가-힣\d]/g) ?? []).length >= 2 || (it.text.match(/[A-Za-z]/g) ?? []).length >= 4)
-  && Math.min(it.x + it.w, at.x + at.w) > Math.max(it.x, at.x) && Math.min(it.y + it.h, at.y + at.h) > Math.max(it.y, at.y))
+/** 이보다 큰 글자(mm)는 직인의 글자일 수 있다. 도장 자리에 걸린 붉은 글씨(배지·접수 도장·서식의 "인")는 3~7mm 였다 */
+const SEAL_LETTER = 7
+/** 도장 테두리로 보고 잉크를 셀 때 빼는 가장자리(mm) */
+const SEAL_EDGE = 2
+
+/**
+ * 조각에서 읽은 줄 가운데 도장 자리에 걸친 확실한 글이 있으면 도장이 아니라 붉은 글씨다. 서식의 도장 표시 "인" 한 글자도 글이다.
+ * 글자가 큰 줄뿐이면 테두리 안의 잉크를 읽은 줄이 거의 다 덮어야 글이다. "대외비"·"긴급" 도장은 다 덮고, 네모 직인은 획이 곧은 한 줄만 읽혀
+ * ("노동조합위원장인" 의 "원장인") 0.29~0.73 만 덮는다. 종전엔 그런 직인을 글로 보고 붉은 잉크를 남겨 겹친 본문 줄이 빠졌다 (#499)
+ */
+export function readsAsText(items: OcrItem[], crop: StampInk, scale: number): boolean {
+  const { at } = crop, mm = scale * 72 / 25.4, sure = items.filter(it => it.confidence >= 0.9)
+  const texts = sure.filter(it => (it.text.trim() === "인" || (it.text.match(/[가-힣\d]/g) ?? []).length >= 2 || (it.text.match(/[A-Za-z]/g) ?? []).length >= 4)
+    && Math.min(it.x + it.w, at.x + at.w) > Math.max(it.x, at.x) && Math.min(it.y + it.h, at.y + at.h) > Math.max(it.y, at.y))
+  return texts.some(it => it.h < SEAL_LETTER * mm) || (texts.length > 0 && inkCovered(crop, sure, SEAL_EDGE * mm) >= 0.85)
+}
+
+/** 도장 자리의 붉은 잉크(가장자리 edge 를 뺀 안쪽)에서 읽은 줄이 덮는 비율 */
+function inkCovered({ rgba, width, height, at }: StampInk, items: OcrItem[], edge: number): number {
+  const xs: number[] = [], ys: number[] = []
+  for (let y = Math.max(0, at.y); y < Math.min(height, at.y + at.h); y++) for (let x = Math.max(0, at.x); x < Math.min(width, at.x + at.w); x++) {
+    if (rgba[(y * width + x) * 4 + 1] < 255) { xs.push(x); ys.push(y) }
+  }
+  const [x0, x1, y0, y1] = [min(xs) + edge, max(xs) - edge, min(ys) + edge, max(ys) - edge]
+  let ink = 0, read = 0
+  xs.forEach((x, i) => {
+    const y = ys[i]
+    if (x <= x0 || x >= x1 || y <= y0 || y >= y1) return
+    ink++
+    if (items.some(it => x >= it.x && x <= it.x + it.w && y >= it.y && y <= it.y + it.h)) read++
+  })
+  return ink ? read / ink : 0
+}
 
 const min = (v: number[]) => v.reduce((a, b) => Math.min(a, b)), max = (v: number[]) => v.reduce((a, b) => Math.max(a, b))
 
@@ -130,4 +161,23 @@ export function withoutStamps(rgba: Uint8Array, width: number, stamps: Box[], at
     })
   }
   return out
+}
+
+/** 글의 폭을 글자 크기 단위로 어림한 값. 한글·한자는 한 자, 숫자·영문·부호·공백은 반 자 */
+const emWidth = (text: string): number => [...text].reduce((n, c) => n + (/[ㄱ-ㆎ가-힣一-鿿]/.test(c) ? 1 : 0.5), 0)
+
+/**
+ * 잉크를 뺀 자리에 남은 점이 겹친 글줄의 상자를 위아래로 키운다(36px 줄이 44~55px). 글자 크기가 다른 줄로 보여 문단이 그 줄에서 끊기므로
+ * ("…휴직, 해고 및 징계를" / "하지 못한다.", #499) 도장에 걸치지 않은 본문 줄의 높이로 맞춘다. 글자 폭까지 본문보다 크면 큰 글씨라 그대로 둔다
+ */
+export function levelStampLines(items: OcrItem[], stamps: Box[]): void {
+  const touched = (it: OcrItem) => stamps.some(s => Math.min(it.x + it.w, s.x + s.w) > Math.max(it.x, s.x) && Math.min(it.y + it.h, s.y + s.h) > Math.max(it.y, s.y))
+  const free = items.filter(it => it.w >= it.h * 15 && !touched(it)), mid = (v: number[]) => v.sort((a, b) => a - b)[v.length >> 1]
+  if (free.length < 3) return
+  const usual = mid(free.map(it => it.h)), pitch = mid(free.map(it => it.w / emWidth(it.text)))
+  for (const it of items) {
+    if (it.h <= usual * 1.12 || it.h >= usual * 1.8 || emWidth(it.text) < 4 || it.w / emWidth(it.text) > pitch * 1.2 || !touched(it)) continue
+    it.y += (it.h - usual) / 2
+    it.h = usual
+  }
 }

@@ -4,7 +4,7 @@
  * glyph-shapes.ts·checkbox-frames.ts, 여기는 글자열 배선만. 글자 배열은 CTC 글자와 1:1 로 두고 칸마다 바꿔 넣거나(빈 글·여러 글자 허용) 끝에 잇는다
  */
 import { grayAt, grayCrop, inkStats } from "./ink.js"
-import { type Span, bracketFeatures, bracketShape, circledAt, dashRatio, discAt, gapGlyphs, leadingBullet, median, midX, nearest, quoteHead, ringBoxes, ringBullet, romanStems, serifOne, slantedPair, starRun } from "./glyph-shapes.js"
+import { type Span, bracketBeside, bracketFeatures, bracketShape, circledAt, dashRatio, discAt, gapGlyphs, leadingBullet, median, midX, nearest, quoteHead, ringBoxes, ringBullet, romanStems, serifOne, slantedPair, starRun } from "./glyph-shapes.js"
 import { type CheckboxFrame, checkboxFrames } from "./checkbox-frames.js"
 import type { Box } from "./crop.js"
 import { DEFAULT_OCR_TUNING } from "./engine-params.js"
@@ -79,7 +79,7 @@ export function restoreGlyphs(rgba: Uint8Array, pageW: number, box: Box, text: s
   const line = openLine(rgba, pageW, box, text, steps, stepPx)
   if (!line) return text
   const { chars, cx, live } = line
-  for (const fix of [brackets, cornerQuotes, quotes, circled, stars, discs, dashes, gaps]) fix(line)
+  for (const fix of [brackets, cornerQuotes, quotes, circled, ringBrackets, stars, discs, dashes, gaps]) fix(line)
   // 「 는 brackets("[" → 「)·gaps(빠진 「 되살림)가 넣은 것일 수 있어 그 뒤에 본다
   cornerCommas(line)
   note.ringLead = ring(line)
@@ -319,6 +319,16 @@ function circled(line: Line) {
   lone.forEach((i, k) => { if (hit[k]) chars[i] = enclose(chars[i]) ?? chars[i] })
 }
 
+/** 원문자 고리의 옆 획을 괄호로 한 번 더 읽은 것 — "①사용자는" → "①)사용자는", "②사용자는" → "(②)사용자는" (단체협약 스캔, #499). 고리 옆에
+ *  괄호 조각이 따로 있으면("(①)") 그대로 둔다 */
+function ringBrackets({ chars, at, cx, ink }: Line) {
+  chars.forEach((c, i) => {
+    if (!/^[①-⑳]$/.test(c)) return
+    if (at(i + 1) === ")" && !bracketBeside(...ink, cx(i), 1)) chars[i + 1] = ""
+    if (at(i - 1) === "(" && !bracketBeside(...ink, cx(i), -1)) chars[i - 1] = ""
+  })
+}
+
 /** 별표 겹침 — CTC 가 붙은 같은 글자를 하나로 합친 "**" → "*" 를 그 자리 별표 조각 수(starRun)만큼 채운다 */
 function stars({ chars, at, cx, ink }: Line) {
   chars.forEach((c, i) => {
@@ -339,7 +349,7 @@ const discs = (line: Line) => swap(line, /^[·•]$/, i => discAt(...line.ink, l
  * · 로 바꾸고, □ 는 0·O 로 읽기도 해("□□-□□□" → "00-000") 그 구간의 한 글자가 그것이면 바꾼다
  */
 function gaps({ chars, at, cx, live, before, after, ink }: Line) {
-  const { glyphs, bandH } = gapGlyphs(...ink), cells = live()
+  const found = gapGlyphs(...ink), { bandH } = found, cells = live(), glyphs = found.glyphs.filter(g => !g.stray)
   if (!glyphs.length || !cells.length) return
   // 글자 간격 — 이웃한 한글 두 자의 CTC 자리 차 중앙값(없으면 글줄 띠 높이). 조각 가운데에서 0.45 간격 안에 글자 자리가 있으면 덮인 것
   // (작은 점은 CTC 자리가 조각 x 구간을 1~2px 비껴 조각 구간만 보면 이미 읽은 "·" 옆에 또 넣었다)

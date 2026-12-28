@@ -6,7 +6,7 @@ import type { OcrItem, OcrPageStats } from "../src/ocr/engine-params.js"
 import type { PageRecognizer } from "../src/ocr/engine.js"
 import { rotateQuarter } from "../src/ocr/deskew.js"
 import { builtinOcrConfig, lossWarnings, pageLines, readUpright } from "../src/ocr/raster-ocr.js"
-import { findStamps, type RedAt, withoutStamps } from "../src/ocr/stamp.js"
+import { findStamps, levelStampLines, type RedAt, withoutStamps } from "../src/ocr/stamp.js"
 
 type Color = [number, number, number]
 const W = 1200, H = 900, SCALE = 3, INK: Color = [225, 90, 105], FAINT: Color = [245, 215, 222]
@@ -66,6 +66,16 @@ describe("withoutStamps", () => {
   })
 })
 
+describe("levelStampLines", () => {
+  it("도장에 걸쳐 높아진 본문 줄만 다른 본문 줄의 높이로 맞춘다", () => {
+    const line = (y: number, h: number, chars = 28, em = 36): OcrItem => ({ text: "가".repeat(chars), x: 100, y, w: chars * em, h, confidence: 0.95 })
+    // 도장에 걸친 줄: 조금 높아진 본문, 많이 높아진 본문, 문단 끝의 짧은 줄, 글자가 큰 제목, 높이가 같은 줄
+    const items = [line(100, 36), line(160, 35), line(220, 36), line(310, 44), line(360, 56), line(420, 44, 8), line(470, 50, 8, 50), line(530, 38)]
+    levelStampLines(items, [{ x: 300, y: 300, w: 140, h: 300 }])
+    assert.deepEqual(items.map(it => [it.y, it.h]), [[100, 36], [160, 35], [220, 36], [314, 36], [370, 36], [424, 36], [470, 50], [530, 38]])
+  })
+})
+
 describe("readUpright: 도장이 찍힌 쪽", () => {
   const config = builtinOcrConfig({ ocrRec: "printed" })
   /** 도장 조각을 읽으면 inStamp 를, 쪽을 읽으면 그 자리가 아직 붉은지를 남긴다 */
@@ -103,6 +113,15 @@ describe("readUpright: 도장이 찍힌 쪽", () => {
     for (const text of ["접수", "인"]) {
       const { red, stats } = await run([{ text, x: 0, y: 0, w: 900, h: 400, confidence: 0.97 }])
       assert.deepEqual([red[0], stats.stamps], [true, undefined], text)
+    }
+  })
+  it("큰 글자가 도장 잉크의 일부만 덮으면 직인이고, 다 덮으면 \"대외비\" 같은 붉은 글씨다 (#499)", async () => {
+    // 도장은 한 변 140px(16mm), 조각은 양옆 40mm·위아래 4mm 를 더 든다. 줄 높이 90px 은 10mm
+    const crop = { x: 900 - Math.round(40 * SCALE * 72 / 25.4), y: 300 - Math.round(4 * SCALE * 72 / 25.4) }
+    const line = (y: number, h: number, w = 160): OcrItem => ({ text: "원장인", x: 890 - crop.x, y: y - crop.y, w, h, confidence: 0.98 })
+    for (const [items, stamp] of [[[line(320, 90, 90)], true], [[line(320, 70)], true], [[line(295, 150)], false], [[line(295, 75), line(370, 75)], false]] as const) {
+      const { red, stats } = await run([...items])
+      assert.deepEqual([red[0], !!stats.stamps], [!stamp, stamp], JSON.stringify(items))
     }
   })
   it("도장 조각은 검출할 때 키우지 않는다 (쪽을 읽는 크기는 그대로)", async () => {

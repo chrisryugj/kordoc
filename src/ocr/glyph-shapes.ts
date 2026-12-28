@@ -169,6 +169,15 @@ export function circledAt(gray: Uint8Array, w: number, h: number, ink: InkStats,
   return xs.map((_, k) => owners.includes(k) || !!joined[k])
 }
 
+/** x 를 품은 고리 바로 옆(side: 왼쪽 -1, 오른쪽 1)에 괄호만큼 길고 좁은 조각이 있나. 없으면 고리의 옆 획을 괄호로 읽은 것이다 */
+export const bracketBeside = onLine(({ pieces, charH }, x: number, side: -1 | 1) => {
+  const [ring] = pieces.filter(c => c.x0 <= x && x <= c.x1 && c.ch >= charH * 0.55).sort((a, b) => b.cw - a.cw)
+  if (!ring) return true
+  const gap = (c: Piece) => side > 0 ? c.x0 - ring.x1 : ring.x0 - c.x1
+  const [next] = pieces.filter(c => c !== ring && !within(c, ring) && gap(c) >= -2).sort((a, b) => gap(a) - gap(b))
+  return !!next && gap(next) <= charH * 0.6 && next.ch >= charH * 0.6 && next.cw <= next.ch * 0.45
+})
+
 /** 숫자가 고리에 닿아 한 성분이 된 원문자: 둥근 성분(글자 높이 70% 이상, 가로세로 0.85~1.18배, 맨 윗줄과
  *  맨 아랫줄은 폭의 80% 안이고 가운데)의 가운데에 숫자가 있고, 가운데 40% 줄 대부분이 왼쪽 고리·숫자·오른쪽 고리 세 토막이다. 맞닿은 두 글자("0p")는
  *  윗줄이 한쪽으로 쏠린다 */
@@ -252,7 +261,9 @@ const depth = (c: Rect, band: { y0: number; ch: number }) => ((c.y0 + c.y1) / 2 
  *   - 가운데 높이의 짧은 가로 막대(쪽번호 꼬리말 "- 1 -" 의 앞 막대 — 줄 머리에서만 쓴다)
  *   □ 띠 높이 60~92%·가로세로 0.8~1.25배, 위아래 변이 폭 80% 넘게 차고 가운데 줄은 양끝 두 획. 줄에서 가장 큰 조각이면(글 없이 정사각만
  *     늘어선 칸 "□□-□□□") "□\0" — 새로 넣지는 않고 0·O 로 읽힌 자리만 바꾼다(제목 앞 도형 네모와 섞이지 않게)
- * 칸 경계 세로선(띠 높이 90% 이상·가는 열)은 뺀다. 반환은 박스 로컬 x 구간과 기호, 글줄 띠 높이
+ * 칸 경계 세로선(띠 높이 90% 이상·가는 열)은 뺀다. 반환은 박스 로컬 x 구간과 기호, 글줄 띠 높이.
+ * 왼쪽 글자에서 떨어진 획 끝(stray)은 기호가 아니다: 거친 스캔에서 "장" 의 ㅏ 곁줄기나 "은" 의 ㅡ 끝이 1~2px 끊겨 "직장- 내"·"조합은·필요한" 이
+ * 됐다. 왼쪽 조각과는 띠 높이의 8% 안이고 오른쪽은 낱말 사이만큼(25% 이상) 비었다
  */
 export const gapGlyphs = onLine(({ pieces, charH, band: line }) => {
   const bh = line.ch, inLine = pieces.filter(c => c.y1 > line.y0 && c.y0 < line.y1)
@@ -290,7 +301,11 @@ export const gapGlyphs = onLine(({ pieces, charH, band: line }) => {
     const lean = () => mean([rows[band]]) - mean([rows[ch - 1 - band]])
     return lap <= 2 && tall >= 0.6 && cw >= ch * 0.25 && cw <= ch * 0.7 && fill <= 0.4 && single && lean() >= cw * 0.5 ? "/" : null
   }
-  return { glyphs: inLine.flatMap(c => { const mark = markOf(c); return mark ? [{ x0: c.x0, x1: c.x1, mark }] : [] }), bandH: Math.max(0, bh) }
+  const stray = (c: Piece) => {
+    const left = Math.min(...inLine.filter(o => o !== c && o.x0 < c.x0).map(o => Math.max(0, c.x0 - o.x1))), right = Math.min(...inLine.filter(o => o !== c && o.x1 > c.x1).map(o => Math.max(0, o.x0 - c.x1)))
+    return left <= bh * 0.08 && right >= bh * 0.25 && right < Infinity
+  }
+  return { glyphs: inLine.flatMap(c => { const mark = markOf(c); return mark ? [{ x0: c.x0, x1: c.x1, mark, ...(/^[-·]/.test(mark) && stray(c) && { stray: true }) }] : [] }), bandH: Math.max(0, bh) }
 })
 
 /**

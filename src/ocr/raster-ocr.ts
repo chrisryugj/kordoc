@@ -13,7 +13,7 @@ import { DEFAULT_OCR_MODELS, ensureOcrModelsFor, handwritingFallbackModels, type
 import { validateOcrOptions } from "./options.js"
 import { detectRulingLines, type RulingLines } from "./ruling-lines.js"
 import { inSideStrip } from "./side-strip.js"
-import { findStamps, readsAsText, stampInk, withoutStamps } from "./stamp.js"
+import { findStamps, levelStampLines, readsAsText, stampInk, withoutStamps } from "./stamp.js"
 import { rereadStackedCells } from "./stacked-cell-lines.js"
 import { orderWatermarkRows, restoreWatermarkLeads } from "./watermark-lines.js"
 import type { WatermarkFilter } from "./watermark.js"
@@ -276,6 +276,7 @@ export async function readUpright(engine: PageRecognizer, config: Readonly<Built
   }
   const filtered = input !== rgba && postprocess
   if (filtered) restoreWatermarkLeads(items, rgba, width)
+  if (stats.stamps) levelStampLines(items, stats.stamps)
   return { rgba: stamped ? shown : rgba, width, height, angle, dewarp, scale, items, stats, ruling, tuning, turned, filtered }
 }
 
@@ -286,7 +287,7 @@ async function stampFree(engine: PageRecognizer, config: Readonly<BuiltinOcrConf
     const crop = stampInk(rgba, width, height, box, scale, red)
     // 조각은 키우지 않고 검출한다: 쪽의 검출 크기로 키우면 도장마다 0.2초가 더 들고, 직인의 획을 "100" 으로 읽거나 서식의 "인" 을 놓쳤다
     const detLongSide = Math.min(config.tuning.detLongSide, Math.max(crop.width, crop.height))
-    if (!readsAsText(await engine.recognizePage(crop.rgba, crop.width, crop.height, { droppedLowConf: 0 }, { ...config.tuning, detLongSide, orientPage: false, slack: 0 }), crop.at)) stamps.push(box)
+    if (!readsAsText(await engine.recognizePage(crop.rgba, crop.width, crop.height, { droppedLowConf: 0 }, { ...config.tuning, detLongSide, orientPage: false, slack: 0 }), crop, scale)) stamps.push(box)
   }
   return stamps.length ? { rgba: withoutStamps(rgba, width, stamps, red), stamps } : undefined
 }
