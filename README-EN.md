@@ -164,16 +164,16 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.26.27](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.27)** · 2026-12-28
+Latest release: **[4.26.28](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.28)** · 2026-12-29
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.26.28 | **Body lines under a seal stamp no longer go missing in scans, and security notices or print stamps repeated on every page no longer stay in the text.** Headers and footers can also be kept and only marked. Cells named with a parenthetical, such as "성명(법인명)", can now be filled in Markdown and HWPX output too (contributed) | Cells filled by their name without the parenthetical, in 1,944 forms, 369 → **1,172** (of 1,274 names) |
 | 4.26.27 | **Scanned comparison tables and job descriptions come out as tables instead of loose lines, column by column.** Cells with underlined text are no longer split at every line. HWP files with several sections keep the memo text of earlier sections (contributed), and the setup wizard offers Rovo CLI (contributed) | Cells identical to the text layer on 340 pages read as images 4,191 → **4,653** (of 6,120) |
 | 4.26.26 | **HWPX files made from Markdown no longer print link titles, the asterisks around bold links, HTML comments or quote marks as text.** Reference links become links (contributed). Document comparison reports changes in memos (contributed), and more sideways scans are recognized | Links kept from 1,872 Markdown files 4,714 → **5,154**, sideways pages missed 20.4 → **3.7%** |
 | 4.26.25 | **Scanned documents keep the spaces between words, and red seals and side index tabs no longer mix into the body.** Tables on slightly tilted pages keep their header row and merged cells, and PDFs with a hidden OCR layer are read again from the page image with `ocr: true`. Links in PPTX speaker notes are kept (contributed) | Word spacing F1 0.893 → **0.969**, stray fragment lines in five scanned agreements 417 → **30** |
 | 4.26.24 | **Character references such as `&amp;` and `&nbsp;` in Markdown no longer end up as raw text in the document.** Both generation (contributed) and editing now write the character itself. Superscripts from an Excel roster are filled as `10m²`, and `㎡` and `m2` in field names are treated as the same name | Text that differs from the rendered Markdown: generation 949 → **0** of 1,000, editing 830 → **0** of 900 |
 | 4.26.23 | **Filling forms from an Excel roster no longer writes link markup into the document.** 4.26.22 had made this worse. Word paragraphs and tables that cross a page are now split per page in `pages`, and refilling an amount no longer leaves part of the old one (3 contributed PRs) | Word page boundaries that disagree with the page marks in the file: 18 → **3** of 58 |
-| 4.26.22 | **Table rows that hold pictures or nested tables can be deleted and added from the Markdown.** Excel links set on a range now appear on every cell with text, and missing or misplaced text in Word page ranges and PowerPoint notes is fixed (7 contributed PRs) | Deleting a row with a picture or nested table, 952 edits: matches the edited Markdown in 1 → **933**; adding a text row after it, 952 edits: 468 → **928** |
 
 See the [changelog](CHANGELOG.md) for earlier releases and details.
 
