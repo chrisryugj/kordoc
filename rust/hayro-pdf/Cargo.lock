@@ -135,7 +135,6 @@ dependencies = [
 [[package]]
 name = "hayro-font"
 version = "0.6.0"
-source = "git+https://github.com/LaurenzV/hayro?rev=078e44a6092b30badee085d42398eeb3709c14c2#078e44a6092b30badee085d42398eeb3709c14c2"
 dependencies = [
  "bitflags",
  "hayro-cmap",

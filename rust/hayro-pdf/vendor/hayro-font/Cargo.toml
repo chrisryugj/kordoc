@@ -1,0 +1,26 @@
+[package]
+name = "hayro-font"
+version = "0.6.0"
+description = "A crate for parsing the fonts of PDF files."
+authors = ["Laurenz Stampfl <laurenz.stampfl@gmail.com>"]
+edition = "2024"
+rust-version = "1.92"
+repository = "https://github.com/LaurenzV/hayro"
+license = "Apache-2.0 OR MIT"
+readme = "README.md"
+# kordoc 사본: upstream 078e44a6 의 hayro-font. 고친 곳은 KORDOC-CHANGES.md
+publish = false
+
+[features]
+default = ["embed-fonts"]
+embed-fonts = []
+
+[dependencies]
+bitflags = { version = "2.10" }
+hayro-cmap = { git = "https://github.com/LaurenzV/hayro", rev = "078e44a6092b30badee085d42398eeb3709c14c2", default-features = false }
+hayro-syntax = { git = "https://github.com/LaurenzV/hayro", rev = "078e44a6092b30badee085d42398eeb3709c14c2", default-features = false, features = ["std"] }
+kurbo = { version = "0.13.2" }
+phf = { version = "0.13.1", default-features = false, features = ["macros"] }
+rustc-hash = { version = "2" }
+siphasher = "1"
+skrifa = { version = "0.50.0", features = ["type1"] }
