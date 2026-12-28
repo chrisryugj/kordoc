@@ -136,6 +136,8 @@ import { compare } from "kordoc"
 const diff = await compare(oldBuffer, newBuffer)   // cross-format HWP ↔ HWPX works
 // Also compares chart, SmartArt and embedded Excel values and picture bytes, only when both files have the same format (PDF pictures are left out).
 // Leave them out with { charts: false, xlsxImages: false, images: false }
+// Also compares the text of memos (comments) and hidden comments (HWP, HWPX), when both files have the same format or for HWP ↔ HWPX. A different author or time alone is not a change. Leave them out with { memos: false }. With pages, only memos on those pages are compared and hidden comments are left out
+// These come after the body as paragraphs ("[메모] memo text 「anchored text」") with source: "memo" | "hiddenComment"
 // diff.stats → { added: 3, removed: 1, modified: 5, unchanged: 42 }
 // diff.diffs → BlockDiff[] (tables include cell-level diffs)
 ```

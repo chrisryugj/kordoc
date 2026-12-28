@@ -11,7 +11,7 @@ import type { IRBlock, IRSpan, InlineStyle, MemoNote } from "../types.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { mathSpan } from "../math-span.js"
 import { extractTextFromNode, findChildByLocalName, MAX_XML_DEPTH, type WalkCtx, warnDepthCut } from "./parser-shared.js"
-import { hasPageAutoNum, isInlineTbl, formButtonText, formFieldText, PH_OPEN, PH_CLOSE, clickHereGuide, extractHyperlinkHref, isInDeletedRange, runHasOnlyText, stripPlaceholderMarks, memoOf } from "./section-nodes.js"
+import { hasPageAutoNum, isInlineTbl, formButtonText, formFieldText, PH_OPEN, PH_CLOSE, clickHereGuide, extractHyperlinkHref, isInDeletedRange, runHasOnlyText, stripPlaceholderMarks, memoOf, hiddenCommentText } from "./section-nodes.js"
 import type { HwpxStyleMap } from "./styles.js"
 import { takeTocLeaders, TOC_LEADER } from "../toc-entry.js"
 import { noteAttrsOf, noteAutoNumOf, noteRefMark } from "./notes.js"
@@ -140,6 +140,7 @@ export function readParagraphInfo(para: Element, readSubList: ReadSubList, style
 
         // 숨은 설명 — 본문 혼입 차단
         case "hiddenComment": {
+          if (!isInDeletedRange(ctx)) ctx?.shared.hiddenComments?.set(k, hiddenCommentText(k))
           if (ctx?.warnings && extractTextFromNode(k)) {
             ctx.warnings.push({ page: ctx.page, message: "숨은 설명 텍스트 제외: hiddenComment", code: "HIDDEN_TEXT_FILTERED" })
           }

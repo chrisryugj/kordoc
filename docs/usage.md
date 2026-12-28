@@ -136,6 +136,8 @@ import { compare } from "kordoc"
 const diff = await compare(구버전Buffer, 신버전Buffer)   // HWP ↔ HWPX 교차 비교 가능
 // 차트·SmartArt·끼운 엑셀 개체의 값과 그림의 바이트도 견준다(형식이 같을 때만. PDF 그림은 뺀다).
 // 빼려면 { charts: false, xlsxImages: false, images: false }
+// 메모와 숨은 설명(HWP·HWPX)의 글도 견준다(형식이 같거나 HWP ↔ HWPX 일 때). 작성자·시각만 다르면 같은 메모다. 빼려면 { memos: false }. pages 를 주면 그 쪽 메모만 견주고 숨은 설명은 뺀다
+// 이 변경은 본문 뒤에 source: "memo" | "hiddenComment" 를 단 문단("[메모] 메모 글 「붙은 글」")으로 나온다
 // diff.stats → { added: 3, removed: 1, modified: 5, unchanged: 42 }
 // diff.diffs → BlockDiff[] (표는 셀 단위 diff 포함)
 ```

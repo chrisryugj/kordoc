@@ -40,6 +40,7 @@ import { extractHwpxMetadata } from "./metadata.js"
 import { extractFromBrokenZip, resolveSectionPaths, readKordocLayout } from "./zip-sections.js"
 import { locateMemoBlocks } from "../memo-notes.js"
 import { reportInvisible } from "../invisible-text.js"
+import { hiddenComments, type HiddenCommentOptions } from "../shared/hidden-comments.js"
 import { HwpxChartRenderSource } from "./chart-render-source.js"
 import { CHART_ELEMENT, hwpxMayHoldCharts, loadHwpxChartParts } from "./chart-parts.js"
 
@@ -75,7 +76,7 @@ export function withKnownEntryTexts(buffer: ArrayBuffer, texts: ReadonlyMap<stri
  *  probe: reflowPages 로 렌더러가 그린 쪽(조판 캐시로 못 센 구역이 있어 다시 읽을 때).
  *  auto: 공개 parse 에 reflowPages 를 주지 않은 기본 경로(큰 문서는 다시 짜지 않는다, MAX_AUTO_REFLOW)
  *  textOnly: 블록 글만 쓰는 읽기(미리보기 글). 쪽을 세지 않고 마크다운을 만들지 않는다. 블록 글은 같다 */
-export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOptions, chartScan = false, probe?: PageProbe | null, auto = false, textOnly = false): Promise<InternalParseResult> {
+export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOptions & HiddenCommentOptions, chartScan = false, probe?: PageProbe | null, auto = false, textOnly = false): Promise<InternalParseResult> {
   const known = knownEntryTexts.get(buffer)
   // Best-effort 사전 검증 — CD 선언 크기 기반 (위조 가능, 실제 방어는 per-file 누적 체크)
   precheckZipSize(buffer, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES)
@@ -149,6 +150,8 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
   shared.includeFieldPlaceholders = options?.includeFieldPlaceholders
   shared.imageAlt = options?.imageAlt
   shared.skipPages = textOnly
+  const hiddenSink = options?.[hiddenComments]
+  if (hiddenSink) shared.hiddenComments = new Map()
   const wantCharts = options?.chartImages === true && options.images !== false
   const chartTables = options?.charts === true && options.layoutTables !== "keep"
   if (wantCharts || chartTables) decompressed.oleBytes = new Map()
@@ -296,6 +299,7 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
 
   const markdown = textOnly ? "" : blocksToMarkdown(shown, { tableFormat: options?.tableFormat })
   const memos = shared.memos.list.length ? locateMemoBlocks(shown, shared.memos.list, warnings) : undefined
+  if (hiddenSink) hiddenSink.texts = [...shared.hiddenComments!.values()].filter(Boolean)
   reportInvisible(shared.invisible.log, shown, warnings, { pages: pageFilter })
   const charts = await chartSource?.prepare({ pageMode: metadata.pageMode, pageCount: metadata.pageCount }, options?.pages, warnings)
   return { markdown, blocks: shown, metadata, outline: outline.length > 0 ? outline : undefined, warnings: warnings.length > 0 ? warnings : undefined, images: images.length > 0 ? images : undefined, memos, ...(charts && chartSource ? {

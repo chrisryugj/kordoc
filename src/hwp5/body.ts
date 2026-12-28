@@ -197,7 +197,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
         for (const pic of pics) { const sid = parseInt(pic.text ?? "", 10); if (!isNaN(sid)) ids.add(sid) }
       }
       if (ctrl.afterBlocks || ctrl.inlineText || ctrl.footnote || ctrl.running) state.deletedText = true
-      ctrl.afterBlocks = ctrl.inlineText = ctrl.footnote = ctrl.noteBlocks = ctrl.noteHasTable = ctrl.running = ctrl.memo = undefined
+      ctrl.afterBlocks = ctrl.inlineText = ctrl.footnote = ctrl.noteBlocks = ctrl.noteHasTable = ctrl.running = ctrl.memo = ctrl.hiddenComment = undefined
       return null
     }
     if (ctrl.inlineText) inlined = true
@@ -207,6 +207,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
     appendParaText(state, data, resolver)
   }
   for (const ctrl of ctrls) if (ctrl.running) addRunningText(ctrl, ctx)
+  for (const ctrl of ctrls) if (ctrl.hiddenComment) ctx.doc.hiddenComments?.set(ctrl.data, ctrl.hiddenComment)
   // 문단 안에서 끝나지 않은 메모는 문단 끝까지 붙은 글로 (HWPX 와 같다, #180). 종전엔 짝을 못 찾아 메모가 경고 없이 빠졌다
   for (const open of state.fieldStack) if (ctrls[open.ctrlIdx]?.memo) state.fieldRanges.push({ start: open.start, end: state.text.length, ctrlIdx: open.ctrlIdx })
   if (state.deletedText && !ctx.doc.deletedWarned) {
@@ -485,8 +486,11 @@ function applyCtrlEffect(ctrl: ParsedCtrl, records: HwpRecord[], ctx: Hwp5Ctx): 
       ctrl.inlineText = label.replaceAll("$", LITERAL_DOLLAR_MARK).replaceAll("<", LITERAL_LT_MARK)
       return
     }
-    // 숨은 설명/단 정의/쪽번호 위치/감추기/찾아보기/책갈피: 본문 텍스트 없음 또는 의도적 스킵
+    // 숨은 설명: 본문에 내지 않는다. 글은 받을 곳이 있을 때만 모은다
     case CTRL_TCMT:
+      if (ctx.doc.hiddenComments) ctrl.hiddenComment = nestedText(records, ctrl.childStart, ctrl.childEnd).replaceAll(LITERAL_DOLLAR_MARK, "$").replaceAll(LITERAL_LT_MARK, "<")
+      return
+    // 단 정의/쪽번호 위치/감추기/찾아보기/책갈피: 본문 텍스트 없음 또는 의도적 스킵
     case CTRL_COLD:
     case CTRL_PGNP:
     case CTRL_PGHD:

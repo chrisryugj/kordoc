@@ -198,3 +198,31 @@ export function memoOf(fieldBegin: Element, paraText: (p: Element) => string): P
   if (params.Number !== undefined && Number.isFinite(num)) memo.number = num
   return memo
 }
+
+/** 숨은 설명 글: 문단(칸·글상자 안 문단 포함)마다 한 줄. 줄 나누기와 빈칸은 HWP5 nestedText 와 같다 */
+export function hiddenCommentText(el: Element): string {
+  const lines: string[] = []
+  const walk = (node: Node, line: { text: string }, depth: number): void => {
+    if (depth > MAX_XML_DEPTH) return
+    for (let i = 0; i < (node.childNodes?.length ?? 0); i++) {
+      const ch = node.childNodes[i] as Element
+      if (ch.nodeType === 3 || ch.nodeType === 4) {
+        if ((node as Element).localName?.replace(/^[^:]+:/, "") === "t") line.text += ch.nodeValue ?? ""
+        continue
+      }
+      if (ch.nodeType !== 1) continue
+      const tag = (ch.tagName || ch.localName || "").replace(/^[^:]+:/, "")
+      if (tag !== "p") {
+        if (/^(?:tab|br|lineBreak|fwSpace|hwSpace|nbSpace)$/.test(tag)) line.text += " "
+        walk(ch, line, depth + 1)
+        continue
+      }
+      const own = { text: "" }
+      const at = lines.push("") - 1
+      walk(ch, own, depth + 1)
+      lines[at] = own.text.replace(/\s+/g, " ").trim()
+    }
+  }
+  walk(el, { text: "" }, 0)
+  return lines.filter(Boolean).join("\n")
+}

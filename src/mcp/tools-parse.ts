@@ -8,7 +8,7 @@ import { extractHwpxMetadataOnly } from "../hwpx/parser.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { inspectOle2Format, inspectZipFormat, UNSUPPORTED_OLE2_LABEL } from "../detect.js"
 import { flattenStructuredListItems } from "../table/builder.js"
-import { cellChangeLines, changedExcerpts, SAME_TEXT_NOTE } from "../diff/excerpt.js"
+import { cellChangeLines, changedExcerpts, sameTextNote } from "../diff/excerpt.js"
 import type { IRBlock } from "../types.js"
 import { PARSE_EXTENSIONS, READ_DOCUMENT_EXTENSIONS, MAX_FILE_SIZE, safePath, describeError, capResponseText, MAX_RESPONSE_CHARS, MAX_METADATA_FILE_SIZE, readValidatedFile, detectFormatFromHeader, withPasswordHints } from "./shared.js"
 import { heavyTool } from "./limits.js"
@@ -488,7 +488,7 @@ export function registerParseTools(mcp: McpServer): void {
               lines.push(`~ ${after}${d.similarity !== undefined ? ` (${Math.min(99, Math.round(d.similarity * 100))}%)` : ""}`)
               const cells = d.cellDiffs ? cellChangeLines(d.cellDiffs) : []
               if (before !== after) lines.push(`  이전: ${before}`)
-              else if (!cells.length) lines.push(`  ${SAME_TEXT_NOTE}`)
+              else if (!cells.length) lines.push(`  ${sameTextNote(d)}`)
               lines.push(...cells.map(line => `  ${line}`))
             } else if (withSame || d.type !== "unchanged") {
               const text = textOf(d.after ?? d.before)

@@ -36,6 +36,8 @@ export interface Hwp5DocState {
   imageAlt?: boolean
   /** 메모 (#180) — 붙은 글은 문단을 읽을 때, 메모 글은 구역 끝 메모 목록에서 채운다 */
   memos: MemoNote[]
+  /** 숨은 설명 컨트롤 → 글 (문서 순서, 같은 문단을 두 번 읽어도 하나). 받을 곳(shared/hidden-comments.ts)이 있을 때만 */
+  hiddenComments?: Map<Buffer, string>
   /** OLE 개체 BinData storageId → 차트 표·엑셀 개체 표 블록. 파서가 BinData 를 읽어 채운다(없으면 개체를 건너뛴다) */
   oleBlocks?: (storageId: number) => IRBlock[]
   /** OLE 개체 storageId → 처음 그 개체 표를 낸 개체 레코드. 다른 레코드가 같은 개체를 다시 가리키면 표를 다시 내지 않는다(경고는 개체마다 한 번) */
@@ -130,6 +132,8 @@ export interface ParsedCtrl {
   noteHasTable?: boolean
   /** 머리말·꼬리말 글: 컨트롤 자리가 지운 구간이 아닌 것을 확인한 뒤 문서 앞뒤에 담는다 */
   running?: string
+  /** 숨은 설명 글: 컨트롤 자리가 지운 구간이 아닌 것을 확인한 뒤 담는다 */
+  hiddenComment?: string
   /** 하이퍼링크 URL (%hlk) */
   href?: string
   /** 미기입 누름틀(%clk, 속성 bit 15 = 0)의 안내문 — 본문 run 에 같은 글이 있으면 값이 아니다 */
