@@ -43,3 +43,15 @@ it("leaves numbered labels and ordinary value columns alone", () => {
   splitOcrNameValueColumns([v])
   assert.equal(v.table!.cols, 2)
 })
+
+it("날짜가 붙은 글은 값 열이 아니다: 괄호 안에서 가르지 않고, 날짜뿐인 값도 세지 않는다 (경조휴가 표, #485)", () => {
+  const rows = (texts: string[]) => table([[c("구분"), c("대 상"), c("일수")], ...texts.map((t, i) => [c(`${i + 1}`), c(t), c("1")])])
+  for (const dated of [
+    ["본인(개정2015.4.29)", "자녀(개정2015.4.29.)", "(삭제2015.4.29.)", "배우자 (개정 2011.11.08.,2019.11.01.)", "본인(신설 2012.12.7)", "형제자매(개정 2015.4.29.,2025.08.19.)"],
+    ["위원 위촉 2015.4.29", "정관 개정 2016.12.7", "이사 선임 2017.1.3", "감사 선임 2018.11.8", "규정 폐지 2019.11.1"],
+  ]) {
+    const b = rows(dated)
+    splitOcrNameValueColumns([b])
+    assert.deepEqual(texts(b).slice(1).map(r => r[1]), dated)
+  }
+})

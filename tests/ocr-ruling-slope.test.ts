@@ -41,6 +41,32 @@ describe("detectRulingLines. 원근을 편 쪽의 조금 기운 가는 괘선", 
   })
 })
 
+describe("detectRulingLines. 표 위·아랫변의 기운 굵은 선", () => {
+  /** 행 괘선 셋과 세로 괘선 하나, 그 위에 rise 화소 기운 두께 5 선 */
+  const table = (x0: number, x1: number, rise = 5) => {
+    const g = canvas()
+    for (const y of [60, 110, 160]) slopedLine(g, 100, 1100, y, 0, 2)
+    for (let y = 12; y <= 161; y++) for (const x of [500, 501]) dot(g, x, y)
+    slopedLine(g, x0, x1, 12, rise, 5)
+    return detectRulingLines(g, W, H, SCALE).horizontals.map(h => Math.round((h.y1 + h.y2) / 2)).sort((a, b) => a - b)
+  }
+  it("행 괘선 둘 이상과 양 끝이 같으면 표의 윗변으로 낸다", () => {
+    const ys = table(100, 1100)
+    assert.equal(ys.length, 4)
+    assert.ok(ys[0] < 25, `윗변 ${ys[0]}`)
+  })
+  it("행 괘선과 폭이 다른 굵은 선은 내지 않는다", () => assert.equal(table(100, 800).length, 3))
+  it("오른쪽 조각만 가는 선으로 찾은 두 줄 선도 온 폭으로 낸다", () => {
+    const g = canvas()
+    for (const y of [110, 160, 210]) slopedLine(g, 100, 1100, y, 0, 2)
+    for (let y = 12; y <= 211; y++) for (const x of [500, 501]) dot(g, x, y)
+    slopedLine(g, 100, 1100, 40, 5, 5)
+    slopedLine(g, 450, 1100, 53, 0, 2)
+    const top = detectRulingLines(g, W, H, SCALE).horizontals.filter(h => (h.y1 + h.y2) / 2 < 70)
+    assert.ok(top.some(h => h.x1 < 110 && h.x2 > 1090), JSON.stringify(top))
+  })
+})
+
 describe("verticalsStraightened. 편 쪽의 세로 괘선이 섰나", () => {
   it("펴기 평균각이 1° 미만일 때만 참, 펴지 않은 쪽은 거짓", () => {
     assert.equal(verticalsStraightened(undefined, 1000), false)

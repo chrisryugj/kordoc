@@ -61,6 +61,8 @@ const BAND_OVERLAP_RATIO = 0.5
 const SLOPE_TOL = 0.01
 /** 기운 선 판정: 가장 긴 스캔라인 런이 띠 길이의 이 비율 미만 */
 const SLOPE_MAX_ROW = 0.8
+/** 표 위·아랫변의 굵은 선·두 줄 선 두께 상한 (MAX_LINE_WIDTH_PT 배수) */
+const BOLD_RATIO = 1.3
 /** 밴드 양측(±2px)이 이 비율 이상 잉크면 채운 영역 내부 슬리버로 판정 */
 const SURROUND_INK_RATIO = 0.35
 /**
@@ -293,6 +295,12 @@ export function detectRulingLines(rgba: Uint8Array, width: number, height: numbe
   // 가로 외톨이 선은 세로 괘선 둘 이상과 만날 때만(표 안 행 경계) — 쪽 폭 회색 구역 나눔 띠는 표가 아니다(건축허가 서식 기운 판: 구역 사이 글이 표로 묶였다).
   // 두께 3px 까지 — 쪽 폭 굵은 회색 띠(표 위 구역 나눔)는 세로선과 만나도 행 경계가 아니다
   horizontals.push(...lone.filter(h => h.thick <= 3 && several(crossing(h, verticals, maxThick), 4)))
+
+  // 표 위·아랫변과 머리글 아래의 굵은 선(두 줄 선)은 쪽이 0.2° 만 기울어도 띠 높이가 두께 상한을 넘어 빠지고, 머리글과 마지막 행이 표 밖으로
+  // 나갔다(단체협약 휴가 일수 표: 두께 5px 가 10px 띠). 이미 찾은 행 괘선 둘 이상과 양 끝이 같고 세로 괘선과 만나는 것만 더한다.
+  // 한쪽 조각만 찾은 선도 온 폭으로 채운다(머리글 아래 선의 왼쪽 38% 가 없어 "구분" 과 첫 행이 한 칸이 됐다)
+  horizontals.push(...bands(rows, solid, Math.ceil(maxThick * BOLD_RATIO), SLOPE_TOL, false, true).filter(h => horizontals.filter(p => near(p.lo, h.lo, wide) && near(p.hi, h.hi, wide)).length >= 2
+    && !along(horizontals, h.at, maxThick * 2).some(p => overlap(p, h) > len(h) * 0.9) && crossing(h, verticals, maxThick).length))
 
   const shortV = find(cols, { gap: Math.min(GAP_TOL_PX, solid.gap), min: px(BRIDGE_MIN_LENGTH_PT, 2) }).filter(v => len(v) + 1 < minLen)
   /** 세로선의 [위끝, 아래끝]에 닿는 가로선 */
@@ -569,8 +577,9 @@ function isDotted(c: number[], maxPeriod: number): boolean {
 /** 열린 띠 — first 줄부터 줄마다 런 하나 */
 interface Band extends Span { first: number; runs: Span[] }
 
-/** 이웃한 줄의 런을 띠로 묶고 두께로 거른다. alone 은 직전 줄의 런과 견주고 위아래가 다 빈 띠만 낸다 */
-function bands(lines: number[][], link: Link, maxThick: number, slope: number, alone?: boolean): Rule[] {
+/** 이웃한 줄의 런을 띠로 묶고 두께로 거른다. alone 은 직전 줄의 런과 견주고 위아래가 다 빈 띠만 낸다. bold 는 기운 굵은 선도
+ *  넓이 ÷ 길이로 잰다(가운데 행이 길이를 다 채워도) */
+function bands(lines: number[][], link: Link, maxThick: number, slope: number, alone?: boolean, bold?: boolean): Rule[] {
   const out: Rule[] = []
   let open: Band[] = []
   /** 그 줄에서 띠 자리(세 화소마다)가 잉크로 찼는가 */
@@ -586,7 +595,7 @@ function bands(lines: number[][], link: Link, maxThick: number, slope: number, a
     // 두께는 띠 높이다. 기운 선만 넓이 ÷ 길이로 잰다 — 원근을 편 사진은 가는 괘선이 쪽 폭에 걸쳐 몇 화소 기울어 남아(괴산 예산서 원근 판 1,200px 에
     // 4~6px) 높이로 재면 행 괘선을 모두 버렸다. 굵은 띠(수능 지문 상자 변 5~6px)는 가운데 행들이 길이를 다 채워 SLOPE_MAX_ROW 에 걸린다
     const height = b.runs.length, span = len(b) + 1, last = b.first + height - 1
-    const sloped = height > maxThick && height <= maxThick + span * slope && b.runs.every(r => len(r) + 1 < span * SLOPE_MAX_ROW)
+    const sloped = height > maxThick && height <= maxThick + span * slope && (bold || b.runs.every(r => len(r) + 1 < span * SLOPE_MAX_ROW))
     const thick = sloped ? Math.ceil(b.runs.reduce((n, r) => n + len(r) + 1, 0) / span) : height
     // 위아래가 다 찬 띠는 채운 영역 안 슬리버다. alone 은 한쪽만 차도(사진·그림·칠한 띠의 변) 버린다
     if (thick <= maxThick && [b.first - 2, last + 2].filter(line => inky(b, lines[line])).length < (alone ? 1 : 2)) {

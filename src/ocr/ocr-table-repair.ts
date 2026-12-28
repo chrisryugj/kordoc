@@ -97,7 +97,8 @@ function splitColumn(t: IRTable, c: number, extra: number, parts: (a: Anchor) =>
 function nameValue(text: string): Parts {
   const m = /^([^\d]*?)\s*(\d[\d,.]*\d|\d)([^\d\n]{0,2})(?:\n([^\d]*))?$/.exec(text.trim())
   const name = m ? `${m[1]} ${m[4] ?? ""}`.replace(/\s+/g, " ").trim() : ""
-  return m && /[가-힣A-Za-z].*[가-힣A-Za-z]/.test(name) ? [name, (m[2] + m[3]).trim()] : null
+  // 여는 괄호가 남은 이름은 괄호 안의 수다: "본인(개정2015.4.29)"
+  return m && /[가-힣A-Za-z].*[가-힣A-Za-z]/.test(name) && !/\([^)]*$/.test(name) ? [name, (m[2] + m[3]).trim()] : null
 }
 
 /**
@@ -107,8 +108,8 @@ function nameValue(text: string): Parts {
  * 못 가르면 두 열에 걸친다
  */
 export const splitOcrNameValueColumns = eachTable(t => {
-  // 쉼표 묶음·소수 값이 둘 이상 — "제 3" 같은 번호 열은 값 열이 아니다
-  const targets = splitTargets(t, 5, nameValue).filter(({ hits }) => hits.filter(([, value]) => /,\d{2}|\.\d/.test(value)).length > 1)
+  // 쉼표 묶음·소수 값이 둘 이상 — "제 3" 같은 번호 열과 날짜 열은 값 열이 아니다
+  const targets = splitTargets(t, 5, nameValue).filter(({ hits }) => hits.filter(([, value]) => /,\d{2}|\.\d/.test(value) && !/^\d{4}\.\d{1,2}\.\d/.test(value)).length > 1)
   // 첫 이름·값 행은 열들의 최빈 시작 행 — 첫 칸 오독("중 국19,36")으로 한 열만 늦게 시작해도 머리 행은 같다
   const [start] = tally(targets.map(tg => tg.first).sort((a, b) => a - b))
   for (const tg of targets) tg.first = Math.min(tg.first, start.x)
