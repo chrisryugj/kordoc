@@ -9,7 +9,7 @@ import type { IRBlock } from "../src/types.js"
 const H = 842, NOTICE = "중요 문서 무단 반출시 관련 규정에 의해 처벌받을 수 있습니다."
 const line = (page: number, y: number, text: string): IRBlock =>
   ({ type: "paragraph", text, pageNumber: page, bbox: { page, x: 60, y, width: 470, height: 10 }, style: { fontSize: 10 } })
-const body = (page: number): IRBlock => line(page, 400, `${"가나다라마바사"[page - 1]} 항목의 본문이다.`)
+const body = (page: number): IRBlock => line(page, 400, `${"가나다라마바사아자차"[page - 1]} 항목의 본문이다.`)
 const heights = (pages: number) => new Map(Array.from({ length: pages }, (_, i) => [i + 1, H]))
 const every = (pages: number) => new Set(heights(pages).keys())
 /** 지우고 남은 띠 글 */
@@ -23,6 +23,14 @@ describe("OCR 로 다르게 읽힌 머리글·바닥글", () => {
   const pages = () => heads.flatMap((text, i) => [line(i + 1, 827 + i % 3, text), body(i + 1)])
   it("띄어쓰기가 다르거나 몇 글자를 잘못 읽은 줄도 같은 머리글이다. 첫 쪽에 한 번 남긴다", () => {
     assert.deepEqual(left(pages(), 6, every(6)), [`1 ${NOTICE}`])
+  })
+  it("두 쪽에서 똑같이 잘못 읽은 줄도 같은 머리글이다. 홀짝 쪽이 번갈아 쓰는 머리말은 다른 줄이다", () => {
+    const wrong = "중요 문서 무단 반줄시 관련 규정에 의해 저벌받을 수 있습니다."
+    const twice = Array.from({ length: 10 }, (_, i) => [line(i + 1, 827, i === 3 || i === 7 ? wrong : NOTICE), body(i + 1)]).flat()
+    assert.deepEqual(left(twice, 10, every(10)), [`1 ${NOTICE}`])
+    const odd = "2026년 상반기 업무추진 실적보고서", even = "2026년 하반기 업무추진 실적보고서"
+    const turns = [odd, even, odd, even, odd, even].flatMap((t, i) => [line(i + 1, 827, t), body(i + 1)])
+    assert.deepEqual(left(turns, 6, every(6)), [`1 ${odd}`, `2 ${even}`])
   })
   it("글자층 쪽의 글은 적힌 그대로 비교한다", () => {
     assert.deepEqual(left(pages(), 6).map(t => t[0]), ["1", "3", "5"])
@@ -45,6 +53,11 @@ describe("출력자 표식", () => {
     const stamps = ["홍*동/기획예산부/2026-07-1110:22:57", "홍*동/기획예산부/2026-07-1110:21:01", "홍동/기획예산부/2026-07-1110:21:01", "홍**동/기획예산부/2026-07-1110:21:01"]
     const blocks = stamps.flatMap((t, i) => [body(i + 1), line(i + 1, 21, t)])
     assert.deepEqual(left(blocks, 4, every(4)), [])
+  })
+  it("쪽마다 다르게 잘못 읽혀 반복이 두 쪽씩이어도 남기지 않는다", () => {
+    const stamps = ["1D: 1234/2026-07-1110:21:01/26년 단체협약서", "ID: 1234/2026-07-1110:21:01/26년 단체협약서", "1D: 1234/2026-07-1110:21:01/26년 단체험약서"]
+    const blocks = [0, 0, 1, 1, 2, 2].flatMap((k, i) => [body(i + 1), line(i + 1, 21, stamps[k])])
+    assert.deepEqual(left(blocks, 6, every(6)), [])
   })
   it("표의 끝 행으로 읽힌 쪽 번호와 표식도 걷는다. 값이 든 행은 남긴다", () => {
     const stamp = "홍*동/기획예산부/2026-07-1110:21:01"

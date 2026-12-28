@@ -10,7 +10,7 @@ import type { IRBlock, ParseWarning } from "../types.js"
 import type { PageNotes } from "./footnotes.js"
 import { maxOf, minOf } from "./large-arrays.js"
 import { runningNumbers, numberRowsAtOneHeight } from "./running-numbers.js"
-import { lineShape, unifyOcrLines } from "./running-ocr.js"
+import { lineShape, PRINTED_AT, unifyOcrLines } from "./running-ocr.js"
 
 /** 등장마다 바뀌는 숫자 자리가 낱말에 붙지 않았나 — 쪽 번호 "- 3 -"·"DCT Technology Inc. 5"·내려받기 도장 "김유진 / 2026…7 /" 은 떨어져 있고,
  *  첨부 이름표 "<붙임2>"·"<별지 서식 제3호>" 의 서식 번호는 낱말에 붙어 있다 */
@@ -35,8 +35,6 @@ const UNIT_NOTE = /[([<〔]\s*단\s*위\s*[:：][^\n]{0,40}[)\]>〕]\s*$/
 /** 이 비율보다 적은 쪽에 되풀이된 줄은 문서 전체의 머리글이 아니라 구간 줄이다. PDF 2,111건에서 지워지고 본문에 없던 줄은 13% 이하(103가지)와
  *  38% 이상(25가지)으로 나뉜다 */
 const SECTION_SHARE = 0.2
-/** 출력물에 찍은 날짜와 초까지의 시각("○○○ / 기획부 / 2026-07-11 10:21:01"). 문서의 글이 아니고 출력한 사람 이름이 든다 */
-const PRINTED_AT = /\d{4}\s*[-./]\s*\d{1,2}\s*[-./]\s*\d{1,2}\.?\s*\d{1,2}:\d{2}:\d{2}/
 /** 연락처 줄("체육과 담당자 ○○○(☏1234)") */
 const CONTACT = /[☏☎]/
 
