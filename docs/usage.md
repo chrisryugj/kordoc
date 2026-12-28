@@ -14,7 +14,9 @@ Node.js 20+ 만 있으면 됩니다 (macOS / Linux / Windows).
 npx -y kordoc setup
 ```
 
-설치된 AI 클라이언트(Claude Desktop · Cursor · Claude Code · Windsurf · VS Code · Gemini CLI · Zed · Antigravity · Codex)를 골라 설정을 자동으로 넣습니다. 재시작하면 [20개 문서 도구](#-mcp-서버)가 켜집니다.
+설치된 AI 클라이언트(Claude Desktop · Cursor · Claude Code · Windsurf · VS Code · Gemini CLI · Zed · Antigravity · Codex · Rovo CLI)를 골라 설정을 자동으로 넣습니다. 재시작하면 [20개 문서 도구](#-mcp-서버)가 켜집니다.
+
+Rovo CLI를 선택하면 `~/.rovo/mcp.json`에 kordoc을 stdio 방식으로 등록합니다.
 
 ### Agent skills · Claude Code 플러그인
 

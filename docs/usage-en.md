@@ -14,7 +14,9 @@ All you need is Node.js 20+ (macOS / Linux / Windows).
 npx -y kordoc setup
 ```
 
-Pick your installed AI client (Claude Desktop · Cursor · Claude Code · Windsurf · VS Code · Gemini CLI · Zed · Antigravity · Codex) and the settings are written for you. Restart it and the [20 document tools](#-mcp-server) are on.
+Pick your installed AI client (Claude Desktop · Cursor · Claude Code · Windsurf · VS Code · Gemini CLI · Zed · Antigravity · Codex · Rovo CLI) and the settings are written for you. Restart it and the [20 document tools](#-mcp-server) are on.
+
+For Rovo CLI, the wizard registers kordoc in `~/.rovo/mcp.json` using stdio.
 
 ### Agent skills · Claude Code plugin
 
