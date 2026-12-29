@@ -17,6 +17,7 @@ import { inlineMatches, isMaskStars, stripInline } from "./md-emphasis.js"
 import { plainScripts } from "../script-tags.js"
 import { leadsWithDate } from "../shared/numbering.js"
 import { imageRefUrl, MD_IMAGE_REF_RE } from "../shared/image-ref.js"
+import { isParenNote, taskItemText } from "../shared/md-marks.js"
 import { charPrBook } from "../roundtrip/char-pr.js"
 import { EMPH_SCRIPT, EMPH_SUP, EMPH_SUB } from "../roundtrip/inline-edit.js"
 
@@ -277,11 +278,11 @@ function looseTable(lines: string[], i: number): { rows: string[][]; aligns?: Ce
   if (head.length < 2 || head.length !== sep.length) return null
   const rows = [head]
   let end = i + 2
-  // | 가 없는 줄부터는 표 밖이다(GFM 은 빈 줄까지 한 칸 행으로 본다): 표 바로 아래 붙여 쓴 문단이 칸에 들어가지 않게
-  for (; end < lines.length && !/^\s*(?:#{1,6}\s|>|`{3}|~{3})/.test(lines[end]); end++) {
+  // | 가 없는 줄부터는 표 밖이다(GFM 은 빈 줄까지 한 칸 행으로 본다): 표 바로 아래 붙여 쓴 문단이 칸에 들어가지 않게.
+  // 끝 칸이 빈 줄("주소 | ")은 칸이 하나로 세어져도 표의 줄이다
+  for (; end < lines.length && /(?<!\\)\|/.test(lines[end]) && !/^\s*(?:#{1,6}\s|>|`{3}|~{3})/.test(lines[end]); end++) {
     const row = lines[end].trimStart().startsWith("|") ? splitGfmRow(lines[end]).map(c => c.replace(/\\\|/g, "|")) : looseCells(lines[end])
-    if (row.length < 2) break
-    rows.push(row)
+    if (row.length > 0) rows.push(row)
   }
   return { rows, aligns: columnAligns(sep), end }
 }
@@ -300,16 +301,6 @@ function frontMatterEnd(lines: string[]): number {
     if (!(k === 1 ? /^\w[\w-]*:(?:\s|$)/ : /^(?:\w[\w-]*:(?:\s|$)|\s+\S|-\s)/).test(lines[k])) return 0
   }
   return 0
-}
-
-/**
- * GFM 할 일 항목 "- [ ] 글"·"- [x] 글" 의 표지를 체크 상자 글자로: 파서가 한글 문서의 체크 상자를 내는 글자(☐·☑)와 같다.
- * 한 항목에 대괄호 상자가 또 있으면("- [ ] 예 [ ] 아니오") 서식의 고르기 칸이라 그대로 둔다
- */
-function taskItemText(text: string): string {
-  const m = /^\[([ xX])\][ \t]+(?=\S)/.exec(text)
-  if (!m || /\[[ \txX√✓v]\](?!\()/i.test(text.slice(m[0].length))) return text
-  return `${m[1] === " " ? "☐" : "☑"} ${text.slice(m[0].length)}`
 }
 
 export function parseMarkdownToBlocks(md: string): MdBlock[] {
@@ -780,7 +771,9 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
       const anchor = label ? unescapeLinkLabel(label) : imageRefUrl(dest) // 파서가 낸 라벨의 &#91;·&#93; 는 [·] 로 (escapeLinkLabel)
       // 대상 안 이스케이프(\( \_ …)는 센티널로 가려져 있다: 글자로 되살린 뒤 주소로 (센티널째 살균하면 "A_0B1" 이 됐다)
       // 주소 뒤 제목(` "설명"`)과 꺾쇠(<주소>)는 주소가 아니다: 그림 참조와 같은 규칙으로 먼저 뗀다
-      const href = sanitizeHref(decodeCharRefs(imageRefUrl(dest)).replace(/\x00(\d+)\x00/g, (_, k: string) => literals[+k] ?? "").trim()) ?? undefined
+      const url = decodeCharRefs(imageRefUrl(dest)).replace(/\x00(\d+)\x00/g, (_, k: string) => literals[+k] ?? "").trim()
+      if (label && isParenNote(url)) return m
+      const href = sanitizeHref(url) ?? undefined
       const sub = emphasisSpans(anchor)
       if (href) for (const s of sub) s.href = href
       return `\x00l${links.push(sub) - 1}\x00`
@@ -793,7 +786,7 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
     if (spans.length === 0) spans.push({ text, bold: false, italic: false, code: false })
   } else {
     // 종전 경로 — 링크는 텍스트만 추출
-    text = text.replace(PLAIN_LINK_RE, (_, t, u) => t ? unescapeLinkLabel(t) : u)
+    text = text.replace(PLAIN_LINK_RE, (m, t, u) => !t ? u : isParenNote(u) ? m : unescapeLinkLabel(t))
     spans = emphasisSpans(text)
     if (spans.length === 0) spans.push({ text, bold: false, italic: false, code: false })
   }

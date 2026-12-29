@@ -17,6 +17,7 @@ import MarkdownIt from "markdown-it"
 import type { IRBlock } from "../types.js"
 import { blocksToMarkdown } from "../table/builder.js"
 import { KordocError, escapeHtml } from "../utils.js"
+import { isParenNote, taskItemText } from "../shared/md-marks.js"
 
 // ─── 타입 ─────────────────────────────────────────
 
@@ -93,6 +94,14 @@ const md = new MarkdownIt({
   html: true,
   linkify: true,
   breaks: false,
+})
+
+const validateLink = md.validateLink
+md.validateLink = url => validateLink(url) && !isParenNote(md.normalizeLinkText(url))
+md.core.ruler.before("inline", "task_items", ({ tokens }) => {
+  for (let i = 2; i < tokens.length; i++) {
+    if (tokens[i].type === "inline" && tokens[i - 2].type === "list_item_open") tokens[i].content = taskItemText(tokens[i].content)
+  }
 })
 
 // Markdown can come from documents. Keep only the small HTML vocabulary emitted by

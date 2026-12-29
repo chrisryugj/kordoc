@@ -8,6 +8,7 @@
 import { inlineMatches, isMaskStars } from "./md-emphasis.js"
 import { proseLines } from "./md-link-refs.js"
 import { LINK_DEST } from "./md-runs.js"
+import { isParenNote } from "../shared/md-marks.js"
 
 /** 앞 줄에 이어지지 않는 줄: 제목·목록·표·HTML 표·수식·구분선(제목 밑줄)·각주 정의 */
 const BLOCK_START = /^\s*(?:#{1,6}\s|[-*+] |\d+[.)] |\||<(?:table|center|right)[\s>]|\$\$|(?:-{2,}|={2,}|\*{3,}|_{3,})\s*$|\[\^[^\]\s]+\]:)/i
@@ -33,7 +34,7 @@ function closeLinks(text: string): string {
   for (const m of mask(text).matchAll(LINK_ACROSS_RE)) {
     const at = m.index, close = at + 1 + m[1].length
     const dest = text.slice(close, at + m[0].length), labels = text.slice(at + 1, close).split("\n")
-    if (dest.includes("\n") || labels.length > MAX_LINK_LINES) continue
+    if (dest.includes("\n") || labels.length > MAX_LINK_LINES || isParenNote(m[2])) continue
     out += text.slice(from, at) + labels.map(l => l.trim() ? `[${l.trimEnd()}${dest}` : l).join("\n")
     from = at + m[0].length
   }
