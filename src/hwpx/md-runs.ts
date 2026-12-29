@@ -619,7 +619,9 @@ const PLAIN_LINK_RE = new RegExp(String.raw`\[([^[\]]*)\]\((${LINK_DEST})\)`, "g
 /** 그림 참조 `![alt](대상)` 정규식 본문: 잡기 묶음 1 = alt */
 export const MD_IMAGE_SRC = String.raw`!\[([^[\]]*)\]\(${LINK_DEST}\)`
 export const IMAGE_RE = new RegExp(MD_IMAGE_SRC, "g")
-const BARE_URL_IN_MARKDOWN = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + "\\)|<(https?:\\/\\/[^\\s<>\\x00]*)>|(" + BARE_URL + ")", "gi")
+/** 이메일 자동 링크 `<a@b.kr>` 의 주소(CommonMark 6.5). "mailto:" 를 적은 것도 받는다. 밑줄은 이스케이프 센티널로 가려져 있을 수 있다 */
+const EMAIL_AUTOLINK = String.raw`(?:mailto:)?(?:[\w.!#$%&'*+/=?^{|}~-]|\x00\d+\x00)+@[a-z\d](?:[a-z\d-]*[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]*[a-z\d])?)*`
+const BARE_URL_IN_MARKDOWN = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + "\\)|<(https?:\\/\\/[^\\s<>\\x00]*|" + EMAIL_AUTOLINK + ")>|(" + BARE_URL + ")", "gi")
 const STARS_IN_MARKDOWN = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + "\\)|(\\*{3,})", "g")
 const INLINE_MATH_REGEX = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + String.raw`\)|(?<!\$)\$(?![\s$])([^$\n]*?[^\s$])\$(?![\d$])`, "g")
 /** 수식·그림·링크(코드 구간도) 센티널 \x00mN\x00·\x00pN\x00·\x00lN\x00 — 앞 이스케이프 센티널(\x00N\x00)의 닫는 \x00 에 'mN' 글이 이어진 꼴은 제외 */
@@ -660,8 +662,14 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
   // 맨 http(s) 주소(GFM 자동 링크)도 글자로 — escapeGfm 이 이스케이프하지 않고 내는 "https://a.kr/_x_/" 를 강조로 읽지 않는다.
   // 자동 링크 <주소>(QR 값 등)는 [주소](주소) 링크로 — 꺾쇠가 글에 남지 않는다. 인라인 코드·링크 대상 `](…)` 은 그대로
   const literal = (s: string): string => `\x00${literals.push(s) - 1}\x00`
+  // 이메일 자동 링크 <a@b.kr> 도 같다: 종전엔 꺾쇠째 글자로 찍히고 링크가 없었다
+  const mailLink = (auto: string): string => {
+    const mail = auto.replace(/\x00(\d+)\x00/g, (_, k: string) => literals[+k])
+    return `[${literal(mail)}](${literal(/^mailto:/i.test(mail) ? mail : `mailto:${mail}`)})`
+  }
   text = text.replace(BARE_URL_IN_MARKDOWN, (m: string, auto: string | undefined, url: string | undefined, at: number, s: string) => {
-    if (auto) return `[${literal(auto)}](${literal(auto)})`
+    if (auto && /^https?:/i.test(auto)) return `[${literal(auto)}](${literal(auto)})`
+    if (auto) return mailLink(auto)
     if (!url || !isGfmUrl(url, s, at + url.length)) return m
     // GFM 이 링크 밖으로 빼는 끝 문자는 돌려준다: "**문의: www.ntis.go.kr**" 의 닫는 ** 까지 주소로 가려 두 표지가 글자로 찍혔다
     const end = bareUrlEnd(url)
