@@ -266,6 +266,26 @@ function captionText(inner: string): string {
 /** 바로 아래 "---" 가 있어도 제목이 아닌 줄: 정렬 지시·그림·참고(※)·항목 부호로 시작하거나 문장("…다.", "끝.")·날짜("2026. 12. 14.")로 끝나는 줄 */
 const NOT_TITLE_RE = /^(?:<(?:center|right)>|!\[[^\]]*\]\(|[※＊□■○●◎◦ㅇ▪▸⇒☞])|[가-힣\d)\]][.。]$|\d\.\s*\([월화수목금토일]\)$/
 
+/** 바깥 | 를 쓰지 않은 표의 구분 줄: "--- | :-:". | 가 하나는 있어야 해 구분선·제목 밑줄과 겹치지 않는다 */
+const LOOSE_SEP_RE = /^ {0,3}:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$/
+const looseCells = (line: string): string[] => splitGfmRow(`|${line.trim()}`).map(c => c.replace(/\\\|/g, "|"))
+
+/** 바깥 | 를 쓰지 않은 표(GFM: "이름 | 값⏎--- | ---")를 i 줄부터 읽는다. 머리 줄과 구분 줄의 칸 수가 같아야 표다. 표가 아니면 null */
+function looseTable(lines: string[], i: number): { rows: string[][]; aligns?: CellAlign[]; end: number } | null {
+  if (i + 1 >= lines.length || !LOOSE_SEP_RE.test(lines[i + 1])) return null
+  const head = looseCells(lines[i]), sep = looseCells(lines[i + 1])
+  if (head.length < 2 || head.length !== sep.length) return null
+  const rows = [head]
+  let end = i + 2
+  // | 가 없는 줄부터는 표 밖이다(GFM 은 빈 줄까지 한 칸 행으로 본다): 표 바로 아래 붙여 쓴 문단이 칸에 들어가지 않게
+  for (; end < lines.length && !/^\s*(?:#{1,6}\s|>|`{3}|~{3})/.test(lines[end]); end++) {
+    const row = lines[end].trimStart().startsWith("|") ? splitGfmRow(lines[end]).map(c => c.replace(/\\\|/g, "|")) : looseCells(lines[end])
+    if (row.length < 2) break
+    rows.push(row)
+  }
+  return { rows, aligns: columnAligns(sep), end }
+}
+
 /** 네 칸 넘게(또는 탭으로) 들여 쓴 코드 블록 여는 줄 */
 const DEEP_FENCE_RE = /^( {4,}|[ \t]*\t[ \t]*)(`{3,}|~{3,})([^`]*)$/
 /** 인용 표지: 겹친 것까지 한 번에. ">= 90점" 은 부등호다 */
@@ -520,6 +540,12 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
       const ordered = /\d/.test(listMatch[2])
       blocks.push({ type: "list_item", text: listMatch[3].trim(), ordered, indent, marker: listMatch[2] })
       i++; continue
+    }
+
+    const loose = looseTable(lines, i)
+    if (loose) {
+      blocks.push({ type: "table", rows: loose.rows, ...(loose.aligns ? { aligns: loose.aligns } : {}) })
+      i = loose.end; continue
     }
 
     // setext 제목: 글 줄 바로 다음 줄이 "===" 이면 1단계, "---" 이면 2단계 제목(CommonMark). 종전엔 "제목\n===" 를 문단 두 개로,
