@@ -196,11 +196,15 @@ export function buildPrvText(blocks: MdBlock[]): string {
 
 
 
+export type CellAlign = "center" | "right" | undefined
+
 export interface MdBlock {
   type: "paragraph" | "heading" | "table" | "html_table" | "code_block" | "equation" | "hr" | "blockquote" | "list_item"
   text?: string
   level?: number
   rows?: string[][]
+  /** 표의 열 정렬: 구분 줄에 ":-:"·"--:" 를 적은 열만. 적은 열이 없으면 두지 않는다 */
+  aligns?: CellAlign[]
   lang?: string
   ordered?: boolean
   indent?: number
@@ -246,6 +250,12 @@ function tableDepthIndex(lines: string[]): TableDepthIndex {
   sufMin[n] = pre[n]
   for (let k = n - 1; k >= 0; k--) sufMin[k] = Math.min(pre[k], sufMin[k + 1])
   return { pre, sufMin }
+}
+
+/** 구분 줄 칸 → 열 정렬. ":--" 는 적지 않은 것과 같이 기본(양쪽) 정렬로 둔다 */
+function columnAligns(sepCells: string[]): CellAlign[] | undefined {
+  const aligns = sepCells.map((c): CellAlign => /-:\s*$/.test(c) ? (/^\s*:/.test(c) ? "center" : "right") : undefined)
+  return aligns.some(Boolean) ? aligns : undefined
 }
 
 /** <caption> 안 HTML → 표 앞 문단 글 (줄바꿈 <br> 은 빈칸, 태그를 걷는다). 문자 참조는 문단이 푼다 */
@@ -415,6 +425,7 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
     if (line.trimStart().startsWith("|")) {
       const tableRows: string[][] = []
       let sepSeen = false
+      let aligns: CellAlign[] | undefined
       while (i < lines.length && lines[i].trimStart().startsWith("|")) {
         const row = lines[i]
         // 구분행 판정 — GFM처럼 헤더 직후(2행째) 1회만 인정. 각 구분 셀은 `:?-+:?` 꼴
@@ -422,13 +433,13 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
         // 유지되고(- 필수), 본문 위치의 `| - | - |`('해당없음' 표기)는 데이터 행으로 보존
         if (tableRows.length === 1 && !sepSeen) {
           const sepCells = row.trim().replace(/^\|/, "").replace(/\|$/, "").split("|")
-          if (sepCells.every(c => /^\s*:?-+:?\s*$/.test(c))) { sepSeen = true; i++; continue }
+          if (sepCells.every(c => /^\s*:?-+:?\s*$/.test(c))) { sepSeen = true; aligns = columnAligns(sepCells); i++; continue }
         }
         const cells = splitGfmRow(row).map(c => c.replace(/\\\|/g, "|"))
         if (cells.length > 0) tableRows.push(cells)
         i++
       }
-      if (tableRows.length > 0) blocks.push({ type: "table", rows: tableRows })
+      if (tableRows.length > 0) blocks.push({ type: "table", rows: tableRows, ...(aligns ? { aligns } : {}) })
       continue
     }
 

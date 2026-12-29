@@ -35,6 +35,9 @@ export const PARA_H4 = 4
 export const PARA_CODE = 5
 export const PARA_QUOTE = 6
 export const PARA_LIST = 7
+/** 범용 생성의 표 칸 정렬(마크다운 구분 줄 ":-:"·"--:"). 쓰는 문서에만 낸다 */
+export const PARA_CELL_CENTER = 8
+export const PARA_CELL_RIGHT = 9
 
 /** HWPX 생성 시 적용할 시각 테마 (모두 선택) */
 export interface HwpxTheme {
