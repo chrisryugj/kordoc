@@ -30,6 +30,9 @@ const CALC_RE = new RegExp(
   "g",
 )
 const FACTOR_RE = new RegExp(String.raw`(${NUM})\s{0,2}(%|[가-힣]{1,3})?`, "g")
+/** 답을 비운 식이 이어진 글("854,345,000원*0.55%= 877,900,000원*2.945%=") — 뒤 금액은 앞 식의 답이 아니라 다음 식의 첫 수다.
+ *  틀린 식에서만 본다(CALC_RE 에 넣으면 큰 문서의 검수가 1.5배 느려진다) */
+const NEXT_BLANK_RE = new RegExp(String.raw`(?:\s{0,3}${MUL}\s{0,3}${FACTOR}){1,8}\s{0,3}=\s{0,3}(?![\s\d])`, "y")
 /** 산출근거 한 줄로 볼 수 있는 길이 — 넘는 줄(붙여 넣은 자료 덩어리)은 검산하지 않는다 */
 const CALC_MAX_LINE = 2000
 /** 이보다 큰 표는 합계 검사에서 뺀다(행 × 열 비용 상한) */
@@ -68,6 +71,8 @@ function checkCalc(line: string, no: number, out: BudgetLintFinding[]): void {
     // 적은 자릿수 아래 끝수는 반올림·절사 어느 쪽이든 허용 — "46천원"은 1천원, "1.9억원"은 0.1억원 단위
     const step = 10 ** -(m[2].split(".")[1]?.length ?? 0)
     if (Math.abs(expected - got) < step) continue
+    NEXT_BLANK_RE.lastIndex = (m.index ?? 0) + m[0].length
+    if (NEXT_BLANK_RE.test(line)) continue
     out.push({
       line: no, column: (m.index ?? 0) + 1, match: m[0], rule: "BUDGET_CALC_MISMATCH", severity: "error",
       message: "산출근거 곱셈 결과가 적은 금액과 다름",
