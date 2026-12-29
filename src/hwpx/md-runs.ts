@@ -302,6 +302,16 @@ function frontMatterEnd(lines: string[]): number {
   return 0
 }
 
+/**
+ * GFM 할 일 항목 "- [ ] 글"·"- [x] 글" 의 표지를 체크 상자 글자로: 파서가 한글 문서의 체크 상자를 내는 글자(☐·☑)와 같다.
+ * 한 항목에 대괄호 상자가 또 있으면("- [ ] 예 [ ] 아니오") 서식의 고르기 칸이라 그대로 둔다
+ */
+function taskItemText(text: string): string {
+  const m = /^\[([ xX])\][ \t]+(?=\S)/.exec(text)
+  if (!m || /\[[ \txX√✓v]\](?!\()/i.test(text.slice(m[0].length))) return text
+  return `${m[1] === " " ? "☐" : "☑"} ${text.slice(m[0].length)}`
+}
+
 export function parseMarkdownToBlocks(md: string): MdBlock[] {
   // CRLF/CR(Windows·구 Mac 작성 .md) → LF 정규화 — \r 잔류 시 fence/heading/list 정규식이
   // 줄 끝에서 매치 실패해 전멸한다 (chart-3: ```chart 원문이 본문으로 인쇄되는 광역 결함)
@@ -538,7 +548,7 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
         indent = listStack.length - 1
       }
       const ordered = /\d/.test(listMatch[2])
-      blocks.push({ type: "list_item", text: listMatch[3].trim(), ordered, indent, marker: listMatch[2] })
+      blocks.push({ type: "list_item", text: taskItemText(listMatch[3].trim()), ordered, indent, marker: listMatch[2] })
       i++; continue
     }
 
