@@ -15,8 +15,8 @@ import { CELL_BR } from "../table/md-escape.js"
 import { closeAtBreaks } from "../table/break-marks.js"
 import { clampSpan } from "./parser-shared.js"
 import { resetTableBudget, claimTableRows, noteFoldedCells, noteFlattenedTable, fitGfmRows, maxRowLength } from "./gen-table-budget.js"
-import { CHAR_NORMAL, CHAR_BOLD, CHAR_TABLE_HEADER, PARA_NORMAL, escapeXml, escapeTextXml, type ResolvedTheme } from "./gen-ids.js"
-import { generateRuns, decodeCharRefs, markHtmlScripts, scriptMarksToTags, stripScriptMarks, withPicWidth, parseInlineMarkdown, IMAGE_RE } from "./md-runs.js"
+import { CHAR_NORMAL, CHAR_BOLD, CHAR_TABLE_HEADER, PARA_NORMAL, PARA_CELL_CENTER, PARA_CELL_RIGHT, escapeXml, escapeTextXml, type ResolvedTheme } from "./gen-ids.js"
+import { generateRuns, decodeCharRefs, markHtmlScripts, scriptMarksToTags, stripScriptMarks, withPicWidth, parseInlineMarkdown, IMAGE_RE, type CellAlign } from "./md-runs.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { TableBfRegistry, dataCellSpec } from "./gen-table-bf.js"
 import { takeProfile, normalizeAnchor, normalizeRowAnchor, type ProfileRemap, type TableRemap } from "./gen-profile.js"
@@ -360,7 +360,7 @@ export function placeTotalRow(rows: string[][], position: TotalRowPosition): str
   return out
 }
 
-export function generateTable(rows: string[][], theme: ResolvedTheme, style: GongmunTableStyle | null = null, remap: ProfileRemap | null = null, seq = 0, images: ImageRegistry | null = null): string {
+export function generateTable(rows: string[][], theme: ResolvedTheme, style: GongmunTableStyle | null = null, remap: ProfileRemap | null = null, seq = 0, images: ImageRegistry | null = null, aligns: CellAlign[] = []): string {
   curFace = style?.faceClass ?? "hcr"
   const fitted = fitGfmRows(rows)
   // 문서 표 칸 예산을 다 썼다: 행마다 칸 글을 이어 문단으로 낸다
@@ -442,7 +442,8 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
       const centered = isHeaderRow || colCentered[colIdx]
       const paraPrId = style
         ? (centered ? (style.tblCenterParaPr ?? style.centerParaPr) : (reg ? (style.tblLeftParaPr ?? PARA_NORMAL) : PARA_NORMAL))
-        : PARA_NORMAL
+        // 공문서 표는 실측 관행대로 열 내용이 정렬을 정하고, 범용 표는 원고의 구분 줄을 따른다
+        : aligns[colIdx] === "center" ? PARA_CELL_CENTER : aligns[colIdx] === "right" ? PARA_CELL_RIGHT : PARA_NORMAL
       // <br>은 kordoc GFM 셀 규약(파서가 셀 내 개행을 <br>로 방출) — 문단 분리로 복원.
       // 셀 안 이미지 참조는 placeholder <hp:pic>로 보존 (v4.0.5 — alt 텍스트 각인이
       // 이미지 열을 빈 열로 만들어 재파싱 후행 열 트림을 유발하던 결함)

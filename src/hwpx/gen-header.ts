@@ -4,7 +4,7 @@
 
 import { type ResolvedGongmun, levelIndent, levelMarkerHeight, markerWidth, needsGaejosikAssets, usesAsteriskThird, usesReportFonts } from "./gongmun.js"
 import { KordocError, VERSION } from "../utils.js"
-import { GJ_CHAR_APPROVAL, GJ_CHAR_TITLE_BAR, GONGMUN_APPROVAL_CHAR, GONGMUN_TBL_PT, GONGMUN_TITLE_BAR_CHAR, charVariantBase } from "./gen-ids.js"
+import { PARA_CELL_CENTER, PARA_CELL_RIGHT, GJ_CHAR_APPROVAL, GJ_CHAR_TITLE_BAR, GONGMUN_APPROVAL_CHAR, GONGMUN_TBL_PT, GONGMUN_TITLE_BAR_CHAR, charVariantBase } from "./gen-ids.js"
 import { gaejosikSizes, gaejosikSpaceBefore, gaejosikChamIndent, gaejosikTocItemIndent, GAEJOSIK_COLORS } from "./gaejosik.js"
 import {
   NS_HEAD, NS_OPF, NS_HPF, NS_OCF, NS_PARA, NS_CORE,
@@ -187,7 +187,7 @@ function buildCharProperties(theme: ResolvedTheme, gongmun: ResolvedGongmun | nu
 }
 
 /** paraProperties 블록 생성 — 공문서 모드면 본문 줄간격·제목 가운데 + 항목단계 8종 추가 */
-function buildParaProperties(gongmun: ResolvedGongmun | null, listIndentVariants: Array<{ depth: number; widthHu: number }> = []): string {
+function buildParaProperties(gongmun: ResolvedGongmun | null, listIndentVariants: Array<{ depth: number; widthHu: number }> = [], cellAligns = false): string {
   if (!gongmun) {
     // 일반 경로도 어절 단위 유지(keepWord) — 종전 산출물의 실제 조판(BREAK_WORD=어절,
     // gen-ids 매핑 역전 정정 전 값)과 동일한 행동 보존. 글자 단위가 필요하면 keepWord: false.
@@ -200,6 +200,10 @@ function buildParaProperties(gongmun: ResolvedGongmun | null, listIndentVariants
       paraPr(5, { align: "LEFT", lineSpacing: 130, indent: 400, keepWord: true }),
       paraPr(6, { align: "LEFT", lineSpacing: 150, indent: 600, keepWord: true }),
       paraPr(7, { align: "LEFT", lineSpacing: 160, indent: 600, keepWord: true }),
+      ...(cellAligns ? [
+        paraPr(PARA_CELL_CENTER, { align: "CENTER", keepWord: true }),
+        paraPr(PARA_CELL_RIGHT, { align: "RIGHT", keepWord: true }),
+      ] : []),
     ]
     assertSequentialIds(base, "paraPr", 0)
     return `<hh:paraProperties itemCnt="${base.length}">\n${base.join("\n")}\n    </hh:paraProperties>`
@@ -481,11 +485,11 @@ export interface HeaderV5 {
   bodyFace: string
 }
 
-export function generateHeaderXml(theme: ResolvedTheme, gongmun: ResolvedGongmun | null, ratioVariants: number[] = [], extraBorderFills: string[] = [], extraCharPrXmls: string[] = [], listIndentVariants: Array<{ depth: number; widthHu: number }> = [], extraFonts: string[] = [], v5: HeaderV5 | null = null): string {
+export function generateHeaderXml(theme: ResolvedTheme, gongmun: ResolvedGongmun | null, ratioVariants: number[] = [], extraBorderFills: string[] = [], extraCharPrXmls: string[] = [], listIndentVariants: Array<{ depth: number; widthHu: number }> = [], extraFonts: string[] = [], v5: HeaderV5 | null = null, cellAligns = false): string {
   // 본문 한글 글꼴 — fonts.body 오버라이드 > bodyFont 프리셋(gothic=맑은 고딕)
   const bodyFace = v5?.bodyFace ?? gongmun?.fonts.body ?? (gongmun?.bodyFont === "gothic" ? "맑은 고딕" : "함초롬바탕")
   const charPropsXml = buildCharProperties(theme, gongmun, ratioVariants, extraCharPrXmls, !!v5)
-  const paraPropsXml = v5 ? buildParaPropertiesV5(gongmun!, v5.paraPrXmls) : buildParaProperties(gongmun, gongmun ? listIndentVariants : [])
+  const paraPropsXml = v5 ? buildParaPropertiesV5(gongmun!, v5.paraPrXmls) : buildParaProperties(gongmun, gongmun ? listIndentVariants : [], cellAligns)
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
 <hh:head xmlns:hh="${NS_HEAD}" xmlns:hp="${NS_PARA}" xmlns:hc="${NS_CORE}" version="1.4" secCnt="1">
   <hh:beginNum page="1" footnote="1" endnote="1" pic="1" tbl="1" equation="1"/>

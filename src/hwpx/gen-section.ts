@@ -552,7 +552,7 @@ function renderTable(block: MdBlock, ctx: SectionCtx): string {
   // parse 가 방출하지 않는 표(1×1 제목박스 등)가 있어도 서식이 밀리지 않는다.
   // 공문 프리셋(개조식·보도자료 — v5 엔진 밖)도 합계 행 위치를 같은 규칙으로, 범용 생성은 원고 그대로
   const rows = ctx.gongmun ? placeTotalRow(block.rows, resolveTotalRow(ctx.gongmun.totalRow, !!ctx.remap)) : block.rows
-  return generateTable(rows, ctx.theme, ctx.tableStyle, ctx.remap, ctx.tableSeq++, ctx.images)
+  return generateTable(rows, ctx.theme, ctx.tableStyle, ctx.remap, ctx.tableSeq++, ctx.images, block.aligns)
 }
 
 function renderHtmlTable(block: MdBlock, ctx: SectionCtx): string {

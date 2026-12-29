@@ -262,7 +262,7 @@ export async function markdownToHwpx(
   // 글은 바이트로 넘긴다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계에 걸린 대리 쌍이 U+FFFD 로 깨졌다
   const scripted = resolveScriptRuns(generateHeaderXml(theme, gongmun, fit?.variants ?? [], extraBorderFills,
     [...(remap?.charPrXmls ?? []), ...dfXmls, ...lvXmls, ...sumXmls, ...gjExtraXmls],
-    gongmunList?.indentVariants ?? [], [...(remap?.fontFaces ?? []), ...lvFonts, ...sumFonts]), sectionXml)
+    gongmunList?.indentVariants ?? [], [...(remap?.fontFaces ?? []), ...lvFonts, ...sumFonts], null, blocks.some(b => b.aligns)), sectionXml)
   zip.file("Contents/header.xml", Buffer.from(scripted.headerXml, "utf8"))
   zip.file("Contents/section0.xml", Buffer.from(scripted.sectionXml, "utf8"))
   for (const part of chartParts) zip.file(part.name, Buffer.from(part.xml, "utf8"))
