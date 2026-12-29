@@ -69,7 +69,7 @@ export function inlineReferenceLinks(md: string): string {
 }
 
 /** 줄마다 마크다운 글인가: 코드 블록과 HTML 표(칸 글은 마크다운이 아니라 글자 그대로다) 안은 아니다 */
-function proseLines(lines: string[]): boolean[] {
+export function proseLines(lines: string[]): boolean[] {
   let fence: string | null = null
   let table = 0
   return lines.map(line => {
