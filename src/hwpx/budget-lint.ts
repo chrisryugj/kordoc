@@ -18,12 +18,15 @@ const NUM = String.raw`\d[\d,]*(?:\.\d+)?`
 const MUL = String.raw`[×xX*✕]`
 /** 인자: 수 + (단위) — "21,400원", "1,400명", "12월", "15%" */
 const FACTOR = String.raw`${NUM}\s{0,2}(?:%|[가-힣]{1,3})?`
+/** 앞에 수가 이어지지 않는 자리 — "3만 5천원" 의 5 앞에는 "3만" 이 있다. "인천 5,000원" 의 "천" 은 수가 아니고, "1조" 는 모둠일 수 있어 뒤에 "억" 이 올 때만 수로 본다 */
+const NUM_START = String.raw`(?<!(?<![가-힣])[일이삼사오육칠팔구십백천만억]{0,8}[십백천만억]\s{0,2})(?<!\d\s?조\s{0,2}(?=[\d,.\s십백천]{1,20}억))`
 // 폭주 방지 — 숫자 런 첫머리에서만 시작(gongmun-lint 와 같은 원칙), 공백·곱셈 사슬 길이에 상한을 둬 시작 자리마다
 // 끝까지 훑지 않게 한다("1×" 반복·긴 공백 줄이 이차였다). 산출근거 곱은 많아야 단가·수량·기간·비율 몇 개.
 // 앞이 연산자면 더 긴 식의 뒷부분이다("400,000원 × 2명 + 200,000원 × 3명 = …", 앞 줄에서 이어지는 "+ …") — 판정하지 않는다.
-// 다만 "-"·"*" 는 앞에 글자가 없으면 목록 부호("- 200,000원 × 2회 = …")라 식의 시작이다
+// 다만 "-"·"*" 는 앞에 글자가 없으면 목록 부호("- 200,000원 × 2회 = …")라 식의 시작이다.
+// "3만 5천원 × 10명 = …" 을 "5천원" 부터 읽으면 맞는 식이 오류가 된다 — 이것도 판정하지 않는다
 const CALC_RE = new RegExp(
-  String.raw`(?<![\d,.])(?<![+−×xX✕]\s{0,8})(?<!\S\s{0,8}[\-*]\s{0,8})(${FACTOR}(?:\s{0,3}${MUL}\s{0,3}${FACTOR}){1,8})\s{0,3}=\s{0,3}(${NUM})\s{0,2}(원|천원|만원|백만원|억원)`,
+  String.raw`(?<![\d,.])${NUM_START}(?<![+−×xX✕]\s{0,8})(?<!\S\s{0,8}[\-*]\s{0,8})(${FACTOR}(?:\s{0,3}${MUL}\s{0,3}${FACTOR}){1,8})\s{0,3}=\s{0,3}(${NUM})\s{0,2}(원|천원|만원|백만원|억원)`,
   "g",
 )
 const FACTOR_RE = new RegExp(String.raw`(${NUM})\s{0,2}(%|[가-힣]{1,3})?`, "g")
@@ -55,10 +58,11 @@ function checkCalc(line: string, no: number, out: BudgetLintFinding[]): void {
       let v = toNum(f[1])
       if (unit === "%") v /= 100
       else if (Object.hasOwn(MONEY_UNIT, unit)) { v *= MONEY_UNIT[unit]; money = true }
+      else if (/^[십백천만억]/.test(unit)) v = NaN // "2천명"·"2천만원" — 수를 "2" 까지만 읽었으니 판정하지 않는다
       product *= v
     }
     // 금액 인자가 하나도 없으면(인원 × 횟수 = …원) 단위를 알 수 없어 판정하지 않는다
-    if (!money) continue
+    if (!money || Number.isNaN(product)) continue
     const expected = product / MONEY_UNIT[m[3]]
     const got = toNum(m[2])
     // 적은 자릿수 아래 끝수는 반올림·절사 어느 쪽이든 허용 — "46천원"은 1천원, "1.9억원"은 0.1억원 단위
