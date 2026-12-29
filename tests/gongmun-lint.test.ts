@@ -29,6 +29,20 @@ describe("공문서 표기법 검수", () => {
     assert.equal(rulesOf("금113,560원(금일십일만삼천오백육십원)").length, 0, "한글 병기까지 갖춘 금액은 무위반")
   })
 
+  it("오탐 가드: 보조금·지금·요일 뒤 숫자는 '금' 붙여쓰기 대상이 아님", () => {
+    for (const t of ["보조금 2억 원을 교부함", "지원금 300,000원 지급", "지금 3개 부서가 참여함", "월·수·금 10:00∼12:00", "매주 월, 수, 금 3회 운영"]) {
+      assert.ok(!rulesOf(t).includes("MONEY_GEUM_SP"), t)
+    }
+    for (const t of ["계약금액: 금 5,000,000원", "일금 300,000원정", "채권최고액 금 1억 3,000만 원", "피해액 금 2,000여만 원"]) {
+      assert.ok(rulesOf(t).includes("MONEY_GEUM_SP"), t)
+    }
+  })
+
+  it("오탐 가드: 오전 4시간은 시각이 아님", () => {
+    assert.deepEqual(rulesOf("교육은 오전 4시간, 오후 4시간으로 운영함"), [])
+    for (const t of ["오전 9시부터", "오후 2시30분", "오후 2시 간담회"]) assert.ok(rulesOf(t).includes("TIME_AMPM"), t)
+  })
+
   it("붙임·물결표·외국어 우선·쌍점", () => {
     assert.ok(rulesOf("붙임: 계획서 1부.").includes("BUNIM_COLON"))
     assert.ok(rulesOf("2. 20.∼2. 24.까지 운영").includes("KKAJI_DUP"))
