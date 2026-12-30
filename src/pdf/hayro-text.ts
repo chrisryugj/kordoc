@@ -12,6 +12,8 @@ import type { PdfTextItem } from "./text-line.js"
 import type { InvisibleReason } from "../invisible-text.js"
 import { pdfString } from "./hayro-meta.js"
 import { uprightTurn, turnedTransform, type PageTurn } from "./page-rotation.js"
+import { blankGlyphs } from "./symbol-glyphs.js"
+import { BLANK_CODE, BLANK_MAX, BLANK_MIN, isBlankGlyph, NUL_BLANK_CODE } from "./quality.js"
 
 export const EV = { GLYPH: 1, SAVE: 2, RESTORE: 3, BEGIN_TEXT: 4, END_TEXT: 5, FONT: 6, XOBJECT: 7, MARK_BEGIN: 8, MARK_END: 9,
   CLIP_PUSH: 10, CLIP_POP: 11, RUN_END: 12, TEXT_MATRIX: 13, PATH: 20, IMAGE: 21, FORM_BEGIN: 22, FORM_END: 23, FONT_KEY: 24,
@@ -43,6 +45,8 @@ export function eventLength(ev: ArrayLike<number>, i: number): number {
   return FIXED[t] ?? 1
 }
 const UNITS_PER_EM = 1000
+/** 유니코드가 있어도 글자를 알 수 없는 것: 제어 문자·대체 문자(U+FFFD) */
+const LOST_CHAR = /^[\p{Cc}\ufffd]$/u
 const TRACKING = 0.102, NOT_A_SPACE = 0.03, NEGATIVE = -0.2, IN_FLOW_MIN = 0.102, IN_FLOW_MAX = 0.6, VERTICAL_SHIFT = 0.25
 /** pdfjs getCharUnicodeCategory 의 식 — 1번째 묶음이 공백 글자, 3번째 묶음이 서식 문자 */
 const SPECIAL_CHAR = /^(\s)|(\p{Mn})|(\p{Cf})$/u
@@ -138,26 +142,30 @@ export const MAX_GLYPH_TEXT = 32
 /**
  * 사건열을 한 번 훑는다: 글리프가 가리키는 여러 글자 매김(문자열 표)을 앞 MAX_GLYPH_TEXT 자로 자르고(제자리, clipped 는 자른 문자열 수),
  * /ActualText 묶음이 있나(hasActualText, 없으면 applyActualText 를 건너뛴다), 글자·경로·그림·폼 그리기가 하나라도 있나(hasDraw),
- * 보이지 않는 글자가 있나(faint)를 센다
+ * 보이지 않는 글자가 있나(faint), 제어 문자로 적은 글자가 있나(hasControl)를 센다. 공백 자리표시(quality.ts)와 같은 코드는 모르는 글자(U+FFFD)로 바꾼다
  */
-function prepareEvents(ev: ArrayLike<number>, strs: string[]): { clipped: number; hasActualText: boolean; hasDraw: boolean; faint: boolean } {
+function prepareEvents(ev: ArrayLike<number> & { [i: number]: number }, strs: string[]): { clipped: number; hasActualText: boolean; hasDraw: boolean; faint: boolean; hasControl: boolean } {
   let clipped = 0
   let hasActualText = false
   let hasDraw = false
   let faint = false
+  let hasControl = false
   let seen: Set<number> | undefined
   for (let i = 0; i < ev.length; i += eventLength(ev, i)) {
     const t = ev[i]!
     if (t === GLYPH) {
       hasDraw = true
       if (!faint && glyphInvisibility(ev, i)) faint = true
+      if (isBlankGlyph(ev[i + 1] || ev[i + 2]!)) ev[i + 1] = 0xfffd
       const cp = ev[i + 1]!
+      if (isControlCode(cp)) hasControl = true
       if (cp < 0) {
         const k = -cp - 1
         seen ??= new Set<number>()
         if (!seen.has(k)) {
           seen.add(k)
-          const s = strs[k]
+          const s = strs[k]?.replace(/[\u2065\u1fff]/g, "\ufffd")
+          if (s !== undefined) strs[k] = s
           if (s !== undefined && s.length > MAX_GLYPH_TEXT) {
             const chars = Array.from(s)
             if (chars.length > MAX_GLYPH_TEXT) {
@@ -173,14 +181,60 @@ function prepareEvents(ev: ArrayLike<number>, strs: string[]): { clipped: number
       hasDraw = true
     }
   }
-  return { clipped, hasActualText, hasDraw, faint }
+  return { clipped, hasActualText, hasDraw, faint, hasControl }
+}
+
+/** 공개 PDF 1,118개에서 공백 글리프가 매핑된 제어 문자는 이 범위뿐이라 나머지(U+000E~001F·C1)는 손대지 않는다. U+0000 은 사건열에 0x110000 으로 온다 (0 은 "유니코드 없음") */
+const isControlCode = (cp: number) => cp >= 1 && cp <= 8 || cp === 0x110000
+
+/** 문서의 폰트마다 글리프가 공백인지 판정하는 함수. Type3 은 restoreControlSpaces 몫이라 null */
+type IsBlank = (gid: number, width: number, code: number) => boolean
+const blankFonts = new WeakMap<HayroDoc, Map<string, IsBlank | null>>()
+
+/**
+ * 글리프 윤곽이 비었으면 공백이다(폭이 0 에 가까운 글리프는 띄어쓰기가 아니다). 윤곽을 읽지 못하는 폰트(CFF·Type1)는 공백으로 정해진 글자 코드이고
+ * (Type0 은 CID 1, 그 밖은 32), 공백으로 매핑된 글리프가 따로 없고, 폭이 공백 범위일 때만이다. "i"·"," 도 폭은 공백과 같다
+ */
+function blankTest(doc: HayroDoc, key: string): IsBlank | null {
+  try {
+    const info = hayroFontInfo(doc, key)
+    if (!info || info.subtype === "Type3") return null
+    const empty = blankGlyphs(doc.fontFile(key))
+    if (empty) return (gid, width) => width >= BLANK_MIN && empty(gid)
+    const space = info.composite ? 1 : 32
+    if (info.toUnicode.some(([, u]) => u === " ") || info.differences.some(([code, name]) => code === space && name !== "space")) return null
+    return (_, width, code) => code === space && width >= BLANK_MIN && width <= BLANK_MAX
+  } catch { return null } // 폰트 정보를 못 읽으면 글자를 바꾸지 않는다
+}
+
+/**
+ * ToUnicode 가 제어 문자(U+0000~0008)로 매핑한 공백 글리프를 공백 자리표시(quality.ts)로 바꾼다(제자리). 제어 문자는 뒤에서 지워져
+ * 낱말이 붙었다("데이터 거버넌스" → "데이터거버넌스")
+ */
+function restoreBlankGlyphs(doc: HayroDoc, ev: ArrayLike<number> & { [i: number]: number }, strs: string[]): void {
+  let fonts = blankFonts.get(doc)
+  if (!fonts) blankFonts.set(doc, fonts = new Map())
+  const saved: string[] = []
+  let font = ""
+  for (let i = 0; i < ev.length; i += eventLength(ev, i)) {
+    const t = ev[i]!
+    if (t === EV.SAVE || t === EV.FORM_BEGIN) saved.push(font)
+    else if (t === EV.RESTORE || t === EV.FORM_END) font = saved.pop() ?? font
+    else if (t === EV.FONT) font = `hy_${strs[ev[i + 1]!] ?? ""}`
+    else if (t === EV.FONT_KEY) font = strs[ev[i + 1]!] || font
+    else if (t === GLYPH && isControlCode(ev[i + 1]!)) {
+      if (!fonts.has(font)) fonts.set(font, blankTest(doc, font))
+      if (fonts.get(font)?.(ev[i + 14]!, ev[i + 15]!, ev[i + 2]!)) ev[i + 1] = ev[i + 1] === 0x110000 ? NUL_BLANK_CODE : BLANK_CODE
+    }
+  }
 }
 
 /** 쪽(1부터)의 글 조각과 사건열 */
 export function hayroTextPage(doc: HayroDoc, pageNumber: number, diagonals?: Map<number, string>): HayroTextPage {
   const { events, strings, cut, ops, aborted, decodeLimits } = doc.events(pageNumber - 1)
   // /ActualText 로 바꾼 글(묶음 하나에 한 번씩 싣는다)은 자르지 않게 그 앞에서 자른다
-  const { clipped: clippedGlyphTexts, hasActualText, hasDraw, faint } = prepareEvents(events, strings)
+  const { clipped: clippedGlyphTexts, hasActualText, hasDraw, faint, hasControl } = prepareEvents(events, strings)
+  if (hasControl) restoreBlankGlyphs(doc, events, strings)
   if (hasActualText) applyActualText(events, strings)
   const context = cut || aborted || decodeLimits || clippedGlyphTexts ? undefined : diagonals
   const page = buildItems(events, strings, doc.pageView(pageNumber - 1), doc.pageRotate(pageNumber - 1), pageNumber, context)
@@ -197,7 +251,7 @@ export function hayroFontInfo(doc: HayroDoc, key: string): HayroFontInfo | null 
 }
 
 /** gaps: 공백 글리프 없이 글자 틈만으로 낱말을 가른 자리마다 [str 순번, 틈 시작, 틈 끝](조각 시작에서 잰 진행 거리). tight: 낱말 안 글자 틈의 최댓값(글자 크기 배) */
-interface Item { str: string[]; t: number[]; fontName: string; gaps?: number[]; tight: number }
+interface Item { str: string[]; t: number[]; fontName: string; gaps?: number[]; tight: number; lost?: Array<[at: number, code: number, x1: number, x2: number]>; ambiguous?: boolean }
 
 /**
  * pdfjs textContentItem 의 값 가운데 조각을 끊어도(flush) 다음 조각을 열 때까지 남는 것 — 끝자리·폭·배율·높이·글자 크기·글꼴.
@@ -477,6 +531,7 @@ function buildItems(ev: ArrayLike<number>, strs: string[], view: number[], rotat
   let font: string | null = null, res: string | null = null, size = 0
   const stack: Array<[string | null, string | null, number]> = []
   let item: Item | null = null
+  let skipped = false
   let visibility = 0, frontLabel = false, firstFaint = -1, lastFaint = -1, faintCount = 0
   let firstMedium = -1, lastMedium = -1, mediumCount = 0
   let lastUnderlay = -1, underlayCount = 0, underlayStart = 0, coverEnd = 0
@@ -508,6 +563,13 @@ function buildItems(ev: ArrayLike<number>, strs: string[], view: number[], rotat
       faintCount++
     }
     if (item.gaps) it.gaps = wordGaps(item.str, item.gaps, item.tight)
+    // 호환 문자를 풀거나 방향을 바꾼 조각은 위치가 어긋나 기록하지 않는다
+    if (item.lost && it.str === item.str.join("")) {
+      const starts: number[] = []
+      let at = 0
+      for (const u of item.str) { starts.push(at); at += u.length }
+      it.lost = { text: it.str, at: item.lost.map(([k]) => starts[k]!), codes: item.lost.map(([, code]) => code), spans: item.lost.map(([, , x1, x2]) => [x1, x2]), ambiguous: item.ambiguous }
+    }
     if (eol) it.hasEOL = true
     items.push(it)
     item = null
@@ -606,7 +668,12 @@ function buildItems(ev: ArrayLike<number>, strs: string[], view: number[], rotat
       // pdfjs getCharUnicodeCategory — 첫 글자가 공백이면 공백 글자, 서식 문자(\p{Cf})는 자리째 건너뛴다.
       // ToUnicode 가 U+0000 으로 매긴 글자(cp 0x110000)는 pdfjs 처럼 글자로 둔다
       const cat = SPECIAL_CHAR.exec(u)
-      if (!u || cat?.[1]) { saveLastChar(" "); continue }
+      if (!u || cat?.[1]) {
+        // 유니코드를 몰라 글자 코드를 글자로 썼는데 그 코드가 공백 문자다: 글자인지 공백인지 몰라 깨진 글자 수를 셀 수 없다. 바로 뒤 조각도
+        // 단어의 뒷부분일 수 있다("Volume 14" 에서 "ume 14" 만 채워졌다)
+        if (cp === 0) { skipped = true; if (item) item.ambiguous = true }
+        saveLastChar(" "); continue
+      }
       if (cat?.[3]) continue
       // pdfjs isZeroWidthDiacritic — 결합 문자(\p{Mn})는 자리 비교 없이 지금 조각에 붙이고 폭은 0 이다(크레이트 Pj::glyph 도 나아가지 않는다)
       const diacritic = !!cat?.[2]
@@ -659,10 +726,17 @@ function buildItems(ev: ArrayLike<number>, strs: string[], view: number[], rotat
         if (visibility === 2) frontLabel = !!font && !!res && font !== `hy_${res}`
         tci.fontName = item.fontName; tci.width = tci.totalWidth = 0; tci.height = Math.hypot(t[2]!, t[3]!); tci.scale = scale(); tci.fs = fs
       } else if (visibility !== ev[i + 13]) visibility = 0
+      if (skipped) { item.ambiguous = true; skipped = false }
       tci.width += sdx
       // 폭이 0 인 글자는 끝자리(prevTransform)를 바꾸지 않는다
       if (sdx) tci.prev = [t[0]!, t[1]!, t[2]!, t[3]!, endX, endY]
       if (saveLastChar(u)) item.str.push(" ")
+      // 객체 번호가 없는 폰트는 다른 폼의 폰트와 열쇠(자원 이름)가 겹칠 수 있어 기록하지 않는다
+      if ((cp === 0 || LOST_CHAR.test(u)) && font !== `hy_${res}`) {
+        ;(item.lost ??= []).push([item.str.length, ev[i + 2]!, t[4]!, endX])
+        // 숨긴 글을 채우면 숨긴 글 알림(invisible.ts)이 본문에서 그 글을 찾지 못한다. 짙은 바탕 위의 흰 글자도 숨긴 글과 가르지 않고 뺀다
+        if (glyphInvisibility(ev, i)) item.ambiguous = true
+      }
       item.str.push(u)
     } else if (frontLabel && (type === EV.PATH || type === EV.IMAGE)) frontLabel = false
   }

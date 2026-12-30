@@ -7,7 +7,7 @@
 
 import { latinSoftWrap } from "./cell-text.js"
 import type { IRBlock, IRTable } from "../types.js"
-import { stripControlChars } from "./quality.js"
+import { blankGlyphsToSpaces, stripControlChars } from "./quality.js"
 import { collapseEvenSpacing } from "./text-line.js"
 import { wrapJoiner } from "./line-wrap.js"
 import { FRAME_TITLE_BLOCKS } from "./table-meta.js"
@@ -38,13 +38,14 @@ const CHOSEONG_COMPAT = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍ�
 const normalizeLoneChoseong = (text: string): string =>
   /[\u1100-\u1112]/.test(text) ? text.replace(/[\u1100-\u1112](?![\u1160-\u11A7\uD7B0-\uD7C6])/g, c => CHOSEONG_COMPAT[c.charCodeAt(0) - 0x1100]) : text
 
-const cleanChars = (text: string): string => normalizeLoneChoseong(normalizeAraea(stripNoUnicodeGlyph(stripControlChars(text))))
+const cleanChars = (text: string): string => normalizeLoneChoseong(normalizeAraea(stripNoUnicodeGlyph(stripControlChars(blankGlyphsToSpaces(text)))))
 
 /** 블록 트리의 텍스트에서 비표시 제어문자 제거 + 조합형 가운뎃점 정규화 (in-place, 셀 blocks 포함) */
 export function sanitizeBlockControlChars(blocks: IRBlock[]): void {
   for (const b of blocks) {
     if (b.text) b.text = cleanChars(b.text)
     if (b.table) {
+      if (b.table.caption) b.table.caption = cleanChars(b.table.caption)
       for (const row of b.table.cells) {
         for (const cell of row) {
           if (cell.text) cell.text = cleanChars(cell.text)

@@ -311,10 +311,12 @@ export interface ParseOptions {
    *    않고 NEEDS_OCR·SKIPPED_IMAGE 경고만.
    *  - `false`: 끈다.
    *  - `true`: 내장 엔진(PP-OCRv5 korean, ~18MB 자동 다운로드)으로 OCR 필요 판정
-   *    페이지만 인식 (스캔 페이지·글꼴 매핑 깨진 페이지·스캔에 다른 프로그램의 OCR 글을 숨은 글자층으로 얹은 페이지). 정상 페이지는 파싱 결과 유지.
+   *    페이지만 인식 (스캔 페이지·글꼴 매핑 깨진 페이지·스캔에 다른 프로그램의 OCR 글을 숨은 글자층으로 얹은 페이지). 정상 페이지는 파싱 결과를 유지하되
+   *    유니코드를 모르는 글자가 든 줄만 읽어 그 글자를 채운다.
    *  - `"force"`: 전 페이지를 내장 엔진으로 강제 OCR.
    *  - 함수: 사용자 제공 OcrProvider (Claude Vision·Tesseract 등) — 판정은 `true`와 동일. OCR 할 쪽은 쪽 전체를, 텍스트층이 멀쩡한 쪽의
-   *    글 없는 그림은 그림 영역마다 잘라 PNG 로 넘기고 결과를 그 그림 자리(표 칸 안 그림이면 그 칸 안)에 넣는다. */
+   *    글 없는 그림은 그림 영역마다 잘라 PNG 로 넘기고 결과를 그 그림 자리(표 칸 안 그림이면 그 칸 안)에 넣는다. 유니코드를 모르는 글자가
+   *    든 줄도 하나씩 잘라 넘긴다(문서마다 1,000줄까지. 200줄을 넘는 쪽은 읽지 않는다). */
   ocr?: boolean | "force" | OcrProvider
   /** 실험적 스캔 전처리(기본 끔). 전체 쪽 OCR 입력의 워터마크를 약하게 한다.
    *  내장 OCR은 보정한 쪽의 글머리 기호를 원본에서 확인하고 ocrLines의 같은 행을 왼쪽부터 정렬한다.
@@ -561,6 +563,7 @@ export type WarningCode =
   | "SKIPPED_IMAGE"
   | "SKIPPED_OLE"
   | "TRUNCATED_TABLE"
+  /** 유니코드를 모르는 글자를 OCR 로 읽지 못해 텍스트층을 그대로 냈다 (쪽마다 하나) */
   | "OCR_FALLBACK"
   | "UNSUPPORTED_ELEMENT"
   | "BROKEN_ZIP_RECOVERY"
@@ -570,6 +573,7 @@ export type WarningCode =
   | "LENIENT_CFB_RECOVERY"
   | "NEEDS_OCR"
   | "OCR_FAILED"
+  /** 쪽 전체를 OCR 로 읽었거나(문서에 하나), 유니코드를 모르는 글자만 OCR 로 채웠다(쪽마다 하나, 채운 글자 수) */
   | "OCR_APPLIED"
   | "OCR_LOW_CONF"
   /** 붉은 도장(직인·간인)이 찍힌 자리를 붉은 잉크를 빼고 읽었다. 도장 글은 결과에 없다 (쪽마다 하나) */
@@ -1038,11 +1042,14 @@ export interface FormResult {
 // ─── OCR 프로바이더 ─────────────────────────────────
 
 /** 사용자 제공 OCR 함수 — 페이지 이미지를 받아 텍스트 반환.
- *  PDF 경로는 항상 "image/png", 이미지 직접 입력 경로는 PNG·JPEG·WebP 면 원본 그대로, 그 밖(TIFF·GIF·AVIF·HEIC·BMP·PCX·DCX)은 해당 페이지를 PNG 로 변환해 전달. */
+ *  PDF 경로는 항상 "image/png", 이미지 직접 입력 경로는 PNG·JPEG·WebP 면 원본 그대로, 그 밖(TIFF·GIF·AVIF·HEIC·BMP·PCX·DCX)은 해당 페이지를 PNG 로 변환해 전달.
+ *  area 는 넘긴 이미지의 범위 — 쪽 전체("page"), 쪽 안의 그림("image"), 글 한 줄("line"). VLM 처럼 범위마다 프롬프트를 바꿀 때 쓴다.
+ *  이미지 파일과 HWP·HWPX 에 삽입된 그림은 "page" 로 넘긴다. */
 export type OcrProvider = (
   pageImage: Uint8Array,
   pageNumber: number,
-  mimeType: "image/png" | "image/jpeg" | "image/webp"
+  mimeType: "image/png" | "image/jpeg" | "image/webp",
+  area?: "page" | "image" | "line"
 ) => Promise<string>
 
 // ─── Watch 모드 ─────────────────────────────────────

@@ -18,6 +18,8 @@ export const NO_UNICODE = ""
 type Point = OutlinePoint // x, y, 곡선 위 점(on-curve)
 type Outline = GlyphOutline
 
+/** 폰트 하나의 글리프 수 상한 (maxp.numGlyphs 는 16비트) */
+const MAX_GLYPHS = 0xffff
 const u16 = (b: Uint8Array, o: number): number => (b[o] << 8) | b[o + 1]
 const i16 = (b: Uint8Array, o: number): number => { const v = u16(b, o); return v & 0x8000 ? v - 0x10000 : v }
 const u32 = (b: Uint8Array, o: number): number => ((b[o] << 24) >>> 0) + (b[o + 1] << 16) + (b[o + 2] << 8) + b[o + 3]
@@ -58,6 +60,19 @@ function glyphId(b: Uint8Array, cmap: number, code: number): number {
     }
   }
   return -1
+}
+
+/** TrueType 글리프에 윤곽이 없는지 판정하는 함수. CFF 처럼 loca 가 없는 폰트면 undefined. 폰트 파일 대신 loca 만 메모리에 둔다 */
+export function blankGlyphs(b: Uint8Array): ((gid: number) => boolean) | undefined {
+  const t = tableDir(b), head = t.get("head"), at = t.get("loca")
+  if (head === undefined || at === undefined) return undefined
+  const size = i16(b, head + 50) === 1 ? 4 : 2
+  const loca = b.slice(at, at + size * (MAX_GLYPHS + 1))
+  return gid => {
+    const k = size * gid
+    if (k + 2 * size > loca.length) return false
+    return size === 4 ? u32(loca, k) === u32(loca, k + 4) : u16(loca, k) === u16(loca, k + 2)
+  }
 }
 
 /** TrueType 단순 글리프 윤곽 — 합성 글리프·CFF 글꼴은 읽지 않는다 */

@@ -13,10 +13,12 @@
  */
 
 import type { IRBlock, OcrPageLines, OcrProvider, ParseWarning } from "../types.js"
+import { isBlankRgba } from "../image/blank.js"
 import { UNRULED_REGION_TABLES } from "../pdf/ocr-region-merge.js"
 import { deskewPage } from "./deskew.js"
-import { type OcrItem, type OcrPageStats, type OcrTuning, type PageRecognizer } from "./engine.js"
+import { type OcrEngine, type OcrItem, type OcrPageStats, type OcrTuning, type PageRecognizer } from "./engine.js"
 import { tryImport } from "./engine-load.js"
+import { WEAK_LINE_SCORE } from "./engine-params.js"
 import { SharedClock, withPageTimeout } from "./fetch-gate.js"
 import { ocrIrText, ocrItemsToBlocks, type PageOps } from "./ocr-blocks.js"
 import type { PageImageSink, PageRaster } from "./page-images.js"
@@ -40,6 +42,12 @@ type Pdfium = typeof import("@hyzyla/pdfium")
 /** PDF 좌표(pt, 아래가 0) 의 그림 영역 */
 interface Region { x1: number; y1: number; x2: number; y2: number }
 interface Raster { rgba: Uint8Array; width: number; height: number }
+/** 한 줄로 읽을 영역. glyphs 는 그려졌는지 확인할 글자의 가로 범위 */
+export interface LineRegion extends Region { glyphs: Array<[x1: number, x2: number]> }
+/** 읽은 글과, glyphs 마다 그 자리에 아무것도 그려지지 않았는지. weak 는 내장 OCR 의 확신도가 낮은 줄, error 는 읽지 못한 이유 */
+export interface LineRead { text: string; blank: boolean[]; weak?: boolean; error?: string }
+/** 줄 읽기가 잇따라 이만큼 실패하면 남은 줄도 같다고 본다. 요청 한도 같은 한 번의 실패로는 멈추지 않는다 */
+const MAX_LINE_FAILURES = 3
 
 const loadPdfium = () => tryImport<Pdfium>("@hyzyla/pdfium", () => import("@hyzyla/pdfium"), "OCR")
 const reason = (e: unknown) => e instanceof Error ? e.message : String(e)
@@ -130,6 +138,75 @@ export async function runPdfOcr(
   return result
 }
 
+/** 글줄 상자(PDF 좌표)만 잘라 읽는다. 문서는 한 번만 연다 */
+export class RegionReader {
+  /** 잇따라 실패했거나 제한 시간 동안 OCR 이 한 번도 답하지 않았다. 뒤 쪽도 읽지 않는다 */
+  stopped = false
+  private failures = 0
+  private answers = 0
+
+  private constructor(
+    private readonly lib: { destroy(): void }, private readonly doc: import("@hyzyla/pdfium").PDFiumDocument,
+    private readonly mode: OcrMode, private readonly engine: OcrEngine | null, private readonly tuning: Readonly<OcrTuning>,
+  ) {}
+
+  /** 환경 오류(의존성·모델)는 그대로 던진다 */
+  static async open(buffer: ArrayBuffer, mode: OcrMode, config: Readonly<BuiltinOcrConfig>): Promise<RegionReader> {
+    const pdfium = await loadPdfium(), engine = mode === "builtin" ? await openOcrEngine(config) : null
+    const lib = await pdfium.PDFiumLibrary.init()
+    try { return new RegionReader(lib, await lib.loadDocument(new Uint8Array(buffer)), mode, engine, config.tuning) } catch (e) { lib.destroy(); throw e }
+  }
+
+  /** 쪽(1부터)의 상자마다 읽은 글. 못 읽은 상자는 빈 글과 이유를 낸다 */
+  async read(pageNo: number, regions: LineRegion[]): Promise<LineRead[]> {
+    const late = `OCR 페이지 ${pageNo} 타임아웃 (${PAGE_TIMEOUT_MS / 1000}초)`
+    const out = regions.map((): LineRead => ({ text: "", blank: [], error: late })), answers = this.answers
+    try { await withPageTimeout(this.readPage(pageNo, regions, out, performance.now() + PAGE_TIMEOUT_MS), PAGE_TIMEOUT_MS, late) } catch (e) {
+      for (const r of out) if (r.error) r.error = reason(e)
+      this.stopped ||= this.answers === answers
+    }
+    return [...out]
+  }
+
+  /** 읽은 줄을 out 에 담는다. 제한 시간을 넘긴 쪽은 읽던 줄까지만 읽고 멈춘다 */
+  private async readPage(pageNo: number, regions: LineRegion[], out: LineRead[], until: number): Promise<void> {
+    const page = this.doc.getPage(pageNo - 1), { originalWidth: w, originalHeight: pdfH } = page.getOriginalSize(), { scale } = renderScale(w, pdfH)
+    const { data, width, height } = await page.render({ scale, render: retainPdfiumRgba })
+    if (this.mode === "builtin") swapRedBlue(data)
+    for (const [n, r] of regions.entries()) {
+      if (performance.now() >= until) return
+      const cut = cropRegion({ rgba: data, width, height }, pdfH, height / pdfH, r)
+      // 줄 전체가 비었으면 숨긴 글이거나 폰트를 그리지 못한 것이라 공백이라고 볼 수 없다
+      if (!cut || isBlankRgba(cut.rgba)) { out[n] = { text: "", blank: [] }; continue }
+      const blank = r.glyphs.map(([x1, x2]) => isBlankSpan(cut, x1 * height / pdfH - cut.x0, x2 * height / pdfH - cut.x0))
+      if (blank.every(Boolean)) { out[n] = { text: "", blank }; continue }
+      const line = await this.readLine(cut, pageNo).catch((e): Omit<LineRead, "blank"> => ({ text: "", error: reason(e) }))
+      if (performance.now() >= until) return // 늦은 답이 다음 쪽의 실패 횟수에 섞이지 않게 버린다
+      out[n] = { ...line, blank }
+      if (!line.error) { this.answers++; this.failures = 0; continue }
+      if (++this.failures < MAX_LINE_FAILURES) continue
+      this.stopped = true
+      for (const rest of out.slice(n + 1)) rest.error = line.error
+      return
+    }
+  }
+
+  private async readLine(cut: Raster, pageNo: number): Promise<Omit<LineRead, "blank">> {
+    if (this.mode !== "builtin") {
+      const text: unknown = await this.mode(await rasterPng(cut), pageNo, "image/png", "line")
+      if (typeof text !== "string") throw new Error("OCR 함수가 글을 돌려주지 않았습니다")
+      return { text }
+    }
+    const [line] = await this.engine!.recognizeLines(cut.rgba, cut.width, [{ x: 0, y: 0, w: cut.width, h: cut.height }], this.tuning)
+    return line && line.confidence >= this.tuning.textScore ? { text: line.text, weak: line.confidence < WEAK_LINE_SCORE } : { text: "" }
+  }
+
+  close(): void {
+    this.doc.destroy()
+    this.lib.destroy()
+  }
+}
+
 /** 쪽 하나를 그려 읽는다 — wantRaster 면 읽은 래스터도 돌려준다 (pageImages) */
 export async function ocrOnePage(
   page: Pick<import("@hyzyla/pdfium").PDFiumPage, "getOriginalSize" | "render">, pageNo: number, mode: OcrMode, engine: PageRecognizer | null, warnings: ParseWarning[],
@@ -203,11 +280,16 @@ function dropRereadLines(chosen: Array<{ r: Region; own: OcrItem[] }>, scale: nu
   }
 }
 
+type Sharp = (input: Uint8Array, opts: { raw: { width: number; height: number; channels: number } }) => { png(): { toBuffer(): Promise<Buffer> } }
+
+async function rasterPng({ rgba, width, height }: Raster): Promise<Uint8Array> {
+  const mod = await tryImport("sharp", () => import("sharp") as unknown as Promise<{ default?: Sharp } & Sharp>, "OCR"), sharp: Sharp = typeof mod === "function" ? mod : (mod as { default?: Sharp }).default ?? mod
+  return new Uint8Array(await sharp(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer())
+}
+
 /** 사용자 프로바이더 — PNG 로 넘기고 받은 글을 문단 하나로. 텍스트층이 멀쩡한 쪽은 그림 영역마다 잘라 넘기고 그 영역 상자를 단다 —
  *  그림 영역 병합은 영역 안 상자가 있는 블록만 받는다(#225) */
 async function readByProvider(ocr: OcrProvider, page: Raster, pageNo: number, pdfH: number, regions?: Region[], filter?: WatermarkFilter): Promise<IRBlock[]> {
-  type Sharp = (input: Uint8Array, opts: { raw: { width: number; height: number; channels: number } }) => { png(): { toBuffer(): Promise<Buffer> } }
-  const mod = await tryImport("sharp", () => import("sharp") as unknown as Promise<{ default?: Sharp } & Sharp>, "OCR"), sharp: Sharp = typeof mod === "function" ? mod : (mod as { default?: Sharp }).default ?? mod
   const parts: Array<Raster & { bbox?: IRBlock["bbox"] }> = regions
     ? regions.flatMap(r => {
         const cut = cropRegion(page, pdfH, page.height / pdfH, r)
@@ -216,7 +298,7 @@ async function readByProvider(ocr: OcrProvider, page: Raster, pageNo: number, pd
     : [{ ...page, rgba: filter?.apply(page.rgba, page.width, page.height, "provider") ?? page.rgba }]
   const blocks: IRBlock[] = []
   for (const { rgba, width, height, bbox } of parts) {
-    const png = await sharp(rgba, { raw: { width, height, channels: 4 } }).png().toBuffer(), text = (await ocr(new Uint8Array(png), pageNo, "image/png")).trim()
+    const text = (await ocr(await rasterPng({ rgba, width, height }), pageNo, "image/png", regions ? "image" : "page")).trim()
     if (text) blocks.push({ type: "paragraph", text: ocrIrText(text), pageNumber: pageNo, ...(bbox && { bbox }) })
   }
   return blocks
@@ -269,6 +351,13 @@ function cropRegion({ rgba, width, height }: Raster, pdfH: number, scale: number
   const crop = new Uint8Array(w * h * 4)
   for (let y = 0; y < h; y++) crop.set(rgba.subarray(((y0 + y) * width + x0) * 4, ((y0 + y) * width + x0 + w) * 4), y * w * 4)
   return { rgba: crop, width: w, height: h, x0, y0 }
+}
+
+/** 가로 x1~x2 의 가운데 5분의 3이 비었는지. 양 끝은 이웃 글자가 걸칠 수 있어 뺀다 */
+function isBlankSpan({ rgba, width, height }: Raster, x1: number, x2: number): boolean {
+  const from = Math.max(0, Math.ceil(x1 + (x2 - x1) / 5)), to = Math.min(width, Math.floor(x2 - (x2 - x1) / 5)), span = new Uint8Array(Math.max(0, to - from) * height * 4)
+  for (let y = 0; y < height && to > from; y++) span.set(rgba.subarray((y * width + from) * 4, (y * width + to) * 4), y * (to - from) * 4)
+  return span.length > 0 && isBlankRgba(span)
 }
 
 const inRegion = (it: OcrItem, r: Region, scale: number, h: number): boolean => {
