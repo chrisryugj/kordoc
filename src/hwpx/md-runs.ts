@@ -17,7 +17,7 @@ import { inlineMatches, isMaskStars, stripInline } from "./md-emphasis.js"
 import { plainScripts } from "../script-tags.js"
 import { leadsWithDate } from "../shared/numbering.js"
 import { imageRefUrl, MD_IMAGE_REF_RE } from "../shared/image-ref.js"
-import { isParenNote, taskItemText } from "../shared/md-marks.js"
+import { frontMatterEnd, isParenNote, taskItemText } from "../shared/md-marks.js"
 import { charPrBook } from "../roundtrip/char-pr.js"
 import { EMPH_SCRIPT, EMPH_SUP, EMPH_SUB } from "../roundtrip/inline-edit.js"
 
@@ -291,17 +291,6 @@ function looseTable(lines: string[], i: number): { rows: string[][]; aligns?: Ce
 const DEEP_FENCE_RE = /^( {4,}|[ \t]*\t[ \t]*)(`{3,}|~{3,})([^`]*)$/
 /** 인용 표지: 겹친 것까지 한 번에. ">= 90점" 은 부등호다 */
 const QUOTE_MARK_RE = /^(?:\s*>(?!=))+/
-
-/** 문서 첫 줄 "---" 부터 닫는 "---" 까지가 YAML 머리말(첫 줄이 영문 키: 값, 나머지는 키·들여 쓴 줄·목록)이면 그 다음 줄 번호, 아니면 0.
- * 한글 키("일시: …")와, 키 없이 제목(#)·목록·들여 쓴 글뿐인 것은 구분선 사이에 쓴 본문이라 남긴다 */
-function frontMatterEnd(lines: string[]): number {
-  if (!/^---\s*$/.test(lines[0])) return 0
-  for (let k = 1; k < lines.length; k++) {
-    if (/^(?:---|\.\.\.)\s*$/.test(lines[k])) return k > 1 ? k + 1 : 0
-    if (!(k === 1 ? /^\w[\w-]*:(?:\s|$)/ : /^(?:\w[\w-]*:(?:\s|$)|\s+\S|-\s)/).test(lines[k])) return 0
-  }
-  return 0
-}
 
 export function parseMarkdownToBlocks(md: string): MdBlock[] {
   // CRLF/CR(Windows·구 Mac 작성 .md) → LF 정규화 — \r 잔류 시 fence/heading/list 정규식이

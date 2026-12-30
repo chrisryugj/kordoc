@@ -15,3 +15,14 @@ export function taskItemText(text: string): string {
   if (!m || /\[[ \txX√✓v]\](?!\()/i.test(text.slice(m[0].length))) return text
   return `${m[1] === " " ? "☐" : "☑"} ${text.slice(m[0].length)}`
 }
+
+/** 문서 첫 줄 "---" 부터 닫는 "---" 까지가 YAML 머리말(첫 줄이 영문 키: 값, 나머지는 키·들여 쓴 줄·목록)이면 그 다음 줄 번호, 아니면 0.
+ * 한글 키("일시: …")와, 키 없이 제목(#)·목록·들여 쓴 글뿐인 것은 구분선 사이에 쓴 본문이라 남긴다 */
+export function frontMatterEnd(lines: string[]): number {
+  if (!/^---\s*$/.test(lines[0])) return 0
+  for (let k = 1; k < lines.length; k++) {
+    if (/^(?:---|\.\.\.)\s*$/.test(lines[k])) return k > 1 ? k + 1 : 0
+    if (!(k === 1 ? /^\w[\w-]*:(?:\s|$)/ : /^(?:\w[\w-]*:(?:\s|$)|\s+\S|-\s)/).test(lines[k])) return 0
+  }
+  return 0
+}
