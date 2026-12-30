@@ -1,7 +1,7 @@
 /** 값 칸을 덮지 않을 자리 판정 (52차): 이름이 앞부분만 같은 칸·다른 칸의 이름인 칸. filler.ts·filler-hwpx.ts 공용 */
 
-import { isBlankValue, isDatePlaceholder, isLabelCell } from "./recognize.js"
-import { cellValueSlot, normalizeLabel, signSlot, type FillInput } from "./match.js"
+import { isBlankValue, isChoiceText, isDatePlaceholder, isLabelCell } from "./recognize.js"
+import { cellValueSlot, isKeywordLabel, normalizeLabel, signSlot, type FillInput } from "./match.js"
 import type { FormField } from "../types.js"
 
 /** 값 칸이 빈 자리인가: 빈칸·밑줄·괄호 빈칸·날짜 자리표시, 또는 칸 끝 날인·단위·칸 안 이름표 앞 값 자리가 빈 칸. lines: 칸 문단 글 */
@@ -18,18 +18,14 @@ export function isBlankSlot(lines: string[]): boolean {
  *  form 은 빈 이름표·날인 줄이 든 여러 줄 칸, choice 는 고르기 표지(□·○·[ ], 이미 고른 ☑·[√] 포함)만 든 칸, box 는 양식 선택 상자·라디오 단추 개체가 든 칸(HWPX) */
 export interface Kept { key: string; label: string; text: string; reason: "fuzzy" | "head" | "note" | "form" | "choice" | "box"; where: "옆" | "아래" | "뒤"; target?: FormField["target"] }
 
-/** 고르기 항목 줄("□ 예 □ 아니오"·"[ ] 책임 [ ] 참여"·"○ 있음 ○ 없음"): 표지마다 뒤에 항목 이름이 붙는다 */
-const CHOICE_LINE_RE = /^\s*(?:(?:[□☐○◯☑]|\[\s*√?\s*\])\s*[^□☐○◯[\]☑■●✓✔]+?\s*)+$/
-const CHOICE_MARK_RE = /[□☐○◯☑]|\[\s*√?\s*\]/g
-/** 한 줄에 네모 표지가 둘 이상("성별" 아래 "[ ] 남 [ ] 여"·"([ ]해당함, [ ]해당 없음)"·"□ 국비 □ 시비 ■ 구비"): 앞뒤에 다른 글이 있어도 고르기 칸이다.
- *  줄마다 하나뿐이면 글머리("□ 접수기간 : …"), 동그라미는 가린 글자("○○○")일 수 있어 세지 않는다. 숫자 네모칸("□□□-□□")은 표지 사이에 글자가 없다 */
-const CHOICE_PAIR_RE = /(?:[□☐☑■]|\[\s*√?\s*\])(?=[^□☐☑■[\]]*[가-힣A-Za-z])[^□☐☑■[\]]{1,30}(?:[□☐☑■]|\[\s*√?\s*\])/
 /** 다른 칸의 머리글: "교육시간 (단위: 시간)"·"1일 과징금(단위: 원)" */
 const UNIT_HEAD_RE = /^[^()（）]{1,20}[(（]\s*단위\s*[:：][^()（）]*[)）]$/
 
 /** 여러 줄 칸에 채울 자리가 따로 있는가: 날인 줄("군검사      (서명 또는 인)"·"(서명 또는 인)")·밑줄 빈칸 줄("총 ____ 천원")이나 빈 이름표 줄("주 소 :"). 쌍점 뒤가 비어도
  *  다음 줄에 글이 오면("비고 :" 아래 설명, "- 논의사항 :" 아래 항목) 소제목이라 세지 않는다 */
 function hasFormLine(live: string[]): boolean {
+  // 이름 줄 아래가 빈자리 줄("허가연월일" 아래 "년  월  일"·"총신의 길이" 아래 "㎝")이면 제 이름이 있는 다른 칸이다
+  if (live.length === 2 && live[0].replace(/\s/g, "").length >= 3 && isLabelCell(live[0]) && !isDatePlaceholder(live[0]) && isBlankSlot([live[1]])) return true
   const kind = live.map(l => {
     if (/_{3,}/.test(l)) return "sign"
     const slot = signSlot(l) ? undefined : cellValueSlot(l)
@@ -53,13 +49,16 @@ export function keepReason(valueLines: string[], fuzzy: boolean, belowBlank = fa
   if (isBlankSlot(valueLines)) return undefined
   const live = valueLines.filter(l => l.trim())
   if (live.every(l => /^\s*※/.test(l))) return "note"
-  if (live.every(l => CHOICE_LINE_RE.test(l)) && (live.join(" ").match(CHOICE_MARK_RE)?.length ?? 0) >= 2) return "choice"
-  if (live.some(l => CHOICE_PAIR_RE.test(l))) return "choice"
+  if (isChoiceText(live.join("\n"))) return "choice"
   if (UNIT_HEAD_RE.test(live.join(" ").trim())) return "head"
   if (hasFormLine(live)) return "form"
   if (fuzzy) return "fuzzy"
   return (belowBlank || groupHead) && isLabelCell(valueLines.join(" ")) ? "head" : undefined
 }
+
+/** 이름표 바로 아래 칸이 빈 값 칸인가. "결재일시 :" 처럼 쌍점으로 끝나는 칸은 빈 값 칸이 아니라 다음 이름표다: 종전엔 "문서번호 : | 인사과-34438" 의
+ *  값 칸을 옆 머리로 보아 쓰지 않았다 */
+export const isBlankBelow = (lines: string[]): boolean => isBlankSlot(lines) && !/[:：]\s*$/.test(lines.join(""))
 
 /** 묶음 머리 아래 칸 글: 여러 행에 걸친 이름표 옆 칸 바로 아래(이름표가 걸친 행 안) 그 칸 폭에 든 칸들. 둘 이상이고 모두 이름표 꼴이면
  *  옆 칸은 하위 머리를 묶는 머리다("분 야 | 토목분야" 아래 "교량 및 터널 | 수리시설 | 항만"). 칸 글만으로는 다시 채운 값과 못 가른다 */
@@ -100,6 +99,27 @@ export function settleKept(kept: Kept[], matchedLabels: Set<string>, originalVal
           ? `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 양식 선택 상자가 든 칸이라 덮지 않았습니다. 상자는 한글에서 고르세요`
           : k.reason === "choice"
           ? `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 고르기 칸이라 덮지 않았습니다${/[□☐☑[]/.test(k.text) ? `. 고를 항목 이름을 키로 "☑" 를 주세요` : `. 이 표지(○)는 채우기로 고를 수 없으니 patch 로 고치세요`}`
-          : `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" 옆 자리(${at})는 다른 칸의 이름이라 덮지 않았습니다`)
+          : `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 다른 칸의 이름이라 덮지 않았습니다`)
   }
 }
+
+type Span = { rowSpan: number; colSpan: number }
+
+/** 이름표 칸 안, 이름 뒤에 적어도 되는가. below: 이름표 칸 바로 아래에서 그 폭 안에 드는 칸 글.
+ *  아래가 이름표 둘 이상으로 갈리면 묶음 머리("구매 현황" 아래 "총 가구수 | 소화기 수")라 적지 않는다. rowHead: 왼쪽에 여러 행에 걸친 행 머리가 있는 행이면
+ *  "신청인 | 소재지" 아래 "전화 | 팩스" 처럼 이름표 칸을 쌓은 서식이라 적는다.
+ *  top: 표 첫 행이 모두 이름표인 행. 바로 아래도 이름표이고 그 아래로 같은 폭의 자료 칸(next)이 이어지지 않을 때만 열 머리가 아니라 이름표 칸을 쌓은
+ *  서식("성명 | 생년월일" 아래 "주소 | 전화번호")이다 */
+export const canFillInLabel = (label: Span, below: string[], rowHead: boolean, top: boolean, next: { colSpan: number; text: string } | undefined): boolean =>
+  (below.filter(isLabelCell).length < 2 || rowHead) && (!top || (below.every(isLabelCell) && (!next || next.colSpan !== label.colSpan || isKeywordLabel(next.text))))
+
+/** 여러 행에 걸친 이름표 옆이 그보다 적은 행의 이름표면 묶음 이름이다("신청인" 3행 | "성명" · "주소"). 인식은 이 칸을 입력란으로 내지 않는다. 종전엔
+ *  채우기만 묶음 칸 안에 "신청인 홍길동" 으로 적어, 서명란 "신청인      (서명 또는 인)" 이 비었다. 행의 첫 칸이 아니면 옆보다 훨씬 좁을 때만이다:
+ *  "신고인 | 주소(소재지) | 전화번호" 의 넓은 가운데 칸은 이름 뒤가 값 자리다 */
+export const isGroupName = (label: Span, first: boolean, beside: Span, text: string): boolean =>
+  label.rowSpan > beside.rowSpan && (first || label.colSpan * 2 <= beside.colSpan) && isLabelCell(text)
+
+/** 열 머리보다 좁은 아래 칸에 글이 있으면 그 칸은 묶음 머리("공동구매 현황" 3칸)의 하위 머리("총 가구수" · "소화기(개)")다. 값 자리가 아니다.
+ *  종전엔 묶음 머리 값이 첫 하위 머리를 덮었다. 빈 칸이나 시각·날짜("일시" 아래 "10:00~10:05"·"8.27(목)")면 쓴다 */
+export const isUnderGroupHead = (headSpan: number, cellSpan: number, lines: string[]): boolean =>
+  cellSpan < headSpan && !isBlankSlot(lines) && !/^\s*\d{1,2}(?::\d{2}|\.\s?\d{1,2})/.test(lines.join(""))

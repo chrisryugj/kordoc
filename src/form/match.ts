@@ -1,6 +1,6 @@
 /** 양식 필드 매칭 공용 유틸 — filler.ts, filler-hwpx.ts에서 공유 */
 
-import { LABEL_KEYWORDS, isBlankValue, isDatePlaceholder, isLabelCell, isItemHead, isNameSubLabel, endsWithLabelKeyword } from "./recognize.js"
+import { LABEL_KEYWORDS, VALUE_PLACE_RE, isBlankValue, isDatePlaceholder, isLabelCell, isItemHead, isNameSubLabel, endsWithLabelKeyword } from "./recognize.js"
 import type { FormField } from "../types.js"
 import { KordocError } from "../utils.js"
 
@@ -231,12 +231,15 @@ export class ValueCursor {
 
   /** 스칼라 키의 두 번째 이후 등장: 빈 칸이거나 첫 등장과 같은 견본 글일 때만 쓴다 (끝의 수신자 명단·서명란 같은 남의 글 보호) */
   laterOk(key: string, current: string): boolean {
-    return this.isArray(key) || !this.firstTarget.has(key) || isBlankValue(current) || current.trim() === this.firstTarget.get(key)
+    return this.isArray(key) || !this.firstTarget.has(key) || isBlankValue(current) || current.replace(/\s/g, "") === this.firstTarget.get(key)
   }
 
   markFirst(key: string, current: string): void {
-    if (!this.isArray(key) && !this.firstTarget.has(key)) this.firstTarget.set(key, current.trim())
+    if (!this.isArray(key) && !this.firstTarget.has(key)) this.firstTarget.set(key, current.replace(/\s/g, "")) // 줄바꿈 자리만 다른 같은 견본 글은 같은 글이다
   }
+
+  /** 첫 등장이 묶음 이름표(isGroupName)라 쓰지 않은 키: 뒤에 다시 나오면 빈 자리(서명란)에만 쓴다. 종전엔 작성방법 표의 "신청내용" 설명 글을 덮었다 */
+  readonly groupNames = new Set<string>()
 
   /** 문서에 이름(정규화)이 꼭 같은 칸·인라인 이름표가 있는 키: 앞부분 맞춤으로 다른 칸에 쓰지 않는다 (findMatchingKey) */
   private docLabels = new Set<string>()
@@ -263,8 +266,10 @@ export const ANNOTATION_BLANK_RE = /[(（][^)）]*[:：]\s*[)）]/
 export function isForeignLabel(text: string, values: ValueCursor): boolean {
   // 날짜 자리표시는 값 자리 — 문단을 이어 붙인 "년 월 입학" + "년 월 졸업" 은 키워드 "학년" 을 품는다 (#146)
   if (isDatePlaceholder(text)) return false
-  if (isKeywordLabel(text)) return true
   const t = text.trim()
+  // 어노테이션 빈칸 하나뿐인 칸("(전화번호: )")은 키워드를 품어도 값 자리다. 종전엔 빈칸이 짧으면 남의 라벨로 보아 "주소" 값을 이름표 칸에 적었다
+  if (ANNOTATION_ONLY_RE.test(t)) return false
+  if (isKeywordLabel(text)) return true
   if (/^[①-⑳]/.test(t) && t.length <= 20) return true
   if (ANNOTATION_BLANK_RE.test(t)) return false // "(한자： )" 어노테이션 빈칸 칸은 값 자리
   const n = normalizeLabel(t)
@@ -275,7 +280,8 @@ export function isForeignLabel(text: string, values: ValueCursor): boolean {
  *  이름을 덮었다. 첫 괄호 앞이 이름 낱말로 끝나거나 설명을 뗀 이름이 다른 입력 키일 때다("상장번호 알림(제안부문)" 같은 값은 이름 낱말로 끝나지 않는다) */
 export function isExplainedLabel(text: string, values: ValueCursor): boolean {
   const t = text.trim(), base = labelBase(t)
-  return base !== undefined && !isDatePlaceholder(t) && (endsWithLabelKeyword(t.split(/[(（]/)[0]) || (values.has(base) && isLabelCell(t)))
+  return base !== undefined && !isDatePlaceholder(t) && !SEAL_TAIL_RE.test(t) && ( // "성 명 (인)" 의 괄호는 설명이 아니라 도장 자리다
+    endsWithLabelKeyword(t.split(/[(（]/)[0]) || (values.has(base) && isLabelCell(t)))
 }
 
 /** 라벨 정규화 — 콜론/공백/특수문자 제거, 비교용 */
@@ -354,7 +360,8 @@ export function findMatchingKey(
  */
 export function isKeywordLabel(text: string): boolean {
   const trimmed = text.trim().replace(/[¹²³⁴⁵⁶⁷⁸⁹⁰*※]+$/g, "").trim()
-  if (!trimmed || trimmed.length > 15) return false
+  if (!trimmed || trimmed.length > 15 || VALUE_PLACE_RE.test(trimmed)) return false
+  if (DATE_NAME_RE.test(trimmed)) return true
   for (const kw of LABEL_KEYWORDS) {
     if (trimmed.includes(kw)) return true
   }
@@ -482,8 +489,8 @@ const ADDRESS_LABEL_RE = /주\s*소|소재지|거주지/
 const ADDRESS_CONT_RE = /^\s*(?:[가-힣A-Za-z]{0,12}\s*)?\d+\s*(?:동|호|층|번지|호실)(?![가-힣])/
 /** 천 단위로 끊어 쓴 수("1,000,000"). 앞뒤에 숫자가 더 이어지는 나열("1,2,3"·"101,102,1103")은 아니다 */
 const THOUSANDS_RE = /(?<![\d,])\d{1,3}(?:,\d{3})+(?!\d|,\d)/g
-/** 이름표 바로 뒤 첨자 주석("신청인<sup>1)</sup>:")은 이름표 밖이다. 종전엔 쌍점 앞이 글자가 아니라 이름표로 못 읽었다 */
-const INLINE_LABEL_RE = /((?:[가-힣A-Za-z]{1,10} )?)([가-힣A-Za-z]{2,10})(?:<(su[bp])>[^<]{1,10}<\/\3>)?\s*[:：]/g
+/** 앞 어절은 여덟 칸까지 띄운 것도 본다("경정  내역 :"·"압류자   소속 :", 읽은 글에서는 한 칸으로 준다). 이름표 바로 뒤 첨자 주석("신청인<sup>1)</sup>:")은 이름표 밖이다. 종전엔 쌍점 앞이 글자가 아니라 이름표로 못 읽었다 */
+const INLINE_LABEL_RE = /((?:[가-힣A-Za-z]{1,10} {1,8})?)([가-힣A-Za-z]{2,10})(?:<(su[bp])>[^<]{1,10}<\/\3>)?\s*[:：]/g
 /** 날인 표시 한 개 */
 const SEAL = String.raw`[(（]\s*(?:인|직\s*인|서\s*명|날\s*인)(?:\s*(?:또는|및|[/,ㆍ·・])\s*(?:인|직\s*인|서\s*명|날\s*인))?\s*[)）]`
 /** 값 끝의 날인 표시("(인)"·"(직인)"·"(서명 또는 인)"·"(인/서명)"): 값이 아니라 도장 자리(place_seal 앵커)라 값 범위에서 뺀다. 종전엔 "대표자 : (인)" 을
@@ -530,9 +537,10 @@ export function namedCells(records: Iterable<{ label: string; target?: FormField
   return out
 }
 
-/** 균등 배분 라벨("업 체 명 :"·"대 표 자 :"·"상   호:") — 한 글자씩 같은 너비(1~3칸)로 띄운 2~8자. 앞이 글자면 낱말 중간이라 보지 않는다 (#146).
- *  종전엔 한 칸 띄움만 읽어 서명란 "주   소:"·"상   호:"·"성   명:" 이 매칭되지 않았다 (#151) */
-const SPACED_INLINE_LABEL_RE = /(?<![가-힣A-Za-z]\s?)([가-힣]( {1,3})[가-힣](?:\2[가-힣]){0,6})\s*[:：]/g
+/** 균등 배분 라벨("업 체 명 :"·"대 표 자 :"·"상   호:") — 한 글자씩 같은 너비(1~8칸)로 띄운 2~8자. 앞이 글자면 낱말 중간이라 보지 않는다 (#146).
+ *  종전엔 세 칸까지만 읽어 원본 HWPX 채우기가 "장    소 :"·"대    상 :" 줄을 못 채웠다: 공문서 표본 193건의 띄어 쓴 이름표 725곳 가운데 309곳이
+ *  네 칸 이상이다. 읽은 글(IR)은 한 칸으로 줄어 있어 마크다운 채우기만 됐다 */
+const SPACED_INLINE_LABEL_RE = /(?<![가-힣A-Za-z]\s?)([가-힣]( {1,8})[가-힣](?:\2[가-힣]){0,6})\s*[:：]/g
 
 /** 같은 줄에서 pos 앞에 열린 채 남은 가장 안쪽 괄호. 여는 짝이 없는 닫는 괄호("1)"·"가)")는 번호라 건너뛴다 */
 function openBracket(text: string, pos: number): string | undefined {
@@ -681,9 +689,13 @@ export function padInsertion(text: string, pos: number, value: string): string {
   return lead + value + trail
 }
 
+/** 단위만 인쇄된 칸("명"·"㎢"): 값이 단위 앞에 들어가는 빈 칸이다 */
+export const isUnitOnly = (text: string): boolean => UNIT_ONLY_RE.test(text)
+
 /** 값 칸 끝에 인쇄된 단위("mm"·"kg"·"원"·"%"·"개월"). 앞은 빈칸이나 숫자(다시 채우기)일 때만 단위 칸으로 본다 */
-const UNIT = "mm|cm|km|m|㎜|㎝|㎞|㎡|㎥|m²|m³|㎏|kg|g|t|톤|원|천원|만원|백만원|억원|%|％|명|개|대|건|회|매|부|평|ha|cc|㏄|ℓ|kW|kWh|㎾|개월|년|일|시간|세|층"
+const UNIT = "mm|cm|km|m|㎜|㎝|㎞|㎡|㎢|㎥|m²|m³|㎏|kg|g|t|톤|원|천원|만원|백만원|억원|%|％|명|개|대|건|회|매|부|평|ha|cc|㏄|ℓ|kW|kWh|㎾|개월|년|일|시간|세|층"
 const UNIT_TAIL_RE = new RegExp(`(?:^|[\\s_])(${UNIT})\\s*$`)
+const UNIT_ONLY_RE = new RegExp(`^\\s*(?:${UNIT})\\s*$`)
 const UNIT_VALUE_RE = new RegExp(`^(?:\\d[\\d,.]*\\s*)?(${UNIT})$`)
 /** 값 끝에 인쇄된 단위와 같은 단위가 숫자 뒤에 붙어 왔으면("50,000원") 값에서 떼어 단위가 두 번 찍히지 않게 */
 function withoutUnit(v: string, unit: string): string {
@@ -699,7 +711,7 @@ export function printedUnit(old: string, value: string): { unit: string; bare: s
   return /^\s*[-+]?\d[\d,.]*\s*$/.test(bare) ? { unit, bare: bare.trim() } : undefined
 }
 /** 칸이 괄호 어노테이션 빈칸 하나("(한자:      )")뿐 */
-const ANNOTATION_ONLY_RE = /^[(（][^)）]*[:：]\s*[)）]$/
+export const ANNOTATION_ONLY_RE = /^[(（][^)）]*[:：]\s*[)）]$/
 
 /** 값 자리: 칸 글의 [start, end) 를 fill(값) 으로 바꾼다 */
 export interface ValueSlot { start: number; end: number; fill(value: string): string }
@@ -727,6 +739,9 @@ export function cellValueSlot(text: string): ValueSlot | null {
   const lead = head.length - head.trimStart().length
   const body = head.trim()
   if (ANNOTATION_ONLY_RE.test(body)) return { start: lead, end: lead, fill: v => v + " " }
+  // 쌍점 없는 "성 명        (인)": 이름은 두고 그 뒤가 값 자리다
+  const nameHead = tail === -1 ? null : /^성\s*명(?=\s|$)/.exec(body)
+  if (nameHead) return { start: lead + nameHead[0].length, end: lead + body.length, fill: v => " " + v }
   // 칸 안 이름표("성    명:     (서명 또는 인)"·"성 명:"): 쌍점 뒤가 값 자리, 다시 채우면("성 명: 김철수 (인)") 쌍점 뒤 값만 바꾼다.
   // 꼬리 없이 쌍점 뒤에 값이 이미 있으면("담당자: 김철수") 칸 전체가 값 자리. 쌍점 앞이 글자 없는 시각 자리표시("20  .  .  .  :")는 이름표가 아니다
   const colon = Math.max(body.lastIndexOf(":"), body.lastIndexOf("："))
@@ -754,6 +769,16 @@ export function inCellSlot(text: string): ValueSlot {
   return { start: at + lead, end: at + body.trimEnd().length, fill: unit ? unit.fill : v => v }
 }
 
+/** 「증 제      호」 번호 자리: 제와 호 사이. 값에 「제 … 호」가 붙어 오면 떼고 번호만 넣는다 */
+const NUMBER_SLOT_RE = /^(\s*(?:\S.*?\s)?제)(\s+)호\s*$/
+export const bareNumber = (value: string): string => value.trim().replace(/^제\s*/, "").replace(/\s*호$/, "")
+export function numberSlot(text: string): ValueSlot | null {
+  const m = NUMBER_SLOT_RE.exec(text)
+  if (!m) return null
+  const start = m.index + m[1].length
+  return { start, end: start + m[2].length, fill: v => ` ${v} ` }
+}
+
 /** 칸이 모두 이름표인 행("구 분 | 위원장 | 위 원 | 간 사"): 옆 칸은 다음 머리라 값 자리가 아니다. 종전엔 "위 원" 값이 "간 사" 머리 칸을
  *  덮었다. 칸 셋 이상만 본다(두 칸 행 "성명 | 미기재" 는 라벨-값 서식). 날짜 자리표시·날인·단위·칸 안 이름표 칸은 값 자리라 이름표로 세지 않는다.
  *  짧은 한글 값도 이름표 꼴이라 "이름표 | 값" 짝으로 읽히는 행(isLabelValuePairs)은 뺀다. rowHead: 첫 칸이 여러 행에 걸친 행 머리 */
@@ -764,10 +789,13 @@ export function isAllLabelRow(texts: string[], rowHead: boolean): boolean {
   }) && !isLabelValuePairs(texts, rowHead)
 }
 
+/** 서식 머리 줄의 날짜 이름("접수번호 | 접수일 | 처리기간 30일"): 값으로 적힐 일이 없다. 종전엔 "접수번호" 값이 "접수일" 이름을 덮었다 */
+const DATE_NAME_RE = /^(?:접\s*수|처\s*리|발\s*급|신\s*청|작\s*성)\s*(?:연\s*월\s*)?일\s*[자시]?$/
+
 /** 키워드 라벨("성 명"·"직위"·"비고")을 품은 짧은 칸. 한 글자 키워드("반"·"계")는 다른 낱말에도 들어 세지 않는다 */
 function hasLabelKeyword(text: string): boolean {
   const c = text.replace(/\s/g, "")
-  return c.length <= 15 && [...LABEL_KEYWORDS].some(kw => kw.length > 1 && c.includes(kw))
+  return DATE_NAME_RE.test(c) || (c.length <= 15 && [...LABEL_KEYWORDS].some(kw => kw.length > 1 && c.includes(kw)))
 }
 
 /** "이름표 | 값" 짝 행(다시 채우기·견본 값 "성명 | 홍길동 | 직위 | 주무관", "신청인 | 성명 | 홍길동"): 짝 자리 칸(첫 칸부터, 행 머리가 있으면

@@ -22,16 +22,14 @@
  */
 
 import JSZip from "jszip"
-import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, isItemHead, isUnitLabelBeside, singleColumnHeads, isInCellLabelRow, inCellLabel } from "./recognize.js"
+import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, isItemHead, isUnitLabelBeside, singleColumnHeads, isInCellLabelRow, inCellLabel, joinLines } from "./recognize.js"
 import { processChartRows } from "./process-chart.js"
-import { keepReason, isBlankSlot, isGroupHeadBelow, isUnitHeadPair, settleKept, type Kept } from "./keep.js"
+import { canFillInLabel, isGroupName, keepReason, isBlankBelow, isBlankSlot, isGroupHeadBelow, isUnderGroupHead, isUnitHeadPair, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
-import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
+import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, ANNOTATION_BLANK_RE, ANNOTATION_ONLY_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, inCellSlot, numberSlot, bareNumber, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
 import type { FormField } from "../types.js"
 
-/** 이름표 칸 안 번호 자리 「(증) 제      호」: 제와 호 사이 빈칸 */
-const NUMBER_SLOT_RE = /^(\s*(?:\S.*?\s)?제)(\s+)호\s*$/
 import {
   scanSectionXml, buildParagraphSplices, buildRangeSplices, applySplices, paraTText, paraTextPureT,
   changedLinesegRemovalSplices, findElementEnd, decodeXmlEntities, paraTCharMap, buildMappedRangeSplices,
@@ -141,9 +139,10 @@ export async function fillHwpx(
   }
 
   const scans = sectionPaths.map((p, si) => scanSectionXml(sectionXmls.get(p)!, si))
-  /** 라벨/값 판정용 칸 글: 글상자를 빼고 문단을 구분자 없이 잇는다(v3.0 extractCellText 와 같다). 칸마다 열 번쯤 보므로 한 번만 만들어 적어 둔다 */
+  /** 라벨/값 판정용 칸 글: 글상자를 빼고 문단을 구분자 없이 잇는다(v3.0 extractCellText 와 같다). 자간 맞춤용 빈칸 여럿은 읽은 글(IR)처럼 하나로 본다:
+   *  종전엔 빈칸까지 세어 30자가 넘는 이름표("주소      (전화번호       )")를 이름표로 못 읽었다. 칸마다 열 번쯤 보므로 한 번만 만들어 적어 둔다 */
   const cellText = (cell: ScanCell, xml: string): string =>
-    (cell.text ??= cell.paragraphs.filter(p => !p.inTextbox).map(p => paraTText(p, xml) ?? p.text).join(""))
+    (cell.text ??= joinLines(cell.paragraphs.filter(p => !p.inTextbox).map(p => paraTText(p, xml) ?? p.text).join("\n")).replace(/ {2,}/g, " "))
   // 문서에 이름이 꼭 같은 칸·인라인 이름표가 있는 키는 앞부분 맞춤을 하지 않는다 (52차). 모든 섹션을 먼저 훑는다
   for (let si = 0; si < scans.length; si++) {
     const xml = sectionXmls.get(sectionPaths[si])!
@@ -183,9 +182,12 @@ export async function fillHwpx(
       }
     }
   }
-  /** 채운 칸 좌표(FormField.target)용 표 번호 — 섹션을 이어 문서 순서(XML 위치)로 매긴다. 채우는 순서와는 무관 */
+  /** 채운 칸 좌표(FormField.target)용 표 번호 — 섹션을 이어 문서 순서(XML 위치)로 매긴다. 채우는 순서와는 무관. 머리말·꼬리말·각주 안 표는 읽은 블록에
+   *  없으므로 본문 표 뒤 번호를 준다: 종전엔 머리말에 표가 있으면 그 뒤 표가 모두 하나씩 밀려 parse·extractTables 의 번호와 어긋났다 */
   const tableNo = new Map<ScanTable, number>()
-  let tableBase = 0
+  for (const part of ["tables", "orphanTables"] as const) for (const scan of scans) {
+    for (const t of collectTables(scan[part]).sort((a, b) => a.start - b.start)) tableNo.set(t, tableNo.size)
+  }
 
   for (let si = 0; si < sectionPaths.length; si++) {
     const xml = sectionXmls.get(sectionPaths[si])!
@@ -256,8 +258,6 @@ export async function fillHwpx(
     // 표 수집 — 문서 순서 DFS (중첩표 + 머리말 등 ctrl 내부 고아 표 포함)
     const allTables = collectAllTables(scan)
     const process = processChartScan(scan, cellLabelText)
-    for (const [i, t] of [...allTables].sort((a, b) => a.start - b.start).entries()) tableNo.set(t, tableBase + i)
-    tableBase += allTables.length
     /** 값을 쓴 칸의 격자 좌표 — 칸 주소가 없으면 스캔 순번으로 */
     const targetOf = (table: ScanTable, cell: ScanCell, rowIdx: number, colIdx: number) =>
       ({ table: tableNo.get(table)!, row: cell.rowAddr ?? rowIdx, col: cell.colAddr ?? colIdx })
@@ -364,17 +364,16 @@ export async function fillHwpx(
       const paras = cell.paragraphs.filter(p => !p.inTextbox && matchText(p).trim())
       if (paras.length !== 1 || cell.tables.length > 0) return false
       const text = matchText(paras[0])
-      const m = NUMBER_SLOT_RE.exec(text)
-      if (!m) return false
+      const slot = numberSlot(text)
+      if (!slot) return false
       if (key !== normalizeLabel(labelText)) return false
       if (!cursor.isArray(key) && matchedLabels.has(key)) return true
       const l = led(paras[0])
       if (l.fullText !== undefined || l.ranges.length > 0) return true
       const value = cursor.consume(key)
       if (value === undefined) return true
-      const bare = value.trim().replace(/^제\s*/, "").replace(/\s*호$/, "")
-      const start = m.index + m[1].length
-      l.ranges.push({ start, end: start + m[2].length, replacement: ` ${bare} ` })
+      const bare = bareNumber(value)
+      l.ranges.push({ start: slot.start, end: slot.end, replacement: slot.fill(bare) })
       l.filledIdx.push(filled.length)
       l.matchKeys.push(key)
       matchedLabels.add(key)
@@ -433,7 +432,8 @@ export async function fillHwpx(
         const above = table.rows[h - 1], at = table.rows[h][0]?.rowAddr
         if (!above?.length || at === undefined) continue
         const reaches = (c: ScanCell) => c.rowSpan > 1 && c.rowAddr !== undefined && c.rowAddr + c.rowSpan - 1 === at
-        if (!above.every(c => (isLabelCell(cellLabelText(c)) || isItemHead(cellLabelText(c))) && (reaches(c) || c.colSpan > 1)) || !above.some(reaches)) continue
+        const fits = (c: ScanCell) => reaches(c) || (c.rowSpan === 1 && c.colSpan > 1) || (!c.colAddr && c.rowSpan > 2) // 왼쪽 끝 행 머리("토지에 관한 사항")는 있어도 된다
+        if (!above.every(c => (isLabelCell(cellLabelText(c)) || isItemHead(cellLabelText(c))) && fits(c)) || !above.some(reaches)) continue
         spanHeads.set(h, above.filter(reaches))
         skipRows.add(h - 1)
       }
@@ -447,6 +447,9 @@ export async function fillHwpx(
       // 이름표·값·이름표·값 꼴 표의 값 열 칸은 이름표가 아니다 (pairValueCells, 인식과 같은 규칙). 병합 없는 고른 격자만
       const grid = table.rows.every(row => row.every(c => c.rowSpan <= 1 && c.colSpan <= 1)) ? table.rows.map(row => row.map(cellLabelText)) : []
       const pairValues = pairValueCells(grid), filledPairs = isFilledPairs(grid, pairValues)
+
+      /** 위쪽 열 머리 행에 같은 이름이 있으면 그 아래 칸이 값 자리다(전략 2): 표 가운데 이름표 행의 칸 안에 먼저 적지 않는다 */
+      const headedAbove = (key: string, rowIdx: number): boolean => [...headerRows].some(h => h < rowIdx && table.rows[h].some(c => normalizeLabel(cellLabelText(c)) === key))
 
       /** 처리 절차 그림 행(processChartRows)은 격자 행 번호로 본다 */
       const inProcess = (rowIdx: number): boolean => process.get(table)?.has(table.rows[rowIdx]?.[0]?.rowAddr ?? rowIdx) ?? false
@@ -462,13 +465,15 @@ export async function fillHwpx(
         // 칸이 모두 이름표인 행: 옆 칸은 다음 머리라 값 칸이 아니다(isAllLabelRow). 첫 행이면 열 머리라 아래 전략 2 가 머리 아래 칸에
         // 쓰고, 표 가운데 행이면 칸 안 라벨 채우기만 한다("신청인 | 성명(법인명) | 생년월일(법인등록번호)")
         const allLabels = !(filledPairs && rowIdx > 0) && isAllLabelRow(cells.map(cellLabelText), (cells[0]?.rowSpan ?? 1) > 1)
-        if (allLabels && rowIdx === 0 && firstRowAllLabels) continue
+        const top = allLabels && rowIdx === 0 && firstRowAllLabels
+        if (top && cells[0].rowSpan < 2) continue
         for (let colIdx = 0; colIdx < cells.length; colIdx++) {
           if (pairValues.has(colIdx)) continue
           const labelText = cellLabelText(cells[colIdx])
           // 단위 괄호 이름표("면적(㎡)")는 옆 칸이 값 꼴일 때만 이름표다 (isUnitLabelBeside)
           if (!isLabelCell(labelText) && !(cells[colIdx + 1] && isUnitLabelBeside(labelText, cellLabelText(cells[colIdx + 1]), cells[colIdx + 2] && cellLabelText(cells[colIdx + 2])))) continue
 
+          if (ANNOTATION_ONLY_RE.test(labelText.trim())) continue // "(생년월일: )" 칸은 이름표가 아니라 값 자리다
           const normalizedCellLabel = normalizeLabel(labelText)
           if (!normalizedCellLabel) continue
           if (blockedLabels?.has(normalizedCellLabel)) continue
@@ -480,11 +485,19 @@ export async function fillHwpx(
           const valueText = valueCell ? cellLabelText(valueCell) : ""
           // 하위 라벨 칸("성 명")은 값 자리가 아니다 — 종전엔 "성명" 키를 함께 줄 때만 남의 라벨로 봐(isForeignLabel) 배열 값이 밀렸다 (#145)
           const afterCell = cells[colIdx + 2] as ScanCell | undefined
-          if (valueCell && isSubLabelBeside(cells[colIdx].rowSpan, valueText, afterCell && cellLabelText(afterCell))) continue
+          if (valueCell && isSubLabelBeside(cells[colIdx].rowSpan, valueText, afterCell && cellLabelText(afterCell))) {
+            if (cells[colIdx].rowSpan > valueCell.rowSpan && matchKey === normalizedCellLabel) cursor.groupNames.add(matchKey)
+            continue
+          }
           const named = matchKey === normalizedCellLabel || matchKey === labelBase(labelText), explained = named && isExplainedLabel(valueText, cursor)
-          if (explained) kept.push({ key: matchKey, label: labelText, text: valueText, reason: "head", where: "옆", target: targetOf(table, valueCell!, rowIdx, colIdx + 1) })
+          const groupName = named && !!valueCell && isGroupName(cells[colIdx], !cells[colIdx].colAddr, valueCell, valueText) && (allLabels || explained || isForeignLabel(valueText))
+          if (explained || groupName) kept.push({ key: matchKey, label: labelText, text: valueText, reason: "head", where: "옆", target: targetOf(table, valueCell!, rowIdx, colIdx + 1) })
+          if (groupName) { cursor.groupNames.add(matchKey); continue }
           if (!valueCell || allLabels || isForeignLabel(valueText) || explained) {
-            fillInLabelCell(table, cells[colIdx], labelText, matchKey, rowIdx, colIdx)
+            const own = cells[colIdx], at = (r: number, k = 0) => table.cellByAnchor.get(`${r},${(own.colAddr ?? NaN) + k}`)
+            const under = Array.from({ length: own.colSpan }, (_, k) => at((own.rowAddr ?? NaN) + own.rowSpan, k)).filter((c, k): c is ScanCell => !!c && k + c.colSpan <= own.colSpan)
+            const next = top ? at(cells[0].rowSpan) : undefined
+            if (canFillInLabel(own, under.map(cellLabelText), rowIdx > 0 && (!!cells[0].colAddr || cells[0].rowSpan > 1), top, next && { colSpan: next.colSpan, text: cellLabelText(next) }) && !headedAbove(matchKey, rowIdx)) fillInLabelCell(table, cells[colIdx], labelText, matchKey, rowIdx, colIdx)
             continue
           }
           if (isNameSubLabel(cells[colIdx].rowSpan, valueText)) continue
@@ -493,7 +506,7 @@ export async function fillHwpx(
             kept.push({ key: matchKey, label: labelText, text: boxes.join(" "), reason: "box", where: "옆", target: targetOf(table, valueCell, rowIdx, colIdx + 1) })
             continue
           }
-          if (!laterOk(matchKey, valueText)) continue
+          if (!laterOk(matchKey, valueText) || (cursor.groupNames.has(matchKey) && !isBlankSlot(cellLines(valueCell)))) continue
           // 덮지 않을 자리: 이름이 앞부분만 같은 칸의 글, 아래가 값 자리인 이름표 옆 머리, 묶음 머리 (52차, filler 와 같다)
           const lc = cells[colIdx]
           const below = lc.rowAddr !== undefined && lc.colAddr !== undefined ? table.cellByAnchor.get(`${lc.rowAddr + lc.rowSpan},${lc.colAddr}`) : undefined
@@ -501,7 +514,7 @@ export async function fillHwpx(
           const subCells = lc.rowAddr !== undefined && vr !== undefined && vcol !== undefined && vr + valueCell.rowSpan < lc.rowAddr + lc.rowSpan
             ? Array.from({ length: valueCell.colSpan }, (_, k) => table.cellByAnchor.get(`${vr + valueCell.rowSpan},${vcol + k}`)).filter((c): c is ScanCell => !!c)
             : []
-          const reason = keepReason(cellLines(valueCell), !named, !!below && below.colSpan === lc.colSpan && isBlankSlot(cellLines(below)), isGroupHeadBelow(subCells.map(cellLabelText)) || isUnitHeadPair(labelText, valueText))
+          const reason = keepReason(cellLines(valueCell), !named, !!below && below.colSpan === lc.colSpan && isBlankBelow(cellLines(below)), isGroupHeadBelow(subCells.map(cellLabelText)) || isUnitHeadPair(labelText, valueText))
           if (reason) {
             kept.push({ key: matchKey, label: labelText, text: valueText, reason, where: "옆", target: targetOf(table, valueCell, rowIdx, colIdx + 1) })
             continue
@@ -595,7 +608,8 @@ export async function fillHwpx(
               kept.push({ key: matchKey, label: cellLabelText(headerCells[colIdx]), text: boxes.join(" "), reason: "box", where: "아래", target: targetOf(table, dataCell, rowIdx, dataCells.indexOf(dataCell)) })
               continue
             }
-            const why = keepReason(cellLines(dataCell), matchKey !== headerLabel && matchKey !== labelBase(cellLabelText(headerCells[colIdx])))
+            const why = isUnderGroupHead(headerCells[colIdx].colSpan, dataCell.colSpan, cellLines(dataCell)) ? "head"
+              : keepReason(cellLines(dataCell), matchKey !== headerLabel && matchKey !== labelBase(cellLabelText(headerCells[colIdx])))
             if (why) {
               kept.push({ key: matchKey, label: cellLabelText(headerCells[colIdx]), text: cellLabelText(dataCell), reason: why, where: "아래", target: targetOf(table, dataCell, rowIdx, dataCells.indexOf(dataCell)) })
               continue
@@ -660,13 +674,13 @@ export async function fillHwpx(
     const boxParagraphs = [...boxOf.keys()]
     // 여러 칸 표라도 행의 오른쪽 끝 칸 안 「사건번호 :」처럼 이름과 쌍점만 있는 문단(옆에 값 칸이 없다)은 그 뒤가 값 자리다.
     // 이름이 키와 꼭 같을 때만 채운다(cellColonParas). 제목 칸 끝 줄의 사건번호를 종전엔 채우지 못했다(과태료 부과 사전통지서)
-    const cellColonParas = new Set<ScanParagraph>()
+    const cellColonParas = new Map<ScanParagraph, ReturnType<typeof targetOf>>()
     for (const t of allTables) {
       if (boxOf.has(t.rows[0]?.[0]?.paragraphs[0])) continue
       const cols = colsOf(t)
-      for (const row of t.rows) for (const c of row) {
+      for (const [ri, row] of t.rows.entries()) for (const [ci, c] of row.entries()) {
         if (!isRightmost(cols, c) || c.tables.length > 0) continue
-        for (const p of c.paragraphs) if (!p.inTextbox && CELL_COLON_RE.test(matchText(p)) && !ledger.has(p)) cellColonParas.add(p)
+        for (const p of c.paragraphs) if (!p.inTextbox && CELL_COLON_RE.test(matchText(p)) && !ledger.has(p)) cellColonParas.set(p, targetOf(t, c, ri, ci))
       }
     }
     // 여러 칸 표의 칸 안 서명란 줄(signSlot). 옆·아래 칸에 값을 적은 이름표 칸은 뺀다
@@ -696,7 +710,7 @@ export async function fillHwpx(
       l.matchKeys.push(key)
       filled.push({ label: sign.label, value, row: -1, col: -1, key, ...(target ? { target } : {}) })
     }
-    const inlineParagraphs = [...scan.bodyParagraphs, ...boxParagraphs, ...cellColonParas, ...signCells.keys()].sort((a, b) => a.start - b.start)
+    const inlineParagraphs = [...scan.bodyParagraphs, ...boxParagraphs, ...cellColonParas.keys(), ...signCells.keys()].sort((a, b) => a.start - b.start)
     for (const para of [...inlineParagraphs, ...scan.excludedParagraphs]) {
       const existing = ledger.get(para)
       if (existing?.fullText !== undefined) continue
@@ -717,10 +731,10 @@ export async function fillHwpx(
         if (cellColonParas.has(para) && ((!matched.viaExt && matchKey !== normalizeLabel(seg.label)) || (!cursor.isArray(matchKey) && matchedLabels.has(matchKey)))) continue
         const ve = clampSegmentEnd(text, seg, segments[i + 1], matches[i + 1]?.viaExt ?? false)
         if (!laterOk(matchKey, text.slice(seg.valueStart, ve))) continue
-        const box = boxOf.get(para)
+        const box = boxOf.get(para), at = box ? targetOf(box, box.rows[0][0], 0, 0) : cellColonParas.get(para)
         const why = keepReason([text.slice(seg.valueStart, ve)], !matched.viaExt && matchKey !== normalizeLabel(seg.label))
         if (why) {
-          kept.push({ key: matchKey, label: matched.label, text: text.slice(seg.valueStart, ve), reason: why, where: "뒤", ...(box ? { target: targetOf(box, box.rows[0][0], 0, 0) } : {}) })
+          kept.push({ key: matchKey, label: matched.label, text: text.slice(seg.valueStart, ve), reason: why, where: "뒤", ...(at ? { target: at } : {}) })
           continue
         }
         const newValue = cursor.consume(matchKey)
@@ -744,7 +758,7 @@ export async function fillHwpx(
         matchedLabels.add(matchKey)
         l.filledIdx.push(filled.length)
         l.matchKeys.push(matchKey)
-        filled.push({ label: matched.label.trim(), value: newValue, row: -1, col: -1, key: matchKey, ...(box ? { target: targetOf(box, box.rows[0][0], 0, 0) } : {}) })
+        filled.push({ label: matched.label.trim(), value: newValue, row: -1, col: -1, key: matchKey, ...(at ? { target: at } : {}) })
       }
     }
 
@@ -931,6 +945,10 @@ function isRightmost(cols: number, cell: ScanCell): boolean {
 
 /** 섹션의 표: 문서 순서 DFS (중첩표 + 머리말 등 ctrl 내부 고아 표 포함) */
 function collectAllTables(scan: SectionScan): ScanTable[] {
+  return [...collectTables(scan.tables), ...collectTables(scan.orphanTables)]
+}
+
+function collectTables(tables: ScanTable[]): ScanTable[] {
   const out: ScanTable[] = []
   const walk = (tables: ScanTable[], depth: number): void => {
     if (depth > 16) return
@@ -941,7 +959,6 @@ function collectAllTables(scan: SectionScan): ScanTable[] {
       }
     }
   }
-  walk(scan.tables, 0)
-  walk(scan.orphanTables, 0)
+  walk(tables, 0)
   return out
 }
