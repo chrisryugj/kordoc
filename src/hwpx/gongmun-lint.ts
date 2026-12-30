@@ -233,7 +233,8 @@ const RULES: LintRule[] = [
     pattern: /(?<![\/=&?#%.\w-])(?:19|20)\d{2}-\d{1,2}-\d{1,2}(?:[∼~～](?:(?:0?[1-9]|1[0-2])-)?(?:0?[1-9]|[12]\d|3[01])(?![\/\w-]))?(?![\/\w-])/g,
     message: "날짜는 하이픈(-) 대신 온점으로 구분하고 온점 뒤 한 칸 띄움", suggest: "예) 2026. 7. 18." },
   // 시간 ─ 24시각제, 쌍점 붙여쓰기
-  { code: "TIME_AMPM", severity: "error", pattern: /(오전|오후|아침|밤|낮)\s*\d{1,2}\s*시/g,
+  // "오전 4시간" 은 시각이 아니라 걸리는 시간이다
+  { code: "TIME_AMPM", severity: "error", pattern: /(오전|오후|아침|밤|낮)\s*\d{1,2}\s*시(?!간)/g,
     message: "24시각제 숫자로 표기(오전/오후 사용 안 함)", suggest: "예) 09:00, 15:30" },
   // "24시간"(기간: 24시간 운영·24시간 이내)·"24시각제"는 시각 24시가 아니다 (코퍼스 487건 적중 25건이 모두 "24시간")
   { code: "TIME_24H", severity: "warning", pattern: /(?<!\d)24\s*시(?![각간])/g,
@@ -248,7 +249,8 @@ const RULES: LintRule[] = [
   { code: "MONEY_CHEONWON", severity: "error", pattern: /(?<![\d,])\d+\s*천\s*원/g, skipTable: true,
     check: (m) => (isCalcLine(m.input ?? "") ? null : ""),
     message: "금액은 '천원'으로 줄이지 않고 아라비아 숫자로", suggest: "예) 345,000원" },
-  { code: "MONEY_GEUM_SP", severity: "warning", pattern: /금\s+\d/g,
+  // 홀로 선 "금"·"일금" 뒤에 "원" 으로 끝나는 금액이 올 때만 잡는다. "보조금 2억 원"·"지금 3개" 는 다른 낱말이고 "월·수·금 10:00" 은 요일이다
+  { code: "MONEY_GEUM_SP", severity: "warning", pattern: /(?<=(?<![가-힣])일?)금\s+\d(?=[\d,.\s십백천만억조여]*원)/g,
     message: "'금'과 숫자 사이는 붙여 쓰는 것이 원칙", suggest: "예) 금113,560원" },
   // 붙임 ─ 쌍점 금지(2타 띄움)
   { code: "BUNIM_COLON", severity: "error", pattern: /붙\s*임\s*:/g,
