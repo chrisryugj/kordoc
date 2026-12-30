@@ -17,7 +17,7 @@ import MarkdownIt from "markdown-it"
 import type { IRBlock } from "../types.js"
 import { blocksToMarkdown } from "../table/builder.js"
 import { KordocError, escapeHtml } from "../utils.js"
-import { isParenNote, taskItemText } from "../shared/md-marks.js"
+import { frontMatterEnd, isParenNote, taskItemText } from "../shared/md-marks.js"
 
 // ─── 타입 ─────────────────────────────────────────
 
@@ -94,6 +94,14 @@ const md = new MarkdownIt({
   html: true,
   linkify: true,
   breaks: false,
+})
+
+// 원고 맨 앞 YAML 머리말("---⏎title: …⏎---")은 본문이 아니다: 가로줄과 제목("title: … date: …")으로 찍혔다. HWPX 생성과 같은 판정이다
+md.core.ruler.after("normalize", "front_matter", state => {
+  if (!state.src.startsWith("---")) return
+  const lines = state.src.split("\n")
+  const end = frontMatterEnd(lines)
+  if (end > 0) state.src = lines.slice(end).join("\n")
 })
 
 const validateLink = md.validateLink
