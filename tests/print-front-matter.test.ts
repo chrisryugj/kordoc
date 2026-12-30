@@ -21,6 +21,19 @@ describe("renderHtml 의 YAML 머리말", () => {
     assert.equal(body(`${FRONT}\n본문`.replace(/\n/g, "\r\n")), "<p>본문</p>")
   })
 
+  it("파일 앞에 BOM 이 있어도 머리말과 첫 제목을 읽는다", () => {
+    assert.equal(body(`\uFEFF${FRONT}\n본문`), "<p>본문</p>")
+    assert.equal(body("\uFEFF# 제목\n\n본문"), "<h1>제목</h1>\n<p>본문</p>")
+  })
+
+  it("닫는 줄 앞의 빈 줄은 키가 셋 이상일 때만 머리말이다", () => {
+    const three = "---\nname: 가\nversion: 1\nmeta:\n  tags: [나]\n\n---\n\n본문"
+    assert.equal(body(three), "<p>본문</p>")
+    assert.equal(parseMarkdownToBlocks(three).length, 1)
+    assert.match(body("---\nNote: 가\n\n---\n\n본문"), /Note: 가/)
+    assert.match(body("---\nname: 가\nversion: 1\nmeta: 나\n\n본문\n\n---"), /name: 가/)
+  })
+
   it("구분선 사이에 쓴 본문과 닫히지 않은 머리말은 남긴다", () => {
     for (const md of ["---\n일시: 12. 30.\n---\n\n본문", "---\n\n본문\n\n---", "---\n- 항목\n---", "---\ntitle: 가\n\n본문", "---\n---\n본문"]) {
       assert.ok(body(md).startsWith("<hr>"), md)

@@ -17,12 +17,16 @@ export function taskItemText(text: string): string {
 }
 
 /** 문서 첫 줄 "---" 부터 닫는 "---" 까지가 YAML 머리말(첫 줄이 영문 키: 값, 나머지는 키·들여 쓴 줄·목록)이면 그 다음 줄 번호, 아니면 0.
- * 한글 키("일시: …")와, 키 없이 제목(#)·목록·들여 쓴 글뿐인 것은 구분선 사이에 쓴 본문이라 남긴다 */
+ * 한글 키("일시: …")와, 키 없이 제목(#)·목록·들여 쓴 글뿐인 것은 구분선 사이에 쓴 본문이라 남긴다.
+ * 닫는 줄 바로 앞의 빈 줄은 키가 셋 이상일 때만 머리말로 본다("Note: …" 한 줄과 빈 줄은 본문) */
 export function frontMatterEnd(lines: string[]): number {
   if (!/^---\s*$/.test(lines[0])) return 0
+  let keys = 0
   for (let k = 1; k < lines.length; k++) {
     if (/^(?:---|\.\.\.)\s*$/.test(lines[k])) return k > 1 ? k + 1 : 0
+    if (keys > 2 && !lines[k].trim() && /^(?:---|\.\.\.)\s*$/.test(lines[k + 1] ?? "")) continue
     if (!(k === 1 ? /^\w[\w-]*:(?:\s|$)/ : /^(?:\w[\w-]*:(?:\s|$)|\s+\S|-\s)/).test(lines[k])) return 0
+    if (/^\w/.test(lines[k])) keys++
   }
   return 0
 }

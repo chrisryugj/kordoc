@@ -142,7 +142,8 @@ export function renderHtml(
   options?: PrintOptions,
 ): string {
   // 원고의 HTML 주석은 편집 메모다. 원시 태그를 글자로 바꾸는 sanitizeRawHtml 이 주석까지 "<!-- … -->" 글자로 찍었다
-  markdown = stripHtmlComments(markdown)
+  // 파일 맨 앞 BOM 이 남으면 첫 줄의 머리말 "---" 과 제목 "# " 을 표지로 못 읽는다
+  markdown = stripHtmlComments(markdown.replace(/^\uFEFF/, ""))
   const preset = options?.preset ?? "default"
   const css = PRESETS[preset] + (options?.extraCss ?? "")
   const body = md.render(markdown, { breaks: options?.breaks === true })
