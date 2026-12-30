@@ -27,7 +27,7 @@ import { processChartRows } from "./process-chart.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, isUnitHeadPair, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
-import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, padInsertion, printedUnit, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
+import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
 import type { FormField } from "../types.js"
 
 /** 이름표 칸 안 번호 자리 「(증) 제      호」: 제와 호 사이 빈칸 */
@@ -666,7 +666,7 @@ export async function fillHwpx(
       const cols = colsOf(t)
       for (const row of t.rows) for (const c of row) {
         if (!isRightmost(cols, c) || c.tables.length > 0) continue
-        for (const p of c.paragraphs) if (!p.inTextbox && /^\s*[^:：\s][^:：]{0,24}[:：]\s*$/.test(matchText(p)) && !ledger.has(p)) cellColonParas.add(p)
+        for (const p of c.paragraphs) if (!p.inTextbox && CELL_COLON_RE.test(matchText(p)) && !ledger.has(p)) cellColonParas.add(p)
       }
     }
     // 여러 칸 표의 칸 안 서명란 줄(signSlot). 옆·아래 칸에 값을 적은 이름표 칸은 뺀다

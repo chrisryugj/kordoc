@@ -5,7 +5,7 @@ import { isLabelCell, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, colum
 import { processChartMap } from "./process-chart.js"
 import { cellTextBlocks, setBlockText, writeCellBlocks } from "./ir-text.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, isUnitHeadPair, settleKept, type Kept } from "./keep.js"
-import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, isExplainedLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, padInsertion, printedUnit, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite, type PatternFilled, type ValueSlot } from "./match.js"
+import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, isExplainedLabel, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite, type PatternFilled, type ValueSlot } from "./match.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 
@@ -137,7 +137,7 @@ export function fillFormFields(
   for (const block of cloned) {
     if (block.type === "table" && block.table) {
       if (!fillBoxLines(block.table, allTables.indexOf(block.table), cursor, filled, matchedLabels, kept, blockedLabels)) {
-        for (const t of collectIRTables([block], 0)) fillSignLines(t, allTables.indexOf(t), cursor, filled, matchedLabels, named, blockedLabels)
+        for (const t of collectIRTables([block], 0)) fillCellLines(t, allTables.indexOf(t), cursor, filled, matchedLabels, kept, named, blockedLabels)
       }
       continue
     }
@@ -157,21 +157,26 @@ export function fillFormFields(
   return { blocks: cloned, filled: live, unmatched, ...(warnings.length > 0 ? { warnings } : {}) }
 }
 
-/** 칸 안 서명란 줄("신청인 (서명 또는 인)")에 적는다 (filler-hwpx 전략 3 의 서명란 줄과 같은 규칙) */
-function fillSignLines(
-  table: IRTable, tableIndex: number, cursor: ValueCursor, filled: FormField[], matchedLabels: Set<string>, named: Map<number, Set<string>>, blockedLabels?: Set<string>,
+/** 여러 칸 표의 칸 안 서명란 줄("신청인 (서명 또는 인)")과 오른쪽 끝 칸의 이름표 줄("주 소 :", CELL_COLON_RE)에 적는다 (filler-hwpx 전략 3 과
+ *  같은 규칙). 종전엔 이 경로만 이름표 줄을 못 채웠다 */
+function fillCellLines(
+  table: IRTable, tableIndex: number, cursor: ValueCursor, filled: FormField[], matchedLabels: Set<string>, kept: Kept[], named: Map<number, Set<string>>, blockedLabels?: Set<string>,
 ): void {
+  const covered = coveredPositions(table)
   for (const [row, cells] of table.cells.entries()) for (const [col, cell] of cells.entries()) {
-    if (!cell?.text || !/[)）]/.test(cell.text) || named.get(tableIndex)?.has(normalizeLabel(cell.text))) continue
-    const target = { table: tableIndex, row, col }
+    if (!cell?.text || !/[)）:：]/.test(cell.text) || covered.has(`${row},${col}`) || named.get(tableIndex)?.has(normalizeLabel(cell.text))) continue
+    const target = { table: tableIndex, row, col }, last = col + cell.colSpan === table.cols && !cell.blocks?.some(b => b.type === "table")
+    const fill = (l: string): string => last && CELL_COLON_RE.test(l)
+      ? fillInlineFields(l, cursor, filled, matchedLabels, kept, blockedLabels, target, true)
+      : fillSignLine(l, cursor, filled, matchedLabels, blockedLabels, target) ?? l
     const blocks = cellTextBlocks(cell)
     if (!blocks) {
-      cell.text = cell.text.split("\n").map(l => fillSignLine(l, cursor, filled, matchedLabels, blockedLabels, target) ?? l).join("\n")
+      cell.text = cell.text.split("\n").map(fill).join("\n")
       continue
     }
     for (const b of blocks) {
-      const old = b.text ?? "", next = fillSignLine(old, cursor, filled, matchedLabels, blockedLabels, target)
-      if (next === undefined) continue
+      const old = b.text ?? "", next = fill(old)
+      if (next === old) continue
       setBlockText(b, next)
       cell.text = cell.text.replace(old.trim(), () => next.trim())
     }
@@ -510,6 +515,8 @@ function fillInlineFields(
   blockedLabels?: Set<string>,
   /** 상자 칸 줄이면 그 칸 (FormField.target) */
   target?: FormField["target"],
+  /** 이름이 키와 꼭 같고 아직 안 쓴 스칼라만 */
+  once = false,
 ): string {
   const segments = scanInlineSegments(text)
   if (segments.length === 0) return fillSignLine(text, values, filled, matchedLabels, blockedLabels, target) ?? text
@@ -525,6 +532,7 @@ function fillInlineFields(
     const matched = matches[i]
     if (matched === undefined) continue
     const matchKey = matched.key
+    if (once && ((!matched.viaExt && matchKey !== normalizeLabel(seg.label)) || (!values.isArray(matchKey) && matchedLabels.has(matchKey)))) continue
     const ve = clampSegmentEnd(text, seg, segments[i + 1], matches[i + 1]?.viaExt ?? false)
     if (!values.laterOk(matchKey, text.slice(seg.valueStart, ve))) continue // filler-hwpx 와 같은 규칙
     const why = keepReason([text.slice(seg.valueStart, ve)], !matched.viaExt && matchKey !== normalizeLabel(seg.label))

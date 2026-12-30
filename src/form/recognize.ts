@@ -1,7 +1,7 @@
 /** 양식(서식) 필드 인식 — 테이블 기반 label-value 패턴 매칭 */
 
 import type { IRBlock, IRCell, IRTable, FormField, FormResult } from "../types.js"
-import { scanInlineSegments, signSlot, normalizeLabel, isAllLabelRow, isFilledPairs, isKeywordLabel, labelBase, pairValueCells, inCellSlot } from "./match.js"
+import { scanInlineSegments, signSlot, normalizeLabel, isAllLabelRow, isFilledPairs, isKeywordLabel, labelBase, pairValueCells, inCellSlot, CELL_COLON_RE } from "./match.js"
 import { processChartMap } from "./process-chart.js"
 
 /** 한국 공문서 필드 라벨 키워드 */
@@ -484,7 +484,7 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
         }
       }
       // 오른쪽 끝 칸: 왼쪽이 여러 행 행 머리이고 칸에 이름표만 있으면 그 이름이 칸이다(값은 이름 뒤). 칸 안 「사건번호 :」처럼
-      // 이름과 쌍점만 있는 줄도 칸이다(옆에 값 칸이 없다). 채우기(filler-hwpx)와 같은 규칙
+      // 이름과 쌍점만 있는 줄도 칸이다(옆에 값 칸이 없다, 「성 명 : (인)」 포함). 채우기와 같은 규칙
       const lastC = [...Array(table.cols).keys()].reverse().find(c => !covered[r][c] && table.cells[r]?.[c])
       if (lastC !== undefined && !listHead) {
         const cell = table.cells[r]![lastC]
@@ -495,7 +495,7 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
             fields.push({ label: text, value: "", row: r, col: lastC })
           } else {
             for (const line of cell.text.split("\n")) {
-              const m = /^\s*([^:：\s][^:：]{0,24}?)\s*[:：]\s*$/.exec(line)
+              const m = CELL_COLON_RE.test(line) && /^\s*([^:：]+?)\s*[:：]/.exec(line)
               if (m && isTailLabel(m[1])) fields.push({ label: m[1], value: "", row: r, col: lastC })
             }
           }
