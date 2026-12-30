@@ -10,6 +10,7 @@ import { addInvisible, isWhitish, type InvisibleLog, type InvisibleReason } from
 import { EV, eventLength, fillBounds, glyphInvisibility, type HayroTextPage } from "./hayro-text.js"
 import { transformedRect, type ImageRegion } from "./image-regions.js"
 import { turnedTransform } from "./page-rotation.js"
+import { isBlankGlyph } from "./quality.js"
 
 /** 글 층인지 볼 때 견주는 그림 수: 큰 것부터. 그림 조각 수만 개와 글 수만 줄을 함께 적은 쪽이 곱절로 늘지 않게 */
 const MAX_IMAGES = 1000
@@ -132,7 +133,7 @@ export function notePdfInvisible(log: InvisibleLog, { events: ev, strings, view,
     else if (type === EV.FONT_KEY) font = strings[ev[i + 1]!] || font
     if (type !== EV.GLYPH || isShape(font)) continue
     if (Math.max(ev[i + 7]!, ev[i + 9]!) < view[0]! || Math.min(ev[i + 7]!, ev[i + 9]!) > view[2]! || ev[i + 8]! < view[1]! || ev[i + 8]! > view[3]!) continue
-    const cp = ev[i + 1]!, text = cp > 0 && cp < 0x110000 ? String.fromCodePoint(cp) : cp < 0 ? strings[-cp - 1] ?? "" : ""
+    const cp = ev[i + 1]!, text = isBlankGlyph(cp) ? " " : cp > 0 && cp < 0x110000 ? String.fromCodePoint(cp) : cp < 0 ? strings[-cp - 1] ?? "" : ""
     const reason = glyphInvisibility(ev, i), last = lines[lines.length - 1]
     if ((!reason || reason === "size") && text.trim()) seen = true
     if (text.trim()) { if (reason === "mode") hidden++; else drawn++ }

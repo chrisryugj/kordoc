@@ -83,7 +83,7 @@ export async function parseImageDocument(
         mime = "image/png"
       }
     }
-    const text = await options.ocr(bytes, page, mime)
+    const text = await options.ocr(bytes, page, mime, "page")
     if (!text.trim()) {
       warnings.push({ page, message: "OCR 결과 없음", code: "OCR_FAILED" })
       return { blocks: [], warnings }

@@ -36,6 +36,7 @@ import { mergeCrossPageTables } from "./table-parts.js"
 import { splitPageTables } from "./table-pages.js"
 import { mergeContinuedCells } from "./cell-continuation.js"
 import { restoreUnmappedGlyphs, spaceMappedDots } from "./symbol-glyphs.js"
+import { BrokenTextFiller } from "./broken-text.js"
 import { trimTrailingEmptyTableCols } from "./table-trim.js"
 import { selectionContextPages, marginContextBlocks } from "./selection-context.js"
 import { restoreImageBullets } from "./image-bullets.js"
@@ -144,6 +145,11 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
   let guarded: ArrayBuffer | undefined
   let guardEdits = doc.inputGuard.edits
   const pdfiumBuffer = (): ArrayBuffer => guarded ??= guardedCopy(buffer, guardEdits)
+  // 자동 OCR 은 텍스트층이 없는 쪽만 읽는다
+  const filler = options?.ocr && options.ocr !== "force" ? new BrokenTextFiller(async () => {
+    const { RegionReader, builtinOcrConfig } = await import("../ocr/pdf-ocr.js")
+    return RegionReader.open(pdfiumBuffer(), typeof options.ocr === "function" ? options.ocr : "builtin", builtinOcrConfig(options))
+  }, async () => (await parsePdfDocument(buffer, { ...options, ocr: false, images: false, pageImages: false, formulaOcr: false, onProgress: undefined })).pageQuality as PageQuality[]) : undefined
   // 그림 화소는 hayro 가 디코딩한다 — 그림을 읽는 판정 모듈(글머리 그림·화살표·그림 추출)은 쪽 객체의 objs 로 받는다.
   // 그림 바이트를 뽑지 않으면 큰 그림은 디코딩하지 않고 지문(imageDigest)으로 중복만 가린다
   const prefetchImages = options?.images !== false
@@ -266,6 +272,8 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     const diagonals = effectivePageCount > 1 ? new Map<number, string>() : undefined
     const markedTextPages = new Set<number>()
     let markCharsForDetection = 0
+    /** 고르지 않은 이웃 쪽에서 건너뛴 압축 폭탄 의심 스트림. 고른 쪽도 같은 폰트·폼을 쓸 수 있는데 처음 푼 쪽에서만 센다 */
+    let contextBombs = 0
     if (pageFilter && pageFilter.size < effectivePageCount) {
       const needMargins = options?.removeHeaderFooter !== false
       for (const number of selectionContextPages(pageFilter, effectivePageCount)) {
@@ -273,6 +281,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         if (!needMargins && !predecessor) continue
         try {
           const content = hayroTextPage(doc, number, predecessor ? diagonals : undefined)
+          contextBombs += content.decodeLimits
           if (!needMargins) continue
           const { turn } = content
           const view = turn ? [0, 0, turn.width, turn.height] : content.view
@@ -385,6 +394,11 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         restoreSoftHyphens()
         // 공백으로 적힌 글머리 점 — 글리프 흐름을 맞대는 위 단계들이 끝난 뒤에 덧붙인다
         pushAll(rawItems, spaceMappedDots(rawOps.fnArray, rawOps.argsArray, n => fontObj(n) as { data?: Uint8Array } | null | undefined))
+        // 유니코드를 모르는 글자는 그 조각만 OCR 로 읽어 채운다. 회전·원점 이동 쪽은 래스터 좌표가 어긋나 제외하고,
+        // 끝까지 읽지 못한 쪽은 압축 폭탄이 남아 있는지 몰라 pdfium 에 넘기지 않는다
+        const unfilled = filler && !turn && !shifted && rotate % 360 === 0 && !bombPages.size && !contextBombs && !page.cut && !page.aborted && !doc.openDecodeLimits
+          ? await filler.fill(i, rawItems.filter(it => !occluded.has(it) && !it.watermark)) : undefined
+        const charsBefore = totalChars
         if (turn) turnItems(rawItems, turn)
         // 가림·글리프 복원은 그리기 명령과 같은 순서로 끝낸 뒤 분리한다. 워터마크의 공백도 본문의 간격 힌트가 되지 않게 한다.
         let body = occluded.size ? rawItems.filter(it => !occluded.has(it)) : rawItems
@@ -598,7 +612,8 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         }
         // 텍스트층 밖 곡선 글자 — 글자를 채운 경로로 그린 쪽은 텍스트층 신호만으론 멀쩡해 보인다 (vector-glyphs.ts)
         const vector = scanVectorGlyphs(opList.fnArray, opList.argsArray, layer)
-        const quality = computePageQuality(i, pageText, vector.glyphs)
+        const quality = unfilled ?? computePageQuality(i, pageText, vector.glyphs)
+        if (unfilled) totalChars = charsBefore + unfilled.textChars
         pageQuality.push(quality)
         if (art) {
           // 글이 적어도 큰 스캔이 없는 벡터 도면은 채움이 사선처럼 보일 수 있다.
@@ -640,6 +655,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     guardEdits = doc.inputGuard.edits
     doc.close()
     docClosed = true
+    filler?.close()
 
     // 압축 폭탄으로 풀지 않은 내용 스트림: 내용이 빈 쪽이 그 쪽이다(빈 쪽이 없으면 문서 단위로)
     if (contentBombs) {
@@ -657,6 +673,8 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     //       그 외=품질 신호가 OCR 을 권하는 페이지만 (깨진 텍스트층 포함 — F1,
     //       혼합 문서의 스캔 페이지 포함 — F2). 정상 페이지 파싱 결과는 유지 (F3).
     const ocrDone = new Set<number>()
+    /** 쪽 전체를 OCR 글로 바꾼 쪽. ocrDone 에는 그림 영역만 읽은 쪽도 있다 */
+    const replacePages = new Set<number>()
     /** OCR 을 돌렸지만 텍스트층 글이 더 많아 텍스트층을 둔 쪽 */
     const textKept = new Set<number>()
     // OCR 을 켠 호출(ocr: true·"force"·함수)은 아래 경고에 "ocr: true 로 다시 파싱" 대신 못 읽은 사유를 싣는다
@@ -709,7 +727,6 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
           // OCR 글은 첨자를 가르지 않는다 — 검출 박스 높이·위치로는 기준선을 믿을 수 없다(scriptTags 를 켜도)
           for (const obs of ocrPageBlocks.values()) stripScriptTags({ blocks: obs })
           if (ocrPageBlocks.size > 0) {
-            const replacePages = new Set<number>()
             for (const [p, obs] of ocrPageBlocks) {
               const pq = pageQuality.find(q => q.page === p)
               const needsOcr = pq?.needsOcr
@@ -776,6 +793,8 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
         }
       }
     }
+
+    if (filler) pushAll(warnings, filler.warnings(replacePages))
 
     // pageImages — OCR 한 페이지는 OCR 이 읽은 래스터를 위에서 받았다. 나머지는 같은 배율로 렌더링만 한다(ocr: false 포함)
     if (pageRasters) {
@@ -1064,6 +1083,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     }
   } finally {
     if (!docClosed) doc.close()
+    filler?.close()
   }
 }
 

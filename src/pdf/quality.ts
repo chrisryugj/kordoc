@@ -83,8 +83,9 @@ export function computePageQuality(page: number, text: string, vectorGlyphs = 0)
     if (code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d) continue
     total++
 
-    // C0 제어문자 (0x00-0x1F 중 tab/lf/cr 제외) + DEL(0x7F) + C1(0x80-0x9F)
-    if ((code < 0x20) || code === 0x7f || (code >= 0x80 && code <= 0x9f)) {
+    // C0 제어문자 (0x00-0x1F 중 tab/lf/cr 제외) + DEL(0x7F) + C1(0x80-0x9F).
+    // 제어 문자로 매핑된 공백(BLANK_GLYPH)도 센다: 빼면 가로줄이 적은 재무제표가 쪽 전체 OCR 대신 텍스트층으로 가서 표의 행이 뭉개진다
+    if ((code < 0x20) || code === 0x7f || (code >= 0x80 && code <= 0x9f) || isBlankGlyph(code)) {
       control++
       continue
     }
@@ -190,6 +191,24 @@ export function textLayerUsable(pq: PageQuality): boolean {
 export function stripControlChars(text: string): string {
   // eslint-disable-next-line no-control-regex
   return text.replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\x80-\x9F]/g, "")
+}
+
+/**
+ * ToUnicode 가 제어 문자로 매핑한 공백 글리프의 자리표시. 바로 공백으로 읽으면 목록·표·제목 판정이 달라져("8.실기고사" 는 제목,
+ * "8. 실기고사" 는 목록) 블록을 다 만든 뒤 글자를 정리할 때 공백으로 바꾼다. 유니코드가 할당하지 않은 코드 가운데 폭 추정과
+ * bidi 가 보통 글자로 다루는 것이다. 원본에 같은 코드가 있으면 먼저 모르는 글자(U+FFFD)로 바꾼다(hayro-text.ts prepareEvents)
+ */
+export const BLANK_GLYPH = "\u2065", BLANK_CODE = 0x2065
+/** U+0000 으로 매핑한 공백 글리프. U+0000 만 따로 다루는 규칙(text-line.ts 의 줄 끝 공백, header-footer.ts 의 절 번호)이 그대로 돌게 구분한다 */
+export const NUL_BLANK = "\u1fff", NUL_BLANK_CODE = 0x1fff
+export const isBlankGlyph = (code: number): boolean => code === BLANK_CODE || code === NUL_BLANK_CODE
+/** 윤곽을 읽지 못하는 폰트에서 공백으로 볼 폭(1/1000em). 공개 PDF 1,118개에서 ToUnicode 가 제어 문자로 적은 공백은 245~350, 글자는 457 부터였다 */
+export const BLANK_MIN = 200, BLANK_MAX = 400
+
+/** 공백 글리프 자리표시 → 공백 하나. 줄·탭 경계와 숫자의 자릿점 앞("1 ,256,195")에는 남기지 않는다 */
+export function blankGlyphsToSpaces(text: string): string {
+  if (!/[\u2065\u1fff]/.test(text)) return text
+  return text.replace(/(?<=\d)[\u2065\u1fff]+(?=,\d)/g, "").replace(/[ \u2065\u1fff]+/g, run => /[^ ]/.test(run) ? " " : run).replace(/^ | $|(?<=[\t\n]) | (?=[\t\n])/g, "")
 }
 
 export function summarizeDocumentQuality(pages: PageQuality[]): DocumentQualitySummary {

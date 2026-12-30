@@ -54,13 +54,13 @@ describe("OcrProvider: 텍스트층 쪽의 그림 영역 (#225)", () => {
   it("그림 영역만 잘라 프로바이더를 부르고, 결과를 그림 자리(본문 글 사이)에 넣는다", async (t) => {
     const pdf = await chartPdf()
     if (!pdf) { t.skip("sharp 미설치"); return }
-    const calls: { width: number; height: number; page: number }[] = []
-    const ocr: OcrProvider = async (image, page) => { calls.push({ ...pngSize(image), page }); return "2050 Asia 54% Africa 26%" }
+    const calls: { width: number; height: number; page: number; area?: string }[] = []
+    const ocr: OcrProvider = async (image, page, _mime, area) => { calls.push({ ...pngSize(image), page, area }); return "2050 Asia 54% Africa 26%" }
     const r = await parse(pdf, { ocr })
     assert.ok(r.success)
     const md = r.markdown
     assert.equal(calls.length, 1, "그림 하나에 한 번")
-    assert.equal(calls[0].page, 1)
+    assert.deepEqual([calls[0].page, calls[0].area], [1, "image"])
     // 쪽 전체(가로 595pt)가 아니라 그림 영역(395×200pt)만 — 가로세로 비가 그림과 같다
     assert.ok(Math.abs(calls[0].width / calls[0].height - 395 / 200) < 0.05, JSON.stringify(calls[0]))
     const at = md.indexOf("2050 Asia 54%")

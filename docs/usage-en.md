@@ -284,7 +284,7 @@ Requests accept `ocr` (`"off"` · `"auto"` · `"force"`), `formulaOcr` and `pass
 await parse(buffer, { ocr: true })      // pages that need OCR + text in images (PP-OCRv5 korean, ~18MB model on first use)
 await parse(buffer, { ocr: "force" })   // force every page
 await parse(buffer, {                   // external OCR (Claude Vision, Tesseract, …)
-  ocr: async (pageImage, pageNumber, mimeType) => myOcrService.recognize(pageImage),
+  ocr: async (pageImage, pageNumber, mimeType, area) => myOcrService.recognize(pageImage),  // area: "page" | "image" | "line"
 })
 ```
 
@@ -297,6 +297,9 @@ await parse(buffer, {                   // external OCR (Claude Vision, Tesserac
   To use less CPU, set the number of threads for model inference, e.g. `KORDOC_ORT_THREADS=2` (default for text OCR: 80% of the cores; never more than 8 even if set higher, since each thread loads its own copy of the model; formula and PII models: the number of physical cores). To save memory on a Mac, also set `KORDOC_ORT_PROVIDERS=cpu`; fewer threads do not lower memory while the GPU is in use. Useful when several processes parse at once or kordoc runs in the background. If you run it at low priority, raise the per-page time limit, e.g. `KORDOC_OCR_PAGE_TIMEOUT_SEC=300` (default: 120 s for text, 60 s for formulas; pages over the limit are skipped with a warning).
 - Only pages without a text layer, with a broken one, or with another program's OCR text hidden over the scan are OCR'd, and table structure is recovered from scans.
   Without `ocr: true` such hidden OCR text is returned as is, with a `SCAN_TEXT_LAYER` warning.
+- When a page with an otherwise good text layer contains characters without a Unicode mapping (`���ml`), only the lines holding them are cropped and OCR'd to fill them in (`ocr: true` or a function; not on rotated pages or when 20% or more of the characters are broken).
+  A character is left as is when the text around it does not match. A line that is broken entirely has nothing to match, so it is filled as read and may be wrong. Each page reports how many characters were filled (`OCR_APPLIED`) or why they could not be read (`OCR_FALLBACK`).
+  An external OCR function is called once more for each such line (up to 1,000 per document; pages with more than 200 such lines are not read).
 - Red seals stamped on a scan are lightened before reading, so the text under them survives. The seal text itself is not returned (`OCR_STAMP` warning).
   Each page in `ocrLines` lists the seal areas as `stamps` boxes; lines overlapping them may be misread.
 - Model management: `kordoc models --status` (`--export`/`--import` for air-gapped networks).
