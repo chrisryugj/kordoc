@@ -27,7 +27,7 @@ import { processChartRows } from "./process-chart.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, isUnitHeadPair, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
-import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, printedUnit, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
+import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, padInsertion, printedUnit, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
 import type { FormField } from "../types.js"
 
 /** 이름표 칸 안 번호 자리 「(증) 제      호」: 제와 호 사이 빈칸 */
@@ -344,7 +344,7 @@ export async function fillHwpx(
       if (key !== normalizeLabel(labelText) && key !== labelBase(labelText)) return // 이름이 앞부분만 같은 칸 안에는 쓰지 않는다 (52차)
       if (!cursor.isArray(key) && matchedLabels.has(key)) return
       const paras = cell.paragraphs.filter(p => !p.inTextbox && matchText(p).trim())
-      if (paras.length !== 1 || cell.tables.length > 0) return
+      if (paras.length !== 1 || cell.tables.length > 0 || signSlot(matchText(paras[0]))) return // 서명란 줄은 날인 표시 앞이 값 자리다 (전략 3)
       const l = led(paras[0])
       if (l.fullText !== undefined || l.ranges.length > 0) return
       const value = cursor.consume(key)
@@ -669,13 +669,42 @@ export async function fillHwpx(
         for (const p of c.paragraphs) if (!p.inTextbox && /^\s*[^:：\s][^:：]{0,24}[:：]\s*$/.test(matchText(p)) && !ledger.has(p)) cellColonParas.add(p)
       }
     }
-    const inlineParagraphs = [...scan.bodyParagraphs, ...boxParagraphs, ...cellColonParas].sort((a, b) => a.start - b.start)
+    // 여러 칸 표의 칸 안 서명란 줄(signSlot). 옆·아래 칸에 값을 적은 이름표 칸은 뺀다
+    const signCells = new Map<ScanParagraph, ReturnType<typeof targetOf>>(), named = namedCells([...filled, ...kept])
+    for (const t of allTables) {
+      if (boxOf.has(t.rows[0]?.[0]?.paragraphs[0])) continue
+      for (const [ri, row] of t.rows.entries()) for (const [ci, c] of row.entries()) {
+        for (const p of c.paragraphs) {
+          if (p.inTextbox || !signSlot(matchText(p)) || named.get(tableNo.get(t)!)?.has(normalizeLabel(cellLabelText(c)))) continue
+          signCells.set(p, targetOf(t, c, ri, ci))
+        }
+      }
+    }
+    /** 서명란 줄 하나: 이름표 뒤 두 칸을 띄워 적고 적은 폭만큼 빈칸을 줄인다. 이름표 끝 글자부터 바꿔 값이 이름표 글자 모양을 받는다
+     *  (빈칸은 날인 표시처럼 작은 회색 글자인 서식이 많다). 밑줄 그은 빈칸이면 밑줄 위에 적는다 */
+    const fillSignLine = (para: ScanParagraph, text: string, sign: NonNullable<ReturnType<typeof signSlot>>): void => {
+      const key = signKey(text, sign.label, cursor, blockedLabels), value = key && cursor.consume(key)
+      if (!key || value === undefined) return
+      const box = boxOf.get(para), target = signCells.get(para) ?? (box && targetOf(box, box.rows[0][0], 0, 0))
+      const l = led(para), v = value.trim(), wide = textWidth(v), gap = text.slice(sign.start, sign.end), room = !/[^ ]/.test(gap) && gap.length >= wide + 3
+      const lined = underlinedBlank(para, sign.start, sign.end)
+      if (lined) l.ranges.push({ start: lined[0], end: lined[1], replacement: ` ${v}${" ".repeat(Math.max(1, lined[1] - lined[0] - 1 - wide))}` })
+      else l.ranges.push({ start: sign.start - 1, end: sign.start + (room ? wide + 2 : 0), replacement: text[sign.start - 1] + (room ? "  " : " ") + v })
+      markFirst(key, "")
+      matchedLabels.add(key)
+      l.filledIdx.push(filled.length)
+      l.matchKeys.push(key)
+      filled.push({ label: sign.label, value, row: -1, col: -1, key, ...(target ? { target } : {}) })
+    }
+    const inlineParagraphs = [...scan.bodyParagraphs, ...boxParagraphs, ...cellColonParas, ...signCells.keys()].sort((a, b) => a.start - b.start)
     for (const para of [...inlineParagraphs, ...scan.excludedParagraphs]) {
       const existing = ledger.get(para)
       if (existing?.fullText !== undefined) continue
       const tagged = scripted(para)
       const text = tagged?.text ?? matchText(para)
       const toRaw = (i: number): number => (tagged ? tagged.raw(i) : i)
+      const sign = existing?.ranges.length ? undefined : signSlot(matchText(para))
+      if (sign) { fillSignLine(para, matchText(para), sign); continue }
       // 확장 라벨("신청인 성명") 정확 매칭 우선 — "성명" 붕괴 방지 (blockedLabels 포함 판정).
       // 매칭을 선계산해 다음 세그먼트가 확장 매칭이면 이전 값 끝을 그 어절 앞으로 당긴다.
       const segments = scanInlineSegments(text)
@@ -709,7 +738,7 @@ export async function fillHwpx(
         const lined = !old || printed?.unit === old ? underlinedBlank(para, toRaw(gap), toRaw(seg.valueStart)) : null
         if (lined) {
           const value = printed?.bare ?? newValue.trim()
-          const wide = [...value].reduce((w, c) => w + (c.codePointAt(0)! > 0x10ff ? 2 : 1), 0)
+          const wide = textWidth(value)
           l.ranges.push({ start: lined[0], end: lined[1], replacement: ` ${value}${" ".repeat(Math.max(1, lined[1] - lined[0] - 1 - wide))}` })
         } else l.ranges.push({ start: toRaw(seg.valueStart), end: toRaw(ve), replacement })
         matchedLabels.add(matchKey)
@@ -807,6 +836,9 @@ export async function fillHwpx(
     ...(warnings.length > 0 ? { warnings } : {}),
   }
 }
+
+/** 글 폭(빈칸 한 칸 = 1, 한글 = 2) */
+const textWidth = (s: string): number => [...s].reduce((w, c) => w + (c.codePointAt(0)! > 0x10ff ? 2 : 1), 0)
 
 /** para.text 좌표(엔티티를 푼 글)의 범위 치환을 원문 범위로 옮긴다. 좌표계가 para.text 와 다르거나(PUA 등) 옮길 수 없으면 null */
 function mappedRangeSplices(para: ScanParagraph, xml: string, ranges: Array<{ start: number; end: number; replacement: string }>): SpliceEdit[] | null {

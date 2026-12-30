@@ -1,7 +1,7 @@
 /** 양식(서식) 필드 인식 — 테이블 기반 label-value 패턴 매칭 */
 
 import type { IRBlock, IRCell, IRTable, FormField, FormResult } from "../types.js"
-import { scanInlineSegments, normalizeLabel, isAllLabelRow, isFilledPairs, isKeywordLabel, labelBase, pairValueCells, inCellSlot } from "./match.js"
+import { scanInlineSegments, signSlot, normalizeLabel, isAllLabelRow, isFilledPairs, isKeywordLabel, labelBase, pairValueCells, inCellSlot } from "./match.js"
 import { processChartMap } from "./process-chart.js"
 
 /** 한국 공문서 필드 라벨 키워드 */
@@ -567,6 +567,10 @@ function extractInlineFields(text: string): FormField[] {
 /** 양식 필드 타입 — 폼 UI 위젯 선택의 근거 (데이트피커/체크박스 등) */
 export type FormFieldType = "text" | "date" | "phone" | "email" | "amount" | "checkbox" | "idnum"
 
+/** 서명란 줄에서 빈 항목으로 알릴 이름표: 한 낱말(띄어 쓴 "신 청 인" 포함)이고 사람·기관을 가리키는 끝 글자, 또는 "… 성명"·"… 대표자".
+ *  이름까지 적힌 줄("소방행정과장 홍길동 (인)")은 빈 항목이 아니다 */
+const SIGNER_RE = /^(?:[가-힣]{1,10}|[가-힣](?: [가-힣]){1,5})(?<=[인자장관사원표주명])(?:\s?[(（][^()（）]{1,12}[)）])?$|^[가-힣]{2,10} (?:성\s?명|대표자?|대리인)$/
+
 /** 타입이 추론된 양식 필드 */
 export interface FormFieldSchema extends FormField {
   type: FormFieldType
@@ -661,6 +665,25 @@ export function extractFormSchema(blocks: IRBlock[]): FormSchemaResult {
       })
     }
   }
+
+  // 쌍점 없는 서명란 줄("신청인      (서명 또는 인)")의 이름표도 빈 항목으로: 채우기가 이름표와 날인 표시 사이에 적는다 (signSlot)
+  const addSign = (line: string, row: number, col: number): void => {
+    const label = signSlot(line)?.label.replace(/\s+/g, " ").trim()
+    if (!label || !SIGNER_RE.test(label) || seen.has(normalizeLabel(label))) return
+    seen.add(normalizeLabel(label))
+    schemaFields.push({ label, value: "", row, col, type: inferFieldType(label, ""), empty: true })
+  }
+  const walkSigns = (list: IRBlock[], depth: number): void => {
+    for (const block of list) {
+      if (block.type === "paragraph" && depth === 0) for (const line of (block.text ?? "").split("\n")) addSign(line, -1, -1)
+      if (block.type !== "table" || !block.table || depth > 16) continue
+      for (const [r, row] of block.table.cells.entries()) for (const [c, cell] of row.entries()) {
+        for (const line of (cell?.text ?? "").split("\n")) addSign(line, r, c)
+        if (cell?.blocks) walkSigns(cell.blocks.filter(b => b.type === "table"), depth + 1)
+      }
+    }
+  }
+  walkSigns(blocks, 0)
 
   return { confidence, fields: schemaFields }
 }

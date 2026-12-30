@@ -18,6 +18,7 @@ const PROCESS_ROLE_RE = /처리기관|경유기관/
  * - 제목 칸("처리절차"·"아래와 같이 처리됩니다")이 있으면 그 행부터 표 끝까지 (법령 서식 157표 실측: 그 뒤 칸은 모두 상자·역할 이름)
  * - 제목이 없으면 화살표 칸이 두 상자 사이에 놓인 행("작성 | ▶ | 접수")이 있을 때만 화살표 행 구역. 바로 위 3행·아래 2행 안의 역할 행과
  *   마지막 아래 화살표 바로 밑 상자 행을 넣는다. 화살표가 상자 사이에 없으면(증표 치수 "◀ 25mm ▶") 처리 절차가 아니다
+ * - 화살표를 글상자로 그려 칸 글에 없으면 "처리기관" 칸이 둘 이상인 역할 행("신고인 | 처리기관 | 처리기관")과 그 위 "접수" 가 든 상자 행만
  */
 export function processChartRows(rows: string[][]): Set<number> {
   const out = new Set<number>()
@@ -29,7 +30,14 @@ export function processChartRows(rows: string[][]): Set<number> {
   }
   const isArrow = (t: string): boolean => ARROW_CELL_RE.test(t)
   const flows = compact.some(r => r.some((t, i) => isArrow(t) && i > 0 && i + 1 < r.length && !isArrow(r[i - 1]) && !isArrow(r[i + 1])))
-  if (!flows) return out
+  if (!flows) {
+    compact.forEach((r, i) => {
+      if (r.filter(t => /^처리기관/.test(t)).length < 2) return
+      out.add(i)
+      if (i > 0 && compact[i - 1].includes("접수")) out.add(i - 1)
+    })
+    return out
+  }
   const arrowRows = compact.flatMap((r, i) => (r.some(isArrow) ? [i] : []))
   let s = arrowRows[0]
   let e = arrowRows[arrowRows.length - 1]
