@@ -16,6 +16,7 @@ import { existsSync } from "fs"
 import MarkdownIt from "markdown-it"
 import type { IRBlock } from "../types.js"
 import { blocksToMarkdown } from "../table/builder.js"
+import { useKoreanEmphasis } from "./korean-emphasis.js"
 import { KordocError, escapeHtml } from "../utils.js"
 import { isParenNote, taskItemText } from "../shared/md-marks.js"
 
@@ -95,6 +96,7 @@ const md = new MarkdownIt({
   linkify: true,
   breaks: false,
 })
+useKoreanEmphasis(md)
 
 const validateLink = md.validateLink
 md.validateLink = url => validateLink(url) && !isParenNote(md.normalizeLinkText(url))
