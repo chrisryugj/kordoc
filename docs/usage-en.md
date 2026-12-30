@@ -301,6 +301,7 @@ await parse(buffer, {                   // external OCR (Claude Vision, Tesserac
   A character is left as is when the text around it does not match. A line that is broken entirely has nothing to match, so it is filled as read and may be wrong. Each page reports how many characters were filled (`OCR_APPLIED`) or why they could not be read (`OCR_FALLBACK`).
   An external OCR function is called once more for each such line (up to 1,000 per document; pages with more than 200 such lines are not read).
 - Red seals stamped on a scan are lightened before reading, so the text under them survives. The seal text itself is not returned (`OCR_STAMP` warning).
+- Punch holes and dotted logos at the top or bottom edge of a scan are left out when they are read as "C C C" (`OCR_MARGIN_GLYPH` warning). The removed lines are listed in `ocrLines: "all"` with `dropped: true`.
   Each page in `ocrLines` lists the seal areas as `stamps` boxes; lines overlapping them may be misread.
 - Model management: `kordoc models --status` (`--export`/`--import` for air-gapped networks).
 - Text in images embedded in HWP/HWPX bodies is read only with `ocr: true`, `"force"` or a function, and is inserted as paragraphs or tables right after that image block

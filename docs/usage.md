@@ -303,6 +303,7 @@ await parse(buffer, {                   // 외부 OCR (Claude Vision, Tesseract 
   앞뒤 글자와 맞지 않으면 채우지 않습니다. 줄 전체가 깨졌으면 맞춰 볼 글자가 없어 읽은 대로 채우므로 틀릴 수 있습니다. 채운 글자 수는 쪽마다 `OCR_APPLIED` 로, 읽지 못한 이유는 `OCR_FALLBACK` 으로 알립니다.
   외부 OCR 함수는 이런 줄마다 한 번씩 더 불립니다(문서마다 1,000번까지. 이런 줄이 200개를 넘는 쪽은 읽지 않습니다).
 - 스캔에 찍힌 붉은 도장은 붉은 잉크를 빼고 읽어 아래 글을 살립니다. 도장에 새긴 글은 결과에 없습니다(`OCR_STAMP` 경고).
+- 쪽 위아래 가장자리의 철 구멍 자국과 점으로 찍은 로고가 "C C C" 로 읽히면 결과에서 뺍니다(`OCR_MARGIN_GLYPH` 경고). 뺀 줄은 `ocrLines: "all"` 에 `dropped: true` 로 있습니다.
   도장 자리는 `ocrLines` 의 쪽마다 `stamps` 상자로 받습니다. 그 자리와 겹친 줄은 도장에 가려 잘못 읽었을 수 있습니다.
 - 모델 관리: `kordoc models --status` (폐쇄망은 `--export`/`--import`).
 - HWP·HWPX 본문에 넣은 그림 속 글은 `ocr: true`·`"force"`·함수일 때만 읽어, 그 그림 블록(`![image](image_001.png)`) 바로 뒤에 문단·표로 넣습니다

@@ -9,6 +9,7 @@ import type { CellRule, RowRule } from "./page-read.js"
 import { deskewLike, deskewPage, rotateOcrPage, turnBox, verticalsStraightened } from "./deskew.js"
 import { rescueEmptyCells } from "./empty-cell-rescue.js"
 import { ModelFetchGate } from "./fetch-gate.js"
+import { marginRings } from "./margin-rings.js"
 import { DEFAULT_OCR_MODELS, ensureOcrModelsFor, handwritingFallbackModels, type OcrModelSelection, resolveOcrModels, unreadyOcrModels } from "./models.js"
 import { validateOcrOptions } from "./options.js"
 import { detectRulingLines, type RulingLines } from "./ruling-lines.js"
@@ -274,6 +275,12 @@ export async function readUpright(engine: PageRecognizer, config: Readonly<Built
     }
     items = [...items, ...await rescueEmptyCells(engine, again, rgba, width, height, ruling, items)]
   }
+  const rings = whole && postprocess ? marginRings(items, rgba, width, height) : undefined
+  if (rings?.size) {
+    items = items.filter(it => !rings.has(it))
+    stats.rings = rings.size
+    stats.dropped?.push(...rings)
+  }
   const filtered = input !== rgba && postprocess
   if (filtered) restoreWatermarkLeads(items, rgba, width)
   if (stats.stamps) levelStampLines(items, stats.stamps)
@@ -293,11 +300,12 @@ async function stampFree(engine: PageRecognizer, config: Readonly<BuiltinOcrConf
 }
 
 /** 버린 줄과 읽지 않은 상자를 알린다 */
-export function lossWarnings({ droppedLowConf, truncatedBoxes, stamps }: OcrPageStats, page: number, label = ""): ParseWarning[] {
+export function lossWarnings({ droppedLowConf, truncatedBoxes, stamps, rings }: OcrPageStats, page: number, label = ""): ParseWarning[] {
   return [
     ...(droppedLowConf > 0 ? [{ page, message: `${label}저신뢰 OCR 라인 ${droppedLowConf}개 폐기 (인식 결손 가능)`, code: "OCR_LOW_CONF" as const }] : []),
     ...(truncatedBoxes ? [{ page, message: `${label}OCR 검출 상자가 너무 많아 ${truncatedBoxes}개는 인식하지 않음 (일부 글 결손)`, code: "PARTIAL_PARSE" as const }] : []),
     ...(stamps ? [{ page, message: `${label}붉은 도장 자리 ${stamps.length}곳은 붉은 잉크를 빼고 읽음 (도장 글은 결과에 없음)`, code: "OCR_STAMP" as const }] : []),
+    ...(rings ? [{ page, message: `${label}쪽 가장자리에서 글자로 읽힌 둥근 무늬 ${rings}곳을 뺌 (철 구멍·점 로고)`, code: "OCR_MARGIN_GLYPH" as const }] : []),
   ]
 }
 

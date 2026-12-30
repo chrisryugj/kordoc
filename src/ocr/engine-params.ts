@@ -28,6 +28,8 @@ export interface OcrPageStats {
   truncatedBoxes?: number
   /** 붉은 잉크를 빼고 읽은 도장 자리 (stamp.ts) */
   stamps?: Box[]
+  /** 쪽 가장자리에서 글자로 읽혀 뺀 둥근 무늬 수 (margin-rings.ts) */
+  rings?: number
   /** 주면 저신뢰로 버린 줄을 여기에 모은다 (ocrLines "all") — 없으면 세기만 */
   dropped?: OcrItem[]
   /** 신뢰도의 오차 상한 — worst 는 가장 나쁜 줄의 것, each 는 읽은 신뢰도마다의 것(GPU 로 읽은 줄이 있을 때). 쪽 신뢰도끼리 견줄 때 쓴다 */

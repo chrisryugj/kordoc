@@ -578,6 +578,8 @@ export type WarningCode =
   | "OCR_LOW_CONF"
   /** 붉은 도장(직인·간인)이 찍힌 자리를 붉은 잉크를 빼고 읽었다. 도장 글은 결과에 없다 (쪽마다 하나) */
   | "OCR_STAMP"
+  /** 쪽 위아래 가장자리의 철 구멍 자국이나 점으로 찍은 로고가 "C"·"O" 로 읽혀 결과에서 뺐다 (쪽마다 하나). 뺀 줄은 `ocrLines: "all"` 에 `dropped` 로 있다 */
+  | "OCR_MARGIN_GLYPH"
   /** 스캔 그림에 다른 프로그램의 OCR 글이 숨은 글자층으로 얹힌 쪽을 그 글자층 그대로 냈다. 오독이 있을 수 있고 `ocr: true` 면 그림에서 다시 읽는다 (문서에 하나) */
   | "SCAN_TEXT_LAYER"
   | "COM_EMPTY"
@@ -734,7 +736,7 @@ export interface OcrLine {
   box: { x: number; y: number; w: number; h: number }
   /** CTC 평균 신뢰도 0~1 */
   confidence: number
-  /** 저신뢰로 버려 블록에 들어가지 않은 줄 (`ocrLines: "all"` 일 때만) */
+  /** 저신뢰로 버렸거나 가장자리의 둥근 무늬(OCR_MARGIN_GLYPH)라 블록에 들어가지 않은 줄 (`ocrLines: "all"` 일 때만) */
   dropped?: true
   /** 인식 모델의 읽기 후보, 확률 내림차순 (`ocrLineCandidates` 를 켰을 때만). 줄 상자 하나를 읽어 그대로 낸 줄에만 있다 —
    *  이어 붙였거나 다시 읽어 고친 줄에는 없다 */
