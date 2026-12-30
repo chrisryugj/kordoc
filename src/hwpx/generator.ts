@@ -20,7 +20,7 @@ import JSZip from "jszip"
 import { type GongmunOptions, needsGaejosikAssets, resolveGongmun, usesReportFonts } from "./gongmun.js"
 import { gaejosikBodyWidth, gaejosikSizes } from "./gaejosik.js"
 import { type HwpxTheme, resolveTheme, charVariantBase, charPr } from "./gen-ids.js"
-import { buildPrvText, parseMarkdownToBlocks, beginInlineDoc, endInlineDoc, extractFootnoteDefs, resolveScriptRuns, setInlinePics } from "./md-runs.js"
+import { buildPrvText, parseMarkdownToBlocks, beginInlineDoc, endInlineDoc, extractFootnoteDefs, resolveMarkedRuns, setInlinePics } from "./md-runs.js"
 import { type PageOptions, resolvePage } from "./gen-page.js"
 import { generateContainerXml, generateVersionXml, generateManifest, generateHeaderXml, staticBorderFillNext, staticFontNext } from "./gen-header.js"
 import { computeGongmunFitPlan, precomputeGongmunList } from "./gen-gongmun-fit.js"
@@ -165,7 +165,7 @@ export async function markdownToHwpx(
       zip.file("Contents/content.hpf", generateManifest(chartParts, images.manifestItems(), "gongmun"))
       for (const part of images.parts) zip.file(part.name, part.data)
       // 글은 바이트로 넘긴다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계에 걸린 대리 쌍(이모지·확장 한자)이 U+FFFD 로 깨졌다
-      const scripted = resolveScriptRuns(headerXml, sectionXml)
+      const scripted = resolveMarkedRuns(headerXml, sectionXml)
       zip.file("Contents/header.xml", Buffer.from(scripted.headerXml, "utf8"))
       zip.file("Contents/section0.xml", Buffer.from(scripted.sectionXml, "utf8"))
       for (const part of chartParts) zip.file(part.name, Buffer.from(part.xml, "utf8"))
@@ -261,7 +261,7 @@ export async function markdownToHwpx(
   zip.file("Contents/content.hpf", generateManifest(chartParts, images.manifestItems(), gongmun ? "gongmun" : "default"))
   for (const part of images.parts) zip.file(part.name, part.data)
   // 글은 바이트로 넘긴다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계에 걸린 대리 쌍이 U+FFFD 로 깨졌다
-  const scripted = resolveScriptRuns(generateHeaderXml(theme, gongmun, fit?.variants ?? [], extraBorderFills,
+  const scripted = resolveMarkedRuns(generateHeaderXml(theme, gongmun, fit?.variants ?? [], extraBorderFills,
     [...(remap?.charPrXmls ?? []), ...dfXmls, ...lvXmls, ...sumXmls, ...gjExtraXmls],
     gongmunList?.indentVariants ?? [], [...(remap?.fontFaces ?? []), ...lvFonts, ...sumFonts], null, blocks.some(b => b.aligns)), sectionXml)
   zip.file("Contents/header.xml", Buffer.from(scripted.headerXml, "utf8"))

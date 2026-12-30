@@ -122,7 +122,7 @@ describe("파서가 내는 강조 꼴은 그대로 읽는다", () => {
     assert.equal(bare("~~면적 5~6m~~ 끝"), "면적 5~6m 끝")
     assert.equal(plainScripts("면적<sup><시행령 2조></sup>"), "면적^(<시행령 2조>)")
     const doc = new Uint8Array(await markdownToHwpx("앞 문단\n\n<u><신  설></u> 면적<sup><시행령 제2조></sup>"))
-    assert.deepEqual((await runsOf("hwpx", doc)).slice(1), ["&lt;신  설&gt; 면적", "&lt;시행령 제2조&gt;[위]"])
+    assert.deepEqual((await runsOf("hwpx", doc)).slice(1), ["&lt;신  설&gt;", " 면적", "&lt;시행령 제2조&gt;[위]"])
   })
 
   it("물결 셋 이상이나 안쪽이 빈칸인 물결 둘은 취소선이 아니다 (수식 $…$ 안의 띄우개)", () => {
