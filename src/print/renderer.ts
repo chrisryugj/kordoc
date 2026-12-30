@@ -43,6 +43,11 @@ export interface PrintOptions {
   watermark?: string
   /** 사용자 정의 추가 CSS */
   extraCss?: string
+  /**
+   * 문단 안 줄바꿈을 그 자리에서 줄을 나눠 그린다. markdownToPdf·renderHtml 은 기본 false(마크다운처럼 빈칸으로 잇는다),
+   * blocksToPdf 는 기본 true: 문서에서 읽은 문단의 줄바꿈은 원본이 나눈 줄이다. parse() 의 markdown 을 넘길 때도 true 를 쓴다
+   */
+  breaks?: boolean
 }
 
 // ─── 프리셋 CSS ───────────────────────────────────
@@ -104,6 +109,8 @@ md.core.ruler.before("inline", "task_items", ({ tokens }) => {
   }
 })
 
+md.renderer.rules.softbreak = (_tokens, _idx, _options, env: { breaks?: boolean }) => env.breaks ? "<br>\n" : "\n"
+
 // Markdown can come from documents. Keep only the small HTML vocabulary emitted by
 // blocksToMarkdown for merged/nested tables, underlining and sub/superscripts; render other raw tags as text.
 // Image cells may point into the CLI's per-document folder images/<document>/ (#98).
@@ -125,7 +132,7 @@ export function renderHtml(
 ): string {
   const preset = options?.preset ?? "default"
   const css = PRESETS[preset] + (options?.extraCss ?? "")
-  const body = md.render(markdown)
+  const body = md.render(markdown, { breaks: options?.breaks === true })
 
   const watermark = options?.watermark
     ? `<div class="watermark">${escapeHtml(options.watermark)}</div>`
@@ -304,5 +311,5 @@ export async function blocksToPdf(
   options?: PrintOptions,
 ): Promise<Buffer> {
   const markdown = blocksToMarkdown(blocks)
-  return markdownToPdf(markdown, options)
+  return markdownToPdf(markdown, { ...options, breaks: options?.breaks ?? true })
 }
