@@ -15,8 +15,8 @@
  */
 
 const WS_CHAR = /\s/
-/** 밑줄 강조 바깥 경계 글자: 공백·구두점·기호·이스케이프 센티널 */
-const FLANK_CHAR = /[\s\p{P}\p{S}\x00]/u
+/** 밑줄 강조 바깥 경계 글자: 공백·구두점·기호·이스케이프 센티널·서식 센티널(md-runs FORMAT_MARK: "~~_가_~~" 의 물결 자리) */
+const FLANK_CHAR = /[\s\p{P}\p{S}\x00\uFDD0-\uFDD3\uFDD6-\uFDD9]/u
 
 const WORD_CHAR = /[\p{L}\p{N}]/u
 /** 여는 별 바로 뒤의 문장부호. "<" 는 뺀다: 파서가 기울인 글자를 "제3조*<신설>*" 로 낸다 */

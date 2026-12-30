@@ -19,7 +19,7 @@ import { leadsWithDate } from "../shared/numbering.js"
 import { imageRefUrl, MD_IMAGE_REF_RE } from "../shared/image-ref.js"
 import { isParenNote, taskItemText } from "../shared/md-marks.js"
 import { charPrBook } from "../roundtrip/char-pr.js"
-import { EMPH_SCRIPT, EMPH_SUP, EMPH_SUB } from "../roundtrip/inline-edit.js"
+import { EMPH_SCRIPT, EMPH_STRIKE, EMPH_SUP, EMPH_SUB, EMPH_UNDERLINE } from "../roundtrip/inline-edit.js"
 
 // ─── 문자 참조 (#481) ──
 
@@ -66,7 +66,7 @@ interface InlineDocCtx {
   /** 인라인 `$…$` → treatAsChar 수식 (opt-in, #150) — 꺼지면 종전처럼 글자 */
   inlineMath: boolean
   mathSeq: number
-  /** 첨자 <sup>·<sub> 를 첨자 run 으로 (generateRuns 가 kordocScript 표시를 달고 조립 끝에 resolveScriptRuns 가 글자 모양으로 바꾼다) */
+  /** 첨자 <sup>·<sub>, 취소선 ~~, 밑줄 <u> 를 그 글자 모양의 run 으로 (generateRuns 가 kordocMarks 표시를 달고 조립 끝에 resolveMarkedRuns 가 글자 모양으로 바꾼다) */
   scripts: boolean
   /** 글 속 그림 참조 → <hp:pic> (바이트를 받은 그림만, 아니면 null 로 대체 글). maxW = withPicWidth 로 좁힌 폭 */
   pic?: (url: string, maxW?: number) => string | null
@@ -584,58 +584,73 @@ interface InlineSpan {
   pic?: string
   /** 첨자 글 (parseInlineMarkdown scripts 옵션) */
   script?: "sup" | "sub"
+  /** 취소선·밑줄 서식 비트 EMPH_STRIKE·EMPH_UNDERLINE 의 합 (같은 옵션) */
+  lines?: number
 }
 
 /**
- * generateRuns 가 첨자 run 의 hp:t 에 다는 임시 속성: 조립 끝에 resolveScriptRuns 가 글자 모양으로 바꾸고 지운다. run 여는 태그는
- * 그대로 두어 첫 run 에 구역 정의·쪽 번호 제어를 넣는 정규식(<hp:run charPrIDRef="N">)이 첨자 run 도 찾는다
+ * generateRuns 가 첨자·취소선·밑줄 run 의 hp:t 에 다는 임시 속성(값은 서식 비트의 합): 조립 끝에 resolveMarkedRuns 가 글자 모양으로 바꾸고
+ * 지운다. run 여는 태그는 그대로 두어 첫 run 에 구역 정의·쪽 번호 제어를 넣는 정규식(<hp:run charPrIDRef="N">)이 이 run 도 찾는다
  */
-const SCRIPT_RUN_ATTR = "kordocScript"
+const RUN_MARKS_ATTR = "kordocMarks"
 
 /**
- * 첨자 표시 run → 그 run 글자 모양에 위·아래첨자만 더한 글자 모양 (header 에 없으면 charProperties 끝에 덧붙인다, 패치와 같은 char-pr 책).
- * 생성기가 첨자를 "10^4" 글로 펴던 것: 서식 채우기(fillForm "hwpx")가 칸 이름표 "성명<sup>1)</sup>" 를 "성명^(1))" 로 썼다
+ * 서식 표시 run → 그 run 글자 모양에 첨자·취소선·밑줄만 더한 글자 모양 (header 에 없으면 charProperties 끝에 덧붙인다, 패치와 같은 char-pr 책).
+ * 생성기가 첨자를 "10^4" 글로 펴던 것: 서식 채우기(fillForm "hwpx")가 칸 이름표 "성명<sup>1)</sup>" 를 "성명^(1))" 로 썼다.
+ * 취소선과 밑줄도 글만 남겨, 지운 글이 살아 있는 글로 보였다
  */
-export function resolveScriptRuns(headerXml: string, sectionXml: string): { headerXml: string; sectionXml: string } {
-  if (!sectionXml.includes(` ${SCRIPT_RUN_ATTR}="`)) return { headerXml, sectionXml }
+export function resolveMarkedRuns(headerXml: string, sectionXml: string): { headerXml: string; sectionXml: string } {
+  if (!sectionXml.includes(` ${RUN_MARKS_ATTR}="`)) return { headerXml, sectionXml }
   const book = charPrBook(headerXml)
-  const re = new RegExp(`<hp:run charPrIDRef="(\\d+)">((?:(?!</?hp:run\\b)[\\s\\S])*?)<hp:t ${SCRIPT_RUN_ATTR}="(sup|sub)">`, "g")
-  const out = sectionXml.replace(re, (_, id: string, mid: string, kind: string) => {
-    const f = book.flagsOf(id)
-    const v = f === undefined ? undefined : book.variant(id, (f & ~EMPH_SCRIPT) | (kind === "sup" ? EMPH_SUP : EMPH_SUB))
+  const re = new RegExp(`<hp:run charPrIDRef="(\\d+)">((?:(?!</?hp:run\\b)[\\s\\S])*?)<hp:t ${RUN_MARKS_ATTR}="(\\d+)">`, "g")
+  const out = sectionXml.replace(re, (_, id: string, mid: string, marks: string) => {
+    const f = book.flagsOf(id), bits = Number(marks)
+    const v = f === undefined ? undefined : book.variant(id, (bits & EMPH_SCRIPT ? f & ~EMPH_SCRIPT : f) | bits)
     return `<hp:run charPrIDRef="${v ?? id}">${mid}<hp:t>`
-  }).replace(new RegExp(`<hp:t ${SCRIPT_RUN_ATTR}="(?:sup|sub)">`, "g"), "<hp:t>") // 못 찾은 표시는 지운다(첨자 없이 글만)
+  }).replace(new RegExp(`<hp:t ${RUN_MARKS_ATTR}="\\d+">`, "g"), "<hp:t>") // 못 찾은 표시는 지운다(서식 없이 글만)
   return { headerXml: book.apply(headerXml), sectionXml: out }
 }
 
-/** 첨자 여닫이 센티널 (parseInlineMarkdown scripts) */
-const SCRIPT_MARK = { sup: ["﷐", "﷑"], sub: ["﷒", "﷓"] } as const
-const SCRIPT_MARK_RE = /[﷐-﷓]/
+/** 첨자·취소선·밑줄 여닫이 센티널 (parseInlineMarkdown scripts). U+FDD4·U+FDD5 는 다른 표시가 쓴다 */
+const FORMAT_MARK = {
+  sup: { open: "\uFDD0", close: "\uFDD1", bit: EMPH_SUP, tags: ["<sup>", "</sup>"] },
+  sub: { open: "\uFDD2", close: "\uFDD3", bit: EMPH_SUB, tags: ["<sub>", "</sub>"] },
+  strike: { open: "\uFDD6", close: "\uFDD7", bit: EMPH_STRIKE, tags: ["~~", "~~"] },
+  u: { open: "\uFDD8", close: "\uFDD9", bit: EMPH_UNDERLINE, tags: ["<u>", "</u>"] },
+} as const
+const FORMAT_MARK_RE = /[\uFDD0-\uFDD3\uFDD6-\uFDD9]/
+const FORMAT_MARKS_RE = new RegExp(FORMAT_MARK_RE.source, "g")
+/** 센티널 → 켤 비트(+)·끌 비트(-) */
+const MARK_BIT = new Map(Object.values(FORMAT_MARK).flatMap(m => [[m.open, m.bit], [m.close, -m.bit]] as Array<[string, number]>))
+const MARK_TAG = new Map(Object.values(FORMAT_MARK).flatMap(m => [[m.open, m.tags[0]], [m.close, m.tags[1]]] as Array<[string, string]>))
 
-/** 첨자 센티널 → 태그 글 */
-export const scriptMarksToTags = (text: string): string =>
-  text.replace(/[﷐-﷓]/g, c => ({ "﷐": "<sup>", "﷑": "</sup>", "﷒": "<sub>", "﷓": "</sub>" })[c]!)
-export const stripScriptMarks = (text: string): string => text.replace(/[﷐-﷓]/g, "")
+/** 서식 센티널 → 원고의 표지 글 */
+export const formatMarksToTags = (text: string): string => text.replace(FORMAT_MARKS_RE, c => MARK_TAG.get(c)!)
+export const stripFormatMarks = (text: string): string => text.replace(FORMAT_MARKS_RE, "")
 
-/** span 글의 첨자 센티널로 span 을 가르고 첨자 표시를 단다. 코드·수식 span 은 태그 글로 되돌린다 */
-function splitScriptSpans(spans: InlineSpan[]): InlineSpan[] {
-  let cur: InlineSpan["script"]
+/** span 글의 서식 센티널로 span 을 가르고 서식 비트를 단다. 코드·수식 span 은 표지 글로 되돌린다 */
+function splitMarkedSpans(spans: InlineSpan[]): InlineSpan[] {
+  let cur = 0
+  const marks = (): Partial<InlineSpan> => ({
+    ...(cur & EMPH_SCRIPT ? { script: cur & EMPH_SUP ? "sup" : "sub" } : {}), ...(cur & ~EMPH_SCRIPT ? { lines: cur & ~EMPH_SCRIPT } : {}),
+  })
   const out: InlineSpan[] = []
   for (const span of spans) {
     if (span.code || span.math) {
-      out.push({ ...span, text: scriptMarksToTags(span.text) })
+      out.push({ ...span, text: formatMarksToTags(span.text) })
       continue
     }
-    if (!SCRIPT_MARK_RE.test(span.text)) { out.push(cur ? { ...span, script: cur } : span); continue }
+    if (!FORMAT_MARK_RE.test(span.text)) { out.push(cur ? { ...span, ...marks() } : span); continue }
     let buf = ""
     const flush = (): void => {
-      if (buf) out.push({ ...span, text: buf, ...(cur ? { script: cur } : {}) })
+      if (buf) out.push({ ...span, text: buf, ...marks() })
       buf = ""
     }
     for (const c of span.text) {
-      if (c === SCRIPT_MARK.sup[0] || c === SCRIPT_MARK.sub[0]) { flush(); cur = c === SCRIPT_MARK.sup[0] ? "sup" : "sub" }
-      else if (c === SCRIPT_MARK.sup[1] || c === SCRIPT_MARK.sub[1]) { flush(); cur = undefined }
-      else buf += c
+      const bit = MARK_BIT.get(c)
+      if (bit === undefined) { buf += c; continue }
+      flush()
+      cur = bit > 0 ? cur | bit : cur & ~-bit
     }
     flush()
   }
@@ -669,6 +684,12 @@ const LINK_SENTINEL = /(?<!\x00[mpl]?\d+)\x00l(\d+)\x00/
 
 /** 첨자 태그 한 쌍. 안쪽 글에 꺾쇠가 있어도 된다("<sup><시행령 제2조></sup>") */
 const SCRIPT_TAG = /(?<!\\)<(sup|sub)>([^<]*(?:<(?!\/?su[pb]>)[^<]*)*)<\/\1>/g
+/** 취소선 한 쌍. GFM 처럼 물결 셋 이상이나 안쪽이 빈칸인 쪽은 표지가 아니다(LaTeX 의 "& ~~~ x") */
+const STRIKE_RE = /(?<!~)~~(?=[^\s~])((?:[^~]|~(?!~))*[^\s~])~~(?!~)/g
+/** 밑줄 태그 한 쌍. 안쪽에 꺾쇠 글("<u><신  설></u>")이나 첨자 태그가 있어도 짝을 찾는다 */
+const UNDERLINE_TAG = /<u>([^<]*(?:<(?!\/?u>)[^<]*)*)<\/u>/g
+/** HTML 표 안의 밑줄 한 쌍: 칸을 넘지 않는 것만 */
+const HTML_UNDERLINE_TAG = /(?<!\\)<u>([^<]*(?:<(?!\/?(?:u|table|tr|t[dh])\b)[^<]*)*)<\/u>/gi
 
 /** 숫자 첨자는 평문에서도 자릿값을 유지한다. 단순 꾸밈은 기존처럼 글만 남긴다. */
 export function flattenScripts(text: string): string {
@@ -678,14 +699,15 @@ export function flattenScripts(text: string): string {
 }
 
 /**
- * HTML 표 원문의 첨자 태그를 센티널로: 칸 글은 마크다운이 아니라 글자 그대로라, 센티널로 날라 htmlCellRuns 가 첨자 run 으로 만든다.
- * <br> 을 넘는 첨자는 줄마다 닫고 다시 연다. 다른 칸으로 넘어간 짝은 칸마다 짝이 없어 태그 글로 돌아간다
+ * HTML 표 원문의 첨자·밑줄 태그를 센티널로: 칸 글은 마크다운이 아니라 글자 그대로라, 센티널로 날라 htmlCellRuns 가 그 글자 모양의 run 으로
+ * 만든다. <br> 을 넘는 서식은 줄마다 닫고 다시 연다. 다른 칸으로 넘어간 첨자는 칸마다 짝이 없어 태그 글로 돌아가고, 짝 없는 밑줄 태그는 걷는다
  */
-export function markHtmlScripts(html: string): string {
-  return html.replace(SCRIPT_TAG, (_, kind: "sup" | "sub", body: string) => {
-    const [open, close] = SCRIPT_MARK[kind]
-    return open + body.replace(/<br\s*\/?>/gi, `${close}$&${open}`) + close
-  })
+export function markHtmlFormats(html: string): string {
+  const perLine = ({ open, close }: { open: string; close: string }, body: string): string =>
+    open + body.replace(/<br\s*\/?>/gi, `${close}$&${open}`) + close
+  return html.replace(SCRIPT_TAG, (_, kind: "sup" | "sub", body: string) => perLine(FORMAT_MARK[kind], body))
+    .replace(HTML_UNDERLINE_TAG, (_, body: string) => perLine(FORMAT_MARK.u, body))
+    .replace(/(?<!\\)<\/?u>/g, "")
 }
 
 export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pics?: boolean; markLiterals?: boolean }): InlineSpan[] {
@@ -739,16 +761,11 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
     const xml = opts?.pics ? inlineDoc?.pic?.(url, inlineDoc.picW) : null
     return xml ? `\x00p${pics.push(xml) - 1}\x00` : alt
   })
-  // 전처리: ~~취소선~~ → 텍스트만. GFM 처럼 물결 셋 이상이나 안쪽이 빈칸인 쪽은 표지가 아니다(LaTeX 의 "& ~~~ x")
-  text = text.replace(/(?<!~)~~(?=[^\s~])((?:[^~]|~(?!~))*[^\s~])~~(?!~)/g, "$1")
-  // 전처리: <u>밑줄</u> → 텍스트만 (취소선과 동일 정책 — 서식 마커는 생성 시 평문화)
-  // 안쪽에 꺾쇠 글("<u><신  설></u>")이나 첨자 태그가 있어도 짝을 찾는다(종전엔 태그가 글자로 찍혔다)
-  text = text.replace(/<u>([^<]*(?:<(?!\/?u>)[^<]*)*)<\/u>/g, "$1")
-  // 첨자: run 을 만드는 쪽(scripts)은 센티널로 두었다가 span 을 가르고, 글만 쓰는 쪽은 "10^4" 꼴로 편다
-  const scripts = !!opts?.scripts && text.includes("<su")
-  text = scripts
-    ? text.replace(SCRIPT_TAG, (_, kind: "sup" | "sub", body: string) => SCRIPT_MARK[kind][0] + body + SCRIPT_MARK[kind][1])
-    : flattenScripts(text)
+  // 취소선·밑줄·첨자: run 을 만드는 쪽(scripts)은 센티널로 두었다가 span 을 가르고, 글만 쓰는 쪽은 표지를 걷고 첨자를 "10^4" 꼴로 편다
+  const scripts = !!opts?.scripts && /~~|<(?:u|su[pb])>/.test(text)
+  const wrap = (kind: keyof typeof FORMAT_MARK, body: string): string => scripts ? FORMAT_MARK[kind].open + body + FORMAT_MARK[kind].close : body
+  text = text.replace(STRIKE_RE, (_, body: string) => wrap("strike", body)).replace(UNDERLINE_TAG, (_, body: string) => wrap("u", body))
+  text = scripts ? text.replace(SCRIPT_TAG, (_, kind: "sup" | "sub", body: string) => wrap(kind, body)) : flattenScripts(text)
   if (!masked) text = rewrapStrippedBold(text)
 
   let spans: InlineSpan[]
@@ -768,10 +785,10 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
         if (def === undefined) return m // 정의 없는 마커: 글자 그대로
         return `\x00l${links.push([{ text: "", bold: false, italic: false, code: false, note: def }]) - 1}\x00`
       }
-      const anchor = label ? unescapeLinkLabel(label) : imageRefUrl(dest) // 파서가 낸 라벨의 &#91;·&#93; 는 [·] 로 (escapeLinkLabel)
+      const anchor = label ? unescapeLinkLabel(label) : imageRefUrl(formatMarksToTags(dest)) // 파서가 낸 라벨의 &#91;·&#93; 는 [·] 로 (escapeLinkLabel)
       // 대상 안 이스케이프(\( \_ …)는 센티널로 가려져 있다: 글자로 되살린 뒤 주소로 (센티널째 살균하면 "A_0B1" 이 됐다)
       // 주소 뒤 제목(` "설명"`)과 꺾쇠(<주소>)는 주소가 아니다: 그림 참조와 같은 규칙으로 먼저 뗀다
-      const url = decodeCharRefs(imageRefUrl(dest)).replace(/\x00(\d+)\x00/g, (_, k: string) => literals[+k] ?? "").trim()
+      const url = decodeCharRefs(imageRefUrl(formatMarksToTags(dest))).replace(/\x00(\d+)\x00/g, (_, k: string) => literals[+k] ?? "").trim()
       if (label && isParenNote(url)) return m
       const href = sanitizeHref(url) ?? undefined
       const sub = emphasisSpans(anchor)
@@ -809,7 +826,7 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
       return raw ? "\\" + c : mark + c + mark
     })
   }
-  return scripts ? splitScriptSpans(spans) : spans
+  return scripts ? splitMarkedSpans(spans) : spans
 }
 
 // 패턴: `code`, ***bolditalic***, **bold**, *italic*, __bold__, _italic_
@@ -971,8 +988,9 @@ export function generateRuns(text: string, defaultCharPr: number = CHAR_NORMAL, 
     }
     // 문단 안 <br> 은 한 문단 안 줄바꿈(hp:lineBreak)이다. 종전엔 "&lt;br&gt;" 글자로 들어갔다 (#250). 표 칸은 gen-table 이 먼저 문단으로 가른다
     const body = (span.code ? escapeTextXml(span.text) : escapeTextXml(span.text).replace(/&lt;br\s*\/?&gt;/gi, "<hp:lineBreak/>")).replaceAll(LITERAL_MARK, "")
-    // 첨자 run 은 표시만 단다. 첨자 글자 모양은 header 가 다 모인 뒤 resolveScriptRuns 가 만든다
-    out.push(`<hp:run charPrIDRef="${mapped(charId)}"><hp:t${span.script ? ` ${SCRIPT_RUN_ATTR}="${span.script}"` : ""}>${body}</hp:t></hp:run>`)
+    // 첨자·취소선·밑줄 run 은 표시만 단다. 글자 모양은 header 가 다 모인 뒤 resolveMarkedRuns 가 만든다
+    const marks = (span.lines ?? 0) | (span.script === "sup" ? EMPH_SUP : span.script === "sub" ? EMPH_SUB : 0)
+    out.push(`<hp:run charPrIDRef="${mapped(charId)}"><hp:t${marks ? ` ${RUN_MARKS_ATTR}="${marks}"` : ""}>${body}</hp:t></hp:run>`)
   }
   closeField()
   return out.join("")

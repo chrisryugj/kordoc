@@ -16,7 +16,7 @@ import { closeAtBreaks } from "../table/break-marks.js"
 import { clampSpan } from "./parser-shared.js"
 import { resetTableBudget, claimTableRows, noteFoldedCells, noteFlattenedTable, fitGfmRows, maxRowLength } from "./gen-table-budget.js"
 import { CHAR_NORMAL, CHAR_BOLD, CHAR_TABLE_HEADER, PARA_NORMAL, PARA_CELL_CENTER, PARA_CELL_RIGHT, escapeXml, escapeTextXml, type ResolvedTheme } from "./gen-ids.js"
-import { generateRuns, decodeCharRefs, markHtmlScripts, scriptMarksToTags, stripScriptMarks, withPicWidth, parseInlineMarkdown, IMAGE_RE, type CellAlign } from "./md-runs.js"
+import { generateRuns, decodeCharRefs, formatMarksToTags, markHtmlFormats, stripFormatMarks, withPicWidth, parseInlineMarkdown, IMAGE_RE, type CellAlign } from "./md-runs.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { TableBfRegistry, dataCellSpec } from "./gen-table-bf.js"
 import { takeProfile, normalizeAnchor, normalizeRowAnchor, type ProfileRemap, type TableRemap } from "./gen-profile.js"
@@ -141,11 +141,11 @@ const HTML_CELL_LINK = /(?<!!)(\[[^[\]\n]*\]\((?:https?:|mailto:|tel:|#)[^()\s]*
 /** 칸 글 HTML → 글자로만 읽히는 마크다운: 문자 참조를 한 번 풀고 표지를 모두 가린다. 받는 쪽은 parseInlineMarkdown(되푸는 글자가 이보다 넓다) */
 export const literalMarkdown = (html: string): string => decodeCharRefs(html).replace(/[\\`*_{}[\]()#+\-.!|~<>$&]/g, "\\$&")
 
-/** HTML 칸 줄 → 런. 칸 글은 마크다운이 아니라 링크는 하이퍼링크로, 첨자(markHtmlScripts 센티널)는 첨자 글자 모양으로, 나머지는 글 그대로 */
+/** HTML 칸 줄 → 런. 칸 글은 마크다운이 아니라 링크는 하이퍼링크로, 첨자·밑줄(markHtmlFormats 센티널)은 그 글자 모양으로, 나머지는 글 그대로 */
 function htmlCellRuns(html: string, charPr: number): string {
   const parts = html.split(HTML_CELL_LINK)
-  if (parts.length === 1 && stripScriptMarks(html) === html) return `<hp:run charPrIDRef="${charPr}"><hp:t>${escapeTextXml(decodeCharRefs(html))}</hp:t></hp:run>`
-  return generateRuns(scriptMarksToTags(parts.map((p, i) => i % 2
+  if (parts.length === 1 && stripFormatMarks(html) === html) return `<hp:run charPrIDRef="${charPr}"><hp:t>${escapeTextXml(decodeCharRefs(html))}</hp:t></hp:run>`
+  return generateRuns(formatMarksToTags(parts.map((p, i) => i % 2
     ? p.replace(/^\[(.*)\]\((.*)\)$/, (_, label: string, dest: string) => `[${literalMarkdown(label)}](${literalMarkdown(dest)})`) : literalMarkdown(p)).join("")), charPr)
 }
 
@@ -596,10 +596,10 @@ const MAX_HTML_TABLE_DEPTH = 16
  * @param depth 중첩 단계 (맨 바깥 0): MAX_HTML_TABLE_DEPTH 에 닿으면 칸 안 표를 글로 (1,500겹 표에서 호출 스택이 넘쳤다)
  */
 export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, totalWidth: number = 44000, style: GongmunTableStyle | null = null, remap: ProfileRemap | null = null, seq = 0, images: ImageRegistry | null = null, nested = false, depth = 0): string | null {
-  // 밑줄은 글만 남기고 첨자는 문단·GFM 칸처럼 첨자 글자 모양으로(종전엔 "m^2" 로 폈다).
+  // 밑줄과 첨자는 문단·GFM 칸처럼 그 글자 모양으로(종전엔 밑줄을 글만 남기고 첨자를 "m^2" 로 폈다).
   // 원문 글자 "<sub>" 는 \<sub> 나 &lt;sub&gt; 라 그대로 둔다. 파서가 글자 $ 를 적는 "\$" 는 푼다(종전엔 왕복할 때마다 역슬래시가
   // 하나씩 늘었다). 중첩 표는 맨 바깥 호출에서 이미 바뀐 글이다
-  const rows = parseHtmlTable(depth ? rawHtml : markHtmlScripts(rawHtml.replace(/(?<!\\)<\/?u>/g, "")).replace(/\\\$/g, "$"))
+  const rows = parseHtmlTable(depth ? rawHtml : markHtmlFormats(rawHtml).replace(/\\\$/g, "$"))
   if (!rows || rows.length === 0) return null
   const { placed, rowCnt, colCnt } = layoutHtmlRows(rows)
   if (rowCnt === 0 || colCnt === 0) return null
@@ -620,7 +620,7 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
   const colMax = Array(colCnt).fill(0)
   const colMaxBody = Array(colCnt).fill(0)
   const colMinWord = Array(colCnt).fill(0)
-  const cellLines = placed.map((cell) => htmlCellInnerToLines(cell.inner, undefined, keepCellRefs).lines.map((l) => stripScriptMarks(decodeCharRefs(l))))
+  const cellLines = placed.map((cell) => htmlCellInnerToLines(cell.inner, undefined, keepCellRefs).lines.map((l) => stripFormatMarks(decodeCharRefs(l))))
   placed.forEach((cell, i) => {
     // 줄이 수십만 개인 칸(예산 밖 행 글을 합친 칸)에서 Math.max(...배열) 이 호출 스택을 넘지 않게 reduce
     const w = cellLines[i].reduce((m, l) => Math.max(m, measureTextWidth(l.trim(), measureH, 100, { faceClass: curFace })), 0) / cell.colSpan
