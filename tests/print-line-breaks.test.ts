@@ -35,14 +35,15 @@ describe("blocksToPdf 의 줄바꿈", { skip: findChromiumPath() ? false : "Chro
     assert.ok(r.success)
     return r.markdown.split("\n").map(l => l.trim()).filter(Boolean)
   }
-  const blocks: IRBlock[] = [{ type: "paragraph", text: "일시: 12월 30일\n장소: 대회의실\n참석: 다섯 명" }]
+  // 한글 글꼴이 없는 CI 실행기에서는 PDF 에 한글이 들어가지 않아 영문·숫자로 잰다
+  const blocks: IRBlock[] = [{ type: "paragraph", text: "Date: 12 30\nPlace: Hall A\nCount: 5" }]
 
   it("문단 안에서 나눈 줄이 한 줄로 붙지 않는다", async () => {
-    assert.deepEqual(await lines(await blocksToPdf(blocks)), ["일시: 12월 30일", "장소: 대회의실", "참석: 다섯 명"])
+    assert.deepEqual(await lines(await blocksToPdf(blocks)), ["Date: 12 30", "Place: Hall A", "Count: 5"])
   })
 
   it("breaks: false 와 markdownToPdf 기본은 한 줄로 잇는다", async () => {
-    const joined = ["일시: 12월 30일 장소: 대회의실 참석: 다섯 명"]
+    const joined = ["Date: 12 30 Place: Hall A Count: 5"]
     assert.deepEqual(await lines(await blocksToPdf(blocks, { breaks: false })), joined)
     assert.deepEqual(await lines(await markdownToPdf(blocks[0].text!)), joined)
   })
