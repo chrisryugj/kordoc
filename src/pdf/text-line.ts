@@ -168,7 +168,7 @@ export function collapseEvenSpacing(text: string, whole = true, typed?: (pair: s
     // 띄운 줄("· 샘씨엔에스 , 후 성 ,")은 접는다
     const wordy = visible.reduce((n, t) => n + (t.match(/[가-힣]{3,}/g) ?? []).reduce((m, w) => m + w.length, 0), 0) >= singleCharCount &&
       visible.every(t => t.length !== 1 || /[가-힣]/.test(t))
-    if (tokens.length >= 3 && singleCharCount / tokens.length >= 0.7 && !wordy && !isDateUnitBlank(visible) && !typedSingles(visible, typed)) return tokens.join("")
+    if (tokens.length >= 3 && singleCharCount / tokens.length >= 0.7 && !wordy && !isDateUnitBlank(visible) && !typedSingles(visible, typed)) return tokens.join("").replace(/[\u2065\u1fff]/g, "") // 공백 글리프 자리표시(quality.ts)도 뗀다
   }
 
   // 2. 부분 균등배분: 한글 1자가 3개+ 연속 (2자 단어는 건드리지 않음)

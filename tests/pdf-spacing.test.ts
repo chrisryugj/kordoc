@@ -52,6 +52,9 @@ describe("collapseEvenSpacing — 홀로 선 한 글자 셋 이상만 균등배�
 
   it("whole=false 는 줄 전체 한 글자 비율 규칙을 끈다 (기호·쌍점 토큰까지 세던 것)", () => {
     assert.equal(collapseEvenSpacing("□ 개 요"), "□개요")
+    // 공백 글리프 자리표시(U+1FFF·U+2065)가 글자 뒤에 남은 줄도 빈칸을 남기지 않는다("경찰대 학")
+    assert.equal(collapseEvenSpacing("경 찰 대\u1fff 학"), "경찰대학")
+    assert.equal(collapseEvenSpacing("경 찰 대\u2065 학"), "경찰대학")
     assert.equal(collapseEvenSpacing("□ 개 요", false), "□ 개 요")
     assert.equal(collapseEvenSpacing("N = 잠수펌프의 수", false), "N = 잠수펌프의 수")
     assert.equal(collapseEvenSpacing("홍 보 담 당 관", false), "홍보담당관")

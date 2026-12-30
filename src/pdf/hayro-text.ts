@@ -676,7 +676,8 @@ function buildItems(ev: ArrayLike<number>, strs: string[], view: number[], rotat
       }
       if (cat?.[3]) continue
       // pdfjs isZeroWidthDiacritic — 결합 문자(\p{Mn})는 자리 비교 없이 지금 조각에 붙이고 폭은 0 이다(크레이트 Pj::glyph 도 나아가지 않는다)
-      const diacritic = !!cat?.[2]
+      // 유니코드를 몰라 글자 코드를 글자로 쓴 것(cp 0)은 코드가 우연히 결합 문자여도 제 폭이 있는 글자다("면담 및 시군" 의 "및" 이 폭 0 인 숨은 글로 빠졌다)
+      const diacritic = cp !== 0 && !!cat?.[2]
       // pdfjs compareWithLastPosition 첫 검사: 글자 폭은 텍스트 공간 값 그대로 더한다(pdfjs 와 같은 셈).
       // 자리가 NaN 인 글자(행렬에 무한대가 섞여 ∞ − ∞ 가 된 자리)도 쪽 밖으로 본다: 비교가 모두 거짓이라 그냥 두면 NaN 조각이 읽기 순서를 흐트러뜨린다
       if (!diacritic && view.length === 4 && !(x + sd >= view[0]! && x <= view[2]! && y >= view[1]! && y <= view[3]!)) { offPage++; continue }

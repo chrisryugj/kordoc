@@ -701,7 +701,9 @@ impl<'a> Shadow<'a> {
                 let u = if is_nul { Some("\0".to_string()) } else {
                     let g = match f.glyph(gid, code) { FontGlyph::Outline(g) => g.as_unicode(), FontGlyph::Type3(g) => g.as_unicode() };
                     // 유니코드 없음은 pdf.js 처럼 글자 코드를 글자로 셈한다(String.fromCharCode). 공백으로 두면 폭이 0 이 되어 조각이 버려진다
-                    g.map(|b| match b { BfString::Char(c) => c.to_string(), BfString::String(s) => s }).or_else(|| char::from_u32(code.value & 0xFFFF).map(String::from))
+                    g.map(|b| match b { BfString::Char(c) => c.to_string(), BfString::String(s) => s })
+                        // 그 코드가 우연히 결합 문자면 폭을 0 으로 셈하지 않게 보통 글자로 바꾼다
+                        .or_else(|| char::from_u32(code.value & 0xFFFF).map(|c| if nonspacing_mark(c) { '\u{FFFD}' } else { c }.to_string()))
                 };
                 let ctm = cx.ctm().as_coeffs();
                 cx.ts().pj.glyph(&ctm, if h { ga.x } else { ga.y }, h, u.as_deref())
