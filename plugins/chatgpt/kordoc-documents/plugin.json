@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kordoc-documents",
-  "version": "4.26.32",
+  "version": "4.26.33",
   "description": "Check public Korean document excerpts and budget arithmetic via MCP. Read and create Korean HWP and HWPX documents with the KorDoc CLI skill in a compatible code environment.",
   "author": {
     "name": "Seungin Ryu",
@@ -48,7 +48,7 @@
         "termsOfServiceURL": "https://mcp.gomdori.app/kordoc/terms"
       },
       "publication": {
-        "release_notes": "Updates the file skill from KorDoc 4.26.31 to 4.26.32. Form filling now writes names on signature lines at the end of Korean statutory forms and keeps the printed seal mark in place, process diagrams are no longer overwritten, and scanned-text recognition can repair single broken characters in PDF text. The two remote checks, their server and their inputs are unchanged.",
+        "release_notes": "Updates the file skill from KorDoc 4.26.32 to 4.26.33. Form filling no longer overwrites printed labels, signature lines or choice boxes inside a cell, labels inside a cell can be filled by their own name, and punch holes or dotted logos at the edge of scanned pages are no longer read as letters. The two remote checks, their server and their inputs are unchanged.",
         "countries": [],
         "translations": {
           "ko-KR": {
