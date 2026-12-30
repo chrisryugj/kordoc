@@ -15,6 +15,7 @@
 import { existsSync } from "fs"
 import MarkdownIt from "markdown-it"
 import type { IRBlock } from "../types.js"
+import { stripHtmlComments } from "../hwpx/md-comments.js"
 import { blocksToMarkdown } from "../table/builder.js"
 import { useKoreanEmphasis } from "./korean-emphasis.js"
 import { KordocError, escapeHtml } from "../utils.js"
@@ -133,6 +134,8 @@ export function renderHtml(
   markdown: string,
   options?: PrintOptions,
 ): string {
+  // 원고의 HTML 주석은 편집 메모다. 원시 태그를 글자로 바꾸는 sanitizeRawHtml 이 주석까지 "<!-- … -->" 글자로 찍었다
+  markdown = stripHtmlComments(markdown)
   const preset = options?.preset ?? "default"
   const css = PRESETS[preset] + (options?.extraCss ?? "")
   const body = md.render(markdown)
