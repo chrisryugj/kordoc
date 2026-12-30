@@ -234,6 +234,11 @@ export class ValueCursor {
     return this.isArray(key) || !this.firstTarget.has(key) || isBlankValue(current) || current.replace(/\s/g, "") === this.firstTarget.get(key)
   }
 
+  /** 입력에 있고 아직 문서에 쓰지 않은 키인가 */
+  unused(key: string): boolean {
+    return this.has(key) && !this.firstTarget.has(key)
+  }
+
   markFirst(key: string, current: string): void {
     if (!this.isArray(key) && !this.firstTarget.has(key)) this.firstTarget.set(key, current.replace(/\s/g, "")) // 줄바꿈 자리만 다른 같은 견본 글은 같은 글이다
   }
@@ -269,6 +274,10 @@ export function isForeignLabel(text: string, values: ValueCursor): boolean {
   const t = text.trim()
   // 어노테이션 빈칸 하나뿐인 칸("(전화번호: )")은 키워드를 품어도 값 자리다. 종전엔 빈칸이 짧으면 남의 라벨로 보아 "주소" 값을 이름표 칸에 적었다
   if (ANNOTATION_ONLY_RE.test(t)) return false
+  // 칸 안 이름표 뒤가 서명란("성명 :      (서명 또는 인)")이면 값 자리다. 읽은 글은 빈칸이 줄어 짧은 이름표로 보였다. 그 이름이 아직 쓰지 않은
+  // 다른 키면 그 키의 자리다: 옆 이름표 값을 적으면 "성명" 값이 다음 사람 서명란으로 밀린다
+  const slot = SEAL_TAIL_RE.test(t) ? cellValueSlot(t) : null
+  if (slot && slot.start > 0) return values.unused(normalizeLabel(t.slice(0, slot.start)))
   if (isKeywordLabel(text)) return true
   if (/^[①-⑳]/.test(t) && t.length <= 20) return true
   if (ANNOTATION_BLANK_RE.test(t)) return false // "(한자： )" 어노테이션 빈칸 칸은 값 자리
@@ -740,7 +749,7 @@ export function cellValueSlot(text: string): ValueSlot | null {
   const body = head.trim()
   if (ANNOTATION_ONLY_RE.test(body)) return { start: lead, end: lead, fill: v => v + " " }
   // 쌍점 없는 "성 명        (인)": 이름은 두고 그 뒤가 값 자리다
-  const nameHead = tail === -1 ? null : /^성\s*명(?=\s|$)/.exec(body)
+  const nameHead = tail === -1 || /[:：]/.test(body) ? null : /^성\s*명(?=\s|$)/.exec(body)
   if (nameHead) return { start: lead + nameHead[0].length, end: lead + body.length, fill: v => " " + v }
   // 칸 안 이름표("성    명:     (서명 또는 인)"·"성 명:"): 쌍점 뒤가 값 자리, 다시 채우면("성 명: 김철수 (인)") 쌍점 뒤 값만 바꾼다.
   // 꼬리 없이 쌍점 뒤에 값이 이미 있으면("담당자: 김철수") 칸 전체가 값 자리. 쌍점 앞이 글자 없는 시각 자리표시("20  .  .  .  :")는 이름표가 아니다

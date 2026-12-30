@@ -133,6 +133,14 @@ describe("채우기 두 경로가 같은 칸에 쓴다", () => {
     assert.deepEqual(r.at, ["0:1,1 을"])
   })
 
+  it("서명란 \"성명 :      (서명 또는 인)\" 은 쌍점과 날인 표시를 두고 그 사이에 적는다", async () => {
+    const spread = (xml: string): string => xml.replaceAll("성명 :", "성명 :         ")
+    const md = table(td("구분") + td("내용"), td("신고인") + td("성명 : (서명 또는 인)"), td("대리인") + td("성명 (서명 또는 인)"))
+    for (const change of [undefined, spread])
+      assert.deepEqual((await fill(md, { 신고인: "갑", 대리인: "을" }, change)).at, ["0:1,1 성명 : 갑 (서명 또는 인)", "0:2,1 성명 을 (서명 또는 인)"])
+    assert.deepEqual((await fill(md, { 신고인: "갑", 성명: "을" })).at.filter(x => x.includes("갑")), [], "이름이 따로 있으면 그 이름의 자리다")
+  })
+
   it("쌍점 없는 \"성 명 (인)\" 칸은 이름을 두고 그 뒤에 적는다", async () => {
     assert.deepEqual((await fill(table(td("확인자") + td("성 명 (인)"), td("비고") + td("")), { 확인자: "갑" })).at, ["0:0,1 성 명 갑 (인)"])
   })
