@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kordoc-documents",
-  "version": "4.26.31",
+  "version": "4.26.32",
   "description": "Check public Korean document excerpts and budget arithmetic via MCP. Read and create Korean HWP and HWPX documents with the KorDoc CLI skill in a compatible code environment.",
   "author": {
     "name": "Seungin Ryu",
@@ -48,7 +48,7 @@
         "termsOfServiceURL": "https://mcp.gomdori.app/kordoc/terms"
       },
       "publication": {
-        "release_notes": "Updates the file skill from KorDoc 4.26.30 to 4.26.31. PDFs made from Markdown no longer print bold markers, HTML comments or YAML front matter, HWPX files keep strikethrough and underline as formatting, the Korean style check reports far fewer false errors on amounts, and form filling writes values on underlined blanks. The two remote checks, their server and their inputs are unchanged.",
+        "release_notes": "Updates the file skill from KorDoc 4.26.31 to 4.26.32. Form filling now writes names on signature lines at the end of Korean statutory forms and keeps the printed seal mark in place, process diagrams are no longer overwritten, and scanned-text recognition can repair single broken characters in PDF text. The two remote checks, their server and their inputs are unchanged.",
         "countries": [],
         "translations": {
           "ko-KR": {

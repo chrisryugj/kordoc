@@ -164,16 +164,16 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.26.31](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.31)** · 2026-12-30
+Latest release: **[4.26.32](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.32)** · 2026-12-30
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.26.32 | **Form filling writes the name on signature lines such as "신청인      (서명 또는 인)" at the end of statutory forms.** With `ocr: true`, PDF lines where only a few characters are broken get just those characters from OCR (contributed) | Signature lines filled in the right place across 3,904 forms, 0 → **95 of 95** |
 | 4.26.31 | **PDFs made from Markdown no longer print `**`, HTML comments or YAML front matter, and HWPX output keeps strikethrough and underline as formatting** (contributed). The style check no longer flags amounts such as "기금 1,500억원", and form filling writes values on underlined blanks instead of after them | Literal `**` in the PDF body of 1,872 manuscripts, 712 → **268**; comments, 1,089 → **0** |
 | 4.26.30 | **Markdown to HWPX no longer prints the markers of bold text and links that span two lines, email autolinks or task boxes, and table column alignment is applied** (contributed). Text in parentheses, as in "[추진계획](안)", no longer disappears | Literal `**` left in the body of 1,872 manuscripts, 1,379 → **273** |
 | 4.26.29 | **Scanned text such as "(Ⅱ-1-①)" no longer loses its closing parenthesis, a regression in 4.26.28.** Use this version instead of 4.26.28 for scans | Parentheses next to circled numbers read correctly on 42 pages, 85 → **99** (of 125) |
 | 4.26.28 | **Body lines under a seal stamp no longer go missing in scans, and security notices or print stamps repeated on every page no longer stay in the text.** Headers and footers can also be kept and only marked. Cells named with a parenthetical, such as "성명(법인명)", can now be filled in Markdown and HWPX output too (contributed) | Cells filled by their name without the parenthetical, in 1,944 forms, 369 → **1,172** (of 1,274 names) |
 | 4.26.27 | **Scanned comparison tables and job descriptions come out as tables instead of loose lines, column by column.** Cells with underlined text are no longer split at every line. HWP files with several sections keep the memo text of earlier sections (contributed), and the setup wizard offers Rovo CLI (contributed) | Cells identical to the text layer on 340 pages read as images 4,191 → **4,653** (of 6,120) |
-| 4.26.26 | **HWPX files made from Markdown no longer print link titles, the asterisks around bold links, HTML comments or quote marks as text.** Reference links become links (contributed). Document comparison reports changes in memos (contributed), and more sideways scans are recognized | Links kept from 1,872 Markdown files 4,714 → **5,154**, sideways pages missed 20.4 → **3.7%** |
 
 See the [changelog](CHANGELOG.md) for earlier releases and details.
 
