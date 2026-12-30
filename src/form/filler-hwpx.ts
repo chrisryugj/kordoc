@@ -27,7 +27,7 @@ import { processChartRows } from "./process-chart.js"
 import { keepReason, isBlankSlot, isGroupHeadBelow, isUnitHeadPair, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
-import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
+import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, ANNOTATION_BLANK_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, padInsertion, printedUnit, cellValueSlot, inCellSlot, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
 import type { FormField } from "../types.js"
 
 /** 이름표 칸 안 번호 자리 「(증) 제      호」: 제와 호 사이 빈칸 */
@@ -41,7 +41,7 @@ import { patchZipEntries } from "../roundtrip/zip-patch.js"
 import { refreshHwpxPreview } from "../roundtrip/preview-text.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { charPrBook, recolorRun, shownCharPr, type CharPrBook } from "../roundtrip/char-pr.js"
-import { styleSplice, runsOpenAt, EMPH_SUP, EMPH_SUB, EMPH_SCRIPT, type InsertStyle } from "../roundtrip/inline-edit.js"
+import { styleSplice, runsOpenAt, EMPH_SUP, EMPH_SUB, EMPH_SCRIPT, EMPH_UNDERLINE, type InsertStyle } from "../roundtrip/inline-edit.js"
 
 /** 채우기 결과 */
 export interface HwpxFillResult {
@@ -229,6 +229,28 @@ export async function fillHwpx(
         if (kinds[k]) put(`</${kinds[k]}>`, false)
       })
       return { text, raw: i => (i < at.length ? at[i] : n) }
+    }
+
+    /**
+     * 이름표와 값 자리 사이 [from, to)(t-도메인)의 빈칸 가운데 밑줄 그은 run 의 빈칸("성명: ______ (인)" 을 밑줄 글자 모양으로 그린 것).
+     * 이름표까지 밑줄이면 줄 전체 밑줄이라 보지 않는다
+     */
+    const underlinedBlank = (p: ScanParagraph, from: number, to: number): [number, number] | null => {
+      if (!book || from < 1 || to - from < 2 || paraTText(p, xml) === null) return null
+      const live = p.tRanges.filter(t => !t.selfClosing && t.contentEnd > t.contentStart)
+      const lined = runsOpenAt(xml, p.start, live.map(t => t.contentStart)).map(run => {
+        const id = /\bcharPrIDRef="(\d{1,10})"/.exec(run?.tag ?? "")?.[1]
+        return ((id !== undefined ? book.flagsOf(id) : undefined) ?? 0) & EMPH_UNDERLINE
+      })
+      let n = 0, blank: [number, number] | null = null
+      for (const [k, t] of live.entries()) {
+        const a = n, b = n += t.contentEnd - t.contentStart
+        if (!lined[k]) { if (blank && blank[1] - blank[0] >= 2) break; blank = null; continue }
+        if (a < from && b >= from) return null
+        const s = Math.max(a, from), e = Math.min(b, to)
+        if (s < e) blank = blank && blank[1] === s ? [blank[0], e] : [s, e]
+      }
+      return blank && blank[1] - blank[0] >= 2 ? blank : null
     }
 
     // 표 수집 — 문서 순서 DFS (중첩표 + 머리말 등 ctrl 내부 고아 표 포함)
@@ -675,12 +697,21 @@ export async function fillHwpx(
         const newValue = cursor.consume(matchKey)
         if (newValue === undefined) continue // 배열 값 소진
         markFirst(matchKey, text.slice(seg.valueStart, ve))
+        const old = text.slice(seg.valueStart, ve), printed = printedUnit(old, newValue)
         // 빈 자리 삽입은 콜론·다음 라벨과 붙지 않게 공백 부착
         const replacement = seg.valueStart === ve
           ? padInsertion(text, seg.valueStart, newValue)
-          : newValue
+          : printed ? printed.bare + printed.unit : newValue
         const l = led(para)
-        l.ranges.push({ start: toRaw(seg.valueStart), end: toRaw(ve), replacement })
+        // 밑줄 그은 빈칸 바로 뒤가 값 자리 끝이거나 단위면 그 빈칸 위에 적고 남는 폭은 빈칸으로 둔다. 종전엔 밑줄 뒤에 적어 밑줄이 비고 날인 표시가 밀렸다
+        let gap = seg.valueStart
+        while (gap > 0 && /[ \t]/.test(text[gap - 1])) gap--
+        const lined = !old || printed?.unit === old ? underlinedBlank(para, toRaw(gap), toRaw(seg.valueStart)) : null
+        if (lined) {
+          const value = printed?.bare ?? newValue.trim()
+          const wide = [...value].reduce((w, c) => w + (c.codePointAt(0)! > 0x10ff ? 2 : 1), 0)
+          l.ranges.push({ start: lined[0], end: lined[1], replacement: ` ${value}${" ".repeat(Math.max(1, lined[1] - lined[0] - 1 - wide))}` })
+        } else l.ranges.push({ start: toRaw(seg.valueStart), end: toRaw(ve), replacement })
         matchedLabels.add(matchKey)
         l.filledIdx.push(filled.length)
         l.matchKeys.push(matchKey)

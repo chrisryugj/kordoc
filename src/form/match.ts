@@ -636,7 +636,22 @@ export function padInsertion(text: string, pos: number, value: string): string {
 }
 
 /** 값 칸 끝에 인쇄된 단위("mm"·"kg"·"원"·"%"·"개월"). 앞은 빈칸이나 숫자(다시 채우기)일 때만 단위 칸으로 본다 */
-const UNIT_TAIL_RE = /(?:^|[\s_])(mm|cm|km|m|㎜|㎝|㎞|㎡|㎥|m²|m³|㎏|kg|g|t|톤|원|천원|만원|백만원|억원|%|％|명|개|대|건|회|매|부|평|ha|cc|㏄|ℓ|kW|kWh|㎾|개월|년|일|시간|세|층)\s*$/
+const UNIT = "mm|cm|km|m|㎜|㎝|㎞|㎡|㎥|m²|m³|㎏|kg|g|t|톤|원|천원|만원|백만원|억원|%|％|명|개|대|건|회|매|부|평|ha|cc|㏄|ℓ|kW|kWh|㎾|개월|년|일|시간|세|층"
+const UNIT_TAIL_RE = new RegExp(`(?:^|[\\s_])(${UNIT})\\s*$`)
+const UNIT_VALUE_RE = new RegExp(`^(?:\\d[\\d,.]*\\s*)?(${UNIT})$`)
+/** 값 끝에 인쇄된 단위와 같은 단위가 숫자 뒤에 붙어 왔으면("50,000원") 값에서 떼어 단위가 두 번 찍히지 않게 */
+function withoutUnit(v: string, unit: string): string {
+  const t = v.trimEnd(), bare = t.slice(0, -unit.length)
+  return t.endsWith(unit) && /\d\s*$/.test(bare) ? bare.trimEnd() : v
+}
+/** 본문 줄의 값 자리 글 old 가 단위뿐이거나("금액:      원") 숫자와 단위이고 새 값이 수 하나면 그 단위. 종전엔 값이 "원" 을 덮었다.
+ *  글이나 날짜로 바꾸면("구분: 대" → "중", "기간: 3개월" → "2026-01-01~2026-03-31") 단위가 아니라 값이다 */
+export function printedUnit(old: string, value: string): { unit: string; bare: string } | undefined {
+  const unit = UNIT_VALUE_RE.exec(old.trim())?.[1]
+  if (!unit) return undefined
+  const bare = withoutUnit(value, unit)
+  return /^\s*[-+]?\d[\d,.]*\s*$/.test(bare) ? { unit, bare: bare.trim() } : undefined
+}
 /** 칸이 괄호 어노테이션 빈칸 하나("(한자:      )")뿐 */
 const ANNOTATION_ONLY_RE = /^[(（][^)）]*[:：]\s*[)）]$/
 
@@ -652,7 +667,6 @@ export function cellValueSlot(text: string): ValueSlot | null {
   // 괄호 없는 날인 칸 "인" 하나도 날인 표지다("정신건강증진시설의 장 | 인"): 종전엔 값이 "인" 을 덮었다 (52차)
   let tail = /^\s*인\s*$/.test(text) ? text.indexOf("인") : text.search(SEAL_TAIL_RE)
   if (tail === -1) tail = text.search(GENDER_TAIL_RE)
-  /** 값 끝에 인쇄된 단위와 같은 단위가 붙어 왔으면("50,000원") 값에서 떼어 단위가 두 번 찍히지 않게 */
   let bare = (v: string): string => v
   if (tail === -1) {
     const m = UNIT_TAIL_RE.exec(text)
@@ -660,7 +674,7 @@ export function cellValueSlot(text: string): ValueSlot | null {
     if (m && /^[\s_]*(?:[\d,.]+[\s_]*)?$/.test(text.slice(0, at))) {
       tail = at
       const unit = m[1]
-      bare = v => (v.trimEnd().endsWith(unit) && /\d\s*$/.test(v.trimEnd().slice(0, -unit.length)) ? v.trimEnd().slice(0, -unit.length).trimEnd() : v)
+      bare = v => withoutUnit(v, unit)
     }
   }
   const head = tail === -1 ? text : text.slice(0, tail)
