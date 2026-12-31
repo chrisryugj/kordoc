@@ -229,3 +229,21 @@ test("한 줄에 여닫은 세 백틱은 코드 블록을 열지 않는다", asy
   await shown("`".repeat(50_000) + "a`")
   assert.ok(performance.now() - t < budget(3_000), `${performance.now() - t}ms`)
 })
+
+test("제목을 닫는 # 묶음과 줄 끝 역슬래시(강제 줄바꿈)는 표지다", async () => {
+  assert.deepEqual(await shown("## 제목 ##\n\n# C# #\n\n## C#\n\n### 가 \\#\n\n본문 #"), ["제목", "C#", "C#", "가 #", "본문 #"])
+  assert.deepEqual(await shown("가\\\n나\\\\\n다\\"), ["가", "나\\", "다\\"])
+  assert.deepEqual(await shown("- 가\\\n  나\n\n> 다\\\n> 라"), ["- 가", "나", "다", "라"])
+  // 이어지는 글이 아니면 글자다. 코드 속은 그대로
+  assert.deepEqual(await shown("C:\\temp\\\n- 항목"), ["C:\\temp\\", "- 항목"])
+  assert.deepEqual(await shown("```sh\nnpm run \\\n  a\n```"), ["npm run \\", "  a"])
+  const t = performance.now()
+  await shown("# 가" + " ".repeat(50_000) + "나\n\n" + "\\".repeat(50_001) + "\n끝")
+  assert.ok(performance.now() - t < budget(3_000), `${performance.now() - t}ms`)
+})
+
+test("글이 # 으로 끝나는 제목은 읽어서 다시 만들어도 남는다", async () => {
+  const md = (await parse(Buffer.from(await markdownToHwpx("## 번호 \\#\n\n본문")))).markdown!
+  assert.match(md, /^## 번호 \\#$/m)
+  assert.deepEqual(await shown(md), ["번호 #", "본문"])
+})

@@ -394,10 +394,10 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
       i++; continue
     }
 
-    // 헤딩
+    // 헤딩. 뒤에 빈칸을 두고 닫은 "#" 묶음("## 제목 ##")은 표지다(CommonMark 4.2). 글자면 "\#" 로 쓴다
     const headingMatch = line.match(/^(#{1,6})\s+(.+)$/)
     if (headingMatch) {
-      blocks.push({ type: "heading", text: headingMatch[2].trim(), level: headingMatch[1].length })
+      blocks.push({ type: "heading", text: headingMatch[2].trim().replace(/(?<![ \t])[ \t]+#+$/, ""), level: headingMatch[1].length })
       i++; continue
     }
 

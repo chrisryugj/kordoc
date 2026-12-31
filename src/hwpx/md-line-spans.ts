@@ -25,6 +25,9 @@ const hide = (m: string): string => m.replace(/[^\n]/g, "\x00")
 const mask = (text: string): string => text.replace(LITERAL_RE, hide)
   .replace(/\*{3,}/g, (m, at: number, s: string) => isMaskStars(s, at, at + m.length) ? hide(m) : m)
 
+/** 줄 끝 홀수 번째 "\" 는 강제 줄바꿈 표지다(CommonMark 6.7). 줄마다 문단이 되니 표지만 뺀다. "\\" 는 글자 "\" */
+const HARD_BREAK = /(?<!\\)((?:\\\\)*)\\(?=\n)/g
+
 /** 링크 하나가 걸칠 수 있는 줄 수: 줄마다 주소를 되풀이하므로 묶지 않으면 긴 주소와 많은 줄이 곱으로 불어난다 */
 const MAX_LINK_LINES = 10
 
@@ -56,7 +59,7 @@ function closeBold(text: string): string {
 }
 
 export function closeSpansPerLine(md: string): string {
-  if (!md.includes("**") && !md.includes("](")) return md
+  if (!/\*\*|\]\(|\\[ \t]*[\r\n]/.test(md)) return md
   const lines = md.replace(/\r\n?/g, "\n").split("\n")
   const prose = proseLines(lines)
   const quotes = lines.map(l => QUOTE_HEAD.exec(l)?.[0] ?? "")
@@ -74,7 +77,7 @@ export function closeSpansPerLine(md: string): string {
     if (j === i) j++
     if (heads.length < 2) continue
     const text = heads.map((h, k) => lines[i + k].slice(h.length).trimEnd()).join("\n")
-    const out = closeBold(closeLinks(text))
+    const out = closeBold(closeLinks(text.replace(HARD_BREAK, "$1")))
     if (out === text) continue
     out.split("\n").forEach((l, k) => { lines[i + k] = heads[k] + l })
     changed = true

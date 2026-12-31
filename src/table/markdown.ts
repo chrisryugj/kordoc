@@ -187,7 +187,8 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
       // 헤딩 감지 문단의 주석이 마크다운에서 사라졌다 (정책연구 "2. 미국76)" 주석 76)
       const noteTable = noteTableMarkdown(block, gfm)
       const note = block.footnoteText && !noteTable ? ` (주: ${block.footnoteText})` : ""
-      if (headingText) lines.push("", escapeBlockStart(`${prefix} ${escapeGfm(headingText + note)}`) + noteTable, "")
+      // 글이 " #" 로 끝나면 제목을 닫는 표지로 읽혀 사라진다 → \#
+      if (headingText) lines.push("", escapeBlockStart(`${prefix} ${escapeGfm(headingText + note).replace(/(?<=[ \t])#+$/, "\\$&")}`) + noteTable, "")
       continue
     }
 
