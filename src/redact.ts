@@ -470,7 +470,19 @@ function detectWithout(
 }
 
 /**
- * 마크다운 문서 전용 래퍼 — base64 이미지(data URI) 라인은 마스킹에서 제외한다.
+ * data:image/... URI 구간만 같은 길이 공백으로 치환한다.
+ * base64 페이로드의 숫자열이 phone 등에 오탐되어 이미지가 깨지는 것은 막으면서,
+ * 같은 줄의 일반 텍스트 PII 와 `data:image/` 문자열을 언급한 문장은 정상 탐지·마스킹한다.
+ */
+const DATA_IMAGE_URI_RE = /data:image\/[A-Za-z0-9.+-]+(?:;[A-Za-z0-9.+-]+(?:=[^;,\s)"'<>]+)?)*,[^\s)"'<>]+/gi
+
+export function blankDataImageUris(text: string): string {
+  if (!/data:image\//i.test(text)) return text
+  return text.replace(DATA_IMAGE_URI_RE, (m) => " ".repeat(m.length))
+}
+
+/**
+ * 마크다운 문서 전용 래퍼 — base64 이미지(data URI) 구간만 마스킹에서 제외한다.
  * base64 페이로드의 숫자열이 phone 등에 오탐되면 이미지가 깨지기 때문.
  * 표 셀은 열 머리글("주민등록번호"·"계좌번호" …)을 라벨 문맥으로 쓰고, 인라인 서식 표지(**·\\ 이스케이프 등)가
  * 번호를 갈라도 잡는다. hits의 index는 문서 전체 기준 절대 오프셋으로 환산된다 (masked 에는 표지가 그대로).
@@ -493,10 +505,11 @@ export function redactMarkdown(markdown: string, options?: RedactOptions): Redac
   let active: number[] = []
   let offset = 0
   const outLines = lines.map((line) => {
-    if (line.includes("data:image/") || line === "" || rules.length === 0) {
+    if (line === "" || rules.length === 0) {
       offset += line.length + 1
       return line
     }
+    const scanLine = blankDataImageUris(line)
     // 문서 오프셋의 모델 스팬을 이 줄 좌표로 (줄을 넘는 스팬은 줄마다 잘린 조각으로)
     const lineEnd = offset + line.length
     let lineSpans: ModelSpan[] | undefined
@@ -510,8 +523,8 @@ export function redactMarkdown(markdown: string, options?: RedactOptions): Redac
       })
     }
     const base = offset
-    const found = detectMarkdownLine(line, rules, maskChar, (at) => headerAt(base + at), lineSpans)
-    const lineHits = keep && found.length ? withoutKept(line, [...mdMarkerRanges(line), ...invisibleRanges(line)].sort((a, b) => a[0] - b[0]), found, keep) : found
+    const found = detectMarkdownLine(scanLine, rules, maskChar, (at) => headerAt(base + at), lineSpans)
+    const lineHits = keep && found.length ? withoutKept(scanLine, [...mdMarkerRanges(scanLine), ...invisibleRanges(scanLine)].sort((a, b) => a[0] - b[0]), found, keep) : found
     kept += found.length - lineHits.length
     for (const h of lineHits) hits.push({ ...h, index: h.index + offset })
     offset += line.length + 1
