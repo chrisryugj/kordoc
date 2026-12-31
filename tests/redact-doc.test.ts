@@ -266,3 +266,24 @@ describe("redactDocument HWPX: 변경 추적 작성자", () => {
     assert.ok(!(await (await JSZip.loadAsync(r.data!)).file("Contents/header.xml")!.async("string")).includes("이담당"))
   })
 })
+
+describe("redactMarkdown: data:image/ URI 가 있는 줄의 일반 텍스트 PII", () => {
+  it("base64 이미지 페이로드는 건드리지 않고 같은 줄의 전화번호·주민번호를 마스킹한다", () => {
+    const uri = "data:image/png;base64,01099998888AAAA=="
+    const md = [
+      `연락처 010-1234-5678 ![icon](${uri}) 끝`,
+      `data:image/png 오류 담당자 010-2345-6789 (주민번호 850315-1234567)`,
+      `![only-image](${uri})`,
+    ].join("\n")
+
+    const res = redactMarkdown(md)
+    assert.equal(res.hits.length, 3)
+    assert.ok(res.text.includes("010-●●●●-5678"))
+    assert.ok(res.text.includes("010-●●●●-6789"))
+    assert.ok(res.text.includes("850315-●●●●●●●"))
+    assert.ok(!res.text.includes("010-1234-5678"))
+    assert.ok(!res.text.includes("010-2345-6789"))
+    assert.ok(!res.text.includes("850315-1234567"))
+    assert.equal(res.text.split(uri).length - 1, 2, "base64 data URI 는 원본 그대로 유지")
+  })
+})

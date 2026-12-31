@@ -22,7 +22,7 @@
 // 본문 마크다운만 쓴다: 쪽별 마크다운은 짓지 않는다 (markdown 은 parse 와 같다)
 import { parseWithoutPages as parse } from "./parse.js"
 import { detectPreciseFormat } from "./detect.js"
-import { redactMarkdown, normalizeForDetect, mdMarkerRanges, DEFAULT_REDACT_RULES, type RedactHit, type RedactOptions, type RedactRule } from "./redact.js"
+import { blankDataImageUris, redactMarkdown, normalizeForDetect, mdMarkerRanges, DEFAULT_REDACT_RULES, type RedactHit, type RedactOptions, type RedactRule } from "./redact.js"
 import { sharedPiiModel, type PiiModel, type PiiModelOptions } from "./redact-model.js"
 import { literalsFromMarkdown, addLiterals, type Literal, type ScrubCtx, type RedactFileHit } from "./redact-scrub.js"
 import { crossCellPii, brokenPii } from "./redact-cells.js"
@@ -103,9 +103,9 @@ export async function redactDocument(input: ArrayBuffer | Uint8Array, options?: 
   const parsed = await parse(buffer, { reflowPages: false, ...(options?.filePath ? { filePath: options.filePath } : {}) })
   // KordocError 라야 MCP·CLI 가 까닭(암호 HWP·HWP3 안내 등)을 그대로 보인다(일반 Error 는 "문서 처리 중 오류" 로 뭉개졌다)
   if (!parsed.success) throw new KordocError(`파싱 실패: ${parsed.error}`)
-  // 이미지 data URI 줄은 마스킹 대상이 아니라 모델에도 넣지 않는다 (같은 길이 공백으로 — 오프셋 유지)
+  // 이미지 data URI 구간만 같은 길이 공백으로 치환해 모델에 넣는다 (오프셋 유지, 같은 줄 일반 텍스트 PII 는 보존)
   const modelSpans = model
-    ? await model.detect(parsed.markdown.split("\n").map((l) => l.includes("data:image/") ? " ".repeat(l.length) : l).join("\n"))
+    ? await model.detect(blankDataImageUris(parsed.markdown))
     : undefined
   // 남길 글은 본문 탐지·파일 수술·재검사 모두에서 뺀다 (가린 뒤 되살리지 않는다: 미리보기·머리말 같은 곳까지 같은 기준)
   const keep = redactKeepMatcher(options?.keep)
@@ -222,7 +222,7 @@ function maskLiterals(markdown: string, found: readonly RedactHit[], ctx: ScrubC
     for (; next < found.length && found[next].index < offset; next++) own.push({ ...found[next], index: found[next].index - at })
     let out = ""
     let cursor = 0
-    for (const h of line.includes("data:image/") ? own : addLiterals(line, own, ctx)) {
+    for (const h of addLiterals(blankDataImageUris(line), own, ctx)) {
       out += line.slice(cursor, h.index) + h.masked
       cursor = h.index + h.length
       hits.push({ ...h, index: at + h.index })
