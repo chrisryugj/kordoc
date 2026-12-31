@@ -21,6 +21,7 @@ import { blockImages, imageSource, type PrintImages } from "./images.js"
 import { mathDrawer, mathInHtml, useMath, type DrawMath } from "./math.js"
 import { useKoreanEmphasis } from "./korean-emphasis.js"
 import { KordocError, escapeHtml } from "../utils.js"
+import { FIT_TABLES_SCRIPT } from "./fit-tables.js"
 import { frontMatterEnd, isParenNote, taskItemText } from "../shared/md-marks.js"
 
 // ─── 타입 ─────────────────────────────────────────
@@ -109,6 +110,12 @@ const PRESETS: Record<PrintPreset, string> = {
     img { max-width: 100%; max-height: 95vh; }
   `,
 }
+
+/** 모든 프리셋 공통: 종이에서는 옆으로 밀어 볼 수 없으니 긴 코드 줄·주소·그림을 종이 폭 안에 둔다. 넘치면 브라우저가 문서 전체를 줄이고 나머지를 잘랐다 */
+const FIT_CSS = `
+    body { overflow-wrap: break-word; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+    img { max-width: 100%; }`
 
 // ─── HTML 생성 ─────────────────────────────────
 
@@ -208,7 +215,7 @@ export function renderHtml(
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; font-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<style>${css}${watermarkCss}</style>
+<style>${FIT_CSS}${css}${watermarkCss}</style>
 </head>
 <body>
 ${watermark}
@@ -290,6 +297,7 @@ async function htmlToPdf(html: string, options?: PrintOptions): Promise<Buffer> 
     // (연결 0개가 500ms 유지)를 waitForNetworkIdle 로.
     await page.setContent(html, { waitUntil: "load" })
     await page.waitForNetworkIdle({ idleTime: 500, concurrency: 0 })
+    await page.evaluate(FIT_TABLES_SCRIPT)
 
     const margin = options?.margin
     const pdf = await page.pdf({
