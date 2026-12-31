@@ -198,3 +198,9 @@ test("문자 참조 10만 개도 한 번 훑는다", async () => {
   await shown(htmlTable(refs + "&amp;#91;".repeat(50_000)))
   assert.ok(performance.now() - t < budget(8_000), `${performance.now() - t}ms`)
 })
+
+test("인라인 코드 안의 그림·취소선·밑줄·첨자 표지는 글자 그대로 둔다", async () => {
+  const md = "예시 `![alt](pic.png)` `~~삭제~~` `<u>밑줄</u>` `x<sup>2</sup>` ~~본문~~"
+  assert.deepEqual(await shown(md), ["예시 ![alt](pic.png) ~~삭제~~ <u>밑줄</u> x<sup>2</sup> 본문"])
+  assert.deepEqual(await shown("예시 `` `~~글~~` `` 및 `\\* &amp;`"), ["예시 `~~글~~` 및 \\* &amp;"])
+})
