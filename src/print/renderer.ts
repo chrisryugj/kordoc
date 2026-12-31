@@ -18,6 +18,7 @@ import type { IRBlock } from "../types.js"
 import { stripHtmlComments } from "../hwpx/md-comments.js"
 import { blocksToMarkdown } from "../table/builder.js"
 import { blockImages, imageSource, type PrintImages } from "./images.js"
+import { mathDrawer, mathInHtml, useMath, type DrawMath } from "./math.js"
 import { useKoreanEmphasis } from "./korean-emphasis.js"
 import { KordocError, escapeHtml } from "../utils.js"
 import { frontMatterEnd, isParenNote, taskItemText } from "../shared/md-marks.js"
@@ -56,6 +57,11 @@ export interface PrintOptions {
    * blocksToPdf 는 기본 true: 문서에서 읽은 문단의 줄바꿈은 원본이 나눈 줄이다. parse() 의 markdown 을 넘길 때도 true 를 쓴다
    */
   breaks?: boolean
+  /**
+   * 글 안의 `$…$` 를 수식으로 그린다. markdownToPdf·renderHtml 은 기본 false(가격 표기와 섞일 수 있다), blocksToPdf 는 기본 true:
+   * 파서는 글자 `$` 를 `\$` 로 적는다. 블록 `$$…$$` 는 늘 수식이다(markdownToHwpx 와 같다)
+   */
+  inlineMath?: boolean
 }
 
 // ─── 프리셋 CSS ───────────────────────────────────
@@ -112,6 +118,7 @@ const md = new MarkdownIt({
   breaks: false,
 })
 useKoreanEmphasis(md)
+useMath(md)
 
 // 원고 맨 앞 YAML 머리말("---⏎title: …⏎---")은 본문이 아니다: 가로줄과 제목("title: … date: …")으로 찍혔다. HWPX 생성과 같은 판정이다
 md.core.ruler.after("normalize", "front_matter", state => {
@@ -130,7 +137,7 @@ md.core.ruler.before("inline", "task_items", ({ tokens }) => {
 })
 
 /** 그리는 동안 규칙들이 보는 옵션 */
-interface PrintEnv { breaks: boolean; image: (src: string) => string | undefined }
+interface PrintEnv { breaks: boolean; math: boolean; draw: DrawMath; image: (src: string) => string | undefined }
 
 md.renderer.rules.image = (tokens, idx, options, env: PrintEnv, self) => {
   const token = tokens[idx], uri = env.image(token.attrGet("src") ?? "")
@@ -146,8 +153,9 @@ md.renderer.rules.softbreak = (_tokens, _idx, _options, env: PrintEnv) => env.br
 // htmlCellLinks emits <a href> with a safe scheme in HTML table cells (src/html-cell-links.ts).
 const SAFE_RAW_TAG = /^(?:<\/?(?:table|thead|tbody|tfoot|tr|th|td|u|sup|sub)>|<br\s*\/?>|<(?:th|td)(?: (?:colspan|rowspan)="[1-9]\d*"){1,2}>|<img src="(?:images\/(?:[^"'<>\/\s]+\/)?)?image_\d+\.(?:png|jpe?g|gif|webp|bmp)" alt="image">|<a href="(?:https?:|mailto:|tel:|#)[^"<>\s]*">|<\/a>)$/i
 function sanitizeRawHtml(raw: string, env: PrintEnv): string {
-  return raw.replace(/<[^>]*>|</g, tag => !SAFE_RAW_TAG.test(tag) ? escapeHtml(tag)
-    : tag.replace(/^<img src="([^"]*)"/i, (img, src: string) => { const uri = env.image(src); return uri ? `<img src="${uri}"` : img }))
+  const safe = (tag: string): string => !SAFE_RAW_TAG.test(tag) ? escapeHtml(tag)
+    : tag.replace(/^<img src="([^"]*)"/i, (img, src: string) => { const uri = env.image(src); return uri ? `<img src="${uri}"` : img })
+  return env.math ? mathInHtml(raw, env.draw, safe) : raw.replace(/<[^>]*>|</g, safe)
 }
 md.renderer.rules.html_block = (tokens, idx, _options, env: PrintEnv) => sanitizeRawHtml(tokens[idx].content, env)
 md.renderer.rules.html_inline = (tokens, idx, _options, env: PrintEnv) => sanitizeRawHtml(tokens[idx].content, env)
@@ -176,7 +184,7 @@ export function renderHtml(
   markdown = stripHtmlComments(markdown.replace(/^\uFEFF/, ""))
   const preset = options?.preset ?? "default"
   const css = PRESETS[preset] + pageRule(options) + (options?.extraCss ?? "")
-  const body = md.render(markdown, { breaks: options?.breaks === true, image: imageSource(options?.images) } satisfies PrintEnv)
+  const body = md.render(markdown, { breaks: options?.breaks === true, math: options?.inlineMath === true, draw: mathDrawer(), image: imageSource(options?.images) } satisfies PrintEnv)
 
   const watermark = options?.watermark
     ? `<div class="watermark">${escapeHtml(options.watermark)}</div>`
@@ -355,5 +363,5 @@ export async function blocksToPdf(
   options?: PrintOptions,
 ): Promise<Buffer> {
   const markdown = blocksToMarkdown(blocks)
-  return markdownToPdf(markdown, { ...options, breaks: options?.breaks ?? true, images: options?.images ?? blockImages(blocks) })
+  return markdownToPdf(markdown, { ...options, breaks: options?.breaks ?? true, inlineMath: options?.inlineMath ?? true, images: options?.images ?? blockImages(blocks) })
 }
