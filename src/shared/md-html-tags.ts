@@ -12,6 +12,8 @@ const INLINE: Record<string, string> = {
   b: "**", strong: "**", i: "*", em: "*", s: "~~", del: "~~", strike: "~~", code: "`", ins: "", a: "",
   mark: "", kbd: "", samp: "", tt: "", small: "", big: "", span: "", font: "", abbr: "", cite: "", q: "", label: "", time: "", picture: "",
 }
+/** HTML 표 칸 글의 태그는 받는 쪽이 읽는 한 이름으로 */
+const CELL_TAG: Record<string, string> = { "**": "b", "*": "i", "~~": "s" }
 /** 앞뒤로 줄이 갈리는 태그 */
 const BLOCK = new Set(["p", "div", "section", "article", "main", "header", "footer", "aside", "nav", "figure", "figcaption", "details", "summary",
   "address", "blockquote", "ul", "ol", "li", "dl", "dt", "dd", "h1", "h2", "h3", "h4", "h5", "h6"])
@@ -32,6 +34,14 @@ const SAFE_HREF = /\shref\s*=\s*(?:"((?:https?:|mailto:|tel:|#)[^"\s()<>]*)"|'((
 const IMG_SRC = /\ssrc\s*=\s*(?:"([^"\s()<>]+)"|'([^'\s()<>]+)')/i
 const IMG_ALT = /\salt\s*=\s*(?:"([^"[\]]*)"|'([^'[\]]*)')/i
 
+const ALIGN_ATTR = /\s(?:align\s*=\s*["']?|style\s*=\s*["'][^"']*text-align\s*:\s*)(center|right)\b/i
+/** 글만 든 줄: 제목·목록·표·인용·그림·블록 태그 줄에는 정렬을 달지 않는다 */
+const PLAIN_LINE = /^\s*(?!#{1,6}\s|[-*+]\s|\d+[.)]\s|[|>]|<(?!\/?(?:a|b|strong|i|em|u|span|font|mark|small|code)\b)|!\[)\S/i
+const MAX_ALIGN_LINES = 200
+/** 줄 끝에서 닫히지 않은 태그("<img⏎  src=…⏎>") */
+const OPEN_TAG_END = /<\/?([a-z][a-z0-9]*)(?:\s[^<>]*)?$/i
+const MAX_TAG_LINES = 12
+
 /** GitHub 알림 상자의 첫 줄 "> [!NOTE]" */
 const ALERT = /^(\s*(?:>\s*)+)\[!(note|tip|important|warning|caution)\][ \t]*(.*?)[ \t]*$/i
 const ALERT_LABEL: Record<string, string> = { note: "참고", tip: "도움말", important: "중요", warning: "주의", caution: "경고" }
@@ -42,16 +52,14 @@ interface Tag { line: number; at: number; end: number; name: string; attrs: stri
 /** keepAlign: "<center>"·"<right>" 를 받는 쪽이 정렬로 읽는다 */
 export function foldHtmlTags(md: string, keepAlign = false): string {
   if (!/<\/[a-z]|<(?:hr|img)\b|\[!/i.test(md)) return md
-  const lines = md.replace(/\r\n?/g, "\n").split("\n")
+  const lines = joinTagLines(md.replace(/\r\n?/g, "\n").split("\n")), code = codeLines(lines)
   const edits = lines.map((): Edit[] => [])
   const open = new Map<string, Tag[]>()
-  let fence: string | null = null, table = 0, htmlBlock = false
+  let table = 0, htmlBlock = false
 
   for (let i = 0; i < lines.length; i++) {
+    if (code[i]) continue
     let line = lines[i]
-    if (fence !== null) { if (line.replace(/^[ \t>]*/, "").startsWith(fence)) fence = null; continue }
-    const fenced = NESTED_FENCE_RE.exec(line)
-    if (fenced) { fence = fenced[1]; continue }
     const alert = ALERT.exec(line)
     if (alert) {
       // 이름과 글은 줄을 가른다
@@ -95,12 +103,53 @@ export function foldHtmlTags(md: string, keepAlign = false): string {
       const from = open.get(name)?.pop()
       if (!from) continue
       const [before, after] = block ? blockMarks(from, lines, i, at, end) : inlineMarks(from, lines, i, at, end)
+      if (keepAlign && !from.table && (name === "p" || name === "div")) alignLines(from, lines, i, at, end, edits, code)
       edits[from.line].push([from.at, from.end, before, block])
       edits[i].push([at, end, after, block])
     }
   }
 
   return lines.map((line, i) => edits[i].length ? applyEdits(line, edits[i].sort((a, b) => a[0] - b[0])) : line).join("\n")
+}
+
+/** 줄마다 코드 블록인가(여닫는 줄까지) */
+function codeLines(lines: string[]): boolean[] {
+  let fence: string | null = null
+  return lines.map(line => {
+    if (fence !== null) { if (line.replace(/^[ \t>]*/, "").startsWith(fence)) fence = null; return true }
+    fence = NESTED_FENCE_RE.exec(line)?.[1] ?? null
+    return fence !== null
+  })
+}
+
+/** 여러 줄에 걸친 태그("<img⏎  src=…⏎>")를 한 줄로 모은다 */
+function joinTagLines(lines: string[]): string[] {
+  const code = codeLines(lines), out: string[] = []
+  for (let i = 0; i < lines.length; i++) {
+    let line = lines[i]
+    for (let n = 0; n < MAX_TAG_LINES && !code[i]; n++) {
+      const name = OPEN_TAG_END.exec(line.replace(LITERAL, ""))?.[1].toLowerCase()
+      if (!name || !(name in INLINE || BLOCK.has(name) || name === "img" || name === "source")) break
+      let j = i + 1
+      while (j < lines.length && j - i < MAX_TAG_LINES && /^\s*[^\s<>][^<>]*$/.test(lines[j])) j++
+      if (j >= lines.length || code[j] || !/^[^<>]*>/.test(lines[j])) break
+      line = [line.trimEnd(), ...lines.slice(i + 1, j + 1).map(l => l.trim())].join(" ")
+      i = j
+    }
+    out.push(line)
+  }
+  return out
+}
+
+/** "<p align=center>" 안의 글 줄을 공문서 생성이 읽는 "<center>글</center>" 로 */
+function alignLines(from: Tag, lines: string[], line: number, at: number, end: number, edits: Edit[][], code: boolean[]): void {
+  const align = ALIGN_ATTR.exec(from.attrs)?.[1].toLowerCase()
+  if (!align || line - from.line > MAX_ALIGN_LINES || lines[from.line].slice(0, from.at).trim() || lines[line].slice(end).trim()) return
+  for (let k = from.line; k <= line; k++) {
+    const start = k === from.line ? from.end : 0, stop = k === line ? at : lines[k].length
+    if (code[k] || !PLAIN_LINE.test(lines[k].slice(start, stop)) || edits[k].some(e => ALIGN.has(e[2].slice(1, -1)))) continue
+    edits[k].push([start, start, `<${align}>`, false], [stop, stop, `</${align}>`, false])
+  }
 }
 
 /** 줄 하나를 차지한 제목·목록 태그는 마크다운 제목·목록으로. 줄 가운데나 표 칸의 목록은 줄마다 "• " 를 단다 */
@@ -123,12 +172,12 @@ function inlineMarks(from: Tag, lines: string[], line: number, at: number, end: 
   const href = from.name === "a" ? SAFE_HREF.exec(from.attrs) : null, url = href?.[1] ?? href?.[2]
   // HTML 표의 칸 글은 마크다운이 아니라 표지를 넣으면 글자로 찍힌다. 링크는 받는 쪽이 읽는 꼴로만
   if (from.table && /^\shref="[^"<>]*"$/.test(from.attrs)) return [`<a${from.attrs}>`, "</a>"]
-  if (from.table) return url ? [`<a href="${url}">`, "</a>"] : ["", ""]
+  const mark = INLINE[from.name], cellTag = CELL_TAG[mark]
+  if (from.table) return url ? [`<a href="${url}">`, "</a>"] : from.name === "ins" ? ["<u>", "</u>"] : cellTag ? [`<${cellTag}>`, `</${cellTag}>`] : ["", ""]
   if (from.name === "ins") return ["<u>", "</u>"]
   if (from.line !== line) return ["", ""]
   const inner = lines[line].slice(from.end, at), near = (lines[line][from.at - 1] ?? "") + (lines[line][end] ?? "")
   if (from.name === "a") return url && inner.trim() && !/[[\]]|<img/i.test(inner) ? ["[", `](${url})`] : ["", ""]
-  const mark = INLINE[from.name]
   if (!mark || !inner.trim() || inner !== inner.trim() || inner.includes(mark[0]) || near.includes(mark[0])) return ["", ""]
   // 나란한 "<b>가</b><b>나</b>" 를 "**가****나**" 로 쓰면 짝을 못 찾는다
   if (mark !== "`" && (/^<[a-z]/i.test(lines[line].slice(end, end + 2)) || /<\/[a-z]+>$/i.test(lines[line].slice(Math.max(0, from.at - 10), from.at)))) return ["", ""]

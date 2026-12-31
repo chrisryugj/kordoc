@@ -19,7 +19,7 @@ import { leadsWithDate } from "../shared/numbering.js"
 import { CODE_SPAN_SRC, imageRefUrl, MD_IMAGE_REF_RE, replaceImageRefs } from "../shared/image-ref.js"
 import { FENCE_RE, frontMatterEnd, isParenNote, taskItemText } from "../shared/md-marks.js"
 import { charPrBook } from "../roundtrip/char-pr.js"
-import { EMPH_SCRIPT, EMPH_STRIKE, EMPH_SUP, EMPH_SUB, EMPH_UNDERLINE } from "../roundtrip/inline-edit.js"
+import { EMPH_BOLD, EMPH_ITALIC, EMPH_SCRIPT, EMPH_STRIKE, EMPH_SUP, EMPH_SUB, EMPH_UNDERLINE } from "../roundtrip/inline-edit.js"
 
 // ─── 문자 참조 (#481) ──
 
@@ -606,8 +606,11 @@ const FORMAT_MARK = {
   sub: { open: "\uFDD2", close: "\uFDD3", bit: EMPH_SUB, tags: ["<sub>", "</sub>"] },
   strike: { open: "\uFDD6", close: "\uFDD7", bit: EMPH_STRIKE, tags: ["~~", "~~"] },
   u: { open: "\uFDD8", close: "\uFDD9", bit: EMPH_UNDERLINE, tags: ["<u>", "</u>"] },
+  // HTML 표 칸의 <b>·<i>. 마크다운 글의 굵게·기울임은 표시 없이 span 이 나른다
+  b: { open: "\uFDDC", close: "\uFDDD", bit: EMPH_BOLD, tags: ["**", "**"] },
+  i: { open: "\uFDDE", close: "\uFDDF", bit: EMPH_ITALIC, tags: ["*", "*"] },
 } as const
-const FORMAT_MARK_RE = /[\uFDD0-\uFDD3\uFDD6-\uFDD9]/
+const FORMAT_MARK_RE = /[\uFDD0-\uFDD3\uFDD6-\uFDD9\uFDDC-\uFDDF]/
 const FORMAT_MARKS_RE = new RegExp(FORMAT_MARK_RE.source, "g")
 /** 센티널 → 켤 비트(+)·끌 비트(-) */
 const MARK_BIT = new Map(Object.values(FORMAT_MARK).flatMap(m => [[m.open, m.bit], [m.close, -m.bit]] as Array<[string, number]>))
@@ -682,6 +685,10 @@ const UNDERLINE_TAG = /<u>([^<]*(?:<(?!\/?u>)[^<]*)*)<\/u>/g
 /** HTML 표 안의 밑줄 한 쌍: 칸을 넘지 않는 것만 */
 const HTML_UNDERLINE_TAG = /(?<!\\)<u>([^<]*(?:<(?!\/?(?:u|table|tr|t[dh])\b)[^<]*)*)<\/u>/gi
 
+/** foldHtmlTags 가 한 이름으로 적은 칸 글의 굵게·기울임·취소선 한 쌍 */
+const cellTag = (name: string): RegExp => new RegExp(`<${name}>([^<]*(?:<(?!/?(?:${name}|table|tr|t[dh])\\b)[^<]*)*)</${name}>`, "g")
+const HTML_CELL_TAG = { b: cellTag("b"), i: cellTag("i"), s: cellTag("s") }
+
 /** 숫자 첨자는 평문에서도 자릿값을 유지한다. 단순 꾸밈은 기존처럼 글만 남긴다. reveal 은 가려 둔 글을 되살린다(센티널 번호는 숫자가 아니다) */
 export function flattenScripts(text: string, reveal = (s: string): string => s): string {
   if (!text.includes("<su")) return text
@@ -699,6 +706,9 @@ export function markHtmlFormats(html: string): string {
   return html.replace(SCRIPT_TAG, (_, kind: "sup" | "sub", body: string) => perLine(FORMAT_MARK[kind], body))
     .replace(HTML_UNDERLINE_TAG, (_, body: string) => perLine(FORMAT_MARK.u, body))
     .replace(/(?<!\\)<\/?u>/g, "")
+    .replace(HTML_CELL_TAG.b, (_, body: string) => perLine(FORMAT_MARK.b, body))
+    .replace(HTML_CELL_TAG.i, (_, body: string) => perLine(FORMAT_MARK.i, body))
+    .replace(HTML_CELL_TAG.s, (_, body: string) => perLine(FORMAT_MARK.strike, body))
 }
 
 export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pics?: boolean; markLiterals?: boolean }): InlineSpan[] {

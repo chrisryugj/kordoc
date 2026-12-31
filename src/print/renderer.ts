@@ -173,16 +173,18 @@ function bareTableTag(tag: string): string {
 }
 /** DOCX·PDF 파서가 칸 글에 적는 그림. HTML 표 칸에서는 마크다운이 풀리지 않아 글자로 찍힌다 */
 const CELL_IMAGE = /!\[image\]\(((?:images\/(?:[^"'<>()/\s]+\/)?)?image_\d+\.\w+)\)/g
-function sanitizeRawHtml(raw: string, env: PrintEnv): string {
+/** 표 칸의 굵게·기울임·취소선(foldHtmlTags). 짝이 없어도 칸을 넘지 못한다. 문단에서는 뒤 글까지 번져 받지 않는다 */
+const CELL_FORMAT_TAG = /^<\/?[bis]>$/
+function sanitizeRawHtml(raw: string, env: PrintEnv, inTable = false): string {
   if (env.hasImages) raw = raw.replace(CELL_IMAGE, '<img src="$1" alt="image">')
   const safe = (found: string): string => {
     const tag = bareTableTag(found)
-    if (!SAFE_RAW_TAG.test(tag)) return escapeHtml(tag)
+    if (!SAFE_RAW_TAG.test(tag)) return inTable && CELL_FORMAT_TAG.test(tag) ? tag : escapeHtml(tag)
     return tag.replace(/^<img src="([^"]*)"/i, (img, src: string) => { const uri = env.image(src); return uri ? `<img src="${uri}"` : img })
   }
   return env.math ? mathInHtml(raw, env.draw, safe) : raw.replace(/<[^>]*>|</g, safe)
 }
-md.renderer.rules.html_block = (tokens, idx, _options, env: PrintEnv) => sanitizeRawHtml(tokens[idx].content, env)
+md.renderer.rules.html_block = (tokens, idx, _options, env: PrintEnv) => sanitizeRawHtml(tokens[idx].content, env, /^\s*<table[\s>]/i.test(tokens[idx].content))
 md.renderer.rules.html_inline = (tokens, idx, _options, env: PrintEnv) => sanitizeRawHtml(tokens[idx].content, env)
 
 /**

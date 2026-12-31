@@ -8,6 +8,7 @@ import { markdownToHwpx, parse, renderHtml } from "../src/index.js"
 import { foldHtmlTags } from "../src/shared/md-html-tags.js"
 import { budget } from "./time-budget.js"
 
+const section = async (md: string): Promise<string> => (await JSZip.loadAsync(await markdownToHwpx(md, { gongmun: { preset: "official" } }))).file("Contents/section0.xml")!.async("string")
 const body = (md: string): string => renderHtml(md).replace(/[\s\S]*<body[^>]*>/, "").replace(/<\/body>[\s\S]*/, "").trim()
 
 test("글 안의 서식 태그는 마크다운 표지로, 꾸밈만 있는 태그는 글만 남긴다", () => {
@@ -43,7 +44,7 @@ test("GitHub 알림 상자의 이름을 우리말로", () => {
 
 test("HTML 표: 칸 글의 꾸밈 태그와 표 태그의 꾸밈 속성", async () => {
   const md = '<table border="1"><tr><td align="center" colspan="2"><p>가</p><p><b>나</b></p></td></tr><tr><td style="x">다</td><td>`<i>라</i>`</td></tr></table>'
-  assert.equal(body(md), '<table><tr><td colspan="2">가<br>나</td></tr><tr><td>다</td><td>`라`</td></tr></table>')
+  assert.equal(body(md), '<table><tr><td colspan="2">가<br><b>나</b></td></tr><tr><td>다</td><td>`<i>라</i>`</td></tr></table>')
   assert.match(body('<table onclick="x"><tr><td onmouseover="x" rowspan=2>가</td></tr></table>'), /^<table><tr><td rowspan="2">가<\/td><\/tr><\/table>$/)
   const cell = '<table><tr><td><a href="https://a.kr/x(1)">가</a></td></tr></table>'
   assert.equal(foldHtmlTags(cell), cell)
@@ -51,6 +52,32 @@ test("HTML 표: 칸 글의 꾸밈 태그와 표 태그의 꾸밈 속성", async 
   const r = await parse(Buffer.from(await markdownToHwpx(md)))
   assert.ok(r.success)
   assert.doesNotMatch(r.markdown, /&lt;|\\</)
+})
+
+test("HTML 표 칸의 굵게·기울임은 HWPX 에서도 그 글자 모양이다", async () => {
+  const zip = await JSZip.loadAsync(await markdownToHwpx("<table><tr><td>가</td><td>나</td></tr><tr><td><strong>합계</strong> <b><i>둘</i></b></td><td><b>안 닫힘</td></tr></table>"))
+  const xml = await zip.file("Contents/section0.xml")!.async("string"), header = await zip.file("Contents/header.xml")!.async("string")
+  const shape = (text: string): string => {
+    const id = new RegExp(`<hp:run charPrIDRef="(\\d+)"><hp:t>${text}<`).exec(xml)?.[1]
+    return new RegExp(`<hh:charPr id="${id}"[\\s\\S]*?</hh:charPr>`).exec(header)![0]
+  }
+  assert.match(shape("합계"), /<hh:bold/)
+  assert.match(shape("둘"), /<hh:bold[\s\S]*<hh:italic|<hh:italic[\s\S]*<hh:bold/)
+  assert.ok(xml.includes("&lt;b&gt;안 닫힘"))
+  // 짝 없는 태그가 문단에서 뒤 글까지 굵게 만들지 않는다
+  assert.equal(body("<b>안 닫힘\n\n뒤"), "<p>&lt;b&gt;안 닫힘</p>\n<p>뒤</p>")
+})
+
+test("여러 줄에 걸친 태그", () => {
+  assert.equal(foldHtmlTags('<a\n  href="https://a.kr"\n  target="_blank">링크</a> 뒤\n<img\n src="a.png"\n>\n끝'), "[링크](https://a.kr) 뒤\n![](a.png)\n끝")
+  for (const md of ["a <b\n\n> 인용", "가 <나\n다> 라", "<p\n```\n>\n```"]) assert.equal(foldHtmlTags(md + "\n</q>"), md + "\n</q>")
+})
+
+test("공문서의 정렬: <p align=center> 안의 글 줄만", async () => {
+  assert.equal(foldHtmlTags('<p align="center">광진구</p>\n<div style="text-align: right">\n\n끝\n\n- 목록\n![](a.png)\n</div>', true), "<center>광진구</center>\n\n\n<right>끝</right>\n\n- 목록\n![](a.png)\n")
+  assert.equal(foldHtmlTags('<p align="center">광진구</p>'), "광진구")
+  const xml = await section('<p align="center">광진구</p>')
+  assert.ok(xml.includes("광진구") && !xml.includes("&lt;"))
 })
 
 test("HWPX 글에 태그가 남지 않고, 원문 글자 <b> 는 읽어서 다시 만들어도 남는다", async () => {
@@ -63,6 +90,8 @@ test("HWPX 글에 태그가 남지 않고, 원문 글자 <b> 는 읽어서 다�
 
 test("태그가 많아도 선형 시간", () => {
   const n = 100_000, t = performance.now()
-  for (const s of ["<b>x</b>".repeat(n), "<p>x</p>".repeat(n), "<b>".repeat(n) + "</p>", "<a" + " a".repeat(n) + "</b>", "| <b>x</b> ".repeat(n), "`".repeat(n) + "</b>", "<ul>" + "<li>x</li>".repeat(n / 5) + "</ul>"]) foldHtmlTags(s)
+  for (const s of ["<b>x</b>".repeat(n), "<p>x</p>".repeat(n), "<b>".repeat(n) + "</p>", "<a" + " a".repeat(n) + "</b>", "| <b>x</b> ".repeat(n), "`".repeat(n) + "</b>", "<ul>" + "<li>x</li>".repeat(n / 5) + "</ul>", "<a\nx>y".repeat(n / 5) + "</b>"]) foldHtmlTags(s)
+  for (const s of ['<div align="center">\n'.repeat(5_000) + "글\n".repeat(5_000) + "</div>\n".repeat(5_000)]) foldHtmlTags(s, true)
+  for (const s of ["<b>" + "가</b><b>".repeat(20_000)]) foldHtmlTags(s)
   assert.ok(performance.now() - t < budget(3_000), `${performance.now() - t}ms`)
 })
