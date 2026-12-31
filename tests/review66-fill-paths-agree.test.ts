@@ -141,6 +141,22 @@ describe("채우기 두 경로가 같은 칸에 쓴다", () => {
     assert.deepEqual((await fill(md, { 신고인: "갑", 성명: "을" })).at.filter(x => x.includes("갑")), [], "이름이 따로 있으면 그 이름의 자리다")
   })
 
+  it("\"직위\"처럼 사람이 아닌 것을 묻는 이름의 값은 옆 \"성명 : (서명 또는 인)\" 에 적지 않고 알린다", async () => {
+    const md = table(td("구분") + td("내용"), td("직위") + td("성명 : (서명 또는 인)"), td("주 소") + td("성명 (서명 또는 인)"), td("신고인") + td("성명 : (서명 또는 인)"))
+    const r = await fill(md, { 직위: "갑", 주소: "을", 신고인: "병" })
+    assert.deepEqual(r.at, ["0:3,1 성명 : 병 (서명 또는 인)"])
+    assert.equal(r.warnings.length, 2)
+    assert.deepEqual((await fill(table(td("직위") + td("(서명 또는 인)"), td("비고") + td("")), { 직위: "갑" })).at, ["0:0,1 갑 (서명 또는 인)"], "이름표 없는 서명란은 값 자리다")
+  })
+
+  it("사람마다 한 줄인 \"성명 (서명 또는 인)\" 에는 이름 하나를 첫 줄에만, 배열은 차례로 적는다", async () => {
+    const rows = (...who: string[]): string => table(...who.map(w => td(w) + td("성명 (서명 또는 인)")))
+    assert.deepEqual((await fill(rows("신청인", "대리인", "보증인"), { 성명: "갑" })).at, ["0:0,1 성명 갑 (서명 또는 인)"])
+    assert.deepEqual((await fill(rows("1", "2"), { 성명: ["갑", "을"] })).at, ["0:0,1 성명 갑 (서명 또는 인)", "0:1,1 성명 을 (서명 또는 인)"])
+    assert.deepEqual((await fill(table(td("성명") + td(""), td("위와 같이 신청합니다") + td("성명 (서명 또는 인)")), { 성명: "갑" })).at,
+      ["0:0,1 갑", "0:1,1 성명 갑 (서명 또는 인)"], "이름 칸을 채운 뒤 서명란에도 적는다")
+  })
+
   it("쌍점 없는 \"성 명 (인)\" 칸은 이름을 두고 그 뒤에 적는다", async () => {
     assert.deepEqual((await fill(table(td("확인자") + td("성 명 (인)"), td("비고") + td("")), { 확인자: "갑" })).at, ["0:0,1 성 명 갑 (인)"])
   })

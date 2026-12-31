@@ -5,7 +5,7 @@ import { isLabelCell, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, colum
 import { processChartMap } from "./process-chart.js"
 import { cellTextBlocks, setBlockText, writeCellBlocks } from "./ir-text.js"
 import { canFillInLabel, isGroupName, keepReason, isBlankBelow, isBlankSlot, isGroupHeadBelow, isUnderGroupHead, isUnitHeadPair, settleKept, type Kept } from "./keep.js"
-import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, isExplainedLabel, ANNOTATION_BLANK_RE, ANNOTATION_ONLY_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, inCellSlot, numberSlot, bareNumber, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite, type PatternFilled, type ValueSlot } from "./match.js"
+import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, isExplainedLabel, isOthersSign, isNextSigner, ANNOTATION_BLANK_RE, ANNOTATION_ONLY_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, inCellSlot, numberSlot, bareNumber, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite, type PatternFilled, type ValueSlot } from "./match.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 
@@ -196,8 +196,10 @@ function fillCellLines(
 
 /** 서명란 줄 하나(signSlot): 이름표와 날인 표시 사이에 값을 적은 글. 서명란 줄이 아니거나 맞는 키가 없으면 undefined */
 function fillSignLine(text: string, values: ValueCursor, filled: FormField[], matchedLabels: Set<string>, blockedLabels?: Set<string>, target?: FormField["target"]): string | undefined {
-  const sign = signSlot(text), key = sign && signKey(text, sign.label, values, blockedLabels), value = key && values.consume(key)
-  if (!sign || !key || value === undefined) return undefined
+  const sign = signSlot(text), key = sign && signKey(text, sign.label, values, blockedLabels)
+  if (!sign || !key || isNextSigner(key, values, filled, target)) return undefined
+  const value = values.consume(key)
+  if (value === undefined) return undefined
   values.markFirst(key, "")
   matchedLabels.add(key)
   filled.push({ label: sign.label, value, row: -1, col: -1, key, ...(target ? { target } : {}) })
@@ -381,7 +383,7 @@ function fillTable(
         if (labelCell.rowSpan > valueCell.rowSpan && matchKey === normalizedCellLabel) values.groupNames.add(matchKey)
         continue
       }
-      const named = matchKey === normalizedCellLabel || matchKey === labelBase(labelText), explained = named && isExplainedLabel(valueText, values)
+      const named = matchKey === normalizedCellLabel || matchKey === labelBase(labelText), explained = named && (isExplainedLabel(valueText, values) || isOthersSign(labelText, valueText))
       const groupName = named && !!valueCell && isGroupName(labelCell, c === 0, valueCell, valueText) && (allLabels || explained || isForeignLabel(valueText, values))
       if (explained || groupName) kept.push({ key: matchKey, label: labelCell.text, text: valueCell.text, reason: "head", where: "옆", target: { table: tableIndex, row: r, col: vc } })
       if (groupName) { values.groupNames.add(matchKey); continue }

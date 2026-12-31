@@ -293,6 +293,15 @@ export function isExplainedLabel(text: string, values: ValueCursor): boolean {
     endsWithLabelKeyword(t.split(/[(（]/)[0]) || (values.has(base) && isLabelCell(t)))
 }
 
+/** 사람이 아니라 직위·주소 같은 것을 묻는 이름 */
+const ATTRIBUTE_RE = /^(?:(?:직위|직급|직책|계급|소속|부서|주소|전화(?:번호)?|휴대(?:폰|전화)|핸드폰|연락처|생년월일|주민등록번호|이메일|팩스(?:번호)?)[및,/ㆍ]*)+$/
+/** 그런 이름의 옆 칸이 사람 이름을 적는 서명란("성명 :      (서명 또는 인)")인가. 종전엔 "직위" 값이 성명 자리에 적혔다 */
+export function isOthersSign(label: string, text: string): boolean {
+  if (!SEAL_TAIL_RE.test(text) || !ATTRIBUTE_RE.test(labelBase(label) ?? normalizeLabel(label))) return false
+  const slot = cellValueSlot(text)
+  return !!slot && /^(?:성명|이름)$/.test(normalizeLabel(text.slice(0, slot.start)))
+}
+
 /** 라벨 정규화 — 콜론/공백/특수문자 제거, 비교용 */
 export function normalizeLabel(label: string): string {
   // 첨자 태그(<sup>·<sub>, 파서가 칸 글에 넣음)는 걷는다 — 이름표 "면적(m<sup>2</sup>)" 가 입력 키 "면적(m2)" 와 맞게
@@ -532,6 +541,12 @@ export function signSlot(text: string): { label: string; start: number; end: num
 export function signKey(line: string, label: string, values: ValueCursor, blockedLabels?: Set<string>): string | undefined {
   const names = [normalizeLabel(label), labelBase(label), normalizeLabel(line)]
   return names.some(k => k !== undefined && blockedLabels?.has(k)) ? undefined : names.find(k => k !== undefined && values.available(k))
+}
+
+/** 같은 표의 앞 "성명 (서명 또는 인)" 줄에 이미 적은 이름인가. 줄마다 다른 사람(신청인·대리인)이라 배열이 아닌 이름 하나는 첫 줄에만 적는다.
+ *  쌍점 있는 "성명 : (인)" 줄은 전부터 첫 줄에만 적었다 */
+export function isNextSigner(key: string, values: ValueCursor, filled: (FormField | null)[], target?: FormField["target"]): boolean {
+  return !!target && /^(?:성명|이름)$/.test(key) && !values.isArray(key) && filled.some(f => f?.key === key && f.row === -1 && f.target?.table === target.table)
 }
 
 /** 표마다 옆·아래 칸에 값을 적었거나 덮지 않고 둔 이름표 칸의 글(정규화): 그 칸 안 서명란 줄("확인자 (서명)")에는 또 적지 않는다 */

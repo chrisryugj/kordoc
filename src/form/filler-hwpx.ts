@@ -27,7 +27,7 @@ import { processChartRows } from "./process-chart.js"
 import { canFillInLabel, isGroupName, keepReason, isBlankBelow, isBlankSlot, isGroupHeadBelow, isUnderGroupHead, isUnitHeadPair, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
-import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, ANNOTATION_BLANK_RE, ANNOTATION_ONLY_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, inCellSlot, numberSlot, bareNumber, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
+import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, isOthersSign, isNextSigner, ANNOTATION_BLANK_RE, ANNOTATION_ONLY_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, inCellSlot, numberSlot, bareNumber, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
 import type { FormField } from "../types.js"
 
 import {
@@ -489,7 +489,7 @@ export async function fillHwpx(
             if (cells[colIdx].rowSpan > valueCell.rowSpan && matchKey === normalizedCellLabel) cursor.groupNames.add(matchKey)
             continue
           }
-          const named = matchKey === normalizedCellLabel || matchKey === labelBase(labelText), explained = named && isExplainedLabel(valueText, cursor)
+          const named = matchKey === normalizedCellLabel || matchKey === labelBase(labelText), explained = named && (isExplainedLabel(valueText, cursor) || isOthersSign(labelText, valueText))
           const groupName = named && !!valueCell && isGroupName(cells[colIdx], !cells[colIdx].colAddr, valueCell, valueText) && (allLabels || explained || isForeignLabel(valueText))
           if (explained || groupName) kept.push({ key: matchKey, label: labelText, text: valueText, reason: "head", where: "옆", target: targetOf(table, valueCell!, rowIdx, colIdx + 1) })
           if (groupName) { cursor.groupNames.add(matchKey); continue }
@@ -697,9 +697,10 @@ export async function fillHwpx(
     /** 서명란 줄 하나: 이름표 뒤 두 칸을 띄워 적고 적은 폭만큼 빈칸을 줄인다. 이름표 끝 글자부터 바꿔 값이 이름표 글자 모양을 받는다
      *  (빈칸은 날인 표시처럼 작은 회색 글자인 서식이 많다). 밑줄 그은 빈칸이면 밑줄 위에 적는다 */
     const fillSignLine = (para: ScanParagraph, text: string, sign: NonNullable<ReturnType<typeof signSlot>>): void => {
-      const key = signKey(text, sign.label, cursor, blockedLabels), value = key && cursor.consume(key)
-      if (!key || value === undefined) return
-      const box = boxOf.get(para), target = signCells.get(para) ?? (box && targetOf(box, box.rows[0][0], 0, 0))
+      const key = signKey(text, sign.label, cursor, blockedLabels), box = boxOf.get(para), target = signCells.get(para) ?? (box && targetOf(box, box.rows[0][0], 0, 0))
+      if (!key || isNextSigner(key, cursor, filled, target)) return
+      const value = cursor.consume(key)
+      if (value === undefined) return
       const l = led(para), v = value.trim(), wide = textWidth(v), gap = text.slice(sign.start, sign.end), room = !/[^ ]/.test(gap) && gap.length >= wide + 3
       const lined = underlinedBlank(para, sign.start, sign.end)
       if (lined) l.ranges.push({ start: lined[0], end: lined[1], replacement: ` ${v}${" ".repeat(Math.max(1, lined[1] - lined[0] - 1 - wide))}` })
