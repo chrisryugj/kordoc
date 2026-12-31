@@ -17,6 +17,7 @@ import MarkdownIt from "markdown-it"
 import type { Page } from "puppeteer-core"
 import type { IRBlock } from "../types.js"
 import { stripHtmlComments } from "../hwpx/md-comments.js"
+import { foldHtmlTags } from "../shared/md-html-tags.js"
 import { blocksToMarkdown } from "../table/builder.js"
 import { blockImages, imageSource, type PrintImages } from "./images.js"
 import { mathDrawer, mathInHtml, useMath, type DrawMath } from "./math.js"
@@ -163,12 +164,22 @@ md.renderer.rules.softbreak = (_tokens, _idx, _options, env: PrintEnv) => env.br
 // Image cells may point into the CLI's per-document folder images/<document>/ (#98).
 // htmlCellLinks emits <a href> with a safe scheme in HTML table cells (src/html-cell-links.ts).
 const SAFE_RAW_TAG = /^(?:<\/?(?:table|thead|tbody|tfoot|tr|th|td|u|sup|sub)>|<br\s*\/?>|<(?:th|td)(?: (?:colspan|rowspan)="[1-9]\d*"){1,2}>|<img src="(?:images\/(?:[^"'<>\/\s]+\/)?)?image_\d+\.\w+" alt="image">|<a href="(?:https?:|mailto:|tel:|#)[^"<>\s]*">|<\/a>)$/i
+/** 원고에 쓴 표 태그의 꾸밈 속성(border·style·align)은 뺀다: 통째로 글자가 되어 표가 깨졌다. 합친 칸 수만 남긴다 */
+function bareTableTag(tag: string): string {
+  const m = /^<(table|thead|tbody|tfoot|tr|th|td)\s([^<>]*)>$/i.exec(tag)
+  if (!m) return tag
+  const spans = [...m[2].matchAll(/(?:^|\s)(colspan|rowspan)\s*=\s*["']?([1-9]\d{0,3})(?=["'\s]|$)/gi)].slice(0, 2)
+  return `<${m[1]}${/^t[dh]$/i.test(m[1]) ? spans.map(s => ` ${s[1].toLowerCase()}="${s[2]}"`).join("") : ""}>`
+}
 /** DOCX·PDF 파서가 칸 글에 적는 그림. HTML 표 칸에서는 마크다운이 풀리지 않아 글자로 찍힌다 */
 const CELL_IMAGE = /!\[image\]\(((?:images\/(?:[^"'<>()/\s]+\/)?)?image_\d+\.\w+)\)/g
 function sanitizeRawHtml(raw: string, env: PrintEnv): string {
   if (env.hasImages) raw = raw.replace(CELL_IMAGE, '<img src="$1" alt="image">')
-  const safe = (tag: string): string => !SAFE_RAW_TAG.test(tag) ? escapeHtml(tag)
-    : tag.replace(/^<img src="([^"]*)"/i, (img, src: string) => { const uri = env.image(src); return uri ? `<img src="${uri}"` : img })
+  const safe = (found: string): string => {
+    const tag = bareTableTag(found)
+    if (!SAFE_RAW_TAG.test(tag)) return escapeHtml(tag)
+    return tag.replace(/^<img src="([^"]*)"/i, (img, src: string) => { const uri = env.image(src); return uri ? `<img src="${uri}"` : img })
+  }
   return env.math ? mathInHtml(raw, env.draw, safe) : raw.replace(/<[^>]*>|</g, safe)
 }
 md.renderer.rules.html_block = (tokens, idx, _options, env: PrintEnv) => sanitizeRawHtml(tokens[idx].content, env)
@@ -203,7 +214,7 @@ export function renderHtml(
 ): string {
   // 원고의 HTML 주석은 편집 메모다. 원시 태그를 글자로 바꾸는 sanitizeRawHtml 이 주석까지 "<!-- … -->" 글자로 찍었다
   // 파일 맨 앞 BOM 이 남으면 첫 줄의 머리말 "---" 과 제목 "# " 을 표지로 못 읽는다
-  markdown = stripHtmlComments(markdown.replace(/^\uFEFF/, ""))
+  markdown = foldHtmlTags(stripHtmlComments(markdown.replace(/^\uFEFF/, "")))
   const preset = options?.preset ?? "default"
   const css = PRESETS[preset] + pageRule(options) + (options?.extraCss ?? "")
   // 문서에서 읽은 글의 앞 빈칸은 들여쓰기다: 네 칸을 넘으면 코드 상자로 찍히고 굵게·밑줄 표지가 글자로 남았다. HWPX 생성도 문단으로 읽는다
