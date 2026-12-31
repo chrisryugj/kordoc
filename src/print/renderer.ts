@@ -37,6 +37,8 @@ export interface PageMargin {
 
 export interface PrintOptions {
   preset?: PrintPreset
+  /** 문서 제목: HTML 의 <title>, PDF 문서 정보의 제목. 주지 않으면 원고의 첫 제목 줄 */
+  title?: string
   pageSize?: "A4" | "Letter"
   orientation?: "portrait" | "landscape"
   margin?: PageMargin
@@ -178,6 +180,13 @@ function pageRule(options?: PrintOptions): string {
   return size || margin ? `\n    @page {${size}${margin} }` : ""
 }
 
+/** <title>. 없으면 브라우저가 PDF 제목에 "about:blank" 를 적는다. 본문의 첫 제목은 이미 이스케이프된 HTML 이라 태그만 걷는다 */
+function titleTag(title: string | undefined, body: string): string {
+  const text = title !== undefined ? escapeHtml(title) : (/<h[1-6]>(.*?)<\/h[1-6]>/s.exec(body)?.[1] ?? "").replace(/<[^>]*>/g, "")
+  const line = text.replace(/\s+/g, " ").trim()
+  return line ? `\n<title>${line}</title>` : ""
+}
+
 /**
  * Markdown 또는 IRBlock[] → HTML 문자열.
  * 외부 PDF 엔진(weasyprint, wkhtmltopdf 등)과 결합 가능.
@@ -213,7 +222,7 @@ export function renderHtml(
   return `<!DOCTYPE html>
 <html lang="ko">
 <head>
-<meta charset="utf-8">
+<meta charset="utf-8">${titleTag(options?.title, body)}
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; font-src 'self' data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <style>${FIT_CSS}${css}${watermarkCss}</style>
 </head>
@@ -304,6 +313,8 @@ async function htmlToPdf(html: string, options?: PrintOptions): Promise<Buffer> 
       format: options?.pageSize ?? "A4",
       landscape: options?.orientation === "landscape",
       printBackground: true,
+      // 제목 줄(h1~h6)로 책갈피를 만든다
+      outline: true,
       margin: margin
         ? {
             top: toCss(margin.top),
