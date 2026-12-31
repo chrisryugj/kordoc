@@ -204,3 +204,16 @@ test("인라인 코드 안의 그림·취소선·밑줄·첨자 표지는 글자
   assert.deepEqual(await shown(md), ["예시 ![alt](pic.png) ~~삭제~~ <u>밑줄</u> x<sup>2</sup> 본문"])
   assert.deepEqual(await shown("예시 `` `~~글~~` `` 및 `\\* &amp;`"), ["예시 `~~글~~` 및 \\* &amp;"])
 })
+
+test("표 칸·인용 상자·미리보기 글도 코드 안의 그림 참조를 지우지 않는다", async () => {
+  const code = "`![그림](a.png)`", text = "앞 ![그림](a.png) 뒤"
+  const table = `| 가 | 나 |\n| --- | --- |\n| 앞 ${code} 뒤 | \\![다](b.png) |`
+  assert.deepEqual(await shown(table), ["가", "나", text, "!다"])
+  assert.ok((await shown(`# 제목\n\n> 앞 ${code} 뒤`, { gongmun: { preset: "report" } })).includes(text))
+  const zip = await JSZip.loadAsync(await markdownToHwpx(`앞 ${code} 뒤\n\n${table}`))
+  assert.equal((await zip.file("Preview/PrvText.txt")!.async("string")).split(text).length, 3)
+  // 코드 밖의 그림은 종전처럼 칸에 들어간다
+  const xml = await section(`| 가 | 나 |\n| --- | --- |\n| ${code} ![그림](a.png) | 다 |`, { images: { "a.png": PNG } })
+  assert.equal(xml.match(/<hp:pic /g)?.length, 1)
+  assert.ok(textsOf(xml).some(t => t.trim() === "![그림](a.png)"))
+})

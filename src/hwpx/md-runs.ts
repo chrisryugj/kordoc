@@ -16,7 +16,7 @@ import { CELL_BR } from "../table/md-escape.js"
 import { inlineMatches, isMaskStars, stripInline } from "./md-emphasis.js"
 import { plainScripts } from "../script-tags.js"
 import { leadsWithDate } from "../shared/numbering.js"
-import { imageRefUrl, MD_IMAGE_REF_RE } from "../shared/image-ref.js"
+import { CODE_SPAN_SRC, imageRefUrl, MD_IMAGE_REF_RE, replaceImageRefs } from "../shared/image-ref.js"
 import { frontMatterEnd, isParenNote, taskItemText } from "../shared/md-marks.js"
 import { charPrBook } from "../roundtrip/char-pr.js"
 import { EMPH_SCRIPT, EMPH_STRIKE, EMPH_SUP, EMPH_SUB, EMPH_UNDERLINE } from "../roundtrip/inline-edit.js"
@@ -186,7 +186,7 @@ export function buildPrvText(blocks: MdBlock[]): string {
     if (b.type === "code_block" && (b.lang || "").toLowerCase() === "chart") text = "[차트]" // DSL 원문 노출 방지
     else if (b.type === "html_table") text = decodeCharRefs(text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
     // 문단·칸의 <br> 은 줄바꿈이다. 미리보기 글에 태그 글자로 넣지 않는다 (#250). 강조·이스케이프 표지와 그림도 걷는다(앞 1KB 만 쓰므로 그만큼만 읽는다)
-    else if (b.type !== "code_block") text = inlinePlain(text.slice(0, 4096).replace(MD_IMAGE_REF_RE, "").split(/(`[^`]*`)/).map((seg, i) => (i % 2 ? seg : seg.replace(CELL_BR, "\n"))).join(""))
+    else if (b.type !== "code_block") text = inlinePlain(replaceImageRefs(text.slice(0, 4096), () => "").split(/(`[^`]*`)/).map((seg, i) => (i % 2 ? seg : seg.replace(CELL_BR, "\n"))).join(""))
     if (!text.trim()) continue
     lines.push(text)
     bytes += text.length * 3
@@ -655,14 +655,12 @@ function splitMarkedSpans(spans: InlineSpan[]): InlineSpan[] {
 // ("[^" 4만 번에 4.3초). 각주 이름도 같다
 export const LINK_DEST = String.raw`[^()]*(?:\([^()]*\)[^()]*)*`
 const LINK_RE = new RegExp(String.raw`\[\^([^[\]\s]+)\]|\[([^[\]]*)\]\((${LINK_DEST})\)`, "g")
-/** 코드 구간을 먼저 잡는다: 코드 속 "[글](주소)"·"[^1]" 는 글자다. 백틱을 품은 코드는 두 개로 감싼다(`` `a` ``) */
-const CODE_RE = /(?<!`)``(?!`)[^`]+(?:`[^`]+)*``(?!`)|`[^`]+`/g
-const CODE_OR_DEST_RE = new RegExp(CODE_RE.source + "|\\]\\(" + LINK_DEST + "\\)", "g")
-const CODE_OR_LINK_RE = new RegExp(CODE_RE.source + "|" + LINK_RE.source, "g")
-const PLAIN_LINK_RE = new RegExp(CODE_RE.source + "|" + String.raw`\[([^[\]]*)\]\((${LINK_DEST})\)`, "g")
+/** 코드 구간을 먼저 잡는다: 코드 속 "[글](주소)"·"[^1]" 는 글자다 */
+const CODE_OR_DEST_RE = new RegExp(CODE_SPAN_SRC + "|\\]\\(" + LINK_DEST + "\\)", "g")
+const CODE_OR_LINK_RE = new RegExp(CODE_SPAN_SRC + "|" + LINK_RE.source, "g")
+const PLAIN_LINK_RE = new RegExp(CODE_SPAN_SRC + "|" + String.raw`\[([^[\]]*)\]\((${LINK_DEST})\)`, "g")
 /** 그림 참조 `![alt](대상)` 정규식 본문: 잡기 묶음 1 = alt */
 export const MD_IMAGE_SRC = String.raw`!\[([^[\]]*)\]\(${LINK_DEST}\)`
-export const IMAGE_RE = new RegExp(MD_IMAGE_SRC, "g")
 /** 이메일 자동 링크 `<a@b.kr>` 의 주소(CommonMark 6.5). "mailto:" 를 적은 것도 받는다. 밑줄은 이스케이프 센티널로 가려져 있을 수 있다 */
 const EMAIL_AUTOLINK = String.raw`(?:mailto:)?(?:[\w.!#$%&'*+/=?^{|}~-]|\x00\d+\x00)+@[a-z\d](?:[a-z\d-]*[a-z\d])?(?:\.[a-z\d](?:[a-z\d-]*[a-z\d])?)*`
 const BARE_URL_IN_MARKDOWN = new RegExp("`[^`]+`|\\]\\(" + LINK_DEST + "\\)|<(https?:\\/\\/[^\\s<>\\x00]*|" + EMAIL_AUTOLINK + ")>|(" + BARE_URL + ")", "gi")
@@ -682,11 +680,11 @@ const UNDERLINE_TAG = /<u>([^<]*(?:<(?!\/?u>)[^<]*)*)<\/u>/g
 /** HTML 표 안의 밑줄 한 쌍: 칸을 넘지 않는 것만 */
 const HTML_UNDERLINE_TAG = /(?<!\\)<u>([^<]*(?:<(?!\/?(?:u|table|tr|t[dh])\b)[^<]*)*)<\/u>/gi
 
-/** 숫자 첨자는 평문에서도 자릿값을 유지한다. 단순 꾸밈은 기존처럼 글만 남긴다. */
-export function flattenScripts(text: string): string {
+/** 숫자 첨자는 평문에서도 자릿값을 유지한다. 단순 꾸밈은 기존처럼 글만 남긴다. reveal 은 가려 둔 글을 되살린다(센티널 번호는 숫자가 아니다) */
+export function flattenScripts(text: string, reveal = (s: string): string => s): string {
   if (!text.includes("<su")) return text
   return text.replace(SCRIPT_TAG, (tag, _kind, body: string) =>
-    /\p{N}/u.test(body) ? plainScripts(tag) : body)
+    /\p{N}/u.test(reveal(body)) ? plainScripts(tag) : body)
 }
 
 /**
@@ -759,7 +757,7 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
   const scripts = !!opts?.scripts && /~~|<(?:u|su[pb])>/.test(text)
   const wrap = (kind: keyof typeof FORMAT_MARK, body: string): string => scripts ? FORMAT_MARK[kind].open + body + FORMAT_MARK[kind].close : body
   text = text.replace(STRIKE_RE, (_, body: string) => wrap("strike", body)).replace(UNDERLINE_TAG, (_, body: string) => wrap("u", body))
-  text = scripts ? text.replace(SCRIPT_TAG, (_, kind: "sup" | "sub", body: string) => wrap(kind, body)) : flattenScripts(text)
+  text = scripts ? text.replace(SCRIPT_TAG, (_, kind: "sup" | "sub", body: string) => wrap(kind, body)) : flattenScripts(text, s => s.replace(/\x00(c?)(\d+)\x00/g, (_, c, i) => (c ? codes : literals)[+i]))
   if (codes.length) text = text.replace(/`\x00c(\d+)\x00`/g, (_, i) => codes[+i])
   if (!masked) text = rewrapStrippedBold(text)
 
@@ -941,7 +939,7 @@ export function inlinePlain(text: string): string {
 
 /** 요약·참고 상자의 문단: 강조·링크·각주·첨자는 본문처럼 넣고 그림만 대체 글로 */
 export function boxPara(text: string, paraPrId: number, charPrId: number, mapCharId: (id: number) => number): string {
-  return `<hp:p paraPrIDRef="${paraPrId}" styleIDRef="0">${generateRuns(text.replace(MD_IMAGE_REF_RE, "$1"), charPrId, mapCharId)}</hp:p>`
+  return `<hp:p paraPrIDRef="${paraPrId}" styleIDRef="0">${generateRuns(replaceImageRefs(text, alt => alt), charPrId, mapCharId)}</hp:p>`
 }
 
 export function generateRuns(text: string, defaultCharPr: number = CHAR_NORMAL, mapCharId?: (id: number) => number): string {

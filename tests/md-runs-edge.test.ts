@@ -148,6 +148,12 @@ describe("중첩 강조 회귀 — **a *b* c** 가 별 리터럴로 오염되던
     assert.equal(parseInlineMarkdown(md).map(s => s.text).join(""), "![alt](pic.png) 과 [글](a.md) 및 링크 [계획](안)")
   })
 
+  it("글만 읽을 때 첨자 안의 코드·이스케이프는 숫자로 세지 않는다", () => {
+    const plain = (md: string) => parseInlineMarkdown(md).map(s => s.text).join("")
+    assert.equal(plain("x<sup>`n`</sup> x<sup>\\*</sup>"), "xn x*")
+    assert.equal(plain("x<sup>`2`</sup> 10<sup>4</sup>"), "x^(2) 10^4")
+  })
+
   it("굵게 안 인라인 코드는 코드 서식 유지: **`code` 안**", () => {
     assert.deepEqual(parseInlineMarkdown("**`code` 안**").map(s => [s.text, flags(s)]), [
       ["code", "C"], [" 안", "B"],

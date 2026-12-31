@@ -19,6 +19,7 @@
 
 import { appendBorderFills, createBorderVariants, type BorderVariants } from "../roundtrip/border-variants.js"
 import { parseMarkdownToBlocks, buildPrvText, beginInlineDoc, endInlineDoc, extractFootnoteDefs, parseInlineMarkdown, CHAR_REF_RE, MD_IMAGE_SRC, type MdBlock } from "./md-runs.js"
+import { replaceImageRefs } from "../shared/image-ref.js"
 import { buildOutline, type OutlineNode } from "./outline.js"
 import { polishGongmunBlock } from "./gongmun-typo.js"
 import { inlineReferenceLinks } from "./md-link-refs.js"
@@ -59,9 +60,8 @@ const ROMAN = ["Ⅰ", "Ⅱ", "Ⅲ", "Ⅳ", "Ⅴ", "Ⅵ", "Ⅶ", "Ⅷ", "Ⅸ", "�
 /** 참고 장 제목 — "참고1 제목" "참고 2. 제목" "별첨 제목" */
 const BAND_TITLE_RE = /^[<＜\[［]?(참고|별첨|붙임)\s*(\d{0,3})[>＞\]］]?[.:：)]?\s*(.*)$/u
 const OBJ_TAG_RE = /<hp:(tbl|pic|rect|ellipse|arc|polygon|curve|line|connectLine|container|textart|ole|equation|chart|video)\b[^>]{0,4096}>/g
-/** 그림만 든 줄·글 줄 안 그림 (md-runs 와 같은 꼴: 닫힘 없는 "![a](" 가 많아도 선형) */
+/** 그림만 든 줄 (md-runs 와 같은 꼴: 닫힘 없는 "![a](" 가 많아도 선형) */
 const IMAGE_ONLY_RE = new RegExp(`^${MD_IMAGE_SRC}$`)
-const IMAGE_IN_RE = new RegExp(MD_IMAGE_SRC)
 /** 생성 section 상한 — 원형 복제가 폭주하지 않게 */
 const MAX_OUTPUT = 64 * 1024 * 1024
 
@@ -789,7 +789,7 @@ export async function markdownToHwpxFromTemplate(markdown: string, template: Uin
   const parsed = parseMarkdownToBlocks(md).map(polishGongmunBlock)
   const imageOnly = parsed.filter((b) => b.type === "paragraph" && IMAGE_ONLY_RE.test((b.text ?? "").trim()))
   if (imageOnly.length) warnings.push(`template: 그림 ${imageOnly.length}개는 견본 모드에서 넣지 않습니다`)
-  const inlineImages = parsed.filter((b) => !imageOnly.includes(b) && IMAGE_IN_RE.test(b.text ?? "")).length
+  const inlineImages = parsed.filter((b) => !imageOnly.includes(b) && b.text && replaceImageRefs(b.text, () => "") !== b.text).length
   if (inlineImages) warnings.push(`template: 글 줄 안 그림 ${inlineImages}개는 대체 글(alt)로 넣었습니다`)
   const maxId = (re: RegExp) => maxOf([...headerXml.matchAll(re)].map((m) => Number(m[1])))
   const fallbackBfId = maxId(/<hh:borderFill\b[^>]{0,4096}?\bid="(\d{1,10})"/g) + 1

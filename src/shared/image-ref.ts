@@ -8,6 +8,16 @@ import { unescapeHtml } from "../utils.js"
  */
 export const MD_IMAGE_REF_RE = /!\[([^[\]\n]*)\]\(([^()\n]*(?:\([^()\n]*\)[^()\n]*)*)\)/g
 
+/** 코드 구간의 정규식 본문. 백틱을 품은 코드는 두 개로 감싼다(`` `a` ``) */
+export const CODE_SPAN_SRC = "(?<!`)``(?!`)[^`]+(?:`[^`]+)*``(?!`)|`[^`]+`"
+/** 이스케이프("\\`"·"\\!")와 코드 구간을 먼저 잡는다: 그 안의 "![alt](대상)" 은 그림이 아니라 글자다 */
+const IMAGE_OUTSIDE_CODE_RE = new RegExp("\\\\[!-/:-@[-`{-~]|" + CODE_SPAN_SRC + "|" + MD_IMAGE_REF_RE.source, "g")
+
+/** 문단·칸 글의 그림 참조를 바꾼다. 코드 예문 속 참조는 그대로 둔다 */
+export function replaceImageRefs(text: string, to: (alt: string, dest: string) => string): string {
+  return text.includes("![") ? text.replace(IMAGE_OUTSIDE_CODE_RE, (m, alt: string | undefined, dest: string) => alt === undefined ? m : to(alt, dest)) : text
+}
+
 /** 대상에서 주소만: 뒤에 붙은 제목 글(` "설명"`)과 꺾쇠(<사진 2.png>)를 뗀다 */
 export function imageRefUrl(dest: string): string {
   const d = dest.trim()

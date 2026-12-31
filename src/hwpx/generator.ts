@@ -31,7 +31,7 @@ import { buildProfileRemap, type FormatProfile } from "./gen-profile.js"
 import { docframeActive, docframeCharPrXmls, docframeIds } from "./gen-docframe.js"
 import { levelCharIds, levelFontFaces, levelCharPrXmls } from "./gen-levels.js"
 import { ImageRegistry } from "./gen-image.js"
-import { MD_IMAGE_REF_RE } from "../shared/image-ref.js"
+import { replaceImageRefs } from "../shared/image-ref.js"
 import { GJ_SUMMARY_FONT, planGaejosikSummary, gaejosikNeedsExtraChars } from "./gen-gaejosik.js"
 import { StyleRegistry } from "./style-registry.js"
 import { buildGongmunSectionV5, usesV5Engine } from "./gen-gongmun.js"
@@ -181,7 +181,7 @@ export async function markdownToHwpx(
   // 공문서(개조식·보도자료)는 날짜·금액 묶음 빈칸과 ‘’“” 로 다듬는다 — v5 는 gen-gongmun 이 아웃라인에서 같은 처리
   const blocks = gongmun ? parseMarkdownToBlocks(md).map(polishGongmunBlock) : parseMarkdownToBlocks(md)
   // 개조식 장 제목 상자·목차·표지는 글자만 담는다: 제목 안 그림은 대체 글로(원문 "![로고](a.png)" 이 찍히던 것)
-  if (gongmun?.preset === "gaejosik") for (const b of blocks) if (b.type === "heading") b.text = b.text?.replace(MD_IMAGE_REF_RE, "$1")
+  if (gongmun?.preset === "gaejosik") for (const b of blocks) if (b.type === "heading") b.text = b.text && replaceImageRefs(b.text, alt => alt)
   const gongmunList = gongmun ? precomputeGongmunList(blocks, gongmun) : null
   // 문단식(기호 없는 기사체)이 주된 기관의 보도자료에 □ 항목 원고 — 서식은 그대로 그리고 관행만 알린다
   if (gongmun?.agency?.pressStyle === "para" && gongmunList && [...gongmunList.items.values()].some(it => it.depth === 0)) {

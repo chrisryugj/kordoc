@@ -16,13 +16,13 @@ import { closeAtBreaks } from "../table/break-marks.js"
 import { clampSpan } from "./parser-shared.js"
 import { resetTableBudget, claimTableRows, noteFoldedCells, noteFlattenedTable, fitGfmRows, maxRowLength } from "./gen-table-budget.js"
 import { CHAR_NORMAL, CHAR_BOLD, CHAR_TABLE_HEADER, PARA_NORMAL, PARA_CELL_CENTER, PARA_CELL_RIGHT, escapeXml, escapeTextXml, type ResolvedTheme } from "./gen-ids.js"
-import { generateRuns, decodeCharRefs, formatMarksToTags, markHtmlFormats, stripFormatMarks, withPicWidth, parseInlineMarkdown, IMAGE_RE, type CellAlign } from "./md-runs.js"
+import { generateRuns, decodeCharRefs, formatMarksToTags, markHtmlFormats, stripFormatMarks, withPicWidth, parseInlineMarkdown, type CellAlign } from "./md-runs.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { TableBfRegistry, dataCellSpec } from "./gen-table-bf.js"
 import { takeProfile, normalizeAnchor, normalizeRowAnchor, type ProfileRemap, type TableRemap } from "./gen-profile.js"
 import { DATA_TABLE_ID_BASE } from "./geometry.js"
 import { ImageRegistry, splitImageRefs } from "./gen-image.js"
-import { imageRefUrl, MD_IMAGE_REF_RE } from "../shared/image-ref.js"
+import { imageRefUrl, MD_IMAGE_REF_RE, replaceImageRefs } from "../shared/image-ref.js"
 import { unescapeHtml } from "../utils.js"
 
 // 표 id 네임스페이스는 geometry.ts SSOT (v4.0.5 P0-3)
@@ -107,7 +107,7 @@ const FLOAT_TBL_ATTRS = ` textWrap="TOP_AND_BOTTOM" textFlow="BOTH_SIDES" lock="
 
 /** 마크다운 셀 → 매칭 앵커. 이미지 참조는 원본 XML 텍스트에 없으므로 제거 후 정규화. */
 function anchorOfMarkdownCell(cell: string): string {
-  return normalizeAnchor(cell.replace(IMAGE_RE, ""))
+  return normalizeAnchor(replaceImageRefs(cell, () => ""))
 }
 
 /** HTML 셀 inner → 매칭 앵커. 중첩표 내용은 추출기 직속 텍스트 규칙에 맞춰 제외. */
@@ -153,7 +153,7 @@ function markdownCellLines(text: string): string[] {
   return closeAtBreaks(text).split(CELL_BR).map((seg) => {
     // 평문은 인라인 파서의 모든 전처리·강조·링크 패턴과 무관하다.
     if (!/[\\`*_!\[<~&\x00]/.test(seg)) return seg.trim()
-    return parseInlineMarkdown(seg.replace(IMAGE_RE, "")).map((span) => span.text).join("").trim()
+    return parseInlineMarkdown(replaceImageRefs(seg, () => "")).map((span) => span.text).join("").trim()
   })
 }
 
@@ -382,7 +382,7 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
 
   // 서식 프로필 매칭 (#41) — 매칭되면 셀 좌표별 실측 서식 최우선.
   // 첫 행 전체 지문(0.3.0)은 (0,0) 빈 셀일 때의 2순위 키 (이미지 참조는 앵커와 동일 규칙 제거)
-  const rowAnchor = normalizeRowAnchor((rows[0] ?? []).map(c => c.replace(IMAGE_RE, "")))
+  const rowAnchor = normalizeRowAnchor((rows[0] ?? []).map(c => replaceImageRefs(c, () => "")))
   const prof = takeProfile(remap, rowCnt, colCnt, anchorOfMarkdownCell(rows[0]?.[0] ?? ""), seq, rowAnchor)
 
   // 열별 최대 내용폭 (헤더 포함 / 본문만) → 비례 열폭 + 짧은 열 가운데 정렬 판단

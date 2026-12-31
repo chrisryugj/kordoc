@@ -11,7 +11,7 @@
  */
 
 import { PIC_ID_BASE } from "./geometry.js"
-import { imageRefUrl, MD_IMAGE_REF_RE } from "../shared/image-ref.js"
+import { imageRefUrl, replaceImageRefs } from "../shared/image-ref.js"
 import { nameTable } from "../shared/name-table.js"
 
 /** 1×1 24bit 흰색 BMP (58바이트) — .bmp 참조용 */
@@ -265,6 +265,6 @@ export class ImageRegistry {
  */
 export function splitImageRefs(text: string): { text: string; urls: string[] } {
   const urls: string[] = []
-  const out = text.replace(MD_IMAGE_REF_RE, (_, _alt: string, dest: string) => { urls.push(imageRefUrl(dest)); return "" })
+  const out = replaceImageRefs(text, (_alt, dest) => { urls.push(imageRefUrl(dest)); return "" })
   return { text: out, urls }
 }
