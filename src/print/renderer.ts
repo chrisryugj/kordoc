@@ -17,6 +17,7 @@ import MarkdownIt from "markdown-it"
 import type { IRBlock } from "../types.js"
 import { stripHtmlComments } from "../hwpx/md-comments.js"
 import { blocksToMarkdown } from "../table/builder.js"
+import { blockImages, imageSource, type PrintImages } from "./images.js"
 import { useKoreanEmphasis } from "./korean-emphasis.js"
 import { KordocError, escapeHtml } from "../utils.js"
 import { frontMatterEnd, isParenNote, taskItemText } from "../shared/md-marks.js"
@@ -43,6 +44,11 @@ export interface PrintOptions {
   footer?: string
   /** 워터마크 텍스트 (대각선 회색) */
   watermark?: string
+  /**
+   * 본문이 이름으로 가리키는 그림의 바이트: `parse()` 결과의 `images`, 또는 그림 주소를 키로 한 표. 주지 않은 그림은 이름만 남아 그려지지 않는다.
+   * EMF·WMF 는 SVG 로 바꾸고 TIFF 는 그리지 못한다. blocksToPdf 는 블록이 든 그림(HWP·HWPX)을 주지 않아도 싣는다
+   */
+  images?: PrintImages
   /** 사용자 정의 추가 CSS */
   extraCss?: string
   /**
@@ -68,7 +74,7 @@ const PRESETS: Record<PrintPreset, string> = {
     code { background: #f5f5f5; padding: 1px 4px; border-radius: 2px; font-family: 'D2Coding', Consolas, monospace; }
     pre { background: #f5f5f5; padding: 8px; border-radius: 4px; overflow-x: auto; }
     blockquote { border-left: 3px solid #ccc; padding-left: 12px; color: #555; margin: 0.6em 0; }
-    img { max-width: 100%; }
+    img { max-width: 100%; max-height: 95vh; }
   `,
   "gov-formal": `
     @page { size: A4; margin: 25mm 20mm; }
@@ -77,10 +83,12 @@ const PRESETS: Record<PrintPreset, string> = {
     h2 { font-size: 14pt; margin: 1em 0 0.4em; border-bottom: 1px solid #999; padding-bottom: 2px; }
     h3 { font-size: 12pt; margin: 0.8em 0 0.3em; }
     p { margin: 0.3em 0; text-indent: 1em; }
+    p:has(> img:first-child) { text-indent: 0; }
     table { border-collapse: collapse; margin: 0.8em 0; width: 100%; }
     th, td { border: 1px solid #000; padding: 5px 8px; vertical-align: top; }
     th { background: #e8e8e8; font-weight: normal; }
     blockquote { border-left: 2px solid #555; padding-left: 12px; margin: 0.6em 0; }
+    img { max-width: 100%; max-height: 95vh; }
   `,
   compact: `
     @page { size: A4; margin: 10mm; }
@@ -92,6 +100,7 @@ const PRESETS: Record<PrintPreset, string> = {
     table { border-collapse: collapse; margin: 0.3em 0; width: 100%; font-size: 8pt; }
     th, td { border: 1px solid #777; padding: 2px 4px; }
     th { background: #f0f0f0; }
+    img { max-width: 100%; max-height: 95vh; }
   `,
 }
 
@@ -120,18 +129,28 @@ md.core.ruler.before("inline", "task_items", ({ tokens }) => {
   }
 })
 
-md.renderer.rules.softbreak = (_tokens, _idx, _options, env: { breaks?: boolean }) => env.breaks ? "<br>\n" : "\n"
+/** 그리는 동안 규칙들이 보는 옵션 */
+interface PrintEnv { breaks: boolean; image: (src: string) => string | undefined }
+
+md.renderer.rules.image = (tokens, idx, options, env: PrintEnv, self) => {
+  const token = tokens[idx], uri = env.image(token.attrGet("src") ?? "")
+  if (uri) token.attrSet("src", uri)
+  token.attrSet("alt", self.renderInlineAsText(token.children ?? [], options, env))
+  return self.renderToken(tokens, idx, options)
+}
+md.renderer.rules.softbreak = (_tokens, _idx, _options, env: PrintEnv) => env.breaks ? "<br>\n" : "\n"
 
 // Markdown can come from documents. Keep only the small HTML vocabulary emitted by
 // blocksToMarkdown for merged/nested tables, underlining and sub/superscripts; render other raw tags as text.
 // Image cells may point into the CLI's per-document folder images/<document>/ (#98).
 // htmlCellLinks emits <a href> with a safe scheme in HTML table cells (src/html-cell-links.ts).
 const SAFE_RAW_TAG = /^(?:<\/?(?:table|thead|tbody|tfoot|tr|th|td|u|sup|sub)>|<br\s*\/?>|<(?:th|td)(?: (?:colspan|rowspan)="[1-9]\d*"){1,2}>|<img src="(?:images\/(?:[^"'<>\/\s]+\/)?)?image_\d+\.(?:png|jpe?g|gif|webp|bmp)" alt="image">|<a href="(?:https?:|mailto:|tel:|#)[^"<>\s]*">|<\/a>)$/i
-function sanitizeRawHtml(raw: string): string {
-  return raw.replace(/<[^>]*>|</g, tag => SAFE_RAW_TAG.test(tag) ? tag : escapeHtml(tag))
+function sanitizeRawHtml(raw: string, env: PrintEnv): string {
+  return raw.replace(/<[^>]*>|</g, tag => !SAFE_RAW_TAG.test(tag) ? escapeHtml(tag)
+    : tag.replace(/^<img src="([^"]*)"/i, (img, src: string) => { const uri = env.image(src); return uri ? `<img src="${uri}"` : img }))
 }
-md.renderer.rules.html_block = (tokens, idx) => sanitizeRawHtml(tokens[idx].content)
-md.renderer.rules.html_inline = (tokens, idx) => sanitizeRawHtml(tokens[idx].content)
+md.renderer.rules.html_block = (tokens, idx, _options, env: PrintEnv) => sanitizeRawHtml(tokens[idx].content, env)
+md.renderer.rules.html_inline = (tokens, idx, _options, env: PrintEnv) => sanitizeRawHtml(tokens[idx].content, env)
 
 /**
  * 용지·방향·여백 옵션을 @page 규칙으로 적는다. 프리셋 CSS 의 @page 가 page.pdf() 의 format·landscape·margin 보다 우선이라
@@ -157,7 +176,7 @@ export function renderHtml(
   markdown = stripHtmlComments(markdown.replace(/^\uFEFF/, ""))
   const preset = options?.preset ?? "default"
   const css = PRESETS[preset] + pageRule(options) + (options?.extraCss ?? "")
-  const body = md.render(markdown, { breaks: options?.breaks === true })
+  const body = md.render(markdown, { breaks: options?.breaks === true, image: imageSource(options?.images) } satisfies PrintEnv)
 
   const watermark = options?.watermark
     ? `<div class="watermark">${escapeHtml(options.watermark)}</div>`
@@ -336,5 +355,5 @@ export async function blocksToPdf(
   options?: PrintOptions,
 ): Promise<Buffer> {
   const markdown = blocksToMarkdown(blocks)
-  return markdownToPdf(markdown, { ...options, breaks: options?.breaks ?? true })
+  return markdownToPdf(markdown, { ...options, breaks: options?.breaks ?? true, images: options?.images ?? blockImages(blocks) })
 }
