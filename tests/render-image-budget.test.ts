@@ -8,7 +8,7 @@ import { after, describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { spawnSync } from "node:child_process"
 import { createRequire, syncBuiltinESMExports } from "node:module"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -35,7 +35,7 @@ if (process.env.RENDER_IMAGE_BUDGET_CHILD) {
     const done = (warnings: string[], after?: () => void) => {
       const ms = Math.round(performance.now() - t0), grownMB = Math.round((process.resourceUsage().maxRSS * 1024 - rss0) / MB)
       after?.()
-      process.stdout.write(JSON.stringify({ ms, grownMB, images, boxes, warnings }) + "\n")
+      writeSync(1, JSON.stringify({ ms, grownMB, images, boxes, warnings }) + "\n")
     }
     if (mode === "svg") {
       const { scene, assets } = await renderDocument(input, { format: "svg" })
@@ -53,7 +53,8 @@ if (process.env.RENDER_IMAGE_BUDGET_CHILD) {
       for (const p of doc.scene.pages) count(doc.pageSvg(p.page)!)
       done(doc.scene.warnings)
     }
-    process.exit(0)
+    // process.exit 를 쓰지 않는다: 메모리를 많이 쓴 직후에는 V8 작업 스레드와 서로 기다리다 드물게 끝나지 않는다(nodejs/node#54918, 윈도 CI 에서 두 번)
+    process.kill(process.pid, "SIGKILL")
   })()
 } else {
   const dir = mkdtempSync(join(tmpdir(), "kordoc-render-image-budget-"))
@@ -66,8 +67,10 @@ if (process.env.RENDER_IMAGE_BUDGET_CHILD) {
     const args = [process.execPath, "--max-old-space-size=2048", "--import", "tsx", fileURLToPath(import.meta.url)]
     const [cmd, ...rest] = process.platform === "win32" ? args : ["/bin/sh", "-c", '"$@"; exit $?', "sh", ...args]
     const r = spawnSync(cmd, rest, { env: { ...process.env, RENDER_IMAGE_BUDGET_CHILD: `${mode}|${file}` }, encoding: "utf8", timeout: 240_000, maxBuffer: 64 * MB })
-    assert.equal(r.status, 0, `${r.signal} ${r.stderr.slice(0, 2000)}`)
-    return JSON.parse(r.stdout.trim().split("\n").pop()!)
+    // 자식은 결과를 쓰고 스스로 죽는다. 종료 코드 대신 결과 줄이 있는지 본다
+    const line = r.stdout.trim().split("\n").pop()!
+    assert.ok(line.startsWith("{"), `${r.status} ${r.signal} ${r.stderr.slice(0, 2000)}`)
+    return JSON.parse(line)
   }
 
   /** 24비트 BMP(w × h, 화소 0). mark 는 그림마다 다른 첫 화소 */
