@@ -382,6 +382,8 @@ npx kordoc original.hwpx --keep-layout-tables -o edited.md
 npx kordoc patch original.hwpx edited.md -o patched.hwpx
 ```
 
+Edits to the default output (without `--keep-layout-tables`) work too. Text that came out of an invisible-border layout table goes back to its own cell. If the target cell is unclear (paragraphs added or removed inside such a table, text appended to a label whose next cell is empty), nothing is changed and you are asked to extract again with this option.
+
 To fill empty cells at the right end of a form row (`대표자 | (empty)`), extract with `--keep-empty-cols` as well — the default extraction trims that column.
 Empty input boxes (single-cell tables) also appear only in this extraction, as `<table><tr><th></th></tr></table>`. Text written inside `<th>` (lines separated by `<br>`) goes into that box, and the original box stays even if you delete it from the Markdown.
 When an empty cell keeps the color of a removed hint (gray, blue) but its label is black, HWPX output writes the new text in black.

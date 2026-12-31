@@ -85,8 +85,11 @@ describe("patchHwp — 빈 표 visual 무수정", () => {
     assert.equal(r.verification, undefined)
   })
 
-  it("실제 visual 편집은 기존 원본 구조 모드 요구를 유지", async () => {
-    const r = await patchHwp(hwp, visual.replace("첫 안내", "바꾼 안내"))
+  it("기본 출력에서 고친 본문은 원본에 들어가고, 옮길 수 없는 편집(두 출력에서 모양이 다른 빈 표 채우기)은 원본 구조 출력을 요구한다", async () => {
+    const edited = visual.replace("첫 안내", "바꾼 안내"), ok = await patchHwp(hwp, edited)
+    assert.deepEqual([ok.success, ok.applied, ok.skipped], [true, 1, []], ok.error)
+    assert.equal(parseHwp5Document(Buffer.from(ok.data!)).markdown, edited)
+    const r = await patchHwp(hwp, edited.replace("<th></th>", "<th>값</th>"))
     assert.equal(r.success, false)
     assert.equal(r.applied, 0)
     assert.equal(r.data, undefined)

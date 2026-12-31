@@ -15,6 +15,7 @@ import { parseHwp5Document } from "../hwp5/parser.js"
 import { imageRefUrls } from "../shared/image-ref.js"
 import { patchHwpx } from "./patcher.js"
 import { alignUnits, editedFromVisual, editedFromWideCols, splitMarkdownUnits } from "./markdown-units.js"
+import { rebaseVisual } from "./visual-edits.js"
 import type { PatchResult } from "../types.js"
 
 /** 대체본을 만든 길 — patch: HWP 를 서식 그대로 바꾼 HWPX 에 편집을 제자리 반영 · template: 원본(바꾼 판)을 견본으로 새로 씀 · plain: kordoc 기본 서식 */
@@ -97,9 +98,16 @@ async function patchConverted(original: Uint8Array, hwpx: Uint8Array, markdown: 
   const buf = Buffer.from(original)
   const trimmed = parseHwp5Document(buf, { layoutTables: "keep" }).markdown
   const wideMd = parseHwp5Document(buf, { layoutTables: "keep", keepTrailingEmptyCols: true }).markdown
-  const wide = editedFromWideCols(trimmed, wideMd, markdown)
-  const base = wide ? wideMd : trimmed
-  if (editedFromVisual(base, parseHwp5Document(buf, { keepTrailingEmptyCols: wide }).markdown, markdown)) return null
+  let wide = editedFromWideCols(trimmed, wideMd, markdown)
+  let base = wide ? wideMd : trimmed
+  const visual = [false, true].map(keep => parseHwp5Document(buf, { keepTrailingEmptyCols: keep }).markdown)
+  if (editedFromVisual(base, visual[+wide], markdown)) {
+    wide = editedFromWideCols(visual[0], visual[1], markdown)
+    base = wide ? wideMd : trimmed
+    const moved = rebaseVisual(visual[+wide], markdown, base)
+    if (moved === null) return null
+    markdown = moved
+  }
   const opts = { layoutTables: "keep" as const, keepTrailingEmptyCols: wide }
   const rebased = rebaseEdits(base, markdown, (await parseHwpxDocument(arrayBufferOf(hwpx), opts)).markdown)
   if (rebased === null) return null

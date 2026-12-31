@@ -98,6 +98,14 @@ test("patching finds paragraphs with literal tag-shaped text, and unchanged defa
   assert.ok(same.success, same.error)
   assert.equal(same.applied, 0)
   assert.deepEqual(same.data, framed)
+  // 틀 표를 푼 기본 출력에서 고친 글은 그 칸에 들어간다
+  const lines = new Uint8Array(await hwpx(p(t("첫 안내")) + p(tbl([tc(0, p(t("담당 부서는 총무과입니다"))), tc(1, p(t("연락처는 별도 안내")))])) + p(t("끝 안내"))))
+  const shown = (await parse(lines.slice().buffer)).markdown!, changed = shown.replace("총무과입니다", "홍보과입니다").replace("끝 안내", "고친 끝 안내")
+  assert.ok(!shown.includes("|") && shown.includes("총무과입니다"), shown)
+  const moved = await patchHwpx(lines, changed)
+  assert.deepEqual([moved.success, moved.applied, moved.skipped], [true, 2, []], String(moved.error))
+  assert.equal((await parse(moved.data!.slice().buffer)).markdown, changed)
+  assert.match((await parse(moved.data!.slice().buffer, { layoutTables: "keep" })).markdown!, /\| 담당 부서는 홍보과입니다 \| 연락처는 별도 안내 \|/)
 })
 
 test("an unfilled click-here guide in a heading paragraph is kept out of the heading and outline", async () => {

@@ -41,6 +41,7 @@ import { newLinks, noteTextLinks } from "./link-fields.js"
 import { anchorAfter, anchorAfterHost, topParaOf, ownPictures, newBlockText, deleteBodyPara, addBodyPara, type BodyAnchor } from "./hwp5-body-paras.js"
 import { detectFormat } from "../detect.js"
 import { splitMarkdownUnits, joinBoxLines, looseRaw, alignUnitsEx, alignImageNames, summarize, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, coarsePairDoubtful, COARSE_PAIR_SKIP } from "./markdown-units.js"
+import { rebaseVisual } from "./visual-edits.js"
 import { readCharRefs } from "./char-refs.js"
 import { sameLines } from "../table/break-marks.js"
 import { EMPHASIS_NOTE } from "./table-patch.js"
@@ -475,7 +476,22 @@ export async function patchHwp(
         : diffUnitLists(splitMarkdownUnits(visual), splitMarkdownUnits(editedMarkdown))
       return { success: true, data: new Uint8Array(original), applied: 0, skipped, verification }
     }
-    if (editedFromVisual(kept.markdown, visual, editedMarkdown)) return fail(LAYOUT_MODE_MISMATCH)
+    if (editedFromVisual(kept.markdown, visual, editedMarkdown)) {
+      // 끝 빈 열을 남긴 추출인지는 기본 출력끼리 다시 견준다 (HWPX patcher 와 같다)
+      let from = visual
+      if (wide) {
+        const other = parseHwp5Document(originalBuf, { keepTrailingEmptyCols: !keepTrailingEmptyCols }).markdown
+        if (editedFromWideCols(keepTrailingEmptyCols ? other : from, keepTrailingEmptyCols ? from : other, editedMarkdown) !== keepTrailingEmptyCols) {
+          keepTrailingEmptyCols = !keepTrailingEmptyCols
+          origParsed = keepTrailingEmptyCols ? wide : trimmed
+          origBlocks = (keepTrailingEmptyCols ? wide : trimmed).blocks
+          from = other
+        }
+      }
+      const moved = rebaseVisual(from, editedMarkdown, origParsed.markdown)
+      if (moved === null) return fail(LAYOUT_MODE_MISMATCH)
+      editedMarkdown = moved
+    }
   } catch (err) {
     return fail(`원본 HWP 파싱 실패: ${msg(err)}`)
   }

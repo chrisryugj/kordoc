@@ -61,14 +61,14 @@ test("patch: 대체본에서 빠진 그림을 알리고, 빠진 것이 없을 �
   assert.ok(clean.stderr.includes("대체본(편집 내용 전부 반영, 원본 서식 견본)") && !clean.stderr.includes("⚠️ 대체본"), clean.stderr)
   assert.ok(!JSON.stringify(JSON.parse(run("--json").stdout).warnings ?? []).includes("대체본"))
 
-  // 틀 표가 있는 문서를 기본 출력으로 뽑아 고치면 제자리 수정은 실패하고 대체본만 나온다
+  // 틀 표가 있는 문서를 기본 출력으로 뽑아 틀 안 줄을 지우면 어느 칸을 고칠지 몰라 제자리 수정은 실패하고 대체본만 나온다
   const zip = await JSZip.loadAsync(await markdownToHwpx("# 제목\n\n![그림](a.png)\n\n<table><tr><td>가. 첫째<br>나. 둘째</td></tr></table>\n\n끝 문단", { images: { "a.png": PNG } }))
   const section = await zip.file("Contents/section0.xml")!.async("string")
   zip.file("Contents/section0.xml", section.replace(/(<hp:t(?:bl|c)\b[^>]*\bborderFillIDRef=")2"/g, '$11"'))
   const framed = await zip.generateAsync({ type: "uint8array" }), visual = await parse(framed.slice().buffer)
   assert.ok(visual.success)
   writeFileSync(hwpx, framed)
-  writeFileSync(md, visual.markdown.replace("첫째", "고친 첫째"))
+  writeFileSync(md, visual.markdown.replace(/나\. 둘째\n*/, ""))
   const failed = run("--json"), report = JSON.parse(failed.stdout)
   assert.deepEqual([failed.status, report.success, report.rewrite], [2, false, rewrite], failed.stdout)
   assert.deepEqual(aboutPictures(report.warnings), [lost.replace("3개 가운데 3개", "1개 가운데 1개")])

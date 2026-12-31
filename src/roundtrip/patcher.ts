@@ -31,6 +31,7 @@ import { stripHeadMarker, stripShownHeadMarker, scriptSpans,
   alignUnits, alignUnitsEx, alignImageNames, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, removeNoteMarks, NOTE_TEXT_UNSUPPORTED,
   coarsePairDoubtful, COARSE_PAIR_SKIP, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP, type MdUnit,
 } from "./markdown-units.js"
+import { rebaseVisual } from "./visual-edits.js"
 import { readCharRefs } from "./char-refs.js"
 import { markBreaks, breaksToLines, sameLines } from "../table/break-marks.js"
 import { CELL_BR } from "../table/md-escape.js"
@@ -125,7 +126,22 @@ export async function patchHwpx(
         : diffUnitLists(splitMarkdownUnits(visual.markdown), splitMarkdownUnits(editedMarkdown))
       return { success: true, data: new Uint8Array(original), applied: 0, skipped, verification }
     }
-    if (editedFromVisual(parsed.markdown, visual.markdown, editedMarkdown)) return { success: false, applied: 0, skipped, error: LAYOUT_MODE_MISMATCH }
+    if (editedFromVisual(parsed.markdown, visual.markdown, editedMarkdown)) {
+      // 끝 빈 열을 남긴 추출인지는 기본 출력끼리 다시 견준다. 틀 표가 글로 풀려 있어 격자 출력의 표 뼈대로는 잘못 고른다
+      let from = visual.markdown
+      if (wide) {
+        const other = (await parseHwpxDocument(u8ToArrayBuffer(original), { keepTrailingEmptyCols: !keepTrailingEmptyCols })).markdown
+        if (editedFromWideCols(keepTrailingEmptyCols ? other : from, keepTrailingEmptyCols ? from : other, editedMarkdown) !== keepTrailingEmptyCols) {
+          keepTrailingEmptyCols = !keepTrailingEmptyCols
+          origParsed = keepTrailingEmptyCols ? wide : trimmed
+          origBlocks = (keepTrailingEmptyCols ? wide : trimmed).blocks
+          from = other
+        }
+      }
+      const moved = rebaseVisual(from, editedMarkdown, origParsed.markdown)
+      if (moved === null) return { success: false, applied: 0, skipped, error: LAYOUT_MODE_MISMATCH }
+      editedMarkdown = moved
+    }
   } catch (err) {
     return { success: false, applied: 0, skipped, error: `원본 HWPX 파싱 실패: ${err instanceof Error ? err.message : String(err)}` }
   }

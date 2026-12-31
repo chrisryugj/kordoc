@@ -824,8 +824,8 @@ function markNestedTables(html: string): string {
   return result
 }
 
-/** 패치 원본 파싱과 다른 출력 모드로 뽑은 편집본 안내 — 원본 표 서수로 위치를 찾으므로 keep 출력이 필요하다 (v4.17.0) */
-export const LAYOUT_MODE_MISMATCH = "편집 마크다운이 기본(보이는 대로) 출력에서 나왔습니다. 이 문서에는 테두리가 안 보이는 틀 표가 있어 그 출력으로는 원본 위치를 찾을 수 없습니다 — "
+/** 기본 출력에서 고친 편집본을 격자 출력으로 옮기지 못했을 때의 안내 (visual-edits.ts rebaseVisual). 원본 표 서수로 위치를 찾으므로 keep 출력이 필요하다 */
+export const LAYOUT_MODE_MISMATCH = "편집 마크다운이 기본(보이는 대로) 출력에서 나왔고, 고친 글 가운데 테두리가 안 보이는 틀 표의 어느 칸인지 알 수 없는 것이 있습니다. "
   + "`kordoc <원본> --keep-layout-tables`(API: parse(원본, { layoutTables: \"keep\" }))로 뽑은 마크다운을 고쳐 다시 패치하세요"
 
 /**
@@ -872,9 +872,9 @@ function countTokens(units: MdUnit[], tokens: (u: MdUnit) => string[], sub: MdUn
   return n
 }
 
-/** 낱말이 놓인 자리: 표 안인지 글인지, 글이면 첫 줄인지 이어진 줄인지(틀의 여러 줄은 keep 에서 한 단위, 기본 출력에서 문단 여럿) */
+/** 낱말과 제목 표시가 놓인 자리: 표 안인지 글인지, 글이면 첫 줄인지 이어진 줄인지(틀의 여러 줄은 keep 에서 한 단위, 기본 출력에서 문단 여럿) */
 const placedWords = (u: MdUnit): string[] => u.lines.flatMap((line, i) =>
-  line.split(/<[^>]*>|[\s|]+/).filter(w => /[\p{L}\p{N}]/u.test(w)).map(w => `${u.kind}${u.kind === "text" && i ? "+" : ""}:${w}`))
+  line.split(/<[^>]*>|[\s|]+/).filter(w => /[\p{L}\p{N}]|^#+$/u.test(w)).map(w => `${u.kind}${u.kind === "text" && i ? "+" : ""}:${w}`))
 
 /** 편집본이 끝 빈 열 보존(keepTrailingEmptyCols) 추출에서 나왔나 — 채운 표는 어느 추출 원문과도 같지 않으니 칸 글을 비운
  *  표 뼈대(행·칸 수·병합)로 견준다 (#144) */

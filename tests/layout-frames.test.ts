@@ -325,6 +325,7 @@ describe("패치 편집본 모드 판별 (editedFromVisual)", () => {
     assert.equal(editedFromVisual(row, flat, row.replace("배포 |\n", "즉시 |\n").replace("본문", "본문\n\n덧붙인 문단")), false)
     assert.equal(editedFromVisual(row, flat, "머리\n\n본문"), false, "격자 출력에서 틀 표를 지운 편집본")
     assert.equal(editedFromVisual(row, flat, "고친 머리\n\n본문"), false)
+    assert.equal(editedFromVisual("**인 사** (기준)\n\n본문", "# 인사(기준)\n\n본문", "# 인사(변경)\n\n본문"), true, "제목 표시")
     const two = "첫 줄\n둘째 줄", apart = "첫 줄\n\n둘째 줄"
     assert.equal(editedFromVisual(two, apart, "첫 줄\n고친 줄\n\n덧붙인 문단\n\n또 한 문단"), false)
     assert.equal(editedFromVisual(two, apart, "고친 첫 줄\n\n고친 줄"), true)
