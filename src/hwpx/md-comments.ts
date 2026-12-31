@@ -5,6 +5,8 @@
  * 문서 끝까지 말없이 지우지 않는다
  */
 
+import { NESTED_FENCE_RE } from "../shared/md-marks.js"
+
 /** 이스케이프 한 자, 백틱 묶음, 주석 여는 표지 */
 const TOKEN = /\\.|`+|<!--/g
 
@@ -28,7 +30,7 @@ export function stripHtmlComments(md: string): string {
       out.push(line)
       continue
     }
-    const open = /^[ \t>]*(`{3,}|~{3,})/.exec(line) // 목록·인용 안에 들여 쓴 코드 블록도
+    const open = NESTED_FENCE_RE.exec(line)
     if (open) { fence = open[1]; out.push(line); continue }
 
     const kept: string[] = []

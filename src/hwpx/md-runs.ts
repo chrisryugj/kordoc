@@ -17,7 +17,7 @@ import { inlineMatches, isMaskStars, stripInline } from "./md-emphasis.js"
 import { plainScripts } from "../script-tags.js"
 import { leadsWithDate } from "../shared/numbering.js"
 import { CODE_SPAN_SRC, imageRefUrl, MD_IMAGE_REF_RE, replaceImageRefs } from "../shared/image-ref.js"
-import { frontMatterEnd, isParenNote, taskItemText } from "../shared/md-marks.js"
+import { FENCE_RE, frontMatterEnd, isParenNote, taskItemText } from "../shared/md-marks.js"
 import { charPrBook } from "../roundtrip/char-pr.js"
 import { EMPH_SCRIPT, EMPH_STRIKE, EMPH_SUP, EMPH_SUB, EMPH_UNDERLINE } from "../roundtrip/inline-edit.js"
 
@@ -127,7 +127,7 @@ export function extractFootnoteDefs(md: string): { md: string; defs: Map<string,
       if (line.replace(/^ {0,3}/, "").startsWith(fence)) fence = null
       return true
     }
-    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    const open = FENCE_RE.exec(line)
     if (open) { fence = open[1]; return true }
     const m = /^\[\^([^\]\s]+)\]:\s?(.*)$/.exec(line)
     if (!m) return true
@@ -139,7 +139,7 @@ export function extractFootnoteDefs(md: string): { md: string; defs: Map<string,
       if (line.replace(/^ {0,3}/, "").startsWith(fence)) fence = null
       return line
     }
-    const open = /^ {0,3}(`{3,}|~{3,})/.exec(line)
+    const open = FENCE_RE.exec(line)
     if (open) { fence = open[1]; return line }
     return inlineNoteRefs(line, defs, () => `kordoc-note-${++inline}`)
   }).join("\n")
@@ -336,7 +336,7 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
       let j = i + 1
       for (; j < lines.length; j++) {
         const l = lines[j]
-        if (!l.trim() || /^\s*(`{3,}|~{3,})/.test(l)) break
+        if (!l.trim() || FENCE_RE.test(l.trimStart())) break
         const end = findMathDelim(l, 0)
         if (end >= 0) {
           const before = l.slice(0, end)
@@ -359,7 +359,7 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
     }
 
     // 코드블록
-    const fenceMatch = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/)
+    const fenceMatch = FENCE_RE.exec(line)
     // 목록 항목 아래로 더 들여 쓴 블록("- 항목" 다음 4칸): 닫는 표지가 있을 때만. 종전엔 표지와 코드가 문단 글로 찍혔다
     const deep = fenceMatch ? null : DEEP_FENCE_RE.exec(line)
     if (deep && !unclosed.has(deep[2])) {
@@ -656,6 +656,8 @@ function splitMarkedSpans(spans: InlineSpan[]): InlineSpan[] {
 export const LINK_DEST = String.raw`[^()]*(?:\([^()]*\)[^()]*)*`
 const LINK_RE = new RegExp(String.raw`\[\^([^[\]\s]+)\]|\[([^[\]]*)\]\((${LINK_DEST})\)`, "g")
 /** 코드 구간을 먼저 잡는다: 코드 속 "[글](주소)"·"[^1]" 는 글자다 */
+/** 백틱 여러 개로 감싼 코드의 글. 양 끝의 빈칸 하나씩은 표지다 */
+const unwrapCode = (m: string): string => { const n = m.search(/[^`]/); return m.slice(n, -n).replace(/^ (.*\S.*) $/s, "$1") }
 const CODE_OR_DEST_RE = new RegExp(CODE_SPAN_SRC + "|\\]\\(" + LINK_DEST + "\\)", "g")
 const CODE_OR_LINK_RE = new RegExp(CODE_SPAN_SRC + "|" + LINK_RE.source, "g")
 const PLAIN_LINK_RE = new RegExp(CODE_SPAN_SRC + "|" + String.raw`\[([^[\]]*)\]\((${LINK_DEST})\)`, "g")
@@ -770,7 +772,7 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
     const links: InlineSpan[][] = []
     const masked = text.replace(CODE_OR_LINK_RE, (m: string, id: string | undefined, label: string, dest: string) => {
       if (m[0] === "`") {
-        const code = m[1] === "`" ? m.slice(2, -2).replace(/^ (.*\S.*) $/s, "$1") : m.slice(1, -1)
+        const code = m[1] === "`" ? unwrapCode(m) : m.slice(1, -1)
         return `\x00l${links.push([{ text: code, bold: false, italic: false, code: true }]) - 1}\x00`
       }
       if (id !== undefined) {
@@ -796,7 +798,7 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
     if (spans.length === 0) spans.push({ text, bold: false, italic: false, code: false })
   } else {
     // 종전 경로 — 링크는 텍스트만 추출
-    text = text.replace(PLAIN_LINK_RE, (m, t, u) => t === undefined ? m : !t ? u : isParenNote(u) ? m : unescapeLinkLabel(t))
+    text = text.replace(PLAIN_LINK_RE, (m, t, u) => t === undefined ? (m[1] !== "`" || unwrapCode(m).includes("`") ? m : `\`${unwrapCode(m)}\``) : !t ? u : isParenNote(u) ? m : unescapeLinkLabel(t))
     spans = emphasisSpans(text)
     if (spans.length === 0) spans.push({ text, bold: false, italic: false, code: false })
   }

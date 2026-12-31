@@ -8,6 +8,7 @@
 
 import { sanitizeHref } from "../utils.js"
 import { imageRefUrl } from "../shared/image-ref.js"
+import { NESTED_FENCE_RE } from "../shared/md-marks.js"
 
 /** 정의 줄. 각주 정의 `[^1]: …` 는 뺀다 */
 const DEF_RE = /^ {0,3}\[(?!\^)([^[\]]+)\]:[ \t]*(<[^<>]*>|[^\s<]\S*)([ \t]+(?:"[^"]*"|'[^']*'|\([^()]*\)))?[ \t]*$/
@@ -77,7 +78,7 @@ export function proseLines(lines: string[]): boolean[] {
       if (line.replace(/^[ \t>]*/, "").startsWith(fence)) fence = null
       return false
     }
-    const open = /^[ \t>]*(`{3,}|~{3,})/.exec(line) // 목록·인용 안에 들여 쓴 코드 블록도
+    const open = NESTED_FENCE_RE.exec(line)
     if (open) { fence = open[1]; return false }
     const inTable = table > 0
     const opens = (line.match(/<table[\s>]/gi) ?? []).length

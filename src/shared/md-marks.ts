@@ -30,3 +30,13 @@ export function frontMatterEnd(lines: string[]): number {
   }
   return 0
 }
+
+/**
+ * 코드 블록을 여는 표지(정규식 본문). 같은 줄 뒤에 백틱이 또 있으면 한 줄 코드다("```npm i``` 를 실행", CommonMark 4.5):
+ * 종전엔 그 줄이 사라지고 문서 끝까지 코드 블록이 됐다
+ */
+const FENCE_SRC = "(`{3,}(?![^`]*`)|~{3,})"
+/** 코드 블록 여는 줄: 묶음 1 = 표지, 2 = 언어 */
+export const FENCE_RE = new RegExp(`^ {0,3}${FENCE_SRC}(.*)$`)
+/** 목록·인용 안에 들여 쓴 코드 블록까지 */
+export const NESTED_FENCE_RE = new RegExp(`^[ \\t>]*${FENCE_SRC}`)

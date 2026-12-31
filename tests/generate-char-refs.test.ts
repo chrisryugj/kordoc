@@ -217,3 +217,15 @@ test("표 칸·인용 상자·미리보기 글도 코드 안의 그림 참조를
   assert.equal(xml.match(/<hp:pic /g)?.length, 1)
   assert.ok(textsOf(xml).some(t => t.trim() === "![그림](a.png)"))
 })
+
+test("한 줄에 여닫은 세 백틱은 코드 블록을 열지 않는다", async () => {
+  // 종전엔 그 줄이 사라지고 문서 끝까지 코드 블록이 됐다
+  assert.deepEqual(await shown("```npm i``` 를 실행\n\n# 제목\n\n본문 **굵게**"), ["npm i 를 실행", "제목", "본문 굵게"])
+  assert.deepEqual(await shown("앞 ```a `b` c``` 뒤[^1]\n\n```x```\n\n[^1]: 각주 ```y```"), ["앞 a `b` c 뒤 각주 y", "x"])
+  assert.deepEqual(await shown("```js\n**a**\n```\n\n본문 **굵게**"), ["**a**", "본문 굵게"])
+  const zip = await JSZip.loadAsync(await markdownToHwpx("```npm i``` 를 실행"))
+  assert.equal(await zip.file("Preview/PrvText.txt")!.async("string"), "npm i 를 실행")
+  const t = performance.now()
+  await shown("`".repeat(50_000) + "a`")
+  assert.ok(performance.now() - t < budget(3_000), `${performance.now() - t}ms`)
+})

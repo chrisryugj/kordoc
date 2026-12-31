@@ -16,6 +16,9 @@ const MD = '# 제목\n\n![image](images/내%20문서/image_001.png)\n\n<table>\n
 test("imageRefUrls: 마크다운 참조와 HTML 표의 <img src>, 닫히지 않은 태그가 많아도 빠르다", () => {
   assert.deepEqual(imageRefUrls(MD), ["images/내%20문서/image_001.png", "images/내%20문서/image_002.png"])
   assert.deepEqual(imageRefUrls(`<IMG alt='x' src='a&amp;b.png'/> <img alt="없음">`), ["a&b.png"])
+  // 코드 속 예문은 그림이 아니다. HTML 표 칸의 백틱은 글자다
+  assert.deepEqual(imageRefUrls("`![a](a.png)` \\![b](b.png) ![c](c`1.png) `x`\n\n```md\n![d](d.png)\n```\n\n```![e](e.png)``` ![f](f.png)\n<td>`<img src=\"g.png\">`</td>"), ["c`1.png", "f.png", "g.png"])
+  assert.deepEqual(imageRefUrls("- 가\n\n      ```\n\n![h](h.png)"), ["h.png"])
   const t = performance.now()
   imageRefUrls("<img ".repeat(200_000))
   assert.ok(performance.now() - t < budget(1_000))
