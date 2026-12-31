@@ -5,6 +5,35 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.26.35] - 2026-12-31
+
+`blocksToPdf`·`markdownToPdf` 로 만든 PDF 에 그림과 수식이 들어가고, 넓은 표와 긴 줄이 오른쪽에서 잘리지 않는다. 용지·방향·여백 옵션이 실제로 적용되고 책갈피와 문서 제목이 생긴다(기여 #520~#524).
+
+| 공개 문서 251건을 `blocksToPdf` 로 만들었을 때 | 4.26.34 | 4.26.35 |
+| --- | --- | --- |
+| 원문 글자가 찍힌 비율(평균) | 99.83% | 100% |
+| 글자가 1% 넘게 빠진 문서 | 7건 | 0건 |
+| 그림이 든 112건 가운데 그림이 찍힌 문서 | 0건 | 112건 |
+
+### Added
+
+- PDF: 그림을 싣는다. `parse()` 의 `images` 나 그림 주소를 키로 한 바이트를 `images` 옵션으로 넘긴다. HWP·HWPX 블록은 그림을 들고 있어 `blocksToPdf` 가 그대로 싣는다. EMF·WMF 는 SVG 로 바꾼다(#522)
+- PDF: 수식을 그린다. 블록 `$$…$$` 는 늘, 글 안의 `$…$` 는 `inlineMath` 옵션으로. `blocksToPdf` 는 기본 켬(#523)
+- PDF: 제목 줄로 책갈피를 만들고 문서 제목을 적는다. 제목은 `title` 옵션, 없으면 글이 있는 첫 제목 줄(#524)
+
+### Changed
+
+- PDF: `breaks` 를 켜면(`blocksToPdf` 는 기본) 네 칸 넘게 들여쓴 줄을 코드가 아니라 문단으로 읽는다. 문서 430건 중 17건에서 들여쓴 문단이 코드 상자로 찍히고 굵게·밑줄 표지가 글자로 남았다. HWPX 만들기와 같은 기준이다
+
+### Fixed
+
+- PDF: `margin`·`orientation`·`pageSize` 가 프리셋의 `@page` 에 가려 듣지 않던 것(#520)
+- PDF: 넓은 표, 긴 코드 줄, 긴 주소가 종이 오른쪽에서 잘리던 것. 넘치는 표만 줄을 바꾸고 글자를 60% 까지 줄인다(#521)
+- PDF: 병합 표(HTML) 칸의 WMF·EMF 그림 태그와 가격 앞 역슬래시(`\$5`)가 글자로 찍히던 것
+- 렌더 PDF(`render --format pdf`): 그림이 많아 HTML 이 100MiB 를 넘으면 브라우저 연결이 끊겨 실패하던 것. 나눠 보낸다
+- DOCX: 병합 표 칸의 그림이 마크다운에 `![image](이름)` 글자로 나와 어떤 화면에서도 그림이 되지 않던 것. HWPX 와 같은 `<img>` 로 낸다
+- OCR: 맥에서 MLX 를 쓰지 못한 이유("No module named 'mlx'") 대신 종료 코드만 알릴 때가 있던 것
+
 ## [4.26.34] - 2026-12-31
 
 HWPX 를 그대로 두고 채울 때와 읽은 내용으로 채울 때(HWP·마크다운 출력) 같은 이름이 같은 칸에 들어간다. 옆 이름표나 아래 원고를 값으로 덮던 것도 고친다. 개인정보 가림은 그림 주소가 든 줄을 통째로 건너뛰지 않는다.
