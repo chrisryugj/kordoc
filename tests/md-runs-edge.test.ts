@@ -142,6 +142,12 @@ describe("중첩 강조 회귀 — **a *b* c** 가 별 리터럴로 오염되던
     ])
   })
 
+  it("글만 읽을 때도 코드 안의 그림·링크는 예문 그대로 둔다", () => {
+    assert.equal(parseInlineMarkdown("[^up](top.md)").map(s => s.text).join(""), "^up")
+    const md = "`![alt](pic.png)` 과 `[글](a.md)` 및 [링크](a.md) [계획](안)"
+    assert.equal(parseInlineMarkdown(md).map(s => s.text).join(""), "![alt](pic.png) 과 [글](a.md) 및 링크 [계획](안)")
+  })
+
   it("굵게 안 인라인 코드는 코드 서식 유지: **`code` 안**", () => {
     assert.deepEqual(parseInlineMarkdown("**`code` 안**").map(s => [s.text, flags(s)]), [
       ["code", "C"], [" 안", "B"],

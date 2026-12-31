@@ -656,8 +656,10 @@ function splitMarkedSpans(spans: InlineSpan[]): InlineSpan[] {
 export const LINK_DEST = String.raw`[^()]*(?:\([^()]*\)[^()]*)*`
 const LINK_RE = new RegExp(String.raw`\[\^([^[\]\s]+)\]|\[([^[\]]*)\]\((${LINK_DEST})\)`, "g")
 /** 코드 구간을 먼저 잡는다: 코드 속 "[글](주소)"·"[^1]" 는 글자다. 백틱을 품은 코드는 두 개로 감싼다(`` `a` ``) */
-const CODE_OR_LINK_RE = new RegExp("(?<!`)``(?!`)[^`]+(?:`[^`]+)*``(?!`)|`[^`]+`|" + LINK_RE.source, "g")
-const PLAIN_LINK_RE = new RegExp(String.raw`\[([^[\]]*)\]\((${LINK_DEST})\)`, "g")
+const CODE_RE = /(?<!`)``(?!`)[^`]+(?:`[^`]+)*``(?!`)|`[^`]+`/g
+const CODE_OR_DEST_RE = new RegExp(CODE_RE.source + "|\\]\\(" + LINK_DEST + "\\)", "g")
+const CODE_OR_LINK_RE = new RegExp(CODE_RE.source + "|" + LINK_RE.source, "g")
+const PLAIN_LINK_RE = new RegExp(CODE_RE.source + "|" + String.raw`\[([^[\]]*)\]\((${LINK_DEST})\)`, "g")
 /** 그림 참조 `![alt](대상)` 정규식 본문: 잡기 묶음 1 = alt */
 export const MD_IMAGE_SRC = String.raw`!\[([^[\]]*)\]\(${LINK_DEST}\)`
 export const IMAGE_RE = new RegExp(MD_IMAGE_SRC, "g")
@@ -742,6 +744,9 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
       return `\x00m${maths.length - 1}\x00`
     })
   }
+  // 그림·취소선·밑줄·첨자 전처리가 코드 예문까지 바꾸지 않도록 코드 구간을 잠시 가린다.
+  const codes: string[] = []
+  text = text.replace(CODE_OR_DEST_RE, raw => raw[0] === "]" ? raw : "`\x00c" + (codes.push(raw) - 1) + "\x00`")
   // 전처리: 이미지 → alt 텍스트 (블록 단위 이미지는 gen-section이 pic으로 방출). run 을 만드는 쪽(pics)은 바이트를 받은 그림을
   // 글자 자리의 개체로: 종전엔 "- ![현장](a.png)" 의 사진이 말없이 글 "현장" 이 됐다
   const pics: string[] = []
@@ -755,6 +760,7 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
   const wrap = (kind: keyof typeof FORMAT_MARK, body: string): string => scripts ? FORMAT_MARK[kind].open + body + FORMAT_MARK[kind].close : body
   text = text.replace(STRIKE_RE, (_, body: string) => wrap("strike", body)).replace(UNDERLINE_TAG, (_, body: string) => wrap("u", body))
   text = scripts ? text.replace(SCRIPT_TAG, (_, kind: "sup" | "sub", body: string) => wrap(kind, body)) : flattenScripts(text)
+  if (codes.length) text = text.replace(/`\x00c(\d+)\x00`/g, (_, i) => codes[+i])
   if (!masked) text = rewrapStrippedBold(text)
 
   let spans: InlineSpan[]
@@ -792,7 +798,7 @@ export function parseInlineMarkdown(text: string, opts?: { scripts?: boolean; pi
     if (spans.length === 0) spans.push({ text, bold: false, italic: false, code: false })
   } else {
     // 종전 경로 — 링크는 텍스트만 추출
-    text = text.replace(PLAIN_LINK_RE, (m, t, u) => !t ? u : isParenNote(u) ? m : unescapeLinkLabel(t))
+    text = text.replace(PLAIN_LINK_RE, (m, t, u) => t === undefined ? m : !t ? u : isParenNote(u) ? m : unescapeLinkLabel(t))
     spans = emphasisSpans(text)
     if (spans.length === 0) spans.push({ text, bold: false, italic: false, code: false })
   }
