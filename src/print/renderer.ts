@@ -134,6 +134,17 @@ md.renderer.rules.html_block = (tokens, idx) => sanitizeRawHtml(tokens[idx].cont
 md.renderer.rules.html_inline = (tokens, idx) => sanitizeRawHtml(tokens[idx].content)
 
 /**
+ * 용지·방향·여백 옵션을 @page 규칙으로 적는다. 프리셋 CSS 의 @page 가 page.pdf() 의 format·landscape·margin 보다 우선이라
+ * 옵션만 넘기면 여백과 가로 방향은 듣지 않고 Letter 는 A4 로 짠 쪽을 줄여 담는다. 프리셋 뒤, extraCss 앞에 둔다
+ */
+function pageRule(options?: PrintOptions): string {
+  const { pageSize, orientation, margin: m } = options ?? {}
+  const size = pageSize || orientation ? ` size: ${pageSize ?? "A4"} ${orientation ?? "portrait"};` : ""
+  const margin = m ? ` margin: ${[m.top, m.right, m.bottom, m.left].map(toCss).join(" ")};` : ""
+  return size || margin ? `\n    @page {${size}${margin} }` : ""
+}
+
+/**
  * Markdown 또는 IRBlock[] → HTML 문자열.
  * 외부 PDF 엔진(weasyprint, wkhtmltopdf 등)과 결합 가능.
  */
@@ -145,7 +156,7 @@ export function renderHtml(
   // 파일 맨 앞 BOM 이 남으면 첫 줄의 머리말 "---" 과 제목 "# " 을 표지로 못 읽는다
   markdown = stripHtmlComments(markdown.replace(/^\uFEFF/, ""))
   const preset = options?.preset ?? "default"
-  const css = PRESETS[preset] + (options?.extraCss ?? "")
+  const css = PRESETS[preset] + pageRule(options) + (options?.extraCss ?? "")
   const body = md.render(markdown, { breaks: options?.breaks === true })
 
   const watermark = options?.watermark
