@@ -164,16 +164,16 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.26.35](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.35)** · 2026-12-31
+Latest release: **[4.26.36](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.36)** · 2027-01-01
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.26.36 | **`patch` now accepts edits made to the default output and puts them back in place**. Fixed a bug that removed invisible layout tables and still reported success, and documents with tracked changes can now be filled and patched. Bold and underline are kept in paragraphs with line breaks | Documents whose table count changed after `patch`, 85 of 1,188 → **0** |
 | 4.26.35 | **PDFs made from documents (`blocksToPdf`) now include pictures and formulas, and wide tables are no longer cut off at the right edge** (contributed). Paper size, orientation and margin options take effect, and headings become bookmarks. Pictures in merged DOCX tables also show as pictures in Markdown | Source text printed in PDFs of 251 documents, 99.83% → **100%** |
 | 4.26.34 | **Form filling writes each value to the same cell for HWPX and for HWP or Markdown output, and no longer overwrites neighboring labels or body text below.** Redaction no longer skips numbers on lines that contain an image data URI (contributed) | Same cell chosen by both paths across 483 forms, 93.6% → **99.7%** |
 | 4.26.33 | **Form filling no longer overwrites printed labels, signature lines or choice boxes.** Labels inside a cell such as "성 명 : (인)" are filled by their own name. Punch holes on scans are no longer read as letters | Printed form cells overwritten across 2,536 forms, 230 → **0** |
 | 4.26.32 | **Form filling writes the name on signature lines such as "신청인      (서명 또는 인)" at the end of statutory forms.** With `ocr: true`, PDF lines where only a few characters are broken get just those characters from OCR (contributed) | Signature lines filled in the right place across 3,904 forms, 0 → **95 of 95** |
 | 4.26.31 | **PDFs made from Markdown no longer print `**`, HTML comments or YAML front matter, and HWPX output keeps strikethrough and underline as formatting** (contributed). The style check no longer flags amounts such as "기금 1,500억원", and form filling writes values on underlined blanks instead of after them | Literal `**` in the PDF body of 1,872 manuscripts, 712 → **268**; comments, 1,089 → **0** |
-| 4.26.30 | **Markdown to HWPX no longer prints the markers of bold text and links that span two lines, email autolinks or task boxes, and table column alignment is applied** (contributed). Text in parentheses, as in "[추진계획](안)", no longer disappears | Literal `**` left in the body of 1,872 manuscripts, 1,379 → **273** |
 
 See the [changelog](CHANGELOG.md) for earlier releases and details.
 
