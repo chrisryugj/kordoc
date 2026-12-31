@@ -30,6 +30,17 @@ describe("병합 표(HTML) 칸의 그림", () => {
   })
 })
 
+describe("마크다운의 병합 표", () => {
+  it("칸 글에 적힌 그림(DOCX)도 HWPX 와 같은 <img> 로 낸다. 파이프 표는 마크다운 표기 그대로다", () => {
+    const at = (text: string, colSpan = 1) => ({ text, colSpan, rowSpan: 1 }), pic = "서명 ![image](image_002.png)"
+    const table = (wide: number): IRBlock[] => [{ type: "table", table: { rows: 2, cols: 2, hasHeader: true, cells: [[at("가", wide), at("")], [at(pic), at("![사진](a.png) <b>")]] } }]
+    const merged = blocksToMarkdown(table(2))
+    assert.ok(merged.includes('<td>서명 <img src="image_002.png" alt="image"></td>'), merged)
+    assert.ok(merged.includes("<td>![사진](a.png) &lt;b&gt;</td>"))
+    assert.ok(blocksToMarkdown(table(1)).includes(pic))
+  })
+})
+
 describe("병합 표 칸의 $", () => {
   it("파서가 막아 적은 \\$ 는 역슬래시 없이 찍고, 수식은 그린다", () => {
     const at = (text: string, colSpan = 1) => ({ text, colSpan, rowSpan: 1 })

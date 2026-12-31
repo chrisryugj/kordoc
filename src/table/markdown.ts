@@ -414,6 +414,11 @@ export function escapeHtmlCellText(text: string): string {
   return escapeHtml(text).replace(/(\\)?&lt;(\/?)(u|sup|sub)&gt;/g, (_, esc, sl, tag) => esc ? `&lt;${sl}${tag}&gt;` : `<${sl}${tag}>`)
 }
 
+/** 칸 글 → HTML. DOCX·PDF 파서가 칸 글에 적는 ![image](이름) 은 HTML 안에서 그림이 되지 않아 그림 블록과 같은 <img> 로 낸다 */
+export function cellTextHtml(text: string): string {
+  return escapeHtmlCellText(text).replace(/!\[image\]\((image_\d+\.\w+)\)/g, '<img src="$1" alt="image">').replace(/\n/g, "<br>")
+}
+
 /** 셀 내부 콘텐츠 → HTML — blocks(중첩표/다중문단) 있으면 구조 보존 재귀 렌더링 */
 function cellInnerHtml(cell: IRCell): string {
   const blocks = cellFlow(cell)
@@ -429,12 +434,12 @@ function cellInnerHtml(cell: IRCell): string {
           + (b.alt ? `<br><em>그림: ${escapeHtmlCellText(b.alt)}</em>` : "") + (b.qr ?? []).map(v => "<br>" + escapeHtmlCellText(v).replace(/\r?\n/g, "<br>")).join("")
         const note = noteTableHtml(b)
         const t = (listMarkerPrefix(b) + visibleBlockText(b) + (note ? "" : noteSuffix(b))).trim()
-        return ((t ? escapeHtmlCellText(t).replace(/\n/g, "<br>") : "") + note).trim()
+        return ((t ? cellTextHtml(t) : "") + note).trim()
       })
       .filter(Boolean)
       .join("<br>")
   }
-  return escapeHtmlCellText(visibleCellText(cell, true)).replace(/\n/g, "<br>")
+  return cellTextHtml(visibleCellText(cell, true))
 }
 
 /** 병합 테이블 → HTML <table> 출력 (rowspan/colspan 보존) */

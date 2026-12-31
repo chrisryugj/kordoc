@@ -9,7 +9,7 @@
  */
 
 import type { IRTable, PatchSkip } from "../types.js"
-import { MAX_COLS, MAX_ROWS, cellToMarkdown, escapeBlockStart, escapeGfm, gfmCellMarkdown, escapeHtmlCellText, hasInlineCellBlocks, noteSuffix, noteTableHtml, sanitizeText, visibleText } from "../table/builder.js"
+import { MAX_COLS, MAX_ROWS, cellToMarkdown, escapeBlockStart, escapeGfm, gfmCellMarkdown, escapeHtmlCellText, cellTextHtml, hasInlineCellBlocks, noteSuffix, noteTableHtml, sanitizeText, visibleText } from "../table/builder.js"
 import { CELL_BR, GFM_UNESCAPE } from "../table/md-escape.js"
 import { closeAtBreaks } from "../table/break-marks.js"
 import { escapeHtml, escapeLinkLabel, gfmUrlEnd, gfmUrlHref, sanitizeHref, unescapeHtml } from "../utils.js"
@@ -523,12 +523,12 @@ function replicateCellInnerHtml(cell: IRTable["cells"][number][number]): string 
         if (b.type === "image" && b.text) return `<img src="${escapeHtml(b.text, true)}" alt="image">`
         const note = noteTableHtml(b)
         const t = (sanitizeText(visibleText(b)) + (note ? "" : noteSuffix(b))).trim()
-        return ((t ? escapeHtmlCellText(t).replace(/\n/g, "<br>") : "") + note).trim()
+        return ((t ? cellTextHtml(t) : "") + note).trim()
       })
       .filter(Boolean)
       .join("<br>")
   }
-  return escapeHtmlCellText(sanitizeText(cell.text)).replace(/\n/g, "<br>")
+  return cellTextHtml(sanitizeText(cell.text))
 }
 
 /** builder.ts tableToHtml과 동일한 문자열 출력 (자기 검증용) */
