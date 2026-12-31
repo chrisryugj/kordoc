@@ -7,7 +7,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { markdownToHwpx, parse } from "../src/index.js"
-import { extractFootnoteDefs } from "../src/hwpx/md-runs.js"
+import { extractFootnoteDefs } from "../src/shared/md-footnotes.js"
 
 async function section(md: string, opts = {}): Promise<string> {
   const zip = await JSZip.loadAsync(await markdownToHwpx(md, opts))

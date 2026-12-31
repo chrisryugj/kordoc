@@ -12,7 +12,7 @@ import { stripChapterNumber, gaejosikSizes, gaejosikBodyWidth, GAEJOSIK_BASE_WID
 import { type GaejosikSummaryPlan, buildGaejosikSummary, buildGaejosikCover, coverMetaBlocks, buildGaejosikToc, buildGaejosikChapter, buildGaejosikBodyTitle, gaejosikTitleH1, resetGjTableIds, buildGaejosikSection, gjSection, GJ_CAPTION_RE, GJ_UNIT_RE, GJ_SOURCE_RE, type GaejosikExtraChars } from "./gen-gaejosik.js"
 import {
   NS_SECTION, NS_PARA,
-  CHAR_NORMAL, CHAR_BOLD, CHAR_QUOTE, CHAR_H1, PARA_NORMAL, PARA_QUOTE, PARA_CODE, PARA_LIST,
+  CHAR_NORMAL, CHAR_BOLD, CHAR_QUOTE, CHAR_H1, PARA_NORMAL, PARA_QUOTE, PARA_CODE, PARA_LIST, PARA_H1, PARA_CELL_CENTER, PARA_CELL_RIGHT, PARA_HEAD_ALIGN,
   GONGMUN_CENTER, GONGMUN_RIGHT, GONGMUN_SRC_LEFT, GONGMUN_TBL_CENTER, GONGMUN_TBL_LEFT, GONGMUN_LIST_BASE, GONGMUN_LIST_PLAIN_BASE, GONGMUN_LIST_VARIANT_BASE,
   GJ_CHAR_DAE, GJ_CHAR_DAE_BOLD, GJ_CHAR_CHAM, GJ_CHAR_CHAM_BOLD, GJ_PARA_CHAM,
   GJ_CHAR_TABLE, GJ_CHAR_TABLE_BOLD, GJ_CHAR_BODY_TITLE, gongmunTableHeaderBf,
@@ -24,6 +24,7 @@ import {
   type ResolvedTheme,
 } from "./gen-ids.js"
 import { type MdBlock, generateParagraph, generateRuns, inlinePlain, decodeCharRefs, CHAR_REF_RE, LITERAL_MARK } from "./md-runs.js"
+import { splitAlign } from "../shared/md-marks.js"
 import { measureTextWidth } from "./text-metrics.js"
 import { type GongmunFitPlan, type GongmunListPlan, variantMapper, precomputeGongmunList } from "./gen-gongmun-fit.js"
 import { generateTable, generateHtmlTableXml, placeTotalRow, resolveTotalRow, DATA_TABLE_INSET, resetTableIds, type GongmunTableStyle } from "./gen-table.js"
@@ -368,11 +369,16 @@ function renderHeading(block: MdBlock, blockIdx: number, ctx: SectionCtx): strin
     if (mk.length > 2) return generateParagraph(`${mk} ${title}`, pId, cId, undefined, styleId)
     return markedParagraph(mk, title, pId, cId, gongmun.bodyHeight / 2, undefined, styleId)
   }
-  return generateParagraph(block.text || "", pId, cId, undefined, styleId)
+  const pAligned = !gongmun && block.align ? PARA_HEAD_ALIGN + (block.align === "right" ? 4 : 0) + pId - PARA_H1 : pId
+  return generateParagraph(block.text || "", pAligned, cId, undefined, styleId)
 }
 
 function renderParagraph(block: MdBlock, blockIdx: number, ctx: SectionCtx, prevType: string | null = null): string {
   const { gongmun, measured, fit, vBase } = ctx
+  // 범용 생성의 <center>·<right> 문단
+  const aligned = splitAlign(gongmun ? "" : block.text || "")
+  const paraId = aligned.align === "center" ? PARA_CELL_CENTER : aligned.align === "right" ? PARA_CELL_RIGHT : PARA_NORMAL
+  if (aligned.align) block = { ...block, text: aligned.text }
   // 이미지 참조 문단 (v4.0.5) — `![alt](url)`만으로 구성된 문단은 placeholder
   // <hp:pic>로 방출해 참조·순서를 왕복 보존. 텍스트 혼재·수용 불가 url은 종전 폴백
   if (ctx.images) {
@@ -383,7 +389,7 @@ function renderParagraph(block: MdBlock, blockIdx: number, ctx: SectionCtx, prev
         return part ? ctx.images!.inlinePicXml(part) : null
       })
       if (pics.every(Boolean)) {
-        return `<hp:p paraPrIDRef="${PARA_NORMAL}" styleIDRef="0"><hp:run charPrIDRef="${CHAR_NORMAL}">${pics.join("")}</hp:run></hp:p>`
+        return `<hp:p paraPrIDRef="${paraId}" styleIDRef="0"><hp:run charPrIDRef="${CHAR_NORMAL}">${pics.join("")}</hp:run></hp:p>`
       }
     }
   }
@@ -416,11 +422,11 @@ function renderParagraph(block: MdBlock, blockIdx: number, ctx: SectionCtx, prev
     // 본문폭을 넘겨 줄바꿈되는 <right>는 왼쪽 끝이 들쭉날쭉해 들여쓰기가 깨진 듯
     // 보인다(한글 실렌더 QA — 다줄 출처행). 우측 배치 관행은 한 줄일 때만 유지.
     const fits = measureTextWidth(t, h, isSrc ? 100 : GONGMUN_BODY_RATIO) <= ctx.gjBodyW + 0.5
-    const paraId = fits ? GONGMUN_RIGHT : GONGMUN_SRC_LEFT
-    if (!isSrc) return generateParagraph(t, paraId)
-    return generateParagraph(t, paraId, srcChar, (id) => (id === CHAR_BOLD ? srcBold : id))
+    const srcPara = fits ? GONGMUN_RIGHT : GONGMUN_SRC_LEFT
+    if (!isSrc) return generateParagraph(t, srcPara)
+    return generateParagraph(t, srcPara, srcChar, (id) => (id === CHAR_BOLD ? srcBold : id))
   }
-  return generateParagraph(block.text || "", PARA_NORMAL, CHAR_NORMAL, fit ? variantMapper(fit, blockIdx, vBase) : undefined)
+  return generateParagraph(block.text || "", paraId, CHAR_NORMAL, fit ? variantMapper(fit, blockIdx, vBase) : undefined)
 }
 
 function renderCodeBlock(block: MdBlock, blockIdx: number, ctx: SectionCtx): string {

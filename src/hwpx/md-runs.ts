@@ -15,9 +15,9 @@ import { splitGfmRow, splitHtmlCaption } from "../roundtrip/markdown-units.js"
 import { CELL_BR } from "../table/md-escape.js"
 import { inlineMatches, isMaskStars, stripInline } from "./md-emphasis.js"
 import { plainScripts } from "../script-tags.js"
-import { leadsWithDate } from "../shared/numbering.js"
+import { isDateLine } from "../shared/numbering.js"
 import { CODE_SPAN_SRC, imageRefUrl, MD_IMAGE_REF_RE, replaceImageRefs } from "../shared/image-ref.js"
-import { FENCE_RE, frontMatterEnd, isParenNote, taskItemText } from "../shared/md-marks.js"
+import { FENCE_RE, frontMatterEnd, isParenNote, NOT_TITLE_RE, splitAlign, taskItemText, type LineAlign } from "../shared/md-marks.js"
 import { charPrBook } from "../roundtrip/char-pr.js"
 import { EMPH_BOLD, EMPH_ITALIC, EMPH_SCRIPT, EMPH_STRIKE, EMPH_SUP, EMPH_SUB, EMPH_UNDERLINE } from "../roundtrip/inline-edit.js"
 
@@ -59,6 +59,8 @@ const INLINE_EQ_ID_BASE = 1_900_000_000
 
 interface InlineDocCtx {
   footnotes: Map<string, string>
+  /** 개체로 만든 각주의 글 */
+  placedNotes: Set<string>
   fieldSeq: number
   noteSeq: number
   /** 각주 본문 렌더 중 — 중첩 각주 마커는 리터럴 유지 (자기참조 재귀 차단) */
@@ -91,11 +93,18 @@ export function withPicWidth<T>(w: number, fn: () => T): T {
 
 /** 문서 단위 인라인 채널 시작 — 각주 정의 주입 + 필드/각주/수식 카운터 리셋 */
 export function beginInlineDoc(footnotes: Map<string, string>, inlineMath = false, scripts = false): void {
-  inlineDoc = { footnotes, fieldSeq: 0, noteSeq: 0, inNote: false, inlineMath, mathSeq: 0, scripts }
+  inlineDoc = { footnotes, placedNotes: new Set(), fieldSeq: 0, noteSeq: 0, inNote: false, inlineMath, mathSeq: 0, scripts }
 }
 
 export function endInlineDoc(): void {
   inlineDoc = null
+}
+
+/** 정의만 있고 본문에 표시가 없는 각주는 문서에 들어갈 자리가 없다. 말없이 빠지지 않게 알린다 */
+export function unplacedNotesWarning(): string | null {
+  const d = inlineDoc!
+  const names = [...d.footnotes].filter(([, text]) => !d.placedNotes.has(text)).map(([id]) => `[^${id}]`)
+  return names.length ? `각주 ${names.length}개는 본문에 표시가 없어 넣지 않았습니다: ${names.slice(0, 5).join(", ")}${names.length > 5 ? " …" : ""}` : null
 }
 
 /**
@@ -113,70 +122,6 @@ export function literalNotes<T>(fn: () => T): T {
   }
 }
 
-/**
- * 각주 정의 수집 — `[^id]: 본문` 줄을 걷어내고 map으로 반환.
- * 본문 마커 `[^id]`는 parseInlineMarkdown이 footNote 개체로 방출한다.
- * 코드 블록(``` · ~~~) 안 줄은 코드 글이라 걷지 않는다: 펜스 판정은 parseMarkdownToBlocks 와 같다
- */
-export function extractFootnoteDefs(md: string): { md: string; defs: Map<string, string> } {
-  const defs = new Map<string, string>()
-  let fence: string | null = null
-  let inline = 0
-  const out = md.replace(/\r\n?/g, "\n").split("\n").filter(line => {
-    if (fence !== null) {
-      if (line.replace(/^ {0,3}/, "").startsWith(fence)) fence = null
-      return true
-    }
-    const open = FENCE_RE.exec(line)
-    if (open) { fence = open[1]; return true }
-    const m = /^\[\^([^\]\s]+)\]:\s?(.*)$/.exec(line)
-    if (!m) return true
-    defs.set(m[1], m[2].trim())
-    return false
-  }).map((line, i) => {
-    if (i === 0) fence = null
-    if (fence !== null) {
-      if (line.replace(/^ {0,3}/, "").startsWith(fence)) fence = null
-      return line
-    }
-    const open = FENCE_RE.exec(line)
-    if (open) { fence = open[1]; return line }
-    return inlineNoteRefs(line, defs, () => `kordoc-note-${++inline}`)
-  }).join("\n")
-  return { md: defs.size > 0 ? out : md, defs }
-}
-
-/**
- * kordoc 파서가 마크다운에 내는 각주 표기: 본문 참조 부호는 글 사이에("양성전략회의1), …"), 주석 글은 문단 끝 " (주: 1) 주석 글)",
- * 한 문단의 주석 여럿은 "; " 로 잇는다(section-walker addNote·table/builder). 이 꼴을 다시 각주 개체로 만든다: 글에 남으면 참조 부호와
- * "(주: …)" 가 본문 글자가 됐다. 부호는 "숫자)" 꼴만, 본문에서 부호 자리를 모두 찾았을 때만 바꾼다(표 줄·HTML 줄은 그대로)
- */
-function inlineNoteRefs(line: string, defs: Map<string, string>, nextId: () => string): string {
-  if (!line.endsWith(")") || /^\s*[|<]/.test(line)) return line
-  const at = line.lastIndexOf(" (주: ")
-  if (at <= 0) return line
-  const notes = line.slice(at + 5, -1).split(/; (?=\d{1,3}\) )/).map(s => /^(\d{1,3}\))\s+(\S[\s\S]*)$/.exec(s))
-  if (!notes.length || notes.some(n => !n)) return line
-  let host = line.slice(0, at)
-  const found: Array<{ pos: number; len: number }> = []
-  let from = 0
-  for (const n of notes) {
-    let pos = host.indexOf(n![1], from)
-    // 참조 부호는 앞 글자에 붙어 있다. 앞이 숫자·공백·여는 괄호면 "(1)"·"11)" 같은 본문 글이다
-    while (pos >= 0 && (pos === 0 || /[\d\s(（]/.test(host[pos - 1]))) pos = host.indexOf(n![1], pos + 1)
-    if (pos < 0) return line
-    found.push({ pos, len: n![1].length })
-    from = pos + n![1].length
-  }
-  for (let k = found.length - 1; k >= 0; k--) {
-    const id = nextId()
-    defs.set(id, notes[k]![2].trim())
-    host = host.slice(0, found[k].pos) + `[^${id}]` + host.slice(found[k].pos + found[k].len)
-  }
-  return host
-}
-
-
 /** Preview/PrvText.txt — 문서 앞부분 텍스트 스냅샷 (최대 1KB) */
 export function buildPrvText(blocks: MdBlock[]): string {
   const lines: string[] = []
@@ -187,6 +132,7 @@ export function buildPrvText(blocks: MdBlock[]): string {
     else if (b.type === "html_table") text = decodeCharRefs(text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
     // 문단·칸의 <br> 은 줄바꿈이다. 미리보기 글에 태그 글자로 넣지 않는다 (#250). 강조·이스케이프 표지와 그림도 걷는다(앞 1KB 만 쓰므로 그만큼만 읽는다)
     else if (b.type !== "code_block") text = inlinePlain(replaceImageRefs(text.slice(0, 4096), () => "").split(/(`[^`]*`)/).map((seg, i) => (i % 2 ? seg : seg.replace(CELL_BR, "\n"))).join(""))
+    text = splitAlign(text).text
     if (!text.trim()) continue
     lines.push(text)
     bytes += text.length * 3
@@ -197,12 +143,14 @@ export function buildPrvText(blocks: MdBlock[]): string {
 
 
 
-export type CellAlign = "center" | "right" | undefined
+export type CellAlign = LineAlign | undefined
 
 export interface MdBlock {
   type: "paragraph" | "heading" | "table" | "html_table" | "code_block" | "equation" | "hr" | "blockquote" | "list_item"
   text?: string
   level?: number
+  /** 제목의 정렬("# <center>제목</center>"). 문단은 태그째 두고 받는 쪽이 푼다 */
+  align?: LineAlign
   rows?: string[][]
   /** 표의 열 정렬: 구분 줄에 ":-:"·"--:" 를 적은 열만. 적은 열이 없으면 두지 않는다 */
   aligns?: CellAlign[]
@@ -264,9 +212,6 @@ function captionText(inner: string): string {
   return inner.replace(/<br\s*\/?>/gi, " ").replace(/<[^<>]*>/g, "").replace(/\s+/g, " ").trim()
 }
 
-/** 바로 아래 "---" 가 있어도 제목이 아닌 줄: 정렬 지시·그림·참고(※)·항목 부호로 시작하거나 문장("…다.", "끝.")·날짜("2026. 12. 14.")로 끝나는 줄 */
-const NOT_TITLE_RE = /^(?:<(?:center|right)>|!\[[^\]]*\]\(|[※＊□■○●◎◦ㅇ▪▸⇒☞])|[가-힣\d)\]][.。]$|\d\.\s*\([월화수목금토일]\)$/
-
 /** 바깥 | 를 쓰지 않은 표의 구분 줄: "--- | :-:". | 가 하나는 있어야 해 구분선·제목 밑줄과 겹치지 않는다 */
 const LOOSE_SEP_RE = /^ {0,3}:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)+\|?[ \t]*$/
 const looseCells = (line: string): string[] => splitGfmRow(`|${line.trim()}`).map(c => c.replace(/\\\|/g, "|"))
@@ -291,6 +236,11 @@ function looseTable(lines: string[], i: number): { rows: string[][]; aligns?: Ce
 const DEEP_FENCE_RE = /^( {4,}|[ \t]*\t[ \t]*)(`{3,}|~{3,})([^`]*)$/
 /** 인용 표지: 겹친 것까지 한 번에. ">= 90점" 은 부등호다 */
 const QUOTE_MARK_RE = /^(?:\s*>(?!=))+/
+
+function heading(line: string, level: number): MdBlock {
+  const { text, align } = splitAlign(line)
+  return { type: "heading", text, level, ...(align ? { align } : {}) }
+}
 
 export function parseMarkdownToBlocks(md: string): MdBlock[] {
   // CRLF/CR(Windows·구 Mac 작성 .md) → LF 정규화 — \r 잔류 시 fence/heading/list 정규식이
@@ -397,7 +347,7 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
     // 헤딩. 뒤에 빈칸을 두고 닫은 "#" 묶음("## 제목 ##")은 표지다(CommonMark 4.2). 글자면 "\#" 로 쓴다
     const headingMatch = line.match(/^(#{1,6})\s+(.+)$/)
     if (headingMatch) {
-      blocks.push({ type: "heading", text: headingMatch[2].trim().replace(/(?<![ \t])[ \t]+#+$/, ""), level: headingMatch[1].length })
+      blocks.push(heading(headingMatch[2].trim().replace(/(?<![ \t])[ \t]+#+$/, ""), headingMatch[1].length))
       i++; continue
     }
 
@@ -510,7 +460,7 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
     const listHead = listLine.match(/^(\s*)([-*+]|\d+[.)]) (.+)$/)
     // 연도로 시작하는 줄("2026. 10. 20."·"2026. ○. ○."·"2026. 하반기 채용")은 2026 번 목록이 아니라 문단이다. 목록으로 읽으면 연도가
     // 부호로 빠지고, 아웃라인이 "10." 을 다시 부호로 먹어 글이 "20." 만 남았다(제목 아래 작성일 줄). 월·일 줄("12. 31.(목)까지")도 같다
-    const dateLine = !!listHead && (/^(?:19|20)\d{2}\.$/.test(listHead[2]) || leadsWithDate(`${listHead[2]} ${listHead[3]}`))
+    const dateLine = !!listHead && isDateLine(`${listHead[2]} ${listHead[3]}`)
     const listMatch = dateLine ? null : listHead
     if (listMatch) {
       // 리스트 run이 끊겼으면(직전 블록이 리스트 아님) 스택 초기화 — 빈 줄은 run 유지
@@ -544,7 +494,7 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
     const setext = i + 1 < lines.length ? /^ {0,3}(=+|-{2,})[ \t]*$/.exec(lines[i + 1]) : null
     const rule = !!setext && setext[1].startsWith("---") && (NOT_TITLE_RE.test(line.trim()) || (i > 0 && !!lines[i - 1].trim() && blocks[blocks.length - 1]?.type === "paragraph"))
     if (setext && !rule) {
-      blocks.push({ type: "heading", text: line.trim(), level: setext[1][0] === "=" ? 1 : 2 })
+      blocks.push(heading(line.trim(), setext[1][0] === "=" ? 1 : 2))
       i += 2; continue
     }
 
@@ -929,6 +879,7 @@ export const hyperlinkEndXml = (fid: number): string => `<hp:ctrl><hp:fieldEnd b
 function footnoteXml(note: string, mapCharId?: (id: number) => number): string {
   const d = inlineDoc!
   const n = ++d.noteSeq
+  d.placedNotes.add(note)
   d.inNote = true
   let body: string
   try {

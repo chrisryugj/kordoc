@@ -3,7 +3,8 @@
  * 생성형 AI 답변이 출처를 이 꼴로 내는데 HWPX 에는 "[글][1]" 글자로 찍히고 주소 줄이 본문 끝에 남았다.
  *
  * 정의로 보는 것은 링크가 될 주소(http·https·mailto·tel·#)뿐이다: "[담당]: 홍길동" 은 CommonMark 로는 화면에서 사라지는 정의지만
- * 공문에서는 본문이다. 아무 데서도 부르지 않은 정의 줄도 지우지 않는다(출처 목록으로 적은 글일 수 있다)
+ * 공문에서는 본문이다. 아무 데서도 부르지 않은 정의 줄도 지우지 않는다(출처 목록으로 적은 글일 수 있다).
+ * 그림 참조 `![글][라벨]` 은 상대 경로와 data: 주소도 받는다: Google Docs 가 내려 주는 마크다운은 그림을 모두 "![][image1]" 과 끝의 정의 줄로 낸다
  */
 
 import { sanitizeHref } from "../utils.js"
@@ -23,14 +24,14 @@ export function inlineReferenceLinks(md: string): string {
   const lines = md.replace(/\r\n?/g, "\n").split("\n")
   const prose = proseLines(lines)
 
-  const defs = new Map<string, { href: string; lines: number[] }>()
+  const defs = new Map<string, { href: string | null; src: string; lines: number[] }>()
   lines.forEach((line, i) => {
     const m = prose[i] ? DEF_RE.exec(line) : null
     if (!m) return
-    const key = labelKey(m[1]), href = sanitizeHref(imageRefUrl(m[2]))
+    const key = labelKey(m[1]), src = imageRefUrl(m[2])
     const def = defs.get(key)
     if (def) def.lines.push(i) // 같은 라벨은 처음 정의가 이긴다
-    else if (key && href) defs.set(key, { href: href.replace(/\|/g, "%7C"), lines: [i] }) // "|" 는 표 칸을 가른다
+    else if (key && src) defs.set(key, { href: sanitizeHref(src)?.replace(/\|/g, "%7C") ?? null, src, lines: [i] }) // "|" 는 표 칸을 가른다
   })
   if (!defs.size) return md
   const isDef = new Set([...defs.values()].flatMap(d => d.lines))
@@ -50,16 +51,16 @@ export function inlineReferenceLinks(md: string): string {
         continue
       }
       const [, , bang, text, label, next] = m
-      if (next || !text.trim()) continue // "[글](주소)"·"[글]: …" 는 참조가 아니다
+      if (next || !(text.trim() || (bang && label))) continue // "[글](주소)"·"[글]: …" 는 참조가 아니다
       // 그림을 품은 "[![배지](a.png)][라벨]" 의 뒤쪽 [라벨] 만 링크로 만들지 않는다
       if (line[m.index - 1] === "]" && from !== m.index) continue
       const key = labelKey(label || text)
-      const def = defs.get(key)
-      if (!def) continue
+      const def = defs.get(key), dest = def?.href ?? (bang ? def?.src : null)
+      if (!dest) continue
       used.add(key)
       // 숫자만 든 "[1]" 은 대괄호째 링크로: 벗기면 "매출 30[1]" 이 "매출 301" 로 찍힌다
       const shown = label === undefined && !bang && /^\d+$/.test(text) ? `&#91;${text}&#93;` : text
-      kept += `${line.slice(from, m.index)}${bang}[${shown}](${def.href})`
+      kept += `${line.slice(from, m.index)}${bang}[${shown}](${dest})`
       from = REF_RE.lastIndex
     }
     return from ? kept + line.slice(from) : line

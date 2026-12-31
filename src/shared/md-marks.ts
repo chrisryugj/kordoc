@@ -40,3 +40,14 @@ const FENCE_SRC = "(`{3,}(?![^`]*`)|~{3,})"
 export const FENCE_RE = new RegExp(`^ {0,3}${FENCE_SRC}(.*)$`)
 /** 목록·인용 안에 들여 쓴 코드 블록까지 */
 export const NESTED_FENCE_RE = new RegExp(`^[ \\t>]*${FENCE_SRC}`)
+
+/** 바로 아래 "---" 가 있어도 제목이 아닌 줄: 정렬 지시·그림·참고(※)·항목 부호로 시작하거나 문장("…다.", "끝.")·날짜("2026. 12. 14.")로 끝나는 줄 */
+export const NOT_TITLE_RE = /^(?:<(?:center|right)>|!\[[^\]]*\]\(|[※＊□■○●◎◦ㅇ▪▸⇒☞])|[가-힣\d)\]][.。]$|\d\.\s*\([월화수목금토일]\)$/
+
+export type LineAlign = "center" | "right"
+
+/** 한 줄을 통째로 감싼 정렬 표지 "<center>글</center>"·"<right>글</right>" 를 벗긴다 */
+export function splitAlign(text: string): { text: string; align?: LineAlign } {
+  const m = /^\s*<(center|right)>([\s\S]*)<\/\1>\s*$/i.exec(text)
+  return m ? { text: m[2].trim(), align: m[1].toLowerCase() as LineAlign } : { text }
+}

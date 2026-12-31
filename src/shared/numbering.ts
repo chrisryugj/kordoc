@@ -141,3 +141,8 @@ const DATE_LEAD_RE = new RegExp(
 export function leadsWithDate(text: string): boolean {
   return DATE_LEAD_RE.test(text)
 }
+
+/** 번호 목록 꼴이지만 날짜인 줄: 연도로 시작하거나("2026. 10. 20."·"2026. 하반기 채용") 월·일로 시작하는 글 */
+export function isDateLine(text: string): boolean {
+  return /^(?:19|20)\d{2}\.(?:\s|$)/.test(text) || leadsWithDate(text)
+}

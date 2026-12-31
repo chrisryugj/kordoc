@@ -22,6 +22,8 @@ import { blocksToMarkdown } from "../table/builder.js"
 import { blockImages, imageSource, type PrintImages } from "./images.js"
 import { mathDrawer, mathInHtml, useMath, type DrawMath } from "./math.js"
 import { useKoreanEmphasis } from "./korean-emphasis.js"
+import { NOTE_CSS, noteList, noteRefsInHtml, useNotes, type Notes } from "./footnotes.js"
+import { useLineRules } from "./line-rules.js"
 import { KordocError, escapeHtml } from "../utils.js"
 import { FIT_TABLES_SCRIPT } from "./fit-tables.js"
 import { frontMatterEnd, isParenNote, taskItemText } from "../shared/md-marks.js"
@@ -131,6 +133,7 @@ const md = new MarkdownIt({
 })
 useKoreanEmphasis(md)
 useMath(md)
+useLineRules(md)
 
 // 원고 맨 앞 YAML 머리말("---⏎title: …⏎---")은 본문이 아니다: 가로줄과 제목("title: … date: …")으로 찍혔다. HWPX 생성과 같은 판정이다
 md.core.ruler.after("normalize", "front_matter", state => {
@@ -139,6 +142,8 @@ md.core.ruler.after("normalize", "front_matter", state => {
   const end = frontMatterEnd(lines)
   if (end > 0) state.src = lines.slice(end).join("\n")
 })
+
+useNotes(md)
 
 const validateLink = md.validateLink
 md.validateLink = url => validateLink(url) && !isParenNote(md.normalizeLinkText(url))
@@ -149,7 +154,7 @@ md.core.ruler.before("inline", "task_items", ({ tokens }) => {
 })
 
 /** 그리는 동안 규칙들이 보는 옵션 */
-interface PrintEnv { breaks: boolean; math: boolean; draw: DrawMath; hasImages: boolean; image: (src: string) => string | undefined }
+interface PrintEnv { breaks: boolean; math: boolean; draw: DrawMath; hasImages: boolean; image: (src: string) => string | undefined; notes?: Notes }
 
 md.renderer.rules.image = (tokens, idx, options, env: PrintEnv, self) => {
   const token = tokens[idx], uri = env.image(token.attrGet("src") ?? "")
@@ -182,7 +187,7 @@ function sanitizeRawHtml(raw: string, env: PrintEnv, inTable = false): string {
     if (!SAFE_RAW_TAG.test(tag)) return inTable && CELL_FORMAT_TAG.test(tag) ? tag : escapeHtml(tag)
     return tag.replace(/^<img src="([^"]*)"/i, (img, src: string) => { const uri = env.image(src); return uri ? `<img src="${uri}"` : img })
   }
-  return env.math ? mathInHtml(raw, env.draw, safe) : raw.replace(/<[^>]*>|</g, safe)
+  return noteRefsInHtml(env.math ? mathInHtml(raw, env.draw, safe) : raw.replace(/<[^>]*>|</g, safe), env.notes)
 }
 md.renderer.rules.html_block = (tokens, idx, _options, env: PrintEnv) => sanitizeRawHtml(tokens[idx].content, env, /^\s*<table[\s>]/i.test(tokens[idx].content))
 md.renderer.rules.html_inline = (tokens, idx, _options, env: PrintEnv) => sanitizeRawHtml(tokens[idx].content, env)
@@ -202,7 +207,7 @@ function pageRule(options?: PrintOptions): string {
 function titleTag(title: string | undefined, body: string): string {
   const line = (text: string): string => text.replace(/\s+/g, " ").trim()
   let text = title !== undefined ? line(escapeHtml(title)) : ""
-  if (title === undefined) for (const m of body.matchAll(/<h[1-6]>(.*?)<\/h[1-6]>/gs)) if ((text = line(m[1].replace(/<[^>]*>/g, "")))) break
+  if (title === undefined) for (const m of body.matchAll(/<h[1-6](?: style="[^"]*")?>(.*?)<\/h[1-6]>/gs)) if ((text = line(m[1].replace(/<sup[^>]*><a class="note".*?<\/sup>|<[^>]*>/g, "")))) break
   return text ? `\n<title>${text}</title>` : ""
 }
 
@@ -218,10 +223,11 @@ export function renderHtml(
   // 파일 맨 앞 BOM 이 남으면 첫 줄의 머리말 "---" 과 제목 "# " 을 표지로 못 읽는다
   markdown = foldHtmlTags(stripHtmlComments(markdown.replace(/^\uFEFF/, "")))
   const preset = options?.preset ?? "default"
-  const css = PRESETS[preset] + pageRule(options) + (options?.extraCss ?? "")
   // 문서에서 읽은 글의 앞 빈칸은 들여쓰기다: 네 칸을 넘으면 코드 상자로 찍히고 굵게·밑줄 표지가 글자로 남았다. HWPX 생성도 문단으로 읽는다
   md.block.ruler[options?.breaks ? "disable" : "enable"]("code")
-  const body = md.render(markdown, { breaks: options?.breaks === true, math: options?.inlineMath === true, draw: mathDrawer(), hasImages: !!options?.images, image: imageSource(options?.images) } satisfies PrintEnv)
+  const env: PrintEnv = { breaks: options?.breaks === true, math: options?.inlineMath === true, draw: mathDrawer(), hasImages: !!options?.images, image: imageSource(options?.images) }
+  const text = md.render(markdown, env), body = text + noteList(md, env)
+  const css = PRESETS[preset] + (env.notes ? NOTE_CSS : "") + pageRule(options) + (options?.extraCss ?? "")
 
   const watermark = options?.watermark
     ? `<div class="watermark">${escapeHtml(options.watermark)}</div>`

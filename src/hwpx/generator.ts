@@ -20,7 +20,9 @@ import JSZip from "jszip"
 import { type GongmunOptions, needsGaejosikAssets, resolveGongmun, usesReportFonts } from "./gongmun.js"
 import { gaejosikBodyWidth, gaejosikSizes } from "./gaejosik.js"
 import { type HwpxTheme, resolveTheme, charVariantBase, charPr } from "./gen-ids.js"
-import { buildPrvText, parseMarkdownToBlocks, beginInlineDoc, endInlineDoc, extractFootnoteDefs, resolveMarkedRuns, setInlinePics } from "./md-runs.js"
+import { buildPrvText, parseMarkdownToBlocks, beginInlineDoc, endInlineDoc, resolveMarkedRuns, setInlinePics, unplacedNotesWarning } from "./md-runs.js"
+import { extractFootnoteDefs } from "../shared/md-footnotes.js"
+import { splitAlign } from "../shared/md-marks.js"
 import { type PageOptions, resolvePage } from "./gen-page.js"
 import { generateContainerXml, generateVersionXml, generateManifest, generateHeaderXml, staticBorderFillNext, staticFontNext } from "./gen-header.js"
 import { computeGongmunFitPlan, precomputeGongmunList } from "./gen-gongmun-fit.js"
@@ -123,7 +125,7 @@ export async function markdownToHwpx(
   // 인라인 채널(하이퍼링크·각주, v4.5.0) — 각주 정의 걷어내고 문서 컨텍스트 오픈.
   // 섹션 조립이 끝나면 finally에서 닫는다 (모듈 상태 잔류 방지)
   // 생성형 AI 채팅창 붙여넣기 흔적(보이지 않는 글자·인용 표시·이스케이프된 굵게) — 본문에 그대로 남던 것
-  const pasted = cleanPastedMarkdown(foldHtmlTags(stripHtmlComments(markdown), !!options?.gongmun))
+  const pasted = cleanPastedMarkdown(foldHtmlTags(stripHtmlComments(markdown)))
   if (pasted.removed > 0) options?.warnings?.push(`붙여넣기 흔적 ${pasted.removed}개 정리 (보이지 않는 글자·인용 표시·이스케이프된 굵게)`)
   const { md, defs } = extractFootnoteDefs(closeSpansPerLine(inlineReferenceLinks(pasted.md)))
   beginInlineDoc(defs, options?.inlineMath === true, true)
@@ -147,6 +149,8 @@ export async function markdownToHwpx(
     if (options?.warnings) options.warnings.push(...res.warnings)
     const unplaced = images.unplacedWarning(md)
     if (unplaced) options?.warnings?.push(unplaced)
+    const notes = unplacedNotesWarning()
+    if (notes) options?.warnings?.push(notes)
     const tableFold = takeTableFoldWarning()
     if (tableFold) options?.warnings?.push(tableFold)
     if (remap && remap.tables.length > 0 && remap.tables.every(t => !t.used)) {
@@ -239,6 +243,8 @@ export async function markdownToHwpx(
   const sectionXml = blocksToSectionXml(blocks, theme, gongmun, gongmunList, fit, chartParts, bfReg, remap, dfIds, images, page, lvIds, gjSummary, gjChars)
   const unplaced = images.unplacedWarning(md)
   if (unplaced) options?.warnings?.push(unplaced)
+  const notes = unplacedNotesWarning()
+  if (notes) options?.warnings?.push(notes)
   const tableFold = takeTableFoldWarning()
   if (tableFold) options?.warnings?.push(tableFold)
 
@@ -264,7 +270,8 @@ export async function markdownToHwpx(
   // 글은 바이트로 넘긴다: JSZip 은 문자열을 16KB 조각마다 따로 UTF-8 로 바꿔 경계에 걸린 대리 쌍이 U+FFFD 로 깨졌다
   const scripted = resolveMarkedRuns(generateHeaderXml(theme, gongmun, fit?.variants ?? [], extraBorderFills,
     [...(remap?.charPrXmls ?? []), ...dfXmls, ...lvXmls, ...sumXmls, ...gjExtraXmls],
-    gongmunList?.indentVariants ?? [], [...(remap?.fontFaces ?? []), ...lvFonts, ...sumFonts], null, blocks.some(b => b.aligns)), sectionXml)
+    gongmunList?.indentVariants ?? [], [...(remap?.fontFaces ?? []), ...lvFonts, ...sumFonts], null,
+    { text: blocks.some(b => b.aligns || (b.type === "paragraph" && splitAlign(b.text ?? "").align)), headings: blocks.some(b => b.align) }), sectionXml)
   zip.file("Contents/header.xml", Buffer.from(scripted.headerXml, "utf8"))
   zip.file("Contents/section0.xml", Buffer.from(scripted.sectionXml, "utf8"))
   for (const part of chartParts) zip.file(part.name, Buffer.from(part.xml, "utf8"))

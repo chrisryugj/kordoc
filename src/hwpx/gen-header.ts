@@ -4,7 +4,7 @@
 
 import { type ResolvedGongmun, levelIndent, levelMarkerHeight, markerWidth, needsGaejosikAssets, usesAsteriskThird, usesReportFonts } from "./gongmun.js"
 import { KordocError, VERSION } from "../utils.js"
-import { PARA_CELL_CENTER, PARA_CELL_RIGHT, GJ_CHAR_APPROVAL, GJ_CHAR_TITLE_BAR, GONGMUN_APPROVAL_CHAR, GONGMUN_TBL_PT, GONGMUN_TITLE_BAR_CHAR, charVariantBase } from "./gen-ids.js"
+import { PARA_CELL_CENTER, PARA_CELL_RIGHT, PARA_HEAD_ALIGN, GJ_CHAR_APPROVAL, GJ_CHAR_TITLE_BAR, GONGMUN_APPROVAL_CHAR, GONGMUN_TBL_PT, GONGMUN_TITLE_BAR_CHAR, charVariantBase } from "./gen-ids.js"
 import { gaejosikSizes, gaejosikSpaceBefore, gaejosikChamIndent, gaejosikTocItemIndent, GAEJOSIK_COLORS } from "./gaejosik.js"
 import {
   NS_HEAD, NS_OPF, NS_HPF, NS_OCF, NS_PARA, NS_CORE,
@@ -186,24 +186,33 @@ function buildCharProperties(theme: ResolvedTheme, gongmun: ResolvedGongmun | nu
   return `<hh:charProperties itemCnt="${rows.length}">\n${rows.join("\n")}\n    </hh:charProperties>`
 }
 
+/** 범용 생성에서 정렬한 글: 문단·표 칸, 제목 */
+export interface GeneralAligns { text?: boolean; headings?: boolean }
+
+/** 범용 생성 제목 1~4단계의 간격 */
+const HEAD_GEOMETRY = [
+  { spaceBefore: 800, spaceAfter: 200, lineSpacing: 180, outlineLevel: 0, keepWord: true },
+  { spaceBefore: 600, spaceAfter: 150, lineSpacing: 170, outlineLevel: 1, keepWord: true },
+  { spaceBefore: 400, spaceAfter: 100, lineSpacing: 160, outlineLevel: 2, keepWord: true },
+  { spaceBefore: 300, spaceAfter: 100, lineSpacing: 160, outlineLevel: 3, keepWord: true },
+]
+
 /** paraProperties 블록 생성 — 공문서 모드면 본문 줄간격·제목 가운데 + 항목단계 8종 추가 */
-function buildParaProperties(gongmun: ResolvedGongmun | null, listIndentVariants: Array<{ depth: number; widthHu: number }> = [], cellAligns = false): string {
+function buildParaProperties(gongmun: ResolvedGongmun | null, listIndentVariants: Array<{ depth: number; widthHu: number }> = [], aligns: GeneralAligns = {}): string {
   if (!gongmun) {
     // 일반 경로도 어절 단위 유지(keepWord) — 종전 산출물의 실제 조판(BREAK_WORD=어절,
     // gen-ids 매핑 역전 정정 전 값)과 동일한 행동 보존. 글자 단위가 필요하면 keepWord: false.
     const base = [
       paraPr(0, { keepWord: true }),
-      paraPr(1, { align: "LEFT", spaceBefore: 800, spaceAfter: 200, lineSpacing: 180, outlineLevel: 0, keepWord: true }),
-      paraPr(2, { align: "LEFT", spaceBefore: 600, spaceAfter: 150, lineSpacing: 170, outlineLevel: 1, keepWord: true }),
-      paraPr(3, { align: "LEFT", spaceBefore: 400, spaceAfter: 100, lineSpacing: 160, outlineLevel: 2, keepWord: true }),
-      paraPr(4, { align: "LEFT", spaceBefore: 300, spaceAfter: 100, lineSpacing: 160, outlineLevel: 3, keepWord: true }),
+      ...HEAD_GEOMETRY.map((g, k) => paraPr(1 + k, { align: "LEFT", ...g })),
       paraPr(5, { align: "LEFT", lineSpacing: 130, indent: 400, keepWord: true }),
       paraPr(6, { align: "LEFT", lineSpacing: 150, indent: 600, keepWord: true }),
       paraPr(7, { align: "LEFT", lineSpacing: 160, indent: 600, keepWord: true }),
-      ...(cellAligns ? [
+      ...(aligns.text || aligns.headings ? [
         paraPr(PARA_CELL_CENTER, { align: "CENTER", keepWord: true }),
         paraPr(PARA_CELL_RIGHT, { align: "RIGHT", keepWord: true }),
       ] : []),
+      ...(aligns.headings ? ["CENTER", "RIGHT"].flatMap((align, a) => HEAD_GEOMETRY.map((g, k) => paraPr(PARA_HEAD_ALIGN + a * 4 + k, { align, ...g }))) : []),
     ]
     assertSequentialIds(base, "paraPr", 0)
     return `<hh:paraProperties itemCnt="${base.length}">\n${base.join("\n")}\n    </hh:paraProperties>`
@@ -485,11 +494,11 @@ export interface HeaderV5 {
   bodyFace: string
 }
 
-export function generateHeaderXml(theme: ResolvedTheme, gongmun: ResolvedGongmun | null, ratioVariants: number[] = [], extraBorderFills: string[] = [], extraCharPrXmls: string[] = [], listIndentVariants: Array<{ depth: number; widthHu: number }> = [], extraFonts: string[] = [], v5: HeaderV5 | null = null, cellAligns = false): string {
+export function generateHeaderXml(theme: ResolvedTheme, gongmun: ResolvedGongmun | null, ratioVariants: number[] = [], extraBorderFills: string[] = [], extraCharPrXmls: string[] = [], listIndentVariants: Array<{ depth: number; widthHu: number }> = [], extraFonts: string[] = [], v5: HeaderV5 | null = null, aligns: GeneralAligns = {}): string {
   // 본문 한글 글꼴 — fonts.body 오버라이드 > bodyFont 프리셋(gothic=맑은 고딕)
   const bodyFace = v5?.bodyFace ?? gongmun?.fonts.body ?? (gongmun?.bodyFont === "gothic" ? "맑은 고딕" : "함초롬바탕")
   const charPropsXml = buildCharProperties(theme, gongmun, ratioVariants, extraCharPrXmls, !!v5)
-  const paraPropsXml = v5 ? buildParaPropertiesV5(gongmun!, v5.paraPrXmls) : buildParaProperties(gongmun, gongmun ? listIndentVariants : [], cellAligns)
+  const paraPropsXml = v5 ? buildParaPropertiesV5(gongmun!, v5.paraPrXmls) : buildParaProperties(gongmun, gongmun ? listIndentVariants : [], aligns)
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes" ?>
 <hh:head xmlns:hh="${NS_HEAD}" xmlns:hp="${NS_PARA}" xmlns:hc="${NS_CORE}" version="1.4" secCnt="1">
   <hh:beginNum page="1" footnote="1" endnote="1" pic="1" tbl="1" equation="1"/>

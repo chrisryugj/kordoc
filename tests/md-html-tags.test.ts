@@ -23,15 +23,13 @@ test("글 안의 서식 태그는 마크다운 표지로, 꾸밈만 있는 태�
 
 test("코드 안, 이스케이프한 태그, 짝 없는 태그, 모르는 이름은 글자다", () => {
   for (const md of ["`<b>가</b>`", "\\<b>가\\</b>", "<b>안 닫힘", "닫기만</b>", "<기관명> <홍길동>", "제5조<개정 2020. 1. 1.>", "a < b, c > d", "```html\n<b>가</b>\n```", "<b>문단이\n\n다르다</b>", "| <b>가 | 나</b> |", "x<sup>2</sup> <u>밑줄</u> 가<br>나"]) assert.equal(foldHtmlTags(md), md)
-  assert.equal(foldHtmlTags("<center>가</center>", true), "<center>가</center>")
-  assert.equal(foldHtmlTags("<center>가</center>"), "가")
 })
 
 test("블록 태그: 줄을 차지하면 빼고, 글 사이면 줄바꿈으로", () => {
-  assert.equal(foldHtmlTags('<div align="center">\n\n가운데\n\n</div>'), "\n\n가운데\n\n")
+  assert.equal(foldHtmlTags('<div>\n\n글\n\n</div>'), "\n\n글\n\n")
   assert.equal(foldHtmlTags("<details>\n<summary>접기</summary>\n\n    - 하위\n</details>"), "\n접기\n\n    - 하위\n")
   assert.equal(foldHtmlTags("<p>앞</p><p>뒤</p>"), "앞<br>뒤")
-  assert.equal(foldHtmlTags('<h2 align="center">제목</h2>\n본문\n<hr>'), "## 제목\n본문\n***")
+  assert.equal(foldHtmlTags('<h2 id="a">제목</h2>\n본문\n<hr>'), "## 제목\n본문\n***")
   assert.equal(foldHtmlTags("<ul>\n  <li>가\n  </li>\n  <li>나</li>\n</ul>\n<ol>\n<li>하나</li>\n<li>둘</li>\n</ol>"), "\n- 가\n\n- 나\n\n\n1. 하나\n2. 둘\n")
   assert.equal(foldHtmlTags("| 가 | <ul><li>하나</li><li><b>둘</b></li></ul> | <ol><li>일</li><li>이</li></ol> |"), "| 가 | • 하나<br>• **둘** | 1. 일<br>2. 이 |")
   // 네 칸 들여 쓴 HTML 줄이 코드 상자가 되지 않는다
@@ -73,11 +71,41 @@ test("여러 줄에 걸친 태그", () => {
   for (const md of ["a <b\n\n> 인용", "가 <나\n다> 라", "<p\n```\n>\n```"]) assert.equal(foldHtmlTags(md + "\n</q>"), md + "\n</q>")
 })
 
-test("공문서의 정렬: <p align=center> 안의 글 줄만", async () => {
-  assert.equal(foldHtmlTags('<p align="center">광진구</p>\n<div style="text-align: right">\n\n끝\n\n- 목록\n![](a.png)\n</div>', true), "<center>광진구</center>\n\n\n<right>끝</right>\n\n- 목록\n![](a.png)\n")
-  assert.equal(foldHtmlTags('<p align="center">광진구</p>'), "광진구")
-  const xml = await section('<p align="center">광진구</p>')
-  assert.ok(xml.includes("광진구") && !xml.includes("&lt;"))
+test("정렬은 줄마다 <center>·<right> 한 꼴로: 제목·글·그림 줄만", () => {
+  const same = ["<center>가</center>", "# <center>제목</center>"]
+  for (const md of same) assert.equal(foldHtmlTags(md), md)
+  assert.equal(foldHtmlTags('<p align="center">광진구</p>\n<div style="text-align: right">\n\n끝\n\n- 목록\n1. 번호\n2027. 1. 1.\n![](a.png)\n</div>'),
+    "<center>광진구</center>\n\n\n<right>끝</right>\n\n- 목록\n1. 번호\n<right>2027. 1. 1.</right>\n<right>![](a.png)</right>\n")
+  assert.equal(foldHtmlTags('<h1 align="center">제목</h1>'), "# <center>제목</center>")
+  assert.equal(foldHtmlTags('<div align="center">\n<h1>제목</h1>\n\n## 둘째 ##\n</div>'), "\n# <center>제목</center>\n\n## <center>둘째</center> ##\n")
+  assert.equal(foldHtmlTags("<center>\n가\n나\n</center>"), "\n<center>가</center>\n<center>나</center>\n")
+  assert.equal(foldHtmlTags("<center><b>가</b></center>\n<center><p>나</p></center>"), "<center>**가**</center>\n<center>나</center>")
+  assert.equal(foldHtmlTags('<div align="center">\n\t<b>\n\t\t<a href="https://a.kr">글</a>\n\t</b>\n\t<sub>\n\t\t작은 글\n\t</sub>\n</div>'), "\n\n<center>[글](https://a.kr)</center>\n\n\n<center>작은 글</center>\n\n")
+  // 줄을 통째로 감싸지 않은 정렬은 글만
+  assert.equal(foldHtmlTags("> <center>인용</center>\n\n- <center>항목</center>\n\n| <center>칸</center> |"), "> 인용\n\n- 항목\n\n| 칸 |")
+})
+
+test("여러 줄을 감싼 첨자 태그와 스스로 닫는 태그는 뺀다", () => {
+  assert.equal(foldHtmlTags('<sub>\n작은 글\n</sub>\n<a name="x"/>앵커 x<sub>2</sub>'), "\n작은 글\n\n앵커 x<sub>2</sub>")
+})
+
+test("정렬한 제목·글·그림이 HWPX 기본 서식과 공문서, HTML 에서 가운데로 간다", async () => {
+  const md = "# <center>제목</center>\n\n<center>가운데</center>\n<right>오른쪽</right>\n본문"
+  for (const opts of [{}, { gongmun: { preset: "official" as const } }, { gongmun: { preset: "gaejosik" as const } }]) {
+    const zip = await JSZip.loadAsync(await markdownToHwpx(md, opts))
+    const [head, sec] = await Promise.all(["Contents/header.xml", "Contents/section0.xml"].map(f => zip.file(f)!.async("string")))
+    const aligns = new Map([...head.matchAll(/<hh:paraPr id="(\d+)"[\s\S]*?<hh:align horizontal="(\w+)"/g)].map(m => [m[1], m[2]]))
+    const lines = [...sec.matchAll(/<hp:p [^>]*paraPrIDRef="(\d+)"[^>]*>([\s\S]*?)<\/hp:p>/g)].map(m => `${aligns.get(m[1])} ${m[2].replace(/<[^>]+>/g, "")}`)
+    for (const want of ["CENTER 제목", "CENTER 가운데", "RIGHT 오른쪽"]) assert.ok(lines.includes(want), `${JSON.stringify(opts)} ${want}: ${lines.join(" | ")}`)
+    assert.ok(!sec.includes("&lt;"))
+    assert.equal(await zip.file("Preview/PrvText.txt")!.async("string"), "제목\n가운데\n오른쪽\n본문")
+  }
+  const style = (a: string): string => ` style="text-align:${a};text-indent:0"`
+  assert.equal(body(md), `<h1${style("center")}>제목</h1>\n<p${style("center")}>가운데</p>\n<p${style("right")}>오른쪽</p>\n<p>본문</p>`)
+  assert.match(renderHtml(md), /<title>제목<\/title>/)
+  // 정렬을 쓰지 않은 문서의 문단 모양은 그대로다
+  const plain = await (await JSZip.loadAsync(await markdownToHwpx("# 제목\n\n본문"))).file("Contents/header.xml")!.async("string")
+  assert.match(plain, /<hh:paraProperties itemCnt="8">/)
 })
 
 test("HWPX 글에 태그가 남지 않고, 원문 글자 <b> 는 읽어서 다시 만들어도 남는다", async () => {
@@ -91,7 +119,7 @@ test("HWPX 글에 태그가 남지 않고, 원문 글자 <b> 는 읽어서 다�
 test("태그가 많아도 선형 시간", () => {
   const n = 100_000, t = performance.now()
   for (const s of ["<b>x</b>".repeat(n), "<p>x</p>".repeat(n), "<b>".repeat(n) + "</p>", "<a" + " a".repeat(n) + "</b>", "| <b>x</b> ".repeat(n), "`".repeat(n) + "</b>", "<ul>" + "<li>x</li>".repeat(n / 5) + "</ul>", "<a\nx>y".repeat(n / 5) + "</b>"]) foldHtmlTags(s)
-  for (const s of ['<div align="center">\n'.repeat(5_000) + "글\n".repeat(5_000) + "</div>\n".repeat(5_000)]) foldHtmlTags(s, true)
+  for (const s of ['<div align="center">\n'.repeat(5_000) + "글\n".repeat(5_000) + "</div>\n".repeat(5_000)]) foldHtmlTags(s)
   for (const s of ["<b>" + "가</b><b>".repeat(20_000)]) foldHtmlTags(s)
   assert.ok(performance.now() - t < budget(3_000), `${performance.now() - t}ms`)
 })

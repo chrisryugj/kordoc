@@ -19,6 +19,11 @@ describe("inlineReferenceLinks", () => {
     assert.equal(inlineReferenceLinks("[글][1][글][1]\n\n[1]: https://a.kr\n[1]: https://b.kr"), "[글](https://a.kr)[글](https://a.kr)\n")
   })
 
+  it("그림 참조는 상대 경로와 data: 주소도, 글이 빈 것도 받는다(Google Docs 가 내려 주는 꼴)", () => {
+    assert.equal(inlineReferenceLinks("![][image1] [글][a]\n\n[image1]: <data:image/png;base64,AA==>\n[a]: ./b.html"), "![](data:image/png;base64,AA==) [글][a]\n\n[a]: ./b.html")
+    assert.equal(inlineReferenceLinks("![그림][a]\n\n[a]: ./x.png"), "![그림](./x.png)\n")
+  })
+
   it("링크가 될 주소가 아닌 정의 꼴과 부르지 않은 정의는 본문이다", () => {
     for (const md of ["[담당]: 홍길동\n\n[담당] 확인", "[출처]: https://a.kr\n\n본문", "[1]: javascript:x\n\n[글][1]", "[^1]: https://a.kr\n\n글[^1]"])
       assert.equal(inlineReferenceLinks(md), md)
