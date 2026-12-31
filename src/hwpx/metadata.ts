@@ -5,7 +5,7 @@
 import JSZip from "jszip"
 import { KordocError, stripDtd } from "../utils.js"
 import type { DocumentMetadata } from "../types.js"
-import { createXmlParser, MAX_DECOMPRESS_SIZE, readZipEntry } from "./parser-shared.js"
+import { createXmlParser, MAX_DECOMPRESS_SIZE, readZipEntry, ZipBombError } from "./parser-shared.js"
 import { resolveSectionPaths } from "./zip-sections.js"
 import { elementChildren, findChildByLocalName, localName } from "../shared/xml.js"
 
@@ -23,13 +23,10 @@ export async function extractHwpxMetadata(zip: JSZip, metadata: DocumentMetadata
     const xml = await readZipEntry(file, "text", decompressed?.total)
     if (decompressed) {
       decompressed.total += xml.length * 2
-      if (decompressed.total > MAX_DECOMPRESS_SIZE) throw new KordocError("ZIP 압축 해제 크기 초과 (ZIP bomb 의심)")
+      if (decompressed.total > MAX_DECOMPRESS_SIZE) throw new ZipBombError("ZIP 압축 해제 크기 초과 (ZIP bomb 의심)")
     }
     return xml
   }
-  const isSizeLimit = (err: unknown): boolean =>
-    err instanceof KordocError && err.message.includes("ZIP 압축 해제 크기 초과")
-
   for (const hp of ["Contents/content.hpf", "content.hpf"]) {
     try {
       const xml = await read(hp)
@@ -37,7 +34,7 @@ export async function extractHwpxMetadata(zip: JSZip, metadata: DocumentMetadata
       parseOpfMetadata(xml, metadata)
       break
     } catch (err) {
-      if (isSizeLimit(err)) return
+      if (err instanceof ZipBombError) return
       // best-effort: 개별 메타데이터 파일 파싱 실패가 나머지 경로를 막지 않도록
     }
   }
@@ -49,7 +46,7 @@ export async function extractHwpxMetadata(zip: JSZip, metadata: DocumentMetadata
       if (!xml) continue
       parseDublinCoreMetadata(xml, metadata)
     } catch (err) {
-      if (isSizeLimit(err)) return
+      if (err instanceof ZipBombError) return
       // best-effort: 깨진 메타데이터 파일 하나가 후속 경로(docProps/core.xml 등)를 막지 않도록
     }
   }

@@ -262,7 +262,7 @@ function joinParts(markdown: string, parts: ReadonlyArray<[number, number]>): { 
 
 /**
  * 한 문단이 줄바꿈으로 이어진 자리(워드 강제 줄바꿈, 1열 표를 글 줄로 푼 것): 앞줄 끝과 뒷줄 머리. 줄 단위 탐지는 "900101-⏎1234568" 을
- * 보지 못한다. 번호가 이어질 만한 자리만 (표·이미지 줄은 제외)
+ * 보지 못한다. 번호가 이어질 만한 자리만 (표 줄은 제외)
  */
 function lineJoints(markdown: string): Array<Array<[number, number]>> {
   const out: Array<Array<[number, number]>> = []
@@ -272,7 +272,7 @@ function lineJoints(markdown: string): Array<Array<[number, number]>> {
     const end = markdown.indexOf("\n", nl + 1)
     const b = Math.min(end < 0 ? markdown.length : end, nl + 81)
     const near = markdown.slice(a, b)
-    if (!/[\d０-９@＠]/.test(near) || /\||<\/?t|data:image\//.test(near)) continue
+    if (!/[\d０-９@＠]/.test(near) || /\||<\/?t/.test(near)) continue
     out.push([[a, m.index], [nl + 1, b]])
   }
   return out
@@ -306,8 +306,9 @@ function splitLiterals(markdown: string, hits: readonly RedactHit[], have: reado
   return [...out.values()]
 }
 
-/** 표 칸에 나눠 적은 번호와 줄이 바뀐 번호. 파일 수술(crossCellPii·brokenPii)과 같은 기준으로 본문 마크다운에서도 가린다 */
+/** 표 칸에 나눠 적은 번호와 줄이 바뀐 번호. 파일 수술(crossCellPii·brokenPii)과 같은 기준으로 본문 마크다운에서도 가린다. 그림 자료(data URI)는 비운 글로 본다 */
 function maskSplitRows(markdown: string, ctx: ScrubCtx): { text: string; hits: RedactHit[] } {
+  const scan = blankDataImageUris(markdown)
   const chars = markdown.split("")
   const hits: RedactHit[] = []
   const apply = (found: readonly RedactHit[], at: readonly number[]): void => {
@@ -315,20 +316,20 @@ function maskSplitRows(markdown: string, ctx: ScrubCtx): { text: string; hits: R
       const span = at.slice(h.index, h.index + h.length).filter((k) => k >= 0)
       for (let k = 0; k < h.length; k++) {
         const j = at[h.index + k]
-        if (j >= 0 && h.masked[k] !== markdown[j]) chars[j] = ctx.maskChar
+        if (j >= 0 && h.masked[k] !== scan[j]) chars[j] = ctx.maskChar
       }
       const start = span[0], end = span[span.length - 1] + 1
       hits.push({ rule: h.rule, masked: chars.slice(start, end).join(""), index: start, length: end - start })
     }
   }
-  for (const row of markdownTableRows(markdown)) {
-    const cells = row.map((c) => ({ ...joinParts(markdown, c.parts), header: c.header }))
+  for (const row of markdownTableRows(scan)) {
+    const cells = row.map((c) => ({ ...joinParts(scan, c.parts), header: c.header }))
     const found = crossCellPii(cells, ctx)
     if (found.length) apply(found, cells.flatMap((c, i) => (i ? [-1, ...c.at] : c.at)))
     cells.forEach((c, i) => { if (c.gaps.length) apply(brokenPii(c, cells[i - 1]?.text ?? "", ctx), c.at) })
   }
-  for (const parts of lineJoints(markdown)) {
-    const m = joinParts(markdown, parts)
+  for (const parts of lineJoints(scan)) {
+    const m = joinParts(scan, parts)
     apply(brokenPii(m, "", ctx), m.at)
   }
   return hits.length ? { text: chars.join(""), hits } : { text: markdown, hits }

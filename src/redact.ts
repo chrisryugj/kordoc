@@ -473,12 +473,13 @@ function detectWithout(
  * data:image/... URI 구간만 같은 길이 공백으로 치환한다.
  * base64 페이로드의 숫자열이 phone 등에 오탐되어 이미지가 깨지는 것은 막으면서,
  * 같은 줄의 일반 텍스트 PII 와 `data:image/` 문자열을 언급한 문장은 정상 탐지·마스킹한다.
+ * 진짜 그림 자료만 비운다: base64 글자 16자 이상, 또는 그대로 적은 SVG. "data:image/png,담당자:010-…" 처럼 자료가 아닌 글을 비우면 번호를 놓친다
  */
-const DATA_IMAGE_URI_RE = /data:image\/[A-Za-z0-9.+-]+(?:;[A-Za-z0-9.+-]+(?:=[^;,\s)"'<>]+)?)*,[^\s)"'<>]+/gi
+const DATA_IMAGE_URI_RE = /data:image\/(?:[\w.+-]+(?:;[\w.+-]+=[\w.+-]+)*;base64,([A-Za-z0-9+/%]+)={0,2}|svg\+xml(?:;[\w.+-]+(?:=[\w.+-]+)?)*,[!#$%&*-;=?-{}~]+)/gi
 
 export function blankDataImageUris(text: string): string {
   if (!/data:image\//i.test(text)) return text
-  return text.replace(DATA_IMAGE_URI_RE, (m) => " ".repeat(m.length))
+  return text.replace(DATA_IMAGE_URI_RE, (m, base64?: string) => base64 !== undefined && base64.length < 16 ? m : " ".repeat(m.length))
 }
 
 /**

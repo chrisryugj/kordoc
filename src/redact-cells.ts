@@ -13,6 +13,10 @@ const ROW_LABELS: Partial<Record<RedactRule, RegExp>> = {
   passport: /여권|passport/i, driver: /면허|driver/i,
 }
 
+/** 번호를 둘로 나눈 열의 머리("뒷자리"·"(앞)"). 번호 이름이 든 머리 옆이면 그 번호의 나머지다. 주민번호는 생년월일을 맞춰 보므로 "앞자리 | 뒷자리" 만으로도 받는다.
+ *  종전엔 "주민등록번호 | 뒷자리" 로 열을 나눈 명단의 뒷자리가 그대로 남았다 */
+const PART_HEAD_RE = /^\s*[(（]?\s*(?:앞|뒤|뒷)\s*(?:자리|번호)?\s*[)）]?\s*$/
+
 /** 표 칸 하나. gaps: text 안의 가상 구분자(문단 사이·강제 줄바꿈 등 원문에 없는 한 글자) 자리, header: 열 머리 글(redact-table.ts) */
 export interface RowCell { text: string; gaps?: readonly number[]; header?: string }
 
@@ -34,7 +38,7 @@ export function crossCellPii(row: ReadonlyArray<string | RowCell>, ctx: ScrubCtx
   const cells = row.map((c) => (typeof c === "string" ? c : c.text))
   const headers = row.map((c) => (typeof c === "string" ? undefined : c.header))
   // 라벨이 행에도 열 머리에도 없는 종류는 찾아도 버린다: 숫자뿐인 통계표 행은 탐지를 돌리지 않는다
-  const numeric = ctx.rules.filter((r) => ROW_LABELS[r] && (cells.some((c) => ROW_LABELS[r]!.test(c)) || headers.some((h) => h && ROW_LABELS[r]!.test(h))))
+  const numeric = ctx.rules.filter((r) => ROW_LABELS[r] && (cells.some((c) => ROW_LABELS[r]!.test(c)) || headers.some((h) => h && (ROW_LABELS[r]!.test(h) || (r === "rrn" && PART_HEAD_RE.test(h))))))
   if (!numeric.length) return []
   const starts: number[] = []
   let text = ""
@@ -72,7 +76,7 @@ export function crossCellPii(row: ReadonlyArray<string | RowCell>, ctx: ScrubCtx
     const heads = headers.slice(first, last + 1).filter(Boolean) as string[]
     if (!label.test(text.slice(starts[first], start).replace(/[\s:：]+$/, ""))
       && !cells.some((c, i) => (i < first || i > last) && c.trim().length <= 15 && label.test(c))
-      && !(heads.length > 0 && heads.every((t) => t.length <= 40 && label.test(t)))) return []
+      && !(heads.length > 0 && heads.every((t) => t.length <= 40 && (label.test(t) || PART_HEAD_RE.test(t))) && (h.rule === "rrn" || heads.some((t) => label.test(t))))) return []
     if (!at) return [h]
     const chars = text.slice(start, end).split("")
     for (let k = 0; k < h.length; k++) if (h.masked[k] !== view[h.index + k]) chars[back(h.index + k) - start] = ctx.maskChar

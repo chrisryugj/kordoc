@@ -10,7 +10,7 @@ import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { createRequire } from "node:module"
 import { existsSync, readFileSync } from "node:fs"
-import { parse, redactMarkdown, patchHwpx } from "../src/index.js"
+import { parse, redactMarkdown, patchHwpx, markdownToHwpx } from "../src/index.js"
 import { redactDocument } from "../src/redact-doc.js"
 import { readRecords } from "../src/hwp5/record.js"
 import {
@@ -285,5 +285,33 @@ describe("redactMarkdown: data:image/ URI 가 있는 줄의 일반 텍스트 PII
     assert.ok(!res.text.includes("010-2345-6789"))
     assert.ok(!res.text.includes("850315-1234567"))
     assert.equal(res.text.split(uri).length - 1, 2, "base64 data URI 는 원본 그대로 유지")
+  })
+
+  it("그림 자료가 아닌 글이 쉼표 뒤에 이어지면 비우지 않고 가린다", () => {
+    for (const s of ["형식은 data:image/png,담당자:010-1234-5678 입니다", "data:image/png,010-1234-5678", "data:image/png;base64,010-1234-5678 전화", "data:image/*,010-1234-5678"]) {
+      assert.ok(!redactMarkdown(s).text.includes("1234"), s)
+    }
+  })
+
+  it("SVG 를 그대로 적은 주소와 대문자 주소도 바뀌지 않는다", () => {
+    for (const uri of ["data:image/svg+xml,%3Csvg%20d='010-1234-5678'", "DATA:IMAGE/PNG;base64,iVBORw0KGgo01099998888AA%3D%3D"].map(u => u.split("'")[0])) {
+      const { text } = redactMarkdown(`![a](${uri}) 010-1234-5678`)
+      assert.ok(text.includes(uri) && text.endsWith("010-●●●●-5678"), text)
+    }
+  })
+
+  it("\"주민등록번호 | 뒷자리\" 로 열을 나눈 명단의 뒷자리를 가리고, 이름이 다른 옆 열은 그대로 둔다", async () => {
+    const roster = async (...heads: string[]) => (await redactDocument(await markdownToHwpx(`| 이름 | ${heads.join(" | ")} |\n| --- | --- | --- |\n| 갑 | 850315 | 1234567 |`))).markdown
+    for (const heads of [["주민등록번호", "뒷자리"], ["주민번호 앞자리", "뒷자리"], ["앞자리", "뒷자리"], ["주민등록번호(앞)", "(뒤)"]]) assert.ok((await roster(...heads)).includes("| 850315 | ●●●●●●● |"), heads.join())
+    for (const heads of [["주민등록번호", "금액"], ["수량", "금액"], ["앞자리", "금액"]]) assert.ok((await roster(...heads)).includes("| 850315 | 1234567 |"), heads.join())
+  })
+
+  it("그림 자료가 글로 적힌 문서에서도 줄이 바뀐 번호와 칸에 나눠 적은 번호를 가린다", async () => {
+    const uri = "data:image/png;base64,iVBORw0KGgo01099998888AAAA=="
+    for (const md of [`주민등록번호 850315-<br>1234567 ${uri}`, `| 주민등록번호 | 850315 | 1234567 | ${uri} |\n| --- | --- | --- | --- |\n| 가 | 나 | 다 | 라 |`]) {
+      const r = await redactDocument(await markdownToHwpx(md))
+      assert.ok(!r.markdown.includes("1234567") && r.markdown.includes(uri), r.markdown)
+      assert.deepEqual(r.residual, [])
+    }
   })
 })
