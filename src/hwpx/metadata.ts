@@ -14,37 +14,44 @@ import { elementChildren, findChildByLocalName, localName } from "../shared/xml.
 /**
  * HWPX ZIP 내 메타데이터 파일에서 문서 정보 추출.
  * 한컴 저장본은 패키지 문서 Contents/content.hpf(OPF)의 opf:metadata 에 둔다 — 먼저 읽고,
- * 제목·지은이가 없으면 Dublin Core 경로(meta.xml, docProps/core.xml)로 비는 필드를 채운다.
+ * Dublin Core 경로(meta.xml, META-INF/meta.xml, docProps/core.xml)로 비는 필드를 차례로 채운다.
  */
 export async function extractHwpxMetadata(zip: JSZip, metadata: DocumentMetadata, decompressed?: { total: number }): Promise<void> {
-  try {
-    const read = async (path: string): Promise<string | null> => {
-      const file = zip.file(path) || Object.values(zip.files).find(f => f.name.toLowerCase() === path.toLowerCase()) || null
-      if (!file) return null
-      const xml = await readZipEntry(file, "text", decompressed?.total)
-      if (decompressed) {
-        decompressed.total += xml.length * 2
-        if (decompressed.total > MAX_DECOMPRESS_SIZE) throw new KordocError("ZIP 압축 해제 크기 초과 (ZIP bomb 의심)")
-      }
-      return xml
+  const read = async (path: string): Promise<string | null> => {
+    const file = zip.file(path) || Object.values(zip.files).find(f => f.name.toLowerCase() === path.toLowerCase()) || null
+    if (!file) return null
+    const xml = await readZipEntry(file, "text", decompressed?.total)
+    if (decompressed) {
+      decompressed.total += xml.length * 2
+      if (decompressed.total > MAX_DECOMPRESS_SIZE) throw new KordocError("ZIP 압축 해제 크기 초과 (ZIP bomb 의심)")
     }
-    for (const hp of ["Contents/content.hpf", "content.hpf"]) {
+    return xml
+  }
+  const isSizeLimit = (err: unknown): boolean =>
+    err instanceof KordocError && err.message.includes("ZIP 압축 해제 크기 초과")
+
+  for (const hp of ["Contents/content.hpf", "content.hpf"]) {
+    try {
       const xml = await read(hp)
       if (!xml) continue
       parseOpfMetadata(xml, metadata)
       break
+    } catch (err) {
+      if (isSizeLimit(err)) return
+      // best-effort: 개별 메타데이터 파일 파싱 실패가 나머지 경로를 막지 않도록
     }
-    if (metadata.title || metadata.author) return
-    // meta.xml (HWPX 표준) 또는 docProps/core.xml (OOXML 호환)
-    const metaPaths = ["meta.xml", "META-INF/meta.xml", "docProps/core.xml"]
-    for (const mp of metaPaths) {
+  }
+  // meta.xml (HWPX 표준) 또는 docProps/core.xml (OOXML 호환) — 비는 필드를 차례로 채운다
+  const metaPaths = ["meta.xml", "META-INF/meta.xml", "docProps/core.xml"]
+  for (const mp of metaPaths) {
+    try {
       const xml = await read(mp)
       if (!xml) continue
       parseDublinCoreMetadata(xml, metadata)
-      if (metadata.title || metadata.author) return
+    } catch (err) {
+      if (isSizeLimit(err)) return
+      // best-effort: 깨진 메타데이터 파일 하나가 후속 경로(docProps/core.xml 등)를 막지 않도록
     }
-  } catch {
-    // best-effort
   }
 }
 
