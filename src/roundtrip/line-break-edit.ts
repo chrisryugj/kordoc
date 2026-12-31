@@ -6,7 +6,7 @@
  * 은 그대로 남고, 새 글의 "\n" 은 같은 줄바꿈 요소로 쓴다. 맞대지 못하면 null.
  */
 
-import { decodeXmlEntities, escapeXmlText, type ScanParagraph, type SpliceEdit } from "./source-map.js"
+import { decodeXmlEntities, escapeXmlText, tOpenTag, type ScanParagraph, type SpliceEdit } from "./source-map.js"
 import { alignedTextEdits, styleSplice, type InsertStyle, type RawEdit } from "./inline-edit.js"
 import { BR_MARK } from "../table/break-marks.js"
 import { MATH_MARK } from "../math-span.js"
@@ -38,7 +38,7 @@ export function paraTokens(para: ScanParagraph, xml: string, base = 0): ParaToke
     const raw = xml.slice(t.contentStart, t.contentEnd)
     if (!br) {
       // 여는 <hp:t …> 태그의 네임스페이스를 따른다
-      const ns = xml.slice(xml.lastIndexOf("<", t.contentStart - 1), t.contentStart).match(/^<([A-Za-z0-9_]+):/)?.[1]
+      const ns = tOpenTag(xml, t).match(/^<([A-Za-z0-9_]+):/)?.[1]
       br = ns ? `<${ns}:lineBreak/>` : "<lineBreak/>"
     }
     for (const m of raw.matchAll(/<(?:[A-Za-z0-9_]+:)?(lineBreak|br|tab|fwSpace|hwSpace|nbSpace)\b[^>]*\/>|&[^;&<]*;|[\s\S]/gu)) {

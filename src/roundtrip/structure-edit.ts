@@ -18,6 +18,7 @@ import type { CellPlan } from "./cell-plan.js"
 import { headClass, markPrinted, type CellHeads } from "./cell-heads.js"
 import { paraLines, paraPrefix, putBreaks } from "./line-break-edit.js"
 import { nameTable } from "../shared/name-table.js"
+import { isTracked, unpairedMarks, withoutTracked } from "./track-marks.js"
 
 const LINESEG_RE = /<(\w+:)?linesegarray\b[^>]*?(?:\/>|>[\s\S]*?<\/\1linesegarray>)/g
 
@@ -85,11 +86,11 @@ export function containingTopParagraph(tops: Array<{ start: number; end: number 
   return undefined
 }
 
-/** 통째로 지워도 되는 문단 — 개체·구역 정의가 없고 쪽·단 나눔으로 시작하지 않는다 */
+/** 통째로 지워도 되는 문단 — 개체·구역 정의가 없고 쪽·단 나눔으로 시작하지 않으며, 다른 문단까지 이어지는 변경 추적 구간이 없다 */
 export function isRemovableParagraph(fragment: string): boolean {
   const open = fragment.slice(0, fragment.indexOf(">") + 1)
   if (/\b(?:pageBreak|columnBreak)="1"/.test(open)) return false
-  return !OBJECT_RE.test(fragment.slice(open.length))
+  return !OBJECT_RE.test(fragment.slice(open.length)) && !unpairedMarks(fragment)
 }
 
 /** 갈아입힌 복제본에 원래 문단의 쪽·단 나눔을 옮긴다 — 새 쪽을 여는 문단의 부호만 바꿨는데 쪽 나눔이 사라지지 않게 */
@@ -214,6 +215,7 @@ export function cloneParagraphXml(
   if (end < 0) return null
   let frag = xml.slice(donor.para.start, end)
   if (!isRemovableParagraph(frag.replace(/\b(?:pageBreak|columnBreak)="1"/, ""))) return null
+  frag = withoutTracked(frag)
   const restyle = !!chars && !!newMarks && !!donor.marks
     && markPattern(donor.segs, donor.marks) !== markPattern(newSegs, newMarks)
   let markedCharPr = ""
@@ -510,7 +512,7 @@ export function createStructureEditor(env: StructureEnv) {
       const donor = pickDonor(donors, cls, oi, oi)
       if (!donor) return null
       const top = topOf(oi)!
-      if (touched(top.sectionIndex, top.start, top.end)) return null
+      if (touched(top.sectionIndex, top.start, top.end) || isTracked(env.scans[top.sectionIndex].xml.slice(top.start, top.end))) return null
       const style = styleOf(ed.flags)
       const clone = cloneParagraphXml(env.scans[donor.sectionIndex].xml, donor, ed.plain, ed.segs, ed.marks, env.chars, style)
       if (clone === null) return null
@@ -592,6 +594,7 @@ export function createStructureEditor(env: StructureEnv) {
       }
       if (!at) return skip("BLOCK_ADD_UNSUPPORTED", "추가할 자리를 찾지 못함", undefined, edited.raw)
       const xml = env.scans[at.sectionIndex].xml
+      if (env.scans[at.sectionIndex].inDeleted?.(at.pos)) return skip("BLOCK_ADD_UNSUPPORTED", "변경 추적으로 지운 구간 안이라 추가 미지원", undefined, edited.raw)
       let fragment: string | null
       if (edited.kind === "gfm-table") {
         const near = chooseDonor("", at.near)
@@ -723,7 +726,7 @@ export function styledFill(
   const end = findElementEnd(xml, p.start), frag = xml.slice(p.start, Math.max(p.start, end))
   if (book && frag && isRemovableParagraph(frag.replace(/\b(?:pageBreak|columnBreak)="1"/, ""))) {
     const made = applySplices(frag, fill.map(s => ({ ...s, start: s.start - p.start, end: s.end - p.start })))
-    const para = scanSectionXml(made, p.sectionIndex).bodyParagraphs[0]
+    const para = scanSectionXml(made, p.sectionIndex, true).bodyParagraphs[0]
     const styled = para?.start === 0 ? styleParagraphRuns(made, para, st.plain, st.segs, st.flags, EMPH_SCRIPT, book) : null
     if (styled) return { splices: [{ start: p.start, end, replacement: styled.xml }], missed: styled.missed > 0 }
   }
@@ -811,7 +814,7 @@ export function restructureCellLines(
       const was = plan ? linesOf[oi].map(norm).join("\n") : norm(p.text)
       if (was.split("\n").length !== line.split("\n").length) first = Math.min(first, r.start)
       // 갈아입히기는 통째로 바꿔도 되는 문단만 (그림·각주·누름틀이 든 문단은 글만 고친다)
-      const donor = !boxed.includes(p) && !(was + line).includes("\n") && cls !== (headOf(p) || markerClass(was)) && isRemovableParagraph(xml.slice(r.start, r.end).replace(/\b(?:pageBreak|columnBreak)="1"/, ""))
+      const donor = !boxed.includes(p) && !(was + line).includes("\n") && cls !== (headOf(p) || markerClass(was)) && !isTracked(xml.slice(r.start, r.end)) && isRemovableParagraph(xml.slice(r.start, r.end).replace(/\b(?:pageBreak|columnBreak)="1"/, ""))
         ? pickDonor(donors, cls, oi, oi) : undefined
       if (heads && !donor && headClass(heads.news[ei]) !== headOf(p)) return null
       const ls = lineStyle(ei, donor)
@@ -861,6 +864,7 @@ export function restructureCellLines(
       const before = lastOld === null ? undefined : hostOf(olds[lastOld]), next = olds[(lastOld ?? -1) + 1]
       if (before && next && hostOf(next) === before) return null
       const at = before ? range(before).end : hostOf(olds[0]).start
+      if (scans[sectionIndex].inDeleted?.(at)) return null
       out.push({ start: at, end: at, replacement: clone })
       first = Math.min(first, at)
     }

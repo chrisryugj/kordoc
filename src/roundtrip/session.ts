@@ -117,7 +117,7 @@ async function buildState(bytes: Uint8Array): Promise<SessionState> {
   const scans: SectionScan[] = []
   for (let i = 0; i < sectionPaths.length; i++) {
     const xml = await readZipEntry(zip.file(sectionPaths[i])!, "text")
-    scans.push(scanSectionXml(xml, i))
+    scans.push(scanSectionXml(xml, i, true))
   }
   const headerName = await resolveHeaderEntryName(zip)
   const header = headerName ? { name: headerName, xml: await readZipEntry(zip.file(headerName)!, "text") } : undefined

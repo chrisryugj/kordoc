@@ -144,7 +144,7 @@ export async function patchHwpx(
   const scans: SectionScan[] = []
   for (let i = 0; i < sectionPaths.length; i++) {
     const xml = await readZipEntry(zip.file(sectionPaths[i])!, "text")
-    scans.push(scanSectionXml(xml, i))
+    scans.push(scanSectionXml(xml, i, true))
   }
 
   // 2b) header.xml 로드 — 문단→표 변환 시 셀 테두리 borderFill 주입 대상

@@ -18,6 +18,7 @@ import {
   scanSectionXml, buildParagraphSplices, applySplices, allLinesegRemovalSplices, findElementEnd, shownText,
   type ScanTable, type ScanCell, type ScanParagraph, type SpliceEdit,
 } from "./source-map.js"
+import { unpairedMarks, withoutTracked } from "./track-marks.js"
 import { alignUnits, normForMatch, rereadsDifferent, REREAD_SKIP, summarize } from "./markdown-units.js"
 import type { TablePatchCtx } from "./table-patch.js"
 import type { BorderVariants } from "./border-variants.js"
@@ -226,6 +227,8 @@ export function patchTableRows(input: RowOpsInput): number {
   const newHeights = finalRows.map(e => heights[e.kind === "keep" ? e.oi! : planOf.get(e)!.template])
   const total = (list: number[], from: number, rows: number) => list.slice(from, from + rows).reduce((a, b) => a + b, 0)
 
+  // 변경 추적 구간이 행 밖까지 이어지면 행을 지우거나 넣을 때 표지 짝이 깨지거나 새 행이 지운 구간에 든다
+  if (dels.some(d => unpairedMarks(rowXml(d.oi!)))) return skip("TABLE_ROW_CHANGE", "변경 추적 구간이 행 밖까지 이어져 행 삭제 미지원")
   // ── 여기서부터 splice 기록 (게이트 전체 통과) ──
   const splices: SpliceEdit[] = []
   let applied = 0
@@ -249,6 +252,7 @@ export function patchTableRows(input: RowOpsInput): number {
     if (borders) fragment = borders.inserted(fragment, plan.template, finalRow === lastFinal)
     const p = plan.entry.insertAt!
     const anchor = p === 0 ? scanTable.rowRanges[0].start : scanTable.rowRanges[p - 1].end
+    if (ctx.scans[scanTable.sectionIndex]?.inDeleted?.(anchor)) return skip("TABLE_ROW_CHANGE", "변경 추적으로 지운 구간 안이라 행 추가 미지원")
     let list = fragmentsByAnchor.get(anchor)
     if (!list) fragmentsByAnchor.set(anchor, (list = []))
     list.push(fragment)
@@ -356,7 +360,8 @@ function buildRowFragment(
   finalRow: number, hasExplicitAddr: boolean, ctx: TablePatchCtx, shown: (c: number) => number, heightOf: (rows: number) => number,
 ): string | null {
   const rr = scanTable.rowRanges[template]
-  const tmpl = withoutObjects(xml.slice(rr.start, rr.end))
+  if (unpairedMarks(xml.slice(rr.start, rr.end))) return null
+  const tmpl = withoutObjects(withoutTracked(xml.slice(rr.start, rr.end)))
   if (tmpl === null) return null
   let wrapped = FRAG_OPEN + tmpl + FRAG_CLOSE
   const rowOf = (x: string) => scanSectionXml(x, 0).tables[0]?.rows[0]

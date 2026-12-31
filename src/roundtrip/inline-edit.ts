@@ -11,7 +11,7 @@
 import { unescapeItemHead } from "./markdown-units.js"
 import { GFM_ESCAPED } from "../table/md-escape.js"
 import { isMaskStars, opensEmphasis } from "../hwpx/md-emphasis.js"
-import { paraTText, buildRangeSplices, paraTCharMap, buildMappedRangeSplices, hasPua, puaShownMap, escapeXmlText, applySplices, findElementEnd, type ScanParagraph, type SpliceEdit } from "./source-map.js"
+import { paraTText, buildRangeSplices, paraTCharMap, buildMappedRangeSplices, hasPua, puaShownMap, escapeXmlText, applySplices, findElementEnd, tOpenTag, type ScanParagraph, type SpliceEdit } from "./source-map.js"
 
 interface Tok {
   kind: "text" | "u-open" | "u-close" | "strike" | "star"
@@ -418,7 +418,7 @@ export function styleSplice(sp: SpliceEdit, text: string, at: number, para: Scan
   if (/^<(?:\w+:)?t>/.test(sp.replacement)) return outsideText()
   const t = para.tRanges.find(r => !r.selfClosing && r.contentStart <= sp.start && sp.start <= r.contentEnd)
   if (!t) return null
-  const tOpen = xml.slice(xml.lastIndexOf("<", t.contentStart - 1), t.contentStart)
+  const tOpen = tOpenTag(xml, t)
   // 새 글 끝이 run 끝(hp:t 끝 바로 뒤 run 닫힘)이면 다른 서식 꼬리 조각은 run 뒤에 새 run 으로 — 빈 run 을 남기지 않게
   const tail = `</${P}t></${P}run>`
   let k = pieces.length
@@ -489,7 +489,7 @@ export function styleParagraphRuns(
       const t = para.tRanges.find(r => !r.selfClosing && r.contentStart <= start && stop <= r.contentEnd)
       if (!t) { missed++; continue }
       const P = run.prefix ? `${run.prefix}:` : ""
-      const tOpen = xml.slice(xml.lastIndexOf("<", t.contentStart - 1), t.contentStart)
+      const tOpen = tOpenTag(xml, t)
       splices.push({ start, end: start, replacement: `</${P}t></${P}run>${run.tag.replace(/\bcharPrIDRef="\d{1,10}"/, `charPrIDRef="${id}"`)}${tOpen}` })
       splices.push({ start: stop, end: stop, replacement: `</${P}t></${P}run>${run.tag}${tOpen}` })
     }

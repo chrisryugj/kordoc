@@ -4,12 +4,14 @@
  *  1. 엔트리 목록이 같고, 교체하지 않은 엔트리는 압축 바이트까지 원본 그대로
  *  2. 교체한 XML 은 엄격 파싱에서 오류가 없다 (원본부터 오류가 있던 엔트리는 제외 — 관대한 파서 전제의 실문서)
  *  3. 태그를 건드리지 않은 글 편집만 있는 섹션은 줄 레이아웃 캐시(linesegarray)를 뺀 태그 순서·속성이 원본 그대로
+ *  4. 변경 추적 표지의 짝이 원본과 같다 (짝이 깨지면 뒤 본문이 모두 지운 글로 읽힌다)
  */
 
 import { DOMParser } from "../xml/dom.js"
 import { inflateRawSync } from "zlib"
 import { readZipEntries } from "./zip-patch.js"
 import type { SpliceEdit } from "./source-map.js"
+import { unpairedMarks } from "./track-marks.js"
 
 /** 줄 레이아웃 캐시 — 글이 바뀐 섹션은 패처가 통째로 비운다 */
 const LINESEG_RE = /<(\w+:)?linesegarray\b[^>]*?(?:\/>|>[\s\S]*?<\/\1linesegarray>)/g
@@ -93,7 +95,9 @@ export function checkPatchIntegrity(
     const before = originalText(name)
     if (err && before !== null && !xmlError(before)) issues.push(`교체한 XML 이 올바르지 않음: ${name} — ${err.split("\n")[0]}`)
   }
-  for (const { name } of sections) {
+  for (const { name, xml } of sections) {
+    const data = replacements.get(name)
+    if (data && (xml.includes("deleteBegin") || xml.includes("insertBegin")) && unpairedMarks(xml) !== unpairedMarks(decoder.decode(data))) issues.push(`변경 추적 표지의 짝이 깨짐: ${name}`)
     const edit = textEdits.get(name)
     if (edit && !edit.tags) issues.push(`글만 고친 섹션의 태그·속성이 바뀜: ${name}`)
   }
