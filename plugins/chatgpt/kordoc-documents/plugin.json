@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kordoc-documents",
-  "version": "4.26.36",
+  "version": "4.26.37",
   "description": "Check public Korean document excerpts and budget arithmetic via MCP. Read and create Korean HWP and HWPX documents with the KorDoc CLI skill in a compatible code environment.",
   "author": {
     "name": "Seungin Ryu",
@@ -48,7 +48,7 @@
         "termsOfServiceURL": "https://mcp.gomdori.app/kordoc/terms"
       },
       "publication": {
-        "release_notes": "Updates the file skill from KorDoc 4.26.35 to 4.26.36. Edits made to the default Markdown output are now written back to the original document, and a bug that removed invisible layout tables while reporting success is fixed. Forms with tracked changes are filled and edited correctly, and bold or underlined text is kept in paragraphs with line breaks. The two remote checks, their server and their inputs are unchanged.",
+        "release_notes": "Updates the file skill from KorDoc 4.26.36 to 4.26.37. PDFs made from Hangul documents and Markdown drafts now keep lines that start with a date as text, number footnotes and collect them at the end, and follow centered or right-aligned lines. HTML formatting tags and Google Docs images in a draft are converted instead of being printed as text. The two remote checks, their server and their inputs are unchanged.",
         "countries": [],
         "translations": {
           "ko-KR": {

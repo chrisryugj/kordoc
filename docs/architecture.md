@@ -51,6 +51,8 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/hwpx/font-catalog.ts` | 폰트 카탈로그 — fonts 오버라이드 오타·미설치 경고(`unknownFontWarnings`), 생성은 진행 |
 | `src/hwpx/gen-gongmun-fit.ts` | 공문 자동장평 계획 + 리스트 항목부호 선계산 |
 | `src/hwpx/md-runs.ts` | 마크다운 블록/인라인 파싱 + run/문단 XML |
+| `src/shared/md-html-tags.ts` | 원고에 섞인 HTML 태그를 마크다운으로 `foldHtmlTags`(HWPX·HTML·PDF 공용): 짝이 맞는 태그만. 정렬은 줄마다 `<center>글</center>`·`<right>글</right>`, 제목은 `# <center>제목</center>` 한 꼴로 낸다 |
+| `src/shared/md-footnotes.ts` | 마크다운 각주 정의 모으기 `extractFootnoteDefs`(들여 쓴 다음 줄까지 한 각주, 같은 이름은 처음 것)와 파서가 낸 "(주: 1) …)" 읽기 |
 | `src/hwpx/gen-ids.ts` | 생성용 NS/charPr/paraPr id 상수·테마·XML 원자 |
 | `src/hwpx/gen-profile.ts` | 서식 프로필(#41) — 타입·표별 id 리맵(전역 재할당)·borderFill/charPr XML 빌더 + 표 매칭(`takeProfile` — 행·열 필수, anchor_text 우선, 앵커 없으면 table_index=방출순번) |
 | `src/hwpx/extract-profile.ts` | hwpx → FormatProfile 추출 (`hwpxToProfile`): header/section 원문 파싱, top-level 표만, 첫 셀 anchor_text 포함(스키마 0.2.0). 행·열 수는 선언값(rowCnt·colCnt)을 실제 칸 주소 끝(addr + span)까지로 줄이고 열은 파서 열 상한(MAX_COLS)까지: 열 너비 배열 길이를 선언값 하나가 정하지 않게. ZIP 은 `precheckZipSize` 뒤에 연다 |
@@ -255,6 +257,8 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/mcp.ts` | MCP 서버 진입점 (Claude/Cursor 연동, 23개 도구). 도구는 `src/mcp/tools-{parse,form,render,generate,lint,convert}.ts`, 경로 검증·파일 읽기는 `src/mcp/shared.ts` (테스트용 헬퍼 재수출). 응답 상한(200,000자)을 넘는 JSON 은 `src/mcp/json-page.ts` `jsonPage`(필드·표)와 `chunkPage`(청크)가 항목 경계에서 끊고 `next_offset` 을 준다. 결과를 쓰는 도구는 쓸 파일을 모두 이름 지은 뒤 `assertNotInput` 으로 입력(문서·견본·그림·값 파일)과 파일 정체를 견주고 쓴다(55차 리뷰). 무거운 도구 20개는 `src/mcp/limits.ts` `heavyTool` 로 실행한다: 동시 2개·한 호출 10분, SDK 의 취소 신호와 시간 상한을 합친 signal 을 parse 로 넘기고, 멈춘 호출은 바로 오류로 답하되 일이 끝날 때까지 칸을 차지하며 `writeOutputFile` 이 AsyncLocalStorage 의 신호를 보고 쓰지 않는다 |
 | `src/print/renderer.ts` | 인쇄용 Chromium 공용 기동 `launchLockedPage`: JavaScript 끔·data:/about: 외 요청 차단·기동 한도 90초. HTML 은 `setPageHtml` 로 싣는다(Chromium 이 100MiB 넘는 메시지에서 연결을 끊어 1,600만 자씩 나눠 보냄). 렌더 PDF도 둘을 함께 쓴다. 종이보다 넓은 표는 인쇄 직전 `fit-tables.ts` 가 그 표만 맞춘다 |
 | `src/render/wmf-svg.ts` | 벡터 WMF 그림 → SVG 글(`wmfToSvg`, [MS-WMF] 레코드: 펜·붓·글꼴·선·다각형·타원·호·글·비트맵). 쪽 SVG 를 조립할 때 `imageDataUri` 가 부르고 비트맵 하나만 든 WMF 는 그 BMP 를 싣는다. 문서 상한 `WmfBudget`(푼 화소 2억·만든 글 3,200만 자)을 넘으면 그 그림을 빼고 경고. `wmfClipSpace` 는 imgDim 없는 WMF 의 자르기 상자 기준 공간 |
+| `src/print/line-rules.ts` | PDF·HTML 의 줄 판정을 HWPX 생성에 맞추는 markdown-it 규칙: 날짜 줄은 목록이 아니고, 문장 바로 아래 `---` 는 가로줄, 부르지 않은 링크 정의는 글, 정렬 줄은 `text-align` |
+| `src/print/footnotes.ts` | PDF·HTML 의 각주: 표시에 번호와 링크를 달고 글을 문서 끝에 모은다 |
 | `src/print/images.ts` | PDF(`renderHtml`)에 싣는 그림 `imageSource`: 넘겨받은 바이트를 `data:` URI 로. 형식은 바이트로 정하고 EMF·WMF 는 `drawableImage` 로 SVG 를 만든다. HTML 하나에 192M 자까지. `blockImages` 는 블록이 든 그림을 모은다 |
 | `src/print/math.ts` | PDF 의 수식: markdown-it 규칙(`$$…$$` 블록, `inlineMath` 의 `$…$`, HTML 표 칸) → `latexLikeToEqEdit` → `equationFigure`(src/render/equation-svg.ts) 의 SVG. 크기는 em 이라 글자 크기를 따른다 |
 | `src/render/rasterize.ts` | SVG → PNG 래스터 (sharp optional, render_document MCP용) + `rasterizePageSvg` 페이지 단위 png/jpeg(실배율 보고, 공개 함수) |
