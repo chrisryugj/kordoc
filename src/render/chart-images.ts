@@ -333,7 +333,7 @@ async function nativeChartImage(
     zip.file("mimetype", "application/hwp+zip")
     zip.file("Contents/header.xml", NATIVE_HEADER)
     zip.file("Contents/content.hpf", NATIVE_MANIFEST)
-    zip.file("Chart/chart1.xml", chart.xml)
+    zip.file("Chart/chart1.xml", Buffer.from(chart.xml, "utf8"))  // 문자열이면 16KB 경계의 두 단위 글자가 깨진다
     const width = Math.min(Math.round(chart.width), 0x7fffffff)
     const height = Math.min(Math.round(chart.height), 0x7fffffff)
     const control = `<hp:chart id="1" chartIDRef="Chart/chart1.xml"><hp:sz width="${width}" height="${height}" widthRelTo="ABSOLUTE" heightRelTo="ABSOLUTE"/><hp:pos treatAsChar="0" flowWithText="0" allowOverlap="1" vertRelTo="PAPER" horzRelTo="PAPER" vertAlign="TOP" horzAlign="LEFT" vertOffset="0" horzOffset="0"/></hp:chart>`

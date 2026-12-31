@@ -62,3 +62,19 @@ test("chartImages on a chart-free OLE document gives the same result as without 
     assert.deepEqual(await parse(input, { chartImages: true }), plain)
   }
 })
+
+test("the document handed to the chart renderer keeps astral characters at every 16 KB boundary", async () => {
+  // JSZip 은 문자열을 16KB(UTF-16 단위)씩 나눠 인코딩한다: 이모지를 두 가지 어긋남으로 길게 놓아 경계가 반드시 글자 가운데에 오게
+  for (const pad of ["", "가"]) {
+    const zip = await JSZip.loadAsync(await hwpxOleOnly(false)), name = "Contents/section0.xml"
+    const section = await zip.file(name)!.async("text"), run = pad + "\u{1F600}".repeat(20000)
+    // 차트 XML 이 없는 차트 개체를 함께 두면 그 개체를 뺀 구역을 다시 쓴다
+    const marked = section.replace("</hs:sec>", `<hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:chart chartIDRef="Chart/none.xml"/><hp:t>${run}</hp:t></hp:run></hp:p></hs:sec>`)
+    assert.notEqual(marked, section)
+    zip.file(name, Buffer.from(marked, "utf8"))
+    const { chartRenderBuffer } = await parseHwpxDocument(arrayBuffer(await zip.generateAsync({ type: "nodebuffer" })), { chartImages: true })
+    assert.ok(chartRenderBuffer)
+    const sent = await (await JSZip.loadAsync(chartRenderBuffer)).file(name)!.async("text")
+    assert.ok(sent.includes(run))
+  }
+})

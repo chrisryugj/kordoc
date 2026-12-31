@@ -481,7 +481,8 @@ export class HwpxChartRenderSource {
         if (this.sharedProxy) this.zip.file(proxyPath(SHARED_PROXY), proxyPart(proxyPrefix + 0), { createFolders: false })
       }
       for (const path of this.omittedSections) this.zip.file(path, EMPTY_SECTION, { createFolders: false })
-      for (const [path, xml] of this.rewrittenXml) this.zip.file(path, xml, { createFolders: false })
+      // JSZip 은 문자열을 16KB 씩 나눠 인코딩해 그 경계의 두 단위 글자(전용 글자·이모지)를 깨뜨린다. 바이트로 넘긴다
+      for (const [path, xml] of this.rewrittenXml) this.zip.file(path, Buffer.from(xml, "utf8"), { createFolders: false })
       const legacy = await this.zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" })
       return { charts, legacy, anchors, proxyPrefix }
     } catch {
