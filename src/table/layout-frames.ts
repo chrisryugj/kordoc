@@ -425,15 +425,25 @@ function liftPages(blocks: IRBlock[], page: number): void {
   }
 }
 
-/** 글 띠 행 → 문단. 칸이 하나면 칸 안 줄마다, 여럿이면 칸 글을 공백으로 이은 한 문단(목차 행은 줄마다 "제목 쪽"). 칸 블록은 재귀로 푼다 */
+/** 칸 글이 강조가 든 한 문단뿐이면 그 문단. 여러 칸 행에서 보통 칸처럼 옆 칸 글과 잇는다 */
+const styledLine = (cell: IRCell): IRBlock | undefined => {
+  const b = cell.blocks?.length === 1 ? cell.blocks[0] : undefined
+  return b?.type === "paragraph" && b.spans?.length && cell.text.trim() && !b.footnoteText && !b.href && !b.quote ? b : undefined
+}
+
+/** 글 띠 행 → 문단. 칸이 하나면 칸 안 줄마다, 여럿이면 칸 글을 공백으로 이은 한 문단(목차 행은 줄마다 "제목 쪽").
+ *  강조가 든 칸도 한 문단이면 잇는다(종전엔 "**환경부장관** | 귀하" 가 두 문단으로 갈라졌다). 그 밖의 칸 블록은 재귀로 푼다 */
 function textRow(row: Anchor[], out: IRBlock[], pageNumber: number | undefined, keepEmptyCols: boolean): void {
   const parts: string[] = []
   const cells: IRCell[] = []
+  const unfold = (cell: IRCell): void => applyCellParaPages(cell, unframeLayoutTables(cell.blocks!, keepEmptyCols), pageNumber, out)
   const flush = (): void => {
     if (!parts.length) return
     const toc = tocLines(cells)
     if (toc) {
       for (const line of toc) out.push({ type: "paragraph", text: line, pageNumber })
+    } else if (parts.length === 1 && styledLine(cells[0])) {
+      unfold(cells[0]) // 이을 옆 칸이 없다: 글자 모양을 지닌 문단 그대로(제목 판정이 본다)
     } else if (parts.length === 1) {
       const at = paraPager(cells[0], pageNumber)
       for (const text of cellParagraphs(cells[0], parts[0])) out.push({ type: "paragraph", text, pageNumber: at(text) })
@@ -442,15 +452,17 @@ function textRow(row: Anchor[], out: IRBlock[], pageNumber: number | undefined, 
       const texts = parts.map(p => p.replace(/\s*\n\s*/g, " ").trim()).filter(Boolean)
       const block: IRBlock = { type: "paragraph", text: texts.join(" "), pageNumber }
       if (texts.length > 1) JOINED_CELL_TEXTS.set(block, texts)
+      if (cells.some(styledLine)) block.spans = cells.flatMap((c, i) => [...(i ? [{ text: " " }] : []),
+        ...(styledLine(c)?.spans ?? [{ text: parts[i] }]).map(s => ({ ...s, text: s.text.replace(/\s*\n\s*/g, " ") }))])
       if (block.text) out.push(block)
     }
     parts.length = 0
     cells.length = 0
   }
   for (const a of row) {
-    if (a.cell.blocks?.length) {
+    if (a.cell.blocks?.length && !styledLine(a.cell)) {
       flush()
-      applyCellParaPages(a.cell, unframeLayoutTables(a.cell.blocks, keepEmptyCols), pageNumber, out)
+      unfold(a.cell)
       continue
     }
     if (a.cell.text.trim()) { parts.push(a.cell.text.trim()); cells.push(a.cell) }

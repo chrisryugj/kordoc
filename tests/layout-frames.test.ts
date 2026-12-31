@@ -52,6 +52,22 @@ describe("unframeLayoutTables", () => {
     assert.equal(md([{ type: "table", table: t }]), "가. 하나의 위반행위가 둘 이상의 부과기준에 해당하는 경우에는 그 중 금액이 큰 부과기준을 적용한다.\n\n나. 부과권자는")
   })
 
+  it("강조가 든 칸도 한 문단이면 옆 칸 글과 한 문단으로 잇는다", () => {
+    const row = (right: string, ...blocks: IRBlock[]): IRBlock[] => {
+      const t = table([[[blocks.map(b => b.text).join("\n"), 1, 1, NONE], [right, 1, 1, NONE]]], 2)
+      t.cells[0][0].blocks = blocks
+      return unframeLayoutTables([{ type: "table", table: t }])
+    }
+    const bold = (text: string): IRBlock => ({ type: "paragraph", text, spans: [{ text, bold: true }], style: { fontSize: 20 } })
+    const out = row("귀하", bold("환경부장관"))
+    assert.deepEqual(out.map(b => b.text), ["환경부장관 귀하"])
+    assert.equal(blocksToMarkdown(out), "**환경부장관** 귀하")
+    assert.equal(blocksToMarkdown(row("귀하", bold("한강유역\n환경청장"))), "**한강유역 환경청장** 귀하")
+    // 옆 칸이 비었으면 글자 모양을 지닌 문단 그대로, 문단이 여럿인 칸은 문단마다
+    assert.deepEqual(row("", bold("신청서")).map(b => [b.text, b.style?.fontSize]), [["신청서", 20]])
+    assert.deepEqual(row("귀하", bold("가"), bold("나")).map(b => b.text), ["가", "나", "귀하"])
+  })
+
   it("틀을 풀고 표 띠가 남으면 캡션은 그 띠 표의 캡션 — 위 캡션은 첫 띠, 아래 캡션은 마지막 띠", () => {
     const mk = (below: boolean): IRTable => ({ ...table([[["안내 글", 2, 1, NONE]], [["항목", 1, 1, BOX], ["금액", 1, 1, BOX]]], 2), caption: "<표 1>", ...(below ? { captionBelow: true } : {}) })
     for (const below of [false, true]) {
