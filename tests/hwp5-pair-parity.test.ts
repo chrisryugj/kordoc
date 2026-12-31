@@ -373,9 +373,10 @@ describe("인라인 강조 span — HWPX run-spans 와 같은 판정 (글자 모
     assert.equal(blocksToMarkdown(blocks).trim(), "**확충**<sup>\\*</sup> **및**")
   })
 
-  it("강제 줄바꿈이 든 문단은 강조 span 없이 평문 (HWPX 는 줄바꿈 요소가 든 문단에서 강조를 내지 않는다)", () => {
+  it("강제 줄바꿈이 든 문단도 강조를 낸다: 표지는 줄마다 (HWPX 와 같다)", () => {
     const blocks = parseWith(para("첫 줄\n둘째 줄", [[0, 1]]))
-    assert.equal(blocks[0].spans, undefined)
+    assert.deepEqual(blocks[0].spans, [{ text: "첫 줄\n둘째 줄", bold: true }])
+    assert.equal(blocksToMarkdown(blocks).trim(), "**첫 줄**\n**둘째 줄**")
   })
 
   it("span 이 붙은 밑줄 문단은 글에 <u> 를 굽지 않는다 — 표지는 span 이 담는다 (칸 글로 그리는 경로에 표지가 남지 않게)", () => {

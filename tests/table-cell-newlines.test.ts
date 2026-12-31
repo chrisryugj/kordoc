@@ -58,10 +58,12 @@ describe("GFM 셀 줄바꿈", () => {
           const original = structuredClone(blocks)
           const md = blocksToMarkdown(blocks)
           const expectedMd = labels.map(row => [...row])
-          expectedMd[r][c] = bold ? `**${expected}**` : expected
+          // 강조 표지는 줄마다 여닫는다: 칸 글을 <br> 로 나눠 읽는 쪽에서 짝이 갈라지지 않는다
+          const perLine = (open: string, close: string) => expected.split("<br>").map(t => t && open + t + close).join("<br>")
+          expectedMd[r][c] = bold ? perLine("**", "**") : expected
           assert.equal(md, `| ${expectedMd[0].join(" | ")} |\n| --- | --- |\n| ${expectedMd[1].join(" | ")} |`)
           const expectedHtml = labels.map(row => [...row])
-          expectedHtml[r][c] = bold ? `<strong>${expected}</strong>` : expected
+          expectedHtml[r][c] = bold ? perLine("<strong>", "</strong>") : expected
           assertCells(md, expectedHtml)
           assert.deepEqual(blocks, original)
         })

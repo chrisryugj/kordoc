@@ -6,17 +6,41 @@ import { softWrappedText } from "./soft-wraps.js"
 import { escapeItemHead, gfmCellMarkdown, escapeGfm, escapeBlockStart, sanitizePua, sanitizeText, sanitizeBlockText } from "./md-escape.js"
 
 /**
+ * 강조 조각의 글 정리: PUA 치환(강조 없는 문단과 같은 계약), 문단 앞뒤 빈칸 지우기. 종전엔 앞 빈칸을 그대로 내서 빈칸 네 칸 이상 들여 쓴 문단이
+ * 마크다운에서 코드 블록이 되고 강조 표지가 글자로 보였다(결재문서 "      **2. 서명부 1부.**"). 미기입 누름틀 안내문은 인쇄되지 않는 글이라
+ * 뺀다(IR 글에는 남는다)
+ */
+function tidySpans(spans: IRSpan[]): IRSpan[] {
+  const out = spans.filter(s => !s.placeholder).map(s => ({ ...s, text: sanitizePua(s.text ?? "") }))
+  const edge = (list: IRSpan[], trim: (t: string) => string): void => {
+    for (const s of list) {
+      if (!s.code) s.text = trim(s.text)
+      if (s.text) return
+    }
+  }
+  edge(out, t => t.trimStart())
+  edge([...out].reverse(), t => t.trimEnd())
+  return out
+}
+
+/** 문단 안 빈 줄 뒤에서 탭이나 네 칸으로 시작하는 줄은 마크다운에서 코드 블록이 된다. 그 들여쓰기를 지운다 */
+const dropCodeIndent = (md: string): string =>
+  md.replace(/(\n[ \t]*\n)([ \t]+)(?=\S)/g, (m, blank: string, indent: string) => indent.includes("\t") || indent.length > 3 ? blank : m)
+
+/** 강제 줄바꿈이 든 강조 조각을 줄마다 나눈다. 표지가 줄(칸에서는 <br>)을 넘으면 줄 단위로 읽는 쪽(칸 문단 나누기·patch)에서 짝이 갈라진다 */
+function splitSpanLines(s: IRSpan): IRSpan[] {
+  if (!/[\r\n]/.test(s.text ?? "") || !(s.bold || s.italic || s.strike || s.underline || s.code)) return [s]
+  return s.text.split(/(\r\n|[\r\n])/).map((text, i) => i % 2 ? { text } : { ...s, text })
+}
+
+/**
  * 왕복 채널 run-span → 강조 마커 재방출. 마커는 텍스트에 밀착해야 유효하므로
  * span 가장자리 공백은 마커 밖으로 옮긴다. 코드 span 내부는 이스케이프 없이 원문.
  */
 function spansToMarkdown(spans: IRSpan[], inCell = false, label = false): string {
   let out = ""
-  for (const s of spans) {
-    if (s.placeholder) continue // 미기입 누름틀 안내문 — 인쇄되지 않는 글 (IR 글에는 남는다)
-    // 서식 run 도 문단 텍스트와 같은 PUA 계약을 탄다 — 종전엔 이 경로만 sanitize 를
-    // 건너뛰어, 글머리표·괘선 조각이 span 을 타면 원시 PUA 가 마크다운에 그대로 실렸다
-    // (hwp3-sample10-hwpx: U+F080F·U+F0827 116자)
-    const text = sanitizePua(s.text ?? "")
+  for (const s of tidySpans(spans).flatMap(splitSpanLines)) {
+    const text = s.text
     if (!text) continue
     let marker = s.code ? "`" : s.bold && s.italic ? "***" : s.bold ? "**" : s.italic ? "*" : ""
     if (s.strike && !s.code) marker = `~~${marker}` // 닫힘은 아래 close 에서 역순 조합 (~~**…**~~)
@@ -261,7 +285,8 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
         let rendered = href ? spansToMarkdown(block.spans.map(s => s.code ? s : { ...s, text: escapeLinkLabel(s.text ?? "") }), false, true) : spansToMarkdown(block.spans)
         if (href) rendered = `[${rendered}](${href})`
         if (block.footnoteText) rendered += noteTable || escapeGfm(` (주: ${block.footnoteText})`)
-        lines.push(block.quote ? "> " + escapeBlockStart(rendered) : listHead(escapeBlockStart(rendered)), "")
+        rendered = dropCodeIndent(rendered)
+        lines.push(block.quote ? escapeBlockStart(rendered).split("\n").map(l => "> " + l).join("\n") : listHead(escapeBlockStart(rendered)), "")
         continue
       }
 
@@ -276,6 +301,7 @@ export function blocksToMarkdown(blocks: IRBlock[], options?: MarkdownOptions): 
         text += ` (주: ${block.footnoteText})`
       }
 
+      if (!block.preserveWhitespace) text = dropCodeIndent(text)
       // 여러 줄 인용문(요약 상자 문단 여럿)은 줄마다 "> " — 접두 없는 줄은 md 파서가 인용문에서 떼어 낸다
       lines.push((block.quote ? escapeBlockStart(escapeGfm(text)).split("\n").map(l => "> " + l).join("\n") : listHead(escapeBlockStart(escapeGfm(text)))) + noteTable, "")
     } else if (block.type === "table" && block.table) {
@@ -532,10 +558,11 @@ export function cellToMarkdown(cell: IRCell, separator: string): string {
   const inCell = separator === "<br>"
   const blocks = cellFlow(cell)
   if (!blocks?.some(hasInlineContent)) return escapeGfm(visibleCellText(cell, inCell), inCell)
-  return blocks
+  const md = blocks
     .map(b => cellBlockToMarkdown(b, inCell))
     .filter(Boolean)
     .join(separator)
+  return inCell ? md : dropCodeIndent(md)
 }
 
 /**

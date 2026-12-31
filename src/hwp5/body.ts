@@ -265,7 +265,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
   // 목차 항목(채움 탭 + 쪽 번호 줄) 판정 — 채움 탭 표지는 여기서 보통 탭이 된다 (#121, HWPX 와 같은 규칙)
   const toc = takeTocLeaders(text)
   text = toc.text
-  // 인라인 강조 span — HWPX run-spans 와 같은 문단만: 개체·글 담은 컨트롤(각주 등)·강제 줄바꿈이 든 문단은 평문 경로(HWPX 는
+  // 인라인 강조 span — HWPX run-spans 와 같은 문단만: 개체·글 담은 컨트롤(각주 등)이 든 문단은 평문 경로(HWPX 는
   // 그런 문단에서 강조를 내지 않는다), 링크·누름틀 안내문·목차 문단은 글 위치가 어긋나 평문 경로. 필드는 글을 문단에 두므로 막지 않는다
   const holdsText = (c: ParsedCtrl): boolean => {
     for (let k = c.childStart; k < c.childEnd; k++) {
@@ -276,7 +276,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
     }
     return false
   }
-  const noSpan = ctx.plainText || inlined || fieldsApplied || toc.tocEntry || text.includes("\n")
+  const noSpan = ctx.plainText || inlined || fieldsApplied || toc.tocEntry
     || ctrls.some(c => NO_SPAN_CTRLS.has(c.id) || (TEXT_CTRLS.has(c.id) && holdsText(c)))
   const spans = !noSpan ? emphasisSpans(state, text) : undefined
   if (memoAnchors.length) {

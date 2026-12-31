@@ -206,19 +206,28 @@ function fillSignLine(text: string, values: ValueCursor, filled: FormField[], ma
   return text.slice(0, sign.end) + irText(value) + " " + text.slice(sign.end)
 }
 
-/** 한 칸짜리 표의 "업 체 명 :" 줄 채우기 (#146). 칸 문단에 강조·그림이 있으면 렌더가 칸 글 대신 문단 블록을 쓰므로 건드리지 않는다.
+/** 한 칸짜리 표의 "업 체 명 :" 줄 채우기 (#146). 칸 문단에 그림·각주·안내문이 있으면 건드리지 않는다. 강조가 있으면 렌더가 칸 글 대신 문단 블록을
+ *  쓰므로 강조 조각도 줄마다 함께 바꾼다.
  *  이 규칙이 맡는 표면 true */
 function fillBoxLines(table: IRTable, tableIndex: number, cursor: ValueCursor, filled: FormField[], matchedLabels: Set<string>, kept: Kept[], blockedLabels?: Set<string>): boolean {
   if (table.rows !== 1 || table.cols !== 1) return false
   const cell = table.cells[0]?.[0]
-  if (!cell?.text || cell.blocks?.some(b => b.type !== "paragraph" || b.spans?.length || b.footnoteText)) return false
+  if (!cell?.text || cell.blocks?.some(b => b.type !== "paragraph" || b.spans?.some(s => s.placeholder) || b.footnoteText)) return false
   const lines = cell.text.split("\n")
   const next = lines.map(l => fillInlineFields(l, cursor, filled, matchedLabels, kept, blockedLabels, { table: tableIndex, row: 0, col: 0 }))
   if (next.every((l, i) => l === lines[i])) return true
   cell.text = next.join("\n")
   if (cell.blocks) {
     const changed = new Map(lines.map((l, i) => [l.trim(), next[i]] as const).filter(([l, n]) => l !== n.trim()))
-    for (const b of cell.blocks) if (b.text && changed.has(b.text.trim())) b.text = changed.get(b.text.trim())!
+    for (const b of cell.blocks) {
+      const own = b.text?.split("\n") ?? []
+      own.forEach((l, i) => {
+        const to = changed.get(l.trim())
+        if (to === undefined) return
+        own[i] = to
+        setBlockText(b, own.join("\n"))
+      })
+    }
   }
   return true
 }

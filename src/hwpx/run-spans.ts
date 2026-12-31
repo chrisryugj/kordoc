@@ -90,11 +90,12 @@ export function extractRunSpans(para: Element, ctx: WalkCtx, mode: SpanMode, req
           const tk = tkids![k]
           if (tk.nodeType === 3 || tk.nodeType === 4) { if (!deleted) text += escapeLiteralTags(escapeLiteralDollar(tk.textContent || "")) } // 평문 경로와 같은 IR 규약
           else if (tk.nodeType === 1) {
-            // 탭·빈칸 컨트롤은 공백(평문 경로와 같은 모델 — 항목부호 뒤 탭 run 이 강조 복원을 막지 않게),
-            // 줄바꿈 등 나머지는 평문 경로
+            // 탭·빈칸 컨트롤은 공백(평문 경로와 같은 모델 — 항목부호 뒤 탭 run 이 강조 복원을 막지 않게), 강제 줄바꿈은 "\n"
+            // (종전엔 줄바꿈이 하나라도 있으면 그 문단의 강조를 모두 버렸다), 나머지는 평문 경로
             const ttag = ((tk as Element).tagName || (tk as Element).localName || "").replace(/^[^:]+:/, "")
             if (passMark(ttag, tk as Element) || deleted) continue
             if (ttag === "tab" || ttag === "fwSpace" || ttag === "hwSpace" || ttag === "nbSpace") text += " "
+            else if (ttag === "lineBreak" || (ttag === "br" && ((tk as Element).getAttribute("type") || "line") === "line")) text += "\n"
             else return null
           }
         }
@@ -140,7 +141,7 @@ export function extractRunSpans(para: Element, ctx: WalkCtx, mode: SpanMode, req
   }
   // requireMixed(구조적 서식 억제)는 bold/italic 에만 적용 — 취소선·밑줄은 전체 문단이
   // 통째로 그어진 경우(법령 개정문 삭제 조문·개정 표시)가 정상 패턴이라 억제하지 않는다
-  if (requireMixed && !merged.some((s) => s.strike || s.underline) && !merged.some((s) => !(s.bold || s.italic || s.code))) return null
+  if (requireMixed && !merged.some((s) => s.strike || s.underline) && !merged.some((s) => !(s.bold || s.italic || s.code) && !/^\s*\n\s*$/.test(s.text))) return null // 굵은 줄 사이의 줄바꿈뿐인 run 은 보통 글이 아니다
   for (const s of merged) s.text = tidyScriptTags(s.text)
   return merged
 }
