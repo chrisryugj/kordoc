@@ -379,6 +379,24 @@ mlxProp("MLX 가 없거나 죽거나 멎거나 틀린 값이나 딴 글을 내�
   }
 })
 
+it("MLX 프로세스의 오류 글이 끝났다는 신호보다 늦게 와도 그 글을 이유로 알린다", { skip: process.platform === "win32" }, async () => {
+  const dir = mkdtempSync(join(work, "kordoc-mlx-")), file = join(dir, "ort.mjs"), python = join(dir, "python")
+  writeFileSync(file, FAKE_ORT.replace("process.env.KORDOC_TEST_FAULT", '""'))
+  writeFileSync(python, `#!/bin/sh\n(sleep 0.3; echo "ModuleNotFoundError: No module named 'mlx'" >&2) &\nexit 1\n`, { mode: 0o755 })
+  const said: string[] = [], write = process.stderr.write
+  process.stderr.write = ((s: string) => { said.push(String(s)); return true }) as typeof write
+  const pool = new OrtPool(pathToFileURL(file).href, true, python), model = { key: "m", source: "m.onnx", softmax: true }
+  try {
+    const outs = await Promise.all([3, 4, 5].map(value => pool.read(model, { rgb: new Uint8Array(3 * 48 * 320).fill(value), w: 320, width: 320 }, false)))
+    assert.deepEqual(outs.map(o => o.steps!.best[0]), [3, 4, 5])
+    for (const until = Date.now() + 5000; !said.some(x => x.includes("MLX 를 쓸 수 없어")) && Date.now() < until;) await delay(20)
+    assert.match(said.join(""), /MLX 를 쓸 수 없어.*No module named 'mlx'/)
+  } finally {
+    process.stderr.write = write
+    pool.close()
+  }
+})
+
 it("MLX 를 처음 견줄 때 CPU 가 고장 나 있어도 기다리던 줄은 모두 끝난다", async () => {
   const dir = mkdtempSync(join(work, "kordoc-mlx-")), file = join(dir, "ort.mjs"), python = join(dir, "python")
   writeFileSync(file, FAKE_ORT)

@@ -304,7 +304,8 @@ export class OrtPool {
     }
     // 띄우지 못한 프로세스는 오류를 두 번 낸다(ENOENT, 이어 보낸 줄의 EPIPE)
     w.on("error", lost)
-    w.on("exit", (code: number | null) => lost(new Error(`모델 계산 워커가 끝났습니다 (코드 ${code})`)))
+    // 오류 글은 exit 뒤에 오기도 한다: 이유를 적어 주는 프로세스는 파이프까지 닫힌 close 를 기다린다
+    w.on(note ? "close" : "exit", (code: number | null) => lost(new Error(`모델 계산 워커가 끝났습니다 (코드 ${code})`)))
     return r
   }
 
