@@ -14,6 +14,15 @@ const shown = (md: string, inlineMath?: boolean): string => body(md, inlineMath)
 const CENTER = '<p style="text-align:center;text-indent:0">'
 
 describe("renderHtml 의 블록 수식", () => {
+  it("줄 끝의 \\ 하나는 닫는 표지가 아니다: 여러 줄 수식은 끝까지 읽고, 닫지 않은 $$ 는 글 그대로 둔다", () => {
+    const html = renderHtml("$$\na + b \\\nc + d\n$$\n\n끝")
+    assert.equal(html.split("<svg ").length - 1, 1)
+    assert.match(html, /aria-label="a \+ b \\\s+c \+ d"/)
+    assert.ok(!html.includes("$$"))
+    const open = renderHtml("$$a \\\n\n본문")
+    assert.ok(!open.includes("<svg ") && open.includes("$$a"))
+  })
+
   it("한 줄·여러 줄 $$ 를 옵션 없이 그린다", () => {
     assert.equal(shown("$$a^2 + b^2$$"), `${CENTER}⟦a^2 + b^2⟧</p>`)
     assert.equal(shown("앞\n$$\nx_1\n= y\n- z\n$$\n뒤"), `<p>앞</p>\n${CENTER}⟦x_1\n= y\n- z⟧</p>\n<p>뒤</p>`)

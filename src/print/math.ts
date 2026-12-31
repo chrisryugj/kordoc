@@ -22,7 +22,7 @@ const MATH_AT = new RegExp(mathSource(), "y")
  * 원시 HTML(병합 칸이 있는 표)의 태그 하나, 또는 글 안의 수식. 칸 글의 `<` 는 `&lt;` 로 적혀 있어 식에 `<` 가 없다:
  * 품게 두면 식에 낀 태그가 거르기를 피한다
  */
-const TAG_OR_MATH = new RegExp(String.raw`<[^>]*>|<|(?<![\\$])(?:${mathSource("<")})`, "g")
+const TAG_OR_MATH = new RegExp(String.raw`<[^>]*>|<|\\\$|(?<![\\$])(?:${mathSource("<")})`, "g")
 
 export type DrawMath = (latex: string) => string | undefined
 
@@ -52,14 +52,18 @@ export function mathDrawer(max = MAX_CHARS): DrawMath {
   }
 }
 
-/** 원시 HTML 을 태그와 글로 갈라 글 안의 수식을 그린다. tag 는 태그 하나를 거르는 함수 */
+/** 원시 HTML 을 태그와 글로 갈라 글 안의 수식을 그린다. 파서가 수식이 아니라고 막아 적은 "\\$" 는 "$" 로 푼다. tag 는 태그 하나를 거르는 함수 */
 export function mathInHtml(raw: string, draw: DrawMath, tag: (t: string) => string): string {
-  return raw.replace(TAG_OR_MATH, (m, display?: string, inline?: string) => m[0] === "<" ? tag(m) : draw(unescapeHtml(display ?? inline ?? "")) ?? m)
+  return raw.replace(TAG_OR_MATH, (m, display?: string, inline?: string) => m[0] === "<" ? tag(m) : m === "\\$" ? "$" : draw(unescapeHtml(display ?? inline ?? "")) ?? m)
 }
 
-/** 역슬래시로 막지 않은 "$$" 의 자리 */
+/** 역슬래시로 막지 않은 "$$" 의 자리. 없으면 글의 길이 */
 function closing(s: string): number {
-  return /^(?:\\[\s\S]|(?!\$\$)[^\\])*/.exec(s)![0].length
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === "\\") i++
+    else if (s[i] === "$" && s[i + 1] === "$") return i
+  }
+  return s.length
 }
 
 /** 규칙을 단다. env.math 가 있으면 글 안의 "$…$" 도 그리고, 블록 "$$…$$" 는 늘 env.draw 로 그린다 */

@@ -741,7 +741,7 @@ ZIP 종류를 가르려면 `detectFormat()` 이 `hwpx` 일 때 `await detectZipF
 | `markdownToHwpx(markdown, options?)` | Markdown → HWPX (테마·서식 프로필·쪽 옵션·공문서 프리셋) |
 | `hwpxToProfile(buffer)` | 참조 HWPX → 표 서식 프로필 JSON (`markdownToHwpx(md, { profile })` 로 재현) |
 | `buildAgencyPack(name, samples, into?)` · `loadAgencyPack(buf)` · `packTemplate(pack, kind?)` | 기관팩 만들기·읽기·종류별 견본 — `markdownToHwpx(md, { template: packTemplate(pack) })` ([기관팩](agency-pack.md)) |
-| `markdownToPdf(markdown, options?)` / `blocksToPdf(blocks, options?)` | Markdown·IRBlock[] → PDF (`puppeteer-core` 별도 설치). 문단 안 줄바꿈은 `blocksToPdf` 가 줄을 나눠 그리고 `markdownToPdf` 는 빈칸으로 잇는다(`parse()` 의 `markdown` 을 넘길 때는 `breaks: true`). 그림은 `images: result.images`(또는 그림 주소를 키로 한 바이트)로 넘긴다. HWP·HWPX 블록은 그림을 들고 있어 `blocksToPdf` 가 그대로 싣는다. 블록 수식 `$$…$$` 는 늘 그리고, 글 안의 `$…$` 는 `inlineMath`(`blocksToPdf` 는 기본 켬, `markdownToPdf`·`renderHtml` 은 기본 끔)를 따른다 |
+| `markdownToPdf(markdown, options?)` / `blocksToPdf(blocks, options?)` | Markdown·IRBlock[] → PDF (`puppeteer-core` 별도 설치). 문단 안 줄바꿈은 `blocksToPdf` 가 줄을 나눠 그리고 `markdownToPdf` 는 빈칸으로 잇는다(`parse()` 의 `markdown` 을 넘길 때는 `breaks: true`). 그림은 `images: result.images`(또는 그림 주소를 키로 한 바이트)로 넘긴다. HWP·HWPX 블록은 그림을 들고 있어 `blocksToPdf` 가 그대로 싣는다. 블록 수식 `$$…$$` 는 늘 그리고, 글 안의 `$…$` 는 `inlineMath`(`blocksToPdf` 는 기본 켬, `markdownToPdf`·`renderHtml` 은 기본 끔)를 따른다. `breaks` 를 켜면 네 칸 넘게 들여쓴 줄도 코드가 아니라 문단으로 읽는다 |
 | `renderHtml(blocks, options?)` | IRBlock[] → 인쇄용 HTML (puppeteer 불필요, 원문 HTML 은 허용 태그만 통과 + CSP) |
 | `renderHwpxToSvg(buffer, options?)` | HWPX → 레이아웃 보존 SVG — 다페이지·형광펜·도형, 캐시 없으면 `reflow` |
 | `renderDocument(입력, { format, pages?, … })` | HWPX·HWP(5.x) → 쪽별 svg/png/jpeg·문서 html/pdf 자산 + `RenderScene`(쪽 로컬 pt bbox·결정적 region id) |

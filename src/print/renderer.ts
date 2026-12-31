@@ -14,6 +14,7 @@
 
 import { existsSync } from "fs"
 import MarkdownIt from "markdown-it"
+import type { Page } from "puppeteer-core"
 import type { IRBlock } from "../types.js"
 import { stripHtmlComments } from "../hwpx/md-comments.js"
 import { blocksToMarkdown } from "../table/builder.js"
@@ -57,7 +58,8 @@ export interface PrintOptions {
   extraCss?: string
   /**
    * 문단 안 줄바꿈을 그 자리에서 줄을 나눠 그린다. markdownToPdf·renderHtml 은 기본 false(마크다운처럼 빈칸으로 잇는다),
-   * blocksToPdf 는 기본 true: 문서에서 읽은 문단의 줄바꿈은 원본이 나눈 줄이다. parse() 의 markdown 을 넘길 때도 true 를 쓴다
+   * blocksToPdf 는 기본 true: 문서에서 읽은 문단의 줄바꿈은 원본이 나눈 줄이다. parse() 의 markdown 을 넘길 때도 true 를 쓴다.
+   * 켜면 네 칸 넘게 들여쓴 줄도 코드가 아니라 문단으로 읽는다
    */
   breaks?: boolean
   /**
@@ -146,7 +148,7 @@ md.core.ruler.before("inline", "task_items", ({ tokens }) => {
 })
 
 /** 그리는 동안 규칙들이 보는 옵션 */
-interface PrintEnv { breaks: boolean; math: boolean; draw: DrawMath; image: (src: string) => string | undefined }
+interface PrintEnv { breaks: boolean; math: boolean; draw: DrawMath; hasImages: boolean; image: (src: string) => string | undefined }
 
 md.renderer.rules.image = (tokens, idx, options, env: PrintEnv, self) => {
   const token = tokens[idx], uri = env.image(token.attrGet("src") ?? "")
@@ -160,8 +162,11 @@ md.renderer.rules.softbreak = (_tokens, _idx, _options, env: PrintEnv) => env.br
 // blocksToMarkdown for merged/nested tables, underlining and sub/superscripts; render other raw tags as text.
 // Image cells may point into the CLI's per-document folder images/<document>/ (#98).
 // htmlCellLinks emits <a href> with a safe scheme in HTML table cells (src/html-cell-links.ts).
-const SAFE_RAW_TAG = /^(?:<\/?(?:table|thead|tbody|tfoot|tr|th|td|u|sup|sub)>|<br\s*\/?>|<(?:th|td)(?: (?:colspan|rowspan)="[1-9]\d*"){1,2}>|<img src="(?:images\/(?:[^"'<>\/\s]+\/)?)?image_\d+\.(?:png|jpe?g|gif|webp|bmp)" alt="image">|<a href="(?:https?:|mailto:|tel:|#)[^"<>\s]*">|<\/a>)$/i
+const SAFE_RAW_TAG = /^(?:<\/?(?:table|thead|tbody|tfoot|tr|th|td|u|sup|sub)>|<br\s*\/?>|<(?:th|td)(?: (?:colspan|rowspan)="[1-9]\d*"){1,2}>|<img src="(?:images\/(?:[^"'<>\/\s]+\/)?)?image_\d+\.\w+" alt="image">|<a href="(?:https?:|mailto:|tel:|#)[^"<>\s]*">|<\/a>)$/i
+/** DOCX·PDF 파서가 칸 글에 적는 그림. HTML 표 칸에서는 마크다운이 풀리지 않아 글자로 찍힌다 */
+const CELL_IMAGE = /!\[image\]\(((?:images\/(?:[^"'<>()/\s]+\/)?)?image_\d+\.\w+)\)/g
 function sanitizeRawHtml(raw: string, env: PrintEnv): string {
+  if (env.hasImages) raw = raw.replace(CELL_IMAGE, '<img src="$1" alt="image">')
   const safe = (tag: string): string => !SAFE_RAW_TAG.test(tag) ? escapeHtml(tag)
     : tag.replace(/^<img src="([^"]*)"/i, (img, src: string) => { const uri = env.image(src); return uri ? `<img src="${uri}"` : img })
   return env.math ? mathInHtml(raw, env.draw, safe) : raw.replace(/<[^>]*>|</g, safe)
@@ -180,11 +185,12 @@ function pageRule(options?: PrintOptions): string {
   return size || margin ? `\n    @page {${size}${margin} }` : ""
 }
 
-/** <title>. 없으면 브라우저가 PDF 제목에 "about:blank" 를 적는다. 본문의 첫 제목은 이미 이스케이프된 HTML 이라 태그만 걷는다 */
+/** <title>. 없으면 브라우저가 PDF 제목에 "about:blank" 를 적는다. 본문의 제목은 이미 이스케이프된 HTML 이라 태그만 걷고, 글이 없는 제목(그림뿐)은 건너뛴다 */
 function titleTag(title: string | undefined, body: string): string {
-  const text = title !== undefined ? escapeHtml(title) : (/<h[1-6]>(.*?)<\/h[1-6]>/s.exec(body)?.[1] ?? "").replace(/<[^>]*>/g, "")
-  const line = text.replace(/\s+/g, " ").trim()
-  return line ? `\n<title>${line}</title>` : ""
+  const line = (text: string): string => text.replace(/\s+/g, " ").trim()
+  let text = title !== undefined ? line(escapeHtml(title)) : ""
+  if (title === undefined) for (const m of body.matchAll(/<h[1-6]>(.*?)<\/h[1-6]>/gs)) if ((text = line(m[1].replace(/<[^>]*>/g, "")))) break
+  return text ? `\n<title>${text}</title>` : ""
 }
 
 /**
@@ -200,7 +206,9 @@ export function renderHtml(
   markdown = stripHtmlComments(markdown.replace(/^\uFEFF/, ""))
   const preset = options?.preset ?? "default"
   const css = PRESETS[preset] + pageRule(options) + (options?.extraCss ?? "")
-  const body = md.render(markdown, { breaks: options?.breaks === true, math: options?.inlineMath === true, draw: mathDrawer(), image: imageSource(options?.images) } satisfies PrintEnv)
+  // 문서에서 읽은 글의 앞 빈칸은 들여쓰기다: 네 칸을 넘으면 코드 상자로 찍히고 굵게·밑줄 표지가 글자로 남았다. HWPX 생성도 문단으로 읽는다
+  md.block.ruler[options?.breaks ? "disable" : "enable"]("code")
+  const body = md.render(markdown, { breaks: options?.breaks === true, math: options?.inlineMath === true, draw: mathDrawer(), hasImages: !!options?.images, image: imageSource(options?.images) } satisfies PrintEnv)
 
   const watermark = options?.watermark
     ? `<div class="watermark">${escapeHtml(options.watermark)}</div>`
@@ -278,6 +286,26 @@ export async function launchLockedPage(puppeteer: typeof import("puppeteer-core"
   }
 }
 
+/** 브라우저에 한 번에 보내는 글자 수. Chromium 은 100MiB 를 넘는 메시지를 받으면 연결을 끊고, 한 글자는 JSON 에서 6바이트까지 커진다 */
+const PART_CHARS = 16 * 1024 * 1024
+
+/** 잠근 페이지에 HTML 을 싣고 다 읽을 때까지 기다린다. 그림이 많아 큰 HTML 은 나눠 보낸다 */
+export async function setPageHtml(page: Page, html: string, part = PART_CHARS): Promise<void> {
+  if (html.length <= part) return page.setContent(html, { waitUntil: "load" })
+  await page.evaluate(() => { document.open() })
+  for (let i = 0, end: number; i < html.length; i = end) {
+    end = Math.min(i + part, html.length)
+    // 두 칸짜리 글자(그림 글자·드문 한자)의 가운데서 자르지 않는다
+    if (end < html.length && /[\ud800-\udbff]/.test(html[end - 1])) end--
+    await page.evaluate(s => { document.write(s) }, html.slice(i, end))
+  }
+  await page.evaluate(() => { document.close() })
+  for (const until = Date.now() + 60_000; await page.evaluate(() => document.readyState) !== "complete";) {
+    if (Date.now() > until) throw new KordocError("문서가 커서 브라우저가 60초 안에 다 읽지 못했습니다. 그림을 줄이거나 문서를 나눠 만드세요")
+    await new Promise(done => setTimeout(done, 50))
+  }
+}
+
 /**
  * puppeteer-core로 HTML → PDF 변환.
  * 환경에 Chromium 실행 파일 필요 (PUPPETEER_EXECUTABLE_PATH 환경변수 또는 자동 감지).
@@ -304,7 +332,7 @@ async function htmlToPdf(html: string, options?: PrintOptions): Promise<Buffer> 
   try {
     // puppeteer 25 부터 setContent 의 waitUntil 에서 networkidle0 이 빠짐. 같은 의미
     // (연결 0개가 500ms 유지)를 waitForNetworkIdle 로.
-    await page.setContent(html, { waitUntil: "load" })
+    await setPageHtml(page, html)
     await page.waitForNetworkIdle({ idleTime: 500, concurrency: 0 })
     await page.evaluate(FIT_TABLES_SCRIPT)
 

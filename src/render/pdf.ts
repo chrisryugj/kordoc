@@ -4,7 +4,7 @@
  */
 
 import { KordocError } from "../utils.js"
-import { findChromiumPath, launchLockedPage } from "../print/renderer.js"
+import { findChromiumPath, launchLockedPage, setPageHtml } from "../print/renderer.js"
 
 export interface ScenePdfOptions {
   /** Chromium 실행 파일 — 미지정 시 PUPPETEER_EXECUTABLE_PATH → OS 표준 경로 자동 탐지 */
@@ -26,7 +26,7 @@ export async function renderHtmlToPdf(html: string, options: ScenePdfOptions = {
   // JS 끔·data:/about: 밖 요청 차단·기동 90초 — 인쇄 렌더러와 같은 잠금 (launchLockedPage 주석)
   const { browser, page } = await launchLockedPage(puppeteer, executablePath)
   try {
-    await page.setContent(html, { waitUntil: "load" })
+    await setPageHtml(page, html)
     const pdf = await page.pdf({ printBackground: true, preferCSSPageSize: true })
     return Buffer.from(pdf)
   } finally {
