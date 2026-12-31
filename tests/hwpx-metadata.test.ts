@@ -69,4 +69,29 @@ describe("HWPX 메타데이터 — content.hpf", () => {
     assert.equal(md.title, undefined)
     assert.equal(md.author, undefined)
   })
+
+  it("앞선 메타데이터 파일에 일부 필드만 있어도 후속 meta.xml·docProps/core.xml 로 비는 필드를 채운다", async () => {
+    const zip = await JSZip.loadAsync(await withHancomMeta("<opf:title>OPF 제목</opf:title>"))
+    zip.file("meta.xml", `<?xml version="1.0" encoding="UTF-8"?><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>무시될 제목</dc:title><dc:creator>META 작성자</dc:creator></metadata>`)
+    zip.file("docProps/core.xml", `<?xml version="1.0" encoding="UTF-8"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/"><dc:creator>무시될 작성자</dc:creator><dc:description>CORE 설명</dc:description><cp:keywords>한글, 문서</cp:keywords><dcterms:created>2026-01-02T03:04:05Z</dcterms:created></cp:coreProperties>`)
+    const buf = await zip.generateAsync({ type: "arraybuffer" })
+
+    const md = await extractHwpxMetadataOnly(buf)
+    assert.equal(md.title, "OPF 제목", "앞선 content.hpf 제목 우선")
+    assert.equal(md.author, "META 작성자", "meta.xml 로 빈 작성자 보충")
+    assert.equal(md.description, "CORE 설명", "docProps/core.xml 로 빈 설명 보충")
+    assert.deepEqual(md.keywords, ["한글", "문서"])
+    assert.equal(md.createdAt, "2026-01-02T03:04:05Z")
+  })
+
+  it("앞선 meta.xml 이 깨진 XML 이어도 후속 docProps/core.xml 메타데이터를 계속 읽는다", async () => {
+    const zip = await JSZip.loadAsync(await markdownToHwpx("본문"))
+    zip.file("meta.xml", "not xml at all")
+    zip.file("docProps/core.xml", `<?xml version="1.0" encoding="UTF-8"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>복구된 제목</dc:title><dc:creator>복구된 작성자</dc:creator></cp:coreProperties>`)
+    const buf = await zip.generateAsync({ type: "arraybuffer" })
+
+    const md = await extractHwpxMetadataOnly(buf)
+    assert.equal(md.title, "복구된 제목")
+    assert.equal(md.author, "복구된 작성자")
+  })
 })
