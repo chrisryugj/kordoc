@@ -54,9 +54,20 @@ function fieldMarksOnly(ctrl: Element): boolean {
   return any
 }
 
-export function extractRunSpans(para: Element, ctx: WalkCtx, mode: SpanMode, requireMixed: boolean): IRSpan[] | null {
+/** hp:t 안에서 글을 내지 않는 표지: 형광펜 시작·끝, 차례에 넣을 제목 표시, 줄이 나뉠 때만 보이는 붙임표 */
+const TEXTLESS_MARKS = new Set(["markpenBegin", "markpenEnd", "titleMark", "hypen", "hyphen", "insertBegin", "insertEnd"])
+
+/** deleted 는 문단이 시작할 때의 변경 추적 삭제 깊이. 지운 글은 평문 경로처럼 뺀다 */
+export function extractRunSpans(para: Element, ctx: WalkCtx, mode: SpanMode, requireMixed: boolean, deleted = 0): IRSpan[] | null {
   const styleMap = ctx.styleMap
   if (!styleMap) return null
+  /** 글 없는 표지인가. 변경 추적 삭제 표지면 깊이를 옮긴다. 종전엔 표지가 하나라도 있으면 그 문단의 강조를 모두 버렸다 */
+  const passMark = (tag: string, el: Element): boolean => {
+    if (tag === "deleteBegin") { if (!ctx.shared.track.orphanBegins?.has(el)) deleted++ }
+    else if (tag === "deleteEnd") deleted = Math.max(0, deleted - 1)
+    else return TEXTLESS_MARKS.has(tag) && !el.firstChild
+    return true
+  }
   const spans: IRSpan[] = []
   let styled = false
   const kids = para.childNodes
@@ -77,11 +88,12 @@ export function extractRunSpans(para: Element, ctx: WalkCtx, mode: SpanMode, req
         const tkids = rc.childNodes
         for (let k = 0; k < (tkids?.length ?? 0); k++) {
           const tk = tkids![k]
-          if (tk.nodeType === 3 || tk.nodeType === 4) text += escapeLiteralTags(escapeLiteralDollar(tk.textContent || "")) // 평문 경로와 같은 IR 규약
+          if (tk.nodeType === 3 || tk.nodeType === 4) { if (!deleted) text += escapeLiteralTags(escapeLiteralDollar(tk.textContent || "")) } // 평문 경로와 같은 IR 규약
           else if (tk.nodeType === 1) {
             // 탭·빈칸 컨트롤은 공백(평문 경로와 같은 모델 — 항목부호 뒤 탭 run 이 강조 복원을 막지 않게),
             // 줄바꿈 등 나머지는 평문 경로
             const ttag = ((tk as Element).tagName || (tk as Element).localName || "").replace(/^[^:]+:/, "")
+            if (passMark(ttag, tk as Element) || deleted) continue
             if (ttag === "tab" || ttag === "fwSpace" || ttag === "hwSpace" || ttag === "nbSpace") text += " "
             else return null
           }
@@ -90,8 +102,12 @@ export function extractRunSpans(para: Element, ctx: WalkCtx, mode: SpanMode, req
         // 첫 run이 나르는 섹션 속성 — 텍스트 무관
       } else if (rtag === "ctrl") {
         // 필드 머리·끝(누름틀·하이퍼링크 등)은 매개변수만 담는다 — 보이는 글은 run 의 hp:t 에 있다(보도자료 본문 누름틀)
-        if (!fieldMarksOnly(rc) && extractTextFromNode(rc)) return null
-      } else {
+        if (!deleted && !fieldMarksOnly(rc) && extractTextFromNode(rc)) return null
+        for (let k = 0; k < (rc.childNodes?.length ?? 0); k++) {
+          const mark = rc.childNodes[k] as Element
+          if (mark.nodeType === 1) passMark((mark.tagName || mark.localName || "").replace(/^[^:]+:/, ""), mark)
+        }
+      } else if (!passMark(rtag, rc) && !deleted) {
         return null // 표·이미지·수식 등 개체 동반 문단
       }
     }

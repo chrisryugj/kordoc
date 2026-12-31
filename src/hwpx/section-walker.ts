@@ -212,6 +212,7 @@ function walkSection(
         // 실제 페이지 갱신 (#66) — 프리패스 맵은 top-level 문단만 담아 중첩 문단은 자연 상속
         const paraPg = ctx.paraPage?.get(el)
         if (paraPg !== undefined && ctx.pageBase !== undefined) ctx.page = ctx.pageBase + paraPg + 1
+        const deletedBefore = ctx.shared.track.deleteDepth
         const { text: rawText, href, footnote, footnoteBlocks, style, segments, placeholderSpans, tocEntry } = extractParagraphInfo(el, ctx.styleMap, ctx)
         let text = rawText
         let headingLevel: number | undefined
@@ -301,7 +302,7 @@ function walkSection(
             // 구조 서식이 지배적이라 마커를 억제한다
             const cellSpanMode = spanModeOf(ctx.shared.kordocLayout)
             if (cellSpanMode && !tocEntry) {
-              const spans = extractRunSpans(el, ctx, cellSpanMode, cellSpanMode !== "kordoc")
+              const spans = extractRunSpans(el, ctx, cellSpanMode, cellSpanMode !== "kordoc", deletedBefore)
               if (spans && spansMatchText(spans, ph?.prefix, text)) cellBlock.spans = withPrefixSpan(spans, ph?.prefix)
             }
             if (!cellBlock.spans && placeholderSpans) cellBlock.spans = withPrefixSpan(placeholderSpans, ph?.prefix)
@@ -345,7 +346,7 @@ function walkSection(
               // 목차 항목(채움 탭 + 쪽 번호)은 평문 — span 은 탭을 빈칸으로 읽어 제목과 쪽 번호 사이 탭이 사라진다 (HWP5 목차 문단과 같다)
               if (!tocEntry) {
                 // 자동번호·글머리표 문단은 접두를 강조 없는 첫 span 으로 (HWP5 문단 머리표 span 과 같다)
-                const spans = extractRunSpans(el, ctx, spanMode, spanMode === "gongmun")
+                const spans = extractRunSpans(el, ctx, spanMode, spanMode === "gongmun", deletedBefore)
                 // 무결성 가드: span 연결이 블록 텍스트와 일치할 때만 (cleanText 변형과
                 // 어긋난 문단은 평문 유지 — 마커가 본문을 오염시키지 않게)
                 if (spans && spansMatchText(spans, ph?.prefix, text)) block.spans = withPrefixSpan(spans, ph?.prefix)
