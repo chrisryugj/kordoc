@@ -142,3 +142,14 @@ export function equationSvg(script: string, f: EquationFrame): string | null {
   const k = w > most && (ink.texts.size || ink.paths.size) ? f.w / w : 1
   return k === 1 ? ink.svg() : `<g transform="matrix(${Math.round(k * 10000) / 10000} 0 0 1 ${pt(f.x * (1 - k))} 0)">${ink.svg()}</g>`
 }
+
+/** 따로 놓는 수식 그림: 크기(w·h)와 글 기준선 아래로 내려오는 깊이(dn)는 글자 크기의 배수다. 조판할 수 없거나 그릴 것이 없거나 그림이 max 글자를 넘으면 null */
+export function equationFigure(script: string, max: number): { svg: string; w: number; h: number; dn: number } | null {
+  const node = parseEquation(script)
+  if (!node) return null
+  const u = 1000, z: EqSize = { u, p: u }, box = layout(node, z), ink = new Ink(false, 1, max), h = box.up + box.dn
+  ink.add(box, 0, box.up, "#000000")
+  const svg = ink.svg()
+  if (ink.left < 0 || !svg || !(box.w > 0 && h > 0)) return null
+  return { svg: `<svg viewBox="0 0 ${pt(box.w)} ${pt(h)}">${svg}</svg>`, w: box.w / u, h: h / u, dn: (box.dn - axisOf(z)) / u }
+}
