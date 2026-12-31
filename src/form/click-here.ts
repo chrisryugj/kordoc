@@ -16,7 +16,7 @@
 
 import JSZip from "jszip"
 import { escapeXmlText, decodeXmlEntities } from "../roundtrip/source-map.js"
-import { applySplices, findElementEnd, type ScanParagraph, type SpliceEdit } from "../roundtrip/source-map.js"
+import { applySplices, deletedAt, findElementEnd, type ScanParagraph, type SpliceEdit } from "../roundtrip/source-map.js"
 import { alignToRaw, commonEnds } from "../roundtrip/inline-edit.js"
 import { normalizeLabel, type ValueCursor } from "./match.js"
 import type { FormField } from "../types.js"
@@ -79,11 +79,12 @@ function regionText(inner: string): string {
 }
 
 /**
- * 섹션 XML에서 CLICK_HERE 누름틀 영역을 문서 순서로 스캔.
+ * 섹션 XML에서 CLICK_HERE 누름틀 영역을 문서 순서로 스캔. 변경 추적으로 지운 누름틀은 뺀다.
  * 겹치는(중첩된) 영역은 뒤엣것을 버려 splice 충돌을 막는다.
  */
 export function scanClickHereRegions(xml: string): ClickHereRegion[] {
   const regions: ClickHereRegion[] = []
+  const deleted = deletedAt(xml)
   FIELD_BEGIN_RE.lastIndex = 0
   let m: RegExpExecArray | null
   let lastEnd = -1
@@ -94,6 +95,7 @@ export function scanClickHereRegions(xml: string): ClickHereRegion[] {
     if ((attrOf(attrs, "type") ?? "").toUpperCase() !== "CLICK_HERE") continue
     const name = attrOf(attrs, "name")
     if (name === undefined) continue
+    if (deleted(m.index)) continue
     const id = attrOf(attrs, "id")
 
     // fieldBegin 요소 끝 찾기 (파라미터 자식 포함)

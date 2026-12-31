@@ -25,6 +25,13 @@ export interface TRange {
   selfClosing?: boolean
   /** 자기닫힘 치환용 네임스페이스 프리픽스 (예: "hp") */
   prefix?: string
+  /** 변경 추적 표지에서 끊긴 조각(최종본 훑기)이 든 hp:t 의 여는 태그. 조각 바로 앞 태그는 표지라 여는 태그로 쓰지 못한다 */
+  open?: string
+}
+
+/** 글 범위가 든 hp:t 의 여는 태그 */
+export function tOpenTag(xml: string, t: Pick<TRange, "contentStart" | "open">): string {
+  return t.open ?? xml.slice(xml.lastIndexOf("<", t.contentStart - 1), t.contentStart)
 }
 
 /** 파서가 낸 글과 맞댈 문단 글: 개체가 그리는 글을 제자리에 넣는다. 수식은 파서처럼 앞뒤 빈칸을 둔 MATH_MARK (maskMath 를 거친 IR 글과 같은 꼴) */
@@ -154,6 +161,8 @@ export interface SectionScan {
    * filler 전용. patcher의 표 서수 매핑(tables)에는 포함되지 않는다.
    */
   orphanTables: ScanTable[]
+  /** 변경 추적으로 지운 구간 안의 위치인가. final 로 훑었고 추적 표지가 있을 때만 */
+  inDeleted?: (pos: number) => boolean
 }
 
 /** 문자열 splice 편집 — [start, end) 를 replacement로 치환 */
@@ -253,11 +262,36 @@ interface StackFrame {
 
 interface OpenCtrlSub { kind: "header" | "footer"; texts: string[] }
 
+/** 짝 deleteEnd 가 있는 변경 추적 Id. 짝이 없는 deleteBegin 은 지운 구간으로 세지 않는다 (파서 markDeletedObjects 와 같은 규칙) */
+const deleteEndIds = (xml: string): Set<string> =>
+  new Set(xml.includes("deleteEnd") ? [...xml.matchAll(/<(?:[\w-]+:)?deleteEnd\b[^>]*?\bId="([^"]*)"/g)].map(x => x[1]) : [])
+
+/** 변경 추적으로 지운 구간 안의 위치인가 */
+export function deletedAt(xml: string): (pos: number) => boolean {
+  if (!xml.includes("deleteBegin")) return () => false
+  const ended = deleteEndIds(xml), spans: Array<[number, number]> = []
+  let depth = 0, from = 0
+  for (const m of xml.matchAll(/<(?:[\w-]+:)?delete(Begin|End)\b([^>]*)>/g)) {
+    if (m[1] === "Begin") {
+      const id = getAttr(m[2], "Id")
+      if ((!id || ended.has(id)) && depth++ === 0) from = m.index!
+    } else if (depth > 0 && --depth === 0) spans.push([from, m.index!])
+  }
+  if (depth > 0) spans.push([from, xml.length])
+  return pos => spans.some(([a, b]) => a < pos && pos <= b)
+}
+
+const TRACK_MARK = new Set(["deleteBegin", "deleteEnd", "insertBegin", "insertEnd"])
+
 /**
  * section XML 한 개를 스캔하여 소스맵을 만든다.
  * 토크나이저는 xmldom과 무관하게 동작하며, 위치(오프셋) 정보가 핵심이다.
+ *
+ * final 이면 변경 추적을 반영한 최종본만 담는다(파서가 읽는 글과 같다): 지운 구간의 표·문단·글은 빼고, hp:t 는 추적 표지에서 끊어
+ * 그 표지를 건드리지 않고 살아 있는 글만 고칠 수 있게 한다. 채우기·도장·메모·patch 가 쓴다. 가림은 지운 글도 보아야 하므로 쓰지 않는다
  */
-export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
+export function scanSectionXml(xml: string, sectionIndex: number, final = false): SectionScan {
+  const live = final && /<(?:[\w-]+:)?(?:delete|insert)Begin\b/.test(xml)
   const stack: StackFrame[] = []
   const bodyParagraphs: ScanParagraph[] = []
   const tables: ScanTable[] = []
@@ -272,7 +306,7 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
   const rowStack: ScanCell[][] = []     // 테이블별 currentRow
   const trStartStack: number[] = []     // 테이블별 진행 중 <hp:tr> 시작 위치 (-1 = 없음)
   const cellStack: ScanCell[] = []
-  let pendingT: { para: ScanParagraph; contentStart: number } | null = null
+  let pendingT: { para: ScanParagraph; contentStart: number; open?: string } | null = null
   let pendingObj: { local: string; para: ScanParagraph; start: number; prefix: string } | null = null
   const ctrlSubStack: OpenCtrlSub[] = []
   const noteStack: ScanParagraph[][] = [] // 열린 각주·미주마다 본문 문단 목록
@@ -329,13 +363,22 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
   const currentCtrlSub = (): OpenCtrlSub | null =>
     ctrlSubStack.length > 0 ? ctrlSubStack[ctrlSubStack.length - 1] : null
 
-  // 변경 추적 삭제 구간 깊이 — 파서 markDeletedObjects 와 같은 규칙: 짝 deleteEnd 가 없는 Id 의 deleteBegin 은 세지 않는다
-  // 삭제 끝 표지가 없는 구역은 훑지 않는다
-  const endedIds = new Set(xml.includes("deleteEnd") ? [...xml.matchAll(/<(?:[\w-]+:)?deleteEnd\b[^>]*?\bId="([^"]*)"/g)].map(x => x[1]) : [])
+  // 변경 추적 삭제 구간 깊이
+  const endedIds = deleteEndIds(xml)
   let deleteDepth = 0
+  /** 최종본에 없는 자리인가 */
+  const gone = (): boolean => live && deleteDepth > 0
+  /** 열린 hp:t 의 글을 여기까지 한 조각으로 적는다 */
+  const takeText = (t: NonNullable<typeof pendingT>, end: number): void => {
+    if (gone()) return
+    t.para.tRanges.push({ contentStart: t.contentStart, contentEnd: end, ...(t.open ? { open: t.open } : {}) })
+    t.para.text += tContentToText(xml.slice(t.contentStart, end))
+  }
   // 문단마다 삭제 구간 밖·안 글자를 보았는지. 글이 모두 삭제 구간 안인 문단은 deleted (파서가 내지 않는 글)
   const liveText = new Set<ScanParagraph>(), deadText = new Set<ScanParagraph>()
   let lastTagEnd = 0
+  /** 최종본 훑기에서 글을 쓸 살아 있는 자리가 없는 문단 */
+  const goneParas = new Set<ScanParagraph>()
 
   TAG_RE.lastIndex = 0
   let m: RegExpExecArray | null
@@ -347,6 +390,13 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
 
     // 주석/CDATA/PI/DOCTYPE
     if (closeName === undefined && openName === undefined) continue
+
+    // 최종본 훑기: hp:t 안의 추적 표지에서 글을 끊는다 (이 표지가 깊이를 바꾸기 전 상태로)
+    if (live && pendingT && TRACK_MARK.has(localOf((openName ?? closeName)!))) {
+      takeText(pendingT, m.index)
+      pendingT.open ??= tOpenTag(xml, pendingT)
+      pendingT.contentStart = lastTagEnd
+    }
 
     if (openName !== undefined) {
       const l = localOf(openName)
@@ -362,9 +412,7 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
 
       // 진행 중인 hp:t 닫힘
       if (local === "t" && pendingT) {
-        const { para, contentStart } = pendingT
-        para.tRanges.push({ contentStart, contentEnd: m.index })
-        para.text += tContentToText(xml.slice(contentStart, m.index))
+        takeText(pendingT, m.index)
         pendingT = null
       }
       if (pendingObj?.local === local) {
@@ -382,14 +430,20 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
 
       if (local === "p") {
         const para = paraStack.pop()
-        if (para && deadText.has(para) && !liveText.has(para)) para.deleted = true
+        if (para && !live && deadText.has(para) && !liveText.has(para)) para.deleted = true
+        if (para && live && para.tRanges.length === 0 && para.runInsertPos === undefined && !para.selfCloseRun) goneParas.add(para)
         if (para && para.kind === "excluded") {
           const sub = currentCtrlSub()
           if (sub && para.text.trim()) sub.texts.push(para.text)
         }
+      } else if (local === "run" || local === "r") {
+        // 최종본 훑기: hp:t 없는 문단에 글을 넣을 자리는 살아 있는 run 의 끝 (아래 fillRunInsertPos 는 첫 run 만 본다)
+        const para = live && !gone() ? owningPara() : null
+        if (para) para.runInsertPos ??= m.index
       } else if (local === "tc") {
         const cell = cellStack.pop()
         const row = rowStack[rowStack.length - 1]
+        if (goneParas.size && cell) cell.paragraphs = cell.paragraphs.filter(p => !goneParas.has(p))
         if (cell && row) row.push(cell)
       } else if (local === "tr") {
         const row = rowStack[rowStack.length - 1]
@@ -410,7 +464,7 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
           if (table.topLevel) markKordocChannel(table)
           // 중첩표는 둘러싼 셀에 부착 (재귀 패치용), 셀이 없으면(머리말 등
           // ctrl 내부) orphanTables로 — filler가 채우기 대상에 포함 (v3.1)
-          if (!table.topLevel) {
+          if (!table.topLevel && !(live && table.deleted)) {
             const cell = cellStack[cellStack.length - 1]
             if (cell) cell.tables.push(table)
             else orphanTables.push(table)
@@ -441,17 +495,17 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
       // 자기닫힘 요소 처리
       if (local === "t") {
         const para = owningPara()
-        if (para) para.tRanges.push({ contentStart: m.index, contentEnd: m.index + full.length, selfClosing: true, prefix: prefixOf(qname) })
+        if (para && !gone()) para.tRanges.push({ contentStart: m.index, contentEnd: m.index + full.length, selfClosing: true, prefix: prefixOf(qname) })
       } else if (local === "tab" || local === "fwSpace" || local === "hwSpace" || local === "nbSpace" || local === "br" || local === "lineBreak") {
         // pendingT 내부면 t 콘텐츠 추출이 공백 처리하므로 중복 방지
-        if (!pendingT) {
+        if (!pendingT && !gone()) {
           const para = owningPara()
           if (para) para.text += " "
         }
       } else if (local === "run" || local === "r") {
         // 한컴 빈 문단 패턴: <hp:run charPrIDRef="..."/> — t 삽입 시 펼칠 수 있도록 기록
         const para = owningPara()
-        if (para && !para.selfCloseRun) para.selfCloseRun = { start: m.index, end: m.index + full.length }
+        if (para && !para.selfCloseRun && !gone()) para.selfCloseRun = { start: m.index, end: m.index + full.length }
       } else if (DRAWN_OBJECT.has(local) && deleteDepth === 0) {
         const para = owningPara()
         if (para) addDrawn({ local, para, start: m.index, prefix: qname.slice(0, qname.length - local.length) }, contentStart)
@@ -543,7 +597,7 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
       tableStack.push(table)
       rowStack.push([])
       trStartStack.push(-1)
-      if (table.topLevel) tables.push(table)
+      if (table.topLevel && !gone()) tables.push(table)
     } else if (local === "tr") {
       if (rowStack.length > 0) rowStack[rowStack.length - 1] = []
       if (trStartStack.length > 0) trStartStack[trStartStack.length - 1] = m.index
@@ -575,10 +629,14 @@ export function scanSectionXml(xml: string, sectionIndex: number): SectionScan {
       }
     } else if (local === "tab" || local === "fwSpace" || local === "hwSpace" || local === "nbSpace" || local === "br" || local === "lineBreak") {
       const para = owningPara()
-      if (para) para.text += " "
+      if (para && !gone()) para.text += " "
     }
   }
 
+  if (live) {
+    const kept = (list: ScanParagraph[]): ScanParagraph[] => list.filter(p => !goneParas.has(p))
+    return { sectionIndex, xml, bodyParagraphs: kept(bodyParagraphs), tables, headerTexts, footerTexts, excludedParagraphs: kept(excludedParagraphs), orphanTables, inDeleted: deletedAt(xml) }
+  }
   // run 삽입 지점 보강: t가 없는 body/cell 문단에 대해 첫 run의 닫는 태그 위치 탐색
   for (const para of bodyParagraphs) fillRunInsertPos(para, xml)
   for (const para of excludedParagraphs) fillRunInsertPos(para, xml)

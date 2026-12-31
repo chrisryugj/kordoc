@@ -23,7 +23,7 @@
 import JSZip from "jszip"
 import { KordocError, precheckZipSize } from "../utils.js"
 import {
-  scanSectionXml, applySplices, paraTCharMap,
+  scanSectionXml, applySplices, paraTCharMap, deletedAt, findElementEnd,
   type ScanParagraph, type ScanCell, type ScanTable, type SectionScan, type SpliceEdit, type TCharMap, type TRange,
 } from "../roundtrip/source-map.js"
 import { patchZipEntries } from "../roundtrip/zip-patch.js"
@@ -168,9 +168,17 @@ function anchorRunInfo(
   const runOpen = [...before.matchAll(/<([A-Za-z0-9]+):run\b[^>]*>/g)].pop()
   const prefix = runOpen?.[1] ?? tr.prefix ?? "hp"
   const charPr = (runOpen && attrOf(runOpen[0], "charPrIDRef")) || "0"
-  const close = xml.indexOf(`</${prefix}:run>`, tr.contentEnd)
+  const tag = `</${prefix}:run>`, close = xml.indexOf(tag, tr.contentEnd)
   if (close === -1) return null
-  return { charPr, prefix, insertAt: close + `</${prefix}:run>`.length }
+  // run 끝이 변경 추적으로 지운 구간 안이면 그 구간을 지난 run 뒤에, 문단 끝까지 지웠으면 앵커 run 앞에 넣는다:
+  // 지운 구간에 넣은 도장은 변경을 반영할 때 함께 지워진다
+  const deleted = deletedAt(xml)
+  if (!deleted(close)) return { charPr, prefix, insertAt: close + tag.length }
+  const paraEnd = findElementEnd(xml, para.start)
+  let next = close
+  while (next !== -1 && next < paraEnd && deleted(next)) next = xml.indexOf(tag, next + 1)
+  const insertAt = next !== -1 && next < paraEnd ? next + tag.length : runOpen ? Math.max(0, para.start) + runOpen.index! : close + tag.length
+  return { charPr, prefix, insertAt }
 }
 
 /** 셀 <hp:tc> 안의 cellAddr 근접 창 — cellSz/cellMargin 은 cellAddr 의 형제
@@ -368,7 +376,7 @@ export async function placeSealHwpx(hwpxBuffer: ArrayBuffer, ops: SealOp[]): Pro
   for (let si = 0; si < sectionPaths.length; si++) {
     const xml = await readZipEntry(zip.file(sectionPaths[si])!, "text")
     sectionXmls.push(xml)
-    scans.push(scanSectionXml(xml, si))
+    scans.push(scanSectionXml(xml, si, true))
   }
   const sitesBySection = scans.map(collectSites)
 

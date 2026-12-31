@@ -138,7 +138,7 @@ export async function fillHwpx(
     normalizedValues.delete(k)
   }
 
-  const scans = sectionPaths.map((p, si) => scanSectionXml(sectionXmls.get(p)!, si))
+  const scans = sectionPaths.map((p, si) => scanSectionXml(sectionXmls.get(p)!, si, true))
   /** 라벨/값 판정용 칸 글: 글상자를 빼고 문단을 구분자 없이 잇는다(v3.0 extractCellText 와 같다). 자간 맞춤용 빈칸 여럿은 읽은 글(IR)처럼 하나로 본다:
    *  줄 앞뒤 빈칸도 뺀다: "과징금 ⏎또는 ⏎과태료⏎(원)" 이 세 어절로 보여 두 단 머리가 풀리고 "사건번호" 값이 옆 머리를 덮었다.
    *  겹쳐 쓴 번호("⑫" = 원 안에 12)도 읽은 글처럼 넣는다: 빠뜨리면 번호 붙은 옆 머리를 값 칸으로 보았다.

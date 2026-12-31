@@ -10,7 +10,7 @@
 import JSZip from "jszip"
 import { KordocError, precheckZipSize } from "../utils.js"
 import {
-  scanSectionXml, applySplices, paraTCharMap, escapeXmlText, changedLinesegRemovalSplices, type SpliceEdit,
+  scanSectionXml, applySplices, paraTCharMap, escapeXmlText, changedLinesegRemovalSplices, tOpenTag, type SpliceEdit,
 } from "../roundtrip/source-map.js"
 import { patchZipEntries } from "../roundtrip/zip-patch.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
@@ -122,7 +122,7 @@ export async function addMemoHwpx(hwpxBuffer: ArrayBuffer, ops: MemoOp[], now = 
   const header = await readZipEntry(zip.file(headerPath)!, "text")
   const xmls: string[] = []
   for (const p of sectionPaths) xmls.push(await readZipEntry(zip.file(p)!, "text"))
-  const scans = xmls.map((x, i) => scanSectionXml(x, i))
+  const scans = xmls.map((x, i) => scanSectionXml(x, i, true))
   const sites = scans.map(collectSites)
 
   // 새 메모 번호·필드 id — 문서에 있는 것 다음부터
@@ -197,11 +197,11 @@ export async function addMemoHwpx(hwpxBuffer: ArrayBuffer, ops: MemoOp[], now = 
     /** hp:t 를 끊고 ctrl 을 끼운다 — 끊은 뒤 여는 태그는 원래 hp:t 여는 태그 그대로 */
     const cut = (pos: number, seg: number, ctrl: string): SpliceEdit => {
       const t = para.tRanges[seg]
-      const open = xml.slice(xml.lastIndexOf("<", t.contentStart - 1), t.contentStart)
+      const open = tOpenTag(xml, t)
       const close = `</${open.slice(1).match(/^[^\s>/]+/)![0]}>`
       return { start: pos, end: pos, replacement: `${close}${ctrl}${open}` }
     }
-    const P = /^<(\w+):/.exec(xml.slice(xml.lastIndexOf("<", para.tRanges[map.seg[at]].contentStart - 1)))?.[1] ?? "hp"
+    const P = /^<(\w+):/.exec(tOpenTag(xml, para.tRanges[map.seg[at]]))?.[1] ?? "hp"
     num++
     const id = fid++
     const range = {
