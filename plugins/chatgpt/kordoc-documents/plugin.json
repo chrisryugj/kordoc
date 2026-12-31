@@ -48,7 +48,7 @@
         "termsOfServiceURL": "https://mcp.gomdori.app/kordoc/terms"
       },
       "publication": {
-        "release_notes": "Updates the file skill from KorDoc 4.26.33 to 4.26.34. Form filling now writes each value to the same cell for HWPX and for HWP or Markdown output, no longer overwrites neighboring labels or body text below a label, and fills signature lines that have no colon. The two remote checks, their server and their inputs are unchanged.",
+        "release_notes": "Updates the file skill from KorDoc 4.26.33 to 4.26.34. Form filling now writes each value to the same cell for HWPX and for HWP or Markdown output, no longer overwrites neighboring labels or body text below a label, and fills signature lines that have no colon. Redaction no longer skips personal data on lines that contain an image data URI. The two remote checks, their server and their inputs are unchanged.",
         "countries": [],
         "translations": {
           "ko-KR": {
