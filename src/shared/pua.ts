@@ -205,7 +205,9 @@ export function mapPuaText(text: string): string {
   let out = ""
   const chars = Array.from(text)
   for (let i = 0; i < chars.length; i++) {
-    const pair = i + 1 < chars.length ? pairedNumber(chars[i], chars[i + 1]) : undefined
+    // 두 조각을 거꾸로 적은 문서도 있다(일의 자리 → 십의 자리): 겹쳐 그리므로 보이는 번호는 같다. 다음 번호의 앞 조각이면 합치지 않는다
+    const pair = i + 1 < chars.length ? pairedNumber(chars[i], chars[i + 1])
+      ?? (i + 2 < chars.length && pairedNumber(chars[i + 1], chars[i + 2]) !== undefined ? undefined : pairedNumber(chars[i + 1], chars[i])) : undefined
     if (pair !== undefined) { out += pair; i++; continue }
     out += mapPuaChar(chars[i].codePointAt(0)!) ?? chars[i]
   }

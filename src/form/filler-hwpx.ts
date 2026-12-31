@@ -22,16 +22,16 @@
  */
 
 import JSZip from "jszip"
-import { isLabelCell, isColumnHeaderRow, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, isItemHead, isUnitLabelBeside, singleColumnHeads, isInCellLabelRow, inCellLabel, joinLines } from "./recognize.js"
+import { isLabelCell, readableText, isColumnHeaderRow, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, isItemHead, isUnitLabelBeside, singleColumnHeads, isInCellLabelRow, inCellLabel, joinLines } from "./recognize.js"
 import { processChartRows } from "./process-chart.js"
-import { canFillInLabel, isGroupName, keepReason, isBlankBelow, isBlankSlot, isGroupHeadBelow, isUnderGroupHead, isUnitHeadPair, settleKept, type Kept } from "./keep.js"
+import { canFillInLabel, isGroupName, keepReason, isBlankBelow, isBlankSlot, isGroupHeadBelow, isStackedHead, isPairOverBody, notUnderHead, isHeadPair, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
 import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, isOthersSign, isNextSigner, ANNOTATION_BLANK_RE, ANNOTATION_ONLY_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, inCellSlot, numberSlot, bareNumber, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
 import type { FormField } from "../types.js"
 
 import {
-  scanSectionXml, buildParagraphSplices, buildRangeSplices, applySplices, paraTText, paraTextPureT,
+  scanSectionXml, buildParagraphSplices, buildRangeSplices, applySplices, paraTText, paraTextPureT, shownText,
   changedLinesegRemovalSplices, findElementEnd, decodeXmlEntities, paraTCharMap, buildMappedRangeSplices,
   type ScanParagraph, type ScanCell, type ScanTable, type SectionScan, type SpliceEdit,
 } from "../roundtrip/source-map.js"
@@ -140,9 +140,11 @@ export async function fillHwpx(
 
   const scans = sectionPaths.map((p, si) => scanSectionXml(sectionXmls.get(p)!, si))
   /** 라벨/값 판정용 칸 글: 글상자를 빼고 문단을 구분자 없이 잇는다(v3.0 extractCellText 와 같다). 자간 맞춤용 빈칸 여럿은 읽은 글(IR)처럼 하나로 본다:
+   *  줄 앞뒤 빈칸도 뺀다: "과징금 ⏎또는 ⏎과태료⏎(원)" 이 세 어절로 보여 두 단 머리가 풀리고 "사건번호" 값이 옆 머리를 덮었다.
+   *  겹쳐 쓴 번호("⑫" = 원 안에 12)도 읽은 글처럼 넣는다: 빠뜨리면 번호 붙은 옆 머리를 값 칸으로 보았다.
    *  종전엔 빈칸까지 세어 30자가 넘는 이름표("주소      (전화번호       )")를 이름표로 못 읽었다. 칸마다 열 번쯤 보므로 한 번만 만들어 적어 둔다 */
   const cellText = (cell: ScanCell, xml: string): string =>
-    (cell.text ??= joinLines(cell.paragraphs.filter(p => !p.inTextbox).map(p => paraTText(p, xml) ?? p.text).join("\n")).replace(/ {2,}/g, " "))
+    (cell.text ??= readableText(joinLines(cell.paragraphs.filter(p => !p.inTextbox).map(p => p.drawn ? shownText(p) : paraTText(p, xml) ?? p.text).join("\n").replace(/ *\n */g, "\n")).replace(/ {2,}/g, " ")))
   // 문서에 이름이 꼭 같은 칸·인라인 이름표가 있는 키는 앞부분 맞춤을 하지 않는다 (52차). 모든 섹션을 먼저 훑는다
   for (let si = 0; si < scans.length; si++) {
     const xml = sectionXmls.get(sectionPaths[si])!
@@ -257,7 +259,8 @@ export async function fillHwpx(
 
     // 표 수집 — 문서 순서 DFS (중첩표 + 머리말 등 ctrl 내부 고아 표 포함)
     const allTables = collectAllTables(scan)
-    const process = processChartScan(scan, cellLabelText)
+    // 전용 글자 화살표는 그대로 본다: 표준 화살표로 바꾸면 "편입되는 지역 → 편입받는 지역" 입력란 줄이 절차 그림이 된다 (processChartMap 과 같다)
+    const process = processChartScan(scan, cell => cellLines(cell).join("\n"))
     /** 값을 쓴 칸의 격자 좌표 — 칸 주소가 없으면 스캔 순번으로 */
     const targetOf = (table: ScanTable, cell: ScanCell, rowIdx: number, colIdx: number) =>
       ({ table: tableNo.get(table)!, row: cell.rowAddr ?? rowIdx, col: cell.colAddr ?? colIdx })
@@ -340,7 +343,7 @@ export async function fillHwpx(
      *  스칼라는 첫 등장만 (설계자·시공자 칸의 같은 라벨은 남의 칸) */
     const fillInLabelCell = (table: ScanTable, cell: ScanCell, labelText: string, key: string, rowIdx: number, colIdx: number): void => {
       // 넓은 칸(두 칸 이상)이거나 행의 오른쪽 끝 칸: 「인적사항」 옆 「성명(법인명 또는 사업자명)」처럼 이름만 있는 끝 칸은 이름 뒤가 값 자리다
-      if (cell.colSpan < 2 && !(isRightmost(colsOf(table), cell) && hasRowHead(besideOf(table), cell, t => isLabelCell(t)))) return
+      if (cell.colSpan < 2 && !(isRightmost(colsOf(table), cell) && hasRowHead(besideOf(table), cell, c => isLabelCell(cellLabelText(c))))) return
       if (key !== normalizeLabel(labelText) && key !== labelBase(labelText)) return // 이름이 앞부분만 같은 칸 안에는 쓰지 않는다 (52차)
       if (!cursor.isArray(key) && matchedLabels.has(key)) return
       const paras = cell.paragraphs.filter(p => !p.inTextbox && matchText(p).trim())
@@ -406,10 +409,11 @@ export async function fillHwpx(
     }
     // ── 전략 1 + 2: 표 단위 인터리브 (v3.0 DOM 버전과 동일 순서) ──
     for (const table of allTables) {
+      const spans = (row: ScanCell[]) => row.map(c => ({ text: cellLabelText(c), colSpan: c.colSpan }))
       const firstRowAllLabels = table.rows.length >= 2 && table.rows[0].length > 0 && table.rows[0].every(cell => {
         const t = cellLabelText(cell).trim()
         return t.length > 0 && t.length <= 20 && isLabelCell(t)
-      })
+      }) && !isPairOverBody(spans(table.rows[0]), spans(table.rows[1]))
       // 열 머리 행: 라벨이 위, 값이 아래 (표 가운데 구역마다 머리 행이 다시 나오는 신청서·왼쪽 구역 라벨 rowSpan 포함).
       // 인식(extractFormSchema)과 같은 규칙. 이 행은 옆 칸으로 채우지 않는다: 옆 칸은 다음 머리다
       const headerRows = new Set<number>()
@@ -514,7 +518,12 @@ export async function fillHwpx(
           const subCells = lc.rowAddr !== undefined && vr !== undefined && vcol !== undefined && vr + valueCell.rowSpan < lc.rowAddr + lc.rowSpan
             ? Array.from({ length: valueCell.colSpan }, (_, k) => table.cellByAnchor.get(`${vr + valueCell.rowSpan},${vcol + k}`)).filter((c): c is ScanCell => !!c)
             : []
-          const reason = keepReason(cellLines(valueCell), !named, !!below && below.colSpan === lc.colSpan && isBlankBelow(cellLines(below)), isGroupHeadBelow(subCells.map(cellLabelText)) || isUnitHeadPair(labelText, valueText))
+          const stacked: Array<[string, string | undefined]> = [[valueText, afterCell && cellLabelText(afterCell)]]
+          for (let rr = (vr ?? NaN) + valueCell.rowSpan; rr < (lc.rowAddr ?? NaN) + lc.rowSpan; rr++) {
+            const head = table.cellByAnchor.get(`${rr},${vcol}`), next = head && table.cellByAnchor.get(`${rr},${vcol! + head.colSpan}`)
+            if (head) stacked.push([cellLabelText(head), next && cellLabelText(next)])
+          }
+          const reason = keepReason(cellLines(valueCell), !named, !!below && below.colSpan === lc.colSpan && isBlankBelow(cellLines(below)), isGroupHeadBelow(subCells.map(cellLabelText)) || isHeadPair(labelText, valueText) || (!cursor.isArray(matchKey) && isStackedHead(stacked)))
           if (reason) {
             kept.push({ key: matchKey, label: labelText, text: valueText, reason, where: "옆", target: targetOf(table, valueCell, rowIdx, colIdx + 1) })
             continue
@@ -584,7 +593,8 @@ export async function fillHwpx(
       if (firstRowAllLabels) verticalRows.add(0)
       for (const h of [...verticalRows].sort((a, b) => a - b)) {
         if (inProcess(h)) continue
-        const headerCells = [...(spanHeads.get(h) ?? []), ...table.rows[h]].sort((a, b) => (a.colAddr ?? 0) - (b.colAddr ?? 0))
+        // 여러 행에 걸친 왼쪽 행 머리("가구원")는 이 줄의 열 머리가 아니다: 종전엔 표 아래의 "…교육지원을 신청합니다." 문장을 그 값으로 덮었다
+        const headerCells = [...(spanHeads.get(h) ?? []), ...table.rows[h].filter(c => c.rowSpan <= 1 || !headerRows.has(h))].sort((a, b) => (a.colAddr ?? 0) - (b.colAddr ?? 0))
         /** 이 머리 행에서 값 이름과 꼭 맞는 머리: 있으면 앞부분만 같은 머리("위원" 값의 "위원장")에는 쓰지 않는다 */
         const exactHeads = new Set(headerCells.map(c => normalizeLabel(cellLabelText(c))))
         /** 스칼라 키가 이미 첫 데이터 칸을 본 열: 그 칸이 줄 이름표("고등학교")라 못 썼어도 아래 행으로 내려가지 않는다 */
@@ -608,8 +618,8 @@ export async function fillHwpx(
               kept.push({ key: matchKey, label: cellLabelText(headerCells[colIdx]), text: boxes.join(" "), reason: "box", where: "아래", target: targetOf(table, dataCell, rowIdx, dataCells.indexOf(dataCell)) })
               continue
             }
-            const why = isUnderGroupHead(headerCells[colIdx].colSpan, dataCell.colSpan, cellLines(dataCell)) ? "head"
-              : keepReason(cellLines(dataCell), matchKey !== headerLabel && matchKey !== labelBase(cellLabelText(headerCells[colIdx])))
+            const why = notUnderHead(headerCells[colIdx].colSpan, dataCell.colSpan, cellLines(dataCell))
+              ?? keepReason(cellLines(dataCell), matchKey !== headerLabel && matchKey !== labelBase(cellLabelText(headerCells[colIdx])))
             if (why) {
               kept.push({ key: matchKey, label: cellLabelText(headerCells[colIdx]), text: cellLabelText(dataCell), reason: why, where: "아래", target: targetOf(table, dataCell, rowIdx, dataCells.indexOf(dataCell)) })
               continue
@@ -927,7 +937,7 @@ function edgeNeighbors(table: ScanTable, cols: number): EdgeNeighbors {
 
 /** 왼쪽 바로 옆(같은 행을 덮는) 칸이 여러 행·여러 칸에 걸친 행 머리 이름표인가 (「인적사항」 · 「설치자」). cell 은 너비 한 칸의 오른쪽 끝 칸.
  *  칸이 겹친 표(tidy 아님)면 문서에서 앞선 칸을 본다 */
-function hasRowHead({ cells, tidy }: EdgeNeighbors, cell: ScanCell, isLabel: (text: string) => boolean): boolean {
+function hasRowHead({ cells, tidy }: EdgeNeighbors, cell: ScanCell, isLabel: (cell: ScanCell) => boolean): boolean {
   const r = cell.rowAddr
   if (r === undefined || !cell.colAddr) return false
   const covers = (c: ScanCell): boolean => c.rowAddr! <= r && r < c.rowAddr! + c.rowSpan
@@ -935,7 +945,7 @@ function hasRowHead({ cells, tidy }: EdgeNeighbors, cell: ScanCell, isLabel: (te
   while (lo < hi) { const mid = (lo + hi) >> 1; if (cells[mid].rowAddr! <= r) lo = mid + 1; else hi = mid }
   const h = tidy ? cells[lo - 1] : cells.find(covers)
   if (!h || !covers(h)) return false
-  return (h.rowSpan > 1 || h.colSpan > 1) && isLabel(h.paragraphs.filter(p => !p.inTextbox).map(p => p.text).join(""))
+  return (h.rowSpan > 1 || h.colSpan > 1) && isLabel(h)
 }
 
 /** 행의 오른쪽 끝 칸인가 (표 열 수 = 칸 주소 + 너비의 최댓값) */

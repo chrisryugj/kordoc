@@ -4,7 +4,7 @@ import type { IRBlock, IRCell, IRTable, FormField } from "../types.js"
 import { isLabelCell, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, columnHeaderMap, isUnitLabelBeside, singleColumnHeads, isInCellLabelRow, inCellLabel, gridTexts, coveredGrid, joinedText, IMAGE_ONLY_RE } from "./recognize.js"
 import { processChartMap } from "./process-chart.js"
 import { cellTextBlocks, setBlockText, writeCellBlocks } from "./ir-text.js"
-import { canFillInLabel, isGroupName, keepReason, isBlankBelow, isBlankSlot, isGroupHeadBelow, isUnderGroupHead, isUnitHeadPair, settleKept, type Kept } from "./keep.js"
+import { canFillInLabel, isGroupName, keepReason, isBlankBelow, isBlankSlot, isGroupHeadBelow, isStackedHead, isPairOverBody, notUnderHead, isHeadPair, settleKept, type Kept } from "./keep.js"
 import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, isExplainedLabel, isOthersSign, isNextSigner, ANNOTATION_BLANK_RE, ANNOTATION_ONLY_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, inCellSlot, numberSlot, bareNumber, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite, type PatternFilled, type ValueSlot } from "./match.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { escapeLiteralDollar } from "../table/builder.js"
@@ -269,7 +269,9 @@ function coveredPositions(table: IRTable): Set<string> {
 
 /** 첫 행이 전부 이름표인가. 병합에 덮인 자리는 칸이 아니다: 종전엔 덮인 자리의 빈 글 때문에 2단 머리 표("부서명 | 설치 실적(3칸)")를 머리로 못 읽었다 */
 function isLabelHeadRow(table: IRTable, covered: Set<string>): boolean {
-  const anchors = table.cells[0]?.filter((cell, c) => cell && !covered.has(`0,${c}`)) ?? []
+  const [anchors, second] = [0, 1].map(r => table.cells[r]?.filter((cell, c) => cell && !covered.has(`${r},${c}`)) ?? [])
+  const spans = (cells: IRCell[]) => cells.map(cell => ({ text: joinedText(cell), colSpan: cell.colSpan }))
+  if (isPairOverBody(spans(anchors), spans(second))) return false
   return table.rows >= 2 && anchors.length > 0 && anchors.every(cell => {
     const t = joinedText(cell).trim()
     return t.length > 0 && t.length <= 20 && isLabelCell(t)
@@ -400,7 +402,13 @@ function fillTable(
       // 덮지 않을 자리: 이름이 앞부분만 같은 칸의 글, 아래가 값 자리인 이름표 옆 머리, 묶음 머리 (52차, filler-hwpx 와 같다)
       const below = covered.has(`${r + labelCell.rowSpan},${c}`) ? undefined : table.cells[r + labelCell.rowSpan]?.[c]
       const subTexts = valueCell.rowSpan < labelCell.rowSpan ? startsIn(r + valueCell.rowSpan, vc, valueCell.colSpan) : []
-      const reason = keepReason(valueCell.text.split("\n"), !named, !!below && below.colSpan === labelCell.colSpan && (IMAGE_ONLY_RE.test(below.text.trim()) || isBlankBelow(below.text.split("\n"))), isGroupHeadBelow(subTexts) || isUnitHeadPair(labelText, valueText))
+      const stacked: Array<[string, string | undefined]> = [[valueText, after]]
+      for (let rr = r + valueCell.rowSpan; rr < Math.min(r + labelCell.rowSpan, table.rows); rr++) {
+        if (covered.has(`${rr},${vc}`)) continue
+        const next = startsIn(rr, vc + (table.cells[rr]?.[vc]?.colSpan ?? 1), 1)[0]
+        stacked.push([joinedText(table.cells[rr]?.[vc]), next])
+      }
+      const reason = keepReason(valueCell.text.split("\n"), !named, !!below && below.colSpan === labelCell.colSpan && (IMAGE_ONLY_RE.test(below.text.trim()) || isBlankBelow(below.text.split("\n"))), isGroupHeadBelow(subTexts) || isHeadPair(labelText, valueText) || (!values.isArray(matchKey) && isStackedHead(stacked)))
       if (reason) { kept.push({ key: matchKey, label: labelCell.text, text: valueCell.text, reason, where: "옆", target: { table: tableIndex, row: r, col: vc } }); continue }
 
       const newValue = values.consume(matchKey)
@@ -447,8 +455,8 @@ function fillTable(
         if (!values.isArray(matchKey) && (matchedLabels.has(matchKey) || scalarSeen.has(c))) continue
         if (!values.isArray(matchKey)) scalarSeen.add(c)
         if (isForeignLabel(joinedText(valueCell), values)) continue
-        const why = isUnderGroupHead(headerCell.colSpan, valueCell.colSpan, valueCell.text.split("\n")) ? "head"
-          : keepReason(valueCell.text.split("\n"), matchKey !== headerLabel && matchKey !== labelBase(headerText))
+        const why = notUnderHead(headerCell.colSpan, valueCell.colSpan, valueCell.text.split("\n"))
+          ?? keepReason(valueCell.text.split("\n"), matchKey !== headerLabel && matchKey !== labelBase(headerText))
         if (why) { kept.push({ key: matchKey, label: headerCell.text, text: valueCell.text, reason: why, where: "아래", target: { table: tableIndex, row: r, col: c } }); continue }
         const newValue = values.consume(matchKey)
         if (newValue === undefined) continue // 배열 값 소진
@@ -485,8 +493,8 @@ function fillTable(
         if (!values.isArray(matchKey) && (matchedLabels.has(matchKey) || scalarSeen.has(c))) continue
         if (!values.isArray(matchKey)) scalarSeen.add(c)
         if (isForeignLabel(joinedText(valueCell), values)) continue
-        const why = isUnderGroupHead(headerCell.colSpan, valueCell.colSpan, valueCell.text.split("\n")) ? "head"
-          : keepReason(valueCell.text.split("\n"), matchKey !== headerLabel && matchKey !== labelBase(headerText))
+        const why = notUnderHead(headerCell.colSpan, valueCell.colSpan, valueCell.text.split("\n"))
+          ?? keepReason(valueCell.text.split("\n"), matchKey !== headerLabel && matchKey !== labelBase(headerText))
         if (why) { kept.push({ key: matchKey, label: headerCell.text, text: valueCell.text, reason: why, where: "아래", target: { table: tableIndex, row: r, col: c } }); continue }
 
         const newValue = values.consume(matchKey)

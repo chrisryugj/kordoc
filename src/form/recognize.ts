@@ -3,6 +3,8 @@
 import type { IRBlock, IRCell, IRTable, FormField, FormResult } from "../types.js"
 import { scanInlineSegments, signSlot, normalizeLabel, isAllLabelRow, isFilledPairs, isKeywordLabel, labelBase, pairValueCells, inCellSlot, isUnitOnly, CELL_COLON_RE } from "./match.js"
 import { processChartMap } from "./process-chart.js"
+import { mapPuaText } from "../shared/pua.js"
+import { sanitizePua } from "../table/md-escape.js"
 
 /** 한국 공문서 필드 라벨 키워드 */
 export const LABEL_KEYWORDS = new Set([
@@ -31,8 +33,8 @@ const ENGLISH_LABEL_WORDS = new Set([
 ])
 const ENGLISH_STOPWORDS = new Set(["of", "the", "and", "or", "in"])
 
-/** 수량/단위 값 형태 — "6개월"·"1억원"·"5백만원"·"2026년" 등은 라벨이 아님 */
-const NUMERIC_VALUE_RE = /^제?\d+(?:[.,]\d+)*[십백천만억조]*(?:원|명|건|개|회|부|매|장|점|호|번|년|월|일|시|분|초|개월|주년|차례|퍼센트)?$/
+/** 수량/단위 값 형태 — "6개월"·"1억원"·"5백만원"·"2026년"·"총 844 백만원" 등은 라벨이 아님 */
+const NUMERIC_VALUE_RE = /^[제총약]?\d+(?:[.,]\d+)*[십백천만억조]*(?:원|명|건|개|회|부|매|장|점|호|번|년|월|일|시|분|초|개월|주년|차례|퍼센트)?$/
 
 /** 서술형 문장 어미 — 셀에 든 안내 문구를 라벨로 오인하지 않기 위한 컷 */
 const SENTENCE_ENDING_RE = /(?:입니다|합니다|습니다|하세요|십시오|시오|바랍니다|바람|할 것|할것|하며|하고|한다|된다|됨|음|임)$/
@@ -43,8 +45,15 @@ function isSentenceEnding(text: string): boolean {
   return SENTENCE_ENDING_RE.test(text) && !/^[가-힣]{1,2}임$/.test(text.replace(/\s/g, ""))
 }
 
-/** 서식 항목 번호(원문자 ①~⑳·㉠·㉮): 이름·값 글은 이것으로 시작하지 않는다 */
-const LEADING_ITEM_NO_RE = /^[\u2460-\u2473\u3260-\u326d\u326e-\u327b]\s*/
+const PUA_RE = /[\u{E000}-\u{F8FF}\u{F0000}-\u{FFFFD}]/u
+/** 한컴 전용 글자(두 자리 번호 조각·Wingdings 네모)를 표준 글자로 바꾼 글("㉖ 발행 번호"·"☑"). 종전엔 깨진 글자째로 보아 번호 붙은 옆 이름표를 값으로
+ *  덮었다. 표에 없는 글자("▼" 같은 순서도 화살표)는 둔다: 지우면 인쇄된 칸이 빈 값 칸으로 보인다 */
+export const readableText = (text: string): string => PUA_RE.test(text) ? mapPuaText(text) : text
+/** 이름표를 마크다운과 같은 글로: 표에 없는 전용 글자는 뺀다 */
+export const readableLabel = (text: string): string => PUA_RE.test(text) ? sanitizePua(text) : text
+
+/** 서식 항목 번호(원문자 ①~㊿·㉠·㉮): 이름·값 글은 이것으로 시작하지 않는다 */
+const LEADING_ITEM_NO_RE = /^[\u2460-\u2473\u3251-\u325f\u3260-\u326d\u326e-\u327b\u32b1-\u32bf]\s*/
 
 /** 원문자 번호 항목명 머리 칸("④ 업무비중(%)"). "② ∼ ⑥ (생 략)"·"②ㆍ③" 같은 대비표 범위 표기는 아니다 */
 export function isItemHead(text: string): boolean {
@@ -283,6 +292,7 @@ export function extractFormFields(blocks: IRBlock[]): FormResult {
     }
   }
 
+  for (const f of fields) f.label = readableLabel(f.label)
   const confidence = totalTables > 0 ? formTables / totalTables : (fields.length > 0 ? 0.3 : 0)
   return { fields, confidence: Math.min(confidence, 1) }
 }
@@ -321,7 +331,7 @@ export function coveredGrid(table: IRTable): boolean[][] {
 
 /** 이름표 판정용 칸 글: 칸 안 줄바꿈·첨자 태그·IR 이스케이프를 빼고 이은 글. HWPX 채우기(cellText)와 같다. 종전엔 IR 쪽만 줄바꿈째로 보아 "행동강령\n책임관\n확 인" 같은
  *  머리가 이름표가 아니게 되고, 그 행이 머리 행에서 빠져 옆 머리("제공받은금품등")를 값으로 덮었다 */
-export const joinedText = (cell: IRCell | undefined): string => joinLines((cell?.text ?? "").replace(/(?<!\\)<\/?su[bp]>|\\(?=[$<])/g, ""))
+export const joinedText = (cell: IRCell | undefined): string => readableText(joinLines((cell?.text ?? "").replace(/(?<!\\)<\/?su[bp]>|\\(?=[$<])/g, "")))
 /** 칸 안 줄을 구분자 없이 잇는다("주민등록\n번호"). "또는"·"및" 뒤는 낱말이 바뀌는 자리라 띄운다: 붙이면 "업무보조원 또는\n전산요원" 이 두 어절 이름표로 보였다 */
 export const joinLines = (text: string): string => text.replace(/(또는|및)\s*\n/g, "$1 ").replace(/\n/g, "")
 
@@ -392,7 +402,7 @@ export function columnHeaderMap(table: IRTable): { heads: Map<number, Map<number
 /** 번호 하나 붙은 항목명 칸("② 결론 카드"): 값 자리가 아니다. 번호가 여럿이면 고르는 선택지("①필 ②미필 ③면제")라 값이다.
  *  괄호 안 번호는 계산식이 가리키는 다른 항목이라 세지 않는다("⑦ 공단부담 총액 (②+⑤)") */
 function isLoneItemHead(text: string): boolean {
-  return isItemHead(text) && (text.replace(/[(（][^)）]*[)）]/g, "").match(/[\u2460-\u2473\u3260-\u327b]/g)?.length ?? 0) === 1
+  return isItemHead(text) && (text.replace(/[(（][^)）]*[)）]/g, "").match(/[\u2460-\u2473\u3251-\u327b\u32b1-\u32bf]/g)?.length ?? 0) === 1
 }
 
 /** 그림만 든 칸 글("![image](image_006.jpg)") */

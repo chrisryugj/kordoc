@@ -157,6 +157,63 @@ describe("채우기 두 경로가 같은 칸에 쓴다", () => {
       ["0:0,1 갑", "0:1,1 성명 갑 (서명 또는 인)"], "이름 칸을 채운 뒤 서명란에도 적는다")
   })
 
+  it("왼쪽 행 머리(\"가구원\")의 값이 표 아래의 인쇄된 문장을 덮지 않는다", async () => {
+    const md = table(td("구분") + td("내용", 'colspan="3"'), td("가구원", 'rowspan="3"') + td("관계") + td("성명") + td("직업"), td() + td() + td(), td() + td() + td(),
+      td("위와 같이 교육지원을 신청합니다.", 'colspan="4"'))
+    assert.match((await fill(md, { 가구원: "갑" })).text, /위와 같이 교육지원을 신청합니다/)
+    assert.deepEqual((await fill(md, { 직업: "을" })).at, ["0:2,3 을"])
+  })
+
+  it("줄 끝에 빈칸이 있는 두 단 머리(\"과징금 ⏎또는 ⏎과태료⏎(원)\")도 아래 칸에 적는다", async () => {
+    const rows = [td("사건 처리 자료", 'colspan="6"'), td("피심인", 'colspan="2"') + ["사건번호", "과징금<br>또는<br>과태료<br>(원)", "접수일", "비고"].map(t => td(t, 'rowspan="2"')).join(""), td("상호") + td("등록번호"), td().repeat(6)]
+    const spaced = (xml: string): string => xml.replace("과징금", "과징금 ").replace("또는", "또는 ")
+    assert.deepEqual((await fill(table(...rows), { 사건번호: "갑", 접수일: "을", 비고: "병" }, spaced)).at, ["0:3,2 갑", "0:3,4 을", "0:3,5 병"])
+  })
+
+  it("한컴 전용 글자로 적힌 두 자리 번호(\"㉖\")도 이름표 번호로 읽고, 입력란 이름은 표준 글자로 낸다", async () => {
+    const pua = (xml: string): string => xml.replace("㉖", "\u{F028A}\u{F0298}").replace("㉗", "\u{F028A}\u{F0299}")
+    const md = table(td("㉖ 발행 번호") + td("㉗ 양도소득금액"), td("㉘ 비고") + td())
+    const src = await parse(await edit(await markdownToHwpx(md), pua), KEEP)
+    assert.ok(src.success)
+    assert.ok(!extractFormFields(src.blocks).fields.some(f => /[\u{E000}-\u{F8FF}\u{F0000}-\u{10FFFF}]/u.test(f.label)))
+    assert.deepEqual((await fill(md, { "㉘ 비고": "갑" }, pua)).at, ["0:1,1 갑"])
+    assert.ok(!(await fill(md, { "㉖ 발행 번호": "갑" }, pua)).at.some(x => x.startsWith("0:0,1")), "옆 이름표를 덮지 않는다")
+  })
+
+  it("묶음 이름(\"소요 재원\") 옆에 하위 이름표가 세로로 놓이고 그 옆에 값이 적혀 있으면 하위 이름표를 덮지 않는다", async () => {
+    const md = table(td("구분") + td("내용", 'colspan="2"'), td("소요<br>재원", 'rowspan="3"') + td("총규모") + td("총 844 백만원"), td("재원별 규모") + td("□ 국비 ☑ 시·도"), td("집행 방식") + td("직접 수행, 위탁 병행"))
+    assert.deepEqual((await fill(md, { "소요 재원": "갑" })).at, [])
+    assert.deepEqual((await fill(md, { 총규모: "을" })).at, ["0:1,2 을"])
+    // 이름이 적힌 명단("참석자" 2행 | "가온" · "나래")은 배열 값으로 다시 채운다
+    const list = table(td("참석자", 'rowspan="2"') + td("홍길동") + td("010-0000-0001"), td("성춘향") + td("010-0000-0002"))
+    assert.equal((await fill(list, { 참석자: ["임꺽정", "장길산"] })).at[0], "0:0,1 임꺽정")
+  })
+
+  it("\"카테고리 | 구정소식\" 아래 표 폭 전체에 원고가 적힌 서식은 옆 칸에 쓰고 원고를 덮지 않는다", async () => {
+    const body = td("□ 상자텃밭 회수 안내<br>○ 사업내용: 보급된 상자텃밭을 무상으로 회수<br>○ 문의: 공원녹지과", 'colspan="2"')
+    assert.deepEqual((await fill(table(td("카테고리") + td("구정소식"), body), { 카테고리: "문화교육" })).at, ["0:0,1 문화교육"])
+    // 옆 칸이 다른 이름표면 옆도 아래 원고도 덮지 않는다
+    assert.deepEqual((await fill(table(td("신청인") + td("대표자"), body), { 신청인: "갑" })).at, [])
+    // 아래 행이 열마다 나뉘거나 비어 있으면 종전처럼 열 머리다
+    assert.deepEqual((await fill(table(td("카테고리") + td("구정소식"), td("가") + td("나")), { 카테고리: "갑" })).at, ["0:1,0 갑"])
+  })
+
+  it("겹쳐 쓴 번호가 붙은 옆 머리(\"⑳ 신고일\")를 값으로 덮지 않는다", async () => {
+    const md = table(td("구분") + td("양도자산 내역", 'colspan="2"') + td("번호 신고ㆍ결정ㆍ경정일"), td("당초") + td("양도일") + td("소재지") + td())
+    const drawn = (xml: string): string => xml.replace("번호 신고", '</hp:t><hp:compose circleType="SHAPE_CIRCLE" charSz="0" composeType="SPREAD" composeText="20"/><hp:t>신고')
+    const src = await edit(await markdownToHwpx(md), drawn), shown = await parse(src, KEEP)
+    assert.ok(shown.success && JSON.stringify(shown.blocks).includes("⑳신고"), "겹친 번호가 읽힌다")
+    assert.deepEqual((await fill(md, { "양도자산 내역": "갑" }, drawn)).at, [])
+    const items = table(td("구분") + td("㉝ 가산세 계") + td("㉞ 기신고ㆍ결정ㆍ경정 세액"), td("당초") + td("10") + td("20"), td("수정") + td("30") + td("40"))
+    assert.ok(!(await fill(items, { "㉝ 가산세 계": "갑" })).at.some(x => x.startsWith("0:0,2")), "옆 번호 항목명을 덮지 않는다")
+  })
+
+  it("자간을 넓게 띄운 \"성명        (서명 또는 인)\" 칸 오른쪽 끝의 \"주민등록번호\" 칸에도 이름 뒤에 적는다", async () => {
+    const md = table(td("1", 'rowspan="2"') + td("성명<br>(서명 또는 인)", 'colspan="2"') + td("주민등록번호"), td("주소", 'colspan="3"'))
+    const wide = (xml: string): string => xml.replace("(서명 또는 인)", " ".repeat(40) + "(서명 또는 인)")
+    assert.deepEqual((await fill(md, { 주민등록번호: "갑" }, wide)).at, ["0:0,3 주민등록번호 갑"])
+  })
+
   it("쌍점 없는 \"성 명 (인)\" 칸은 이름을 두고 그 뒤에 적는다", async () => {
     assert.deepEqual((await fill(table(td("확인자") + td("성 명 (인)"), td("비고") + td("")), { 확인자: "갑" })).at, ["0:0,1 성 명 갑 (인)"])
   })

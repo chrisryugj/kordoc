@@ -1,6 +1,6 @@
 /** 값 칸을 덮지 않을 자리 판정 (52차): 이름이 앞부분만 같은 칸·다른 칸의 이름인 칸. filler.ts·filler-hwpx.ts 공용 */
 
-import { isBlankValue, isChoiceText, isDatePlaceholder, isLabelCell } from "./recognize.js"
+import { isBlankValue, isChoiceText, isDatePlaceholder, isItemHead, isLabelCell, readableText } from "./recognize.js"
 import { cellValueSlot, isKeywordLabel, normalizeLabel, signSlot, type FillInput } from "./match.js"
 import type { FormField } from "../types.js"
 
@@ -15,8 +15,8 @@ export function isBlankSlot(lines: string[]): boolean {
 }
 
 /** 덮지 않아 넣지 못한 자리 (52차): fuzzy 는 이름이 앞부분만 같은 칸, head 는 다른 칸의 이름인 칸, note 는 안내 글(※)만 든 칸,
- *  form 은 빈 이름표·날인 줄이 든 여러 줄 칸, choice 는 고르기 표지(□·○·[ ], 이미 고른 ☑·[√] 포함)만 든 칸, box 는 양식 선택 상자·라디오 단추 개체가 든 칸(HWPX) */
-export interface Kept { key: string; label: string; text: string; reason: "fuzzy" | "head" | "note" | "form" | "choice" | "box"; where: "옆" | "아래" | "뒤"; target?: FormField["target"] }
+ *  wide 는 머리보다 넓은 아래 칸의 글, form 은 빈 이름표·날인 줄이 든 여러 줄 칸, choice 는 고르기 표지(□·○·[ ], 이미 고른 ☑·[√] 포함)만 든 칸, box 는 양식 선택 상자·라디오 단추 개체가 든 칸(HWPX) */
+export interface Kept { key: string; label: string; text: string; reason: "fuzzy" | "head" | "wide" | "note" | "form" | "choice" | "box"; where: "옆" | "아래" | "뒤"; target?: FormField["target"] }
 
 /** 다른 칸의 머리글: "교육시간 (단위: 시간)"·"1일 과징금(단위: 원)" */
 const UNIT_HEAD_RE = /^[^()（）]{1,20}[(（]\s*단위\s*[:：][^()（）]*[)）]$/
@@ -47,13 +47,13 @@ function hasFormLine(live: string[]): boolean {
  */
 export function keepReason(valueLines: string[], fuzzy: boolean, belowBlank = false, groupHead = false): Kept["reason"] | undefined {
   if (isBlankSlot(valueLines)) return undefined
-  const live = valueLines.filter(l => l.trim())
+  const live = valueLines.filter(l => l.trim()).map(readableText)
   if (live.every(l => /^\s*※/.test(l))) return "note"
   if (isChoiceText(live.join("\n"))) return "choice"
   if (UNIT_HEAD_RE.test(live.join(" ").trim())) return "head"
   if (hasFormLine(live)) return "form"
   if (fuzzy) return "fuzzy"
-  return (belowBlank || groupHead) && isLabelCell(valueLines.join(" ")) ? "head" : undefined
+  return groupHead || (belowBlank && isLabelCell(valueLines.join(" "))) ? "head" : undefined
 }
 
 /** 이름표 바로 아래 칸이 빈 값 칸인가. "결재일시 :" 처럼 쌍점으로 끝나는 칸은 빈 값 칸이 아니라 다음 이름표다: 종전엔 "문서번호 : | 인사과-34438" 의
@@ -66,11 +66,18 @@ export function isGroupHeadBelow(subTexts: string[]): boolean {
   return subTexts.length >= 2 && subTexts.every(t => t.trim() !== "" && isLabelCell(t))
 }
 
+/** 여러 행에 걸친 이름표 옆에 이름표가 세로로 놓이고([글, 오른쪽 칸 글] 줄마다) 그 오른쪽이 모두 값이면 하위 이름표다("소요 재원" 3행 | "총규모" · "재원별 규모" |
+ *  "총 844 백만원" · "□ 국비 …"). 종전엔 "소요 재원" 값이 "총규모" 를 덮었다 */
+export const isStackedHead = (rows: Array<[string, string | undefined]>): boolean =>
+  rows.length >= 2 && rows.every(([head, value]) => isLabelCell(head) && !!value?.trim() && !isLabelCell(value))
+
 /** 이름 끝의 한글 단위 괄호("(명)"·"(억 원)") */
 const UNIT_END_RE = /[(（]\s*(?:단위\s*[:：]\s*)?(?:[십백천만억조]*\s*원|명|개|건|회|대|부|점|가구|세대)\s*[)）]$/
 
-/** 이름표와 옆 칸이 둘 다 단위 괄호로 끝나면 열 머리가 나란히 놓인 것이다("소화기(개) | 단독경보형 감지기(개)"). 옆 칸은 값 자리가 아니다 */
-export const isUnitHeadPair = (label: string, beside: string): boolean => UNIT_END_RE.test(label.trim()) && UNIT_END_RE.test(beside.trim())
+/** 이름표와 옆 칸이 둘 다 단위 괄호로 끝나거나("소화기(개) | 단독경보형 감지기(개)") 둘 다 번호 항목명이면("㉝ 가산세 계 | ㉞ 기신고ㆍ결정ㆍ경정 세액") 열 머리가
+ *  나란히 놓인 것이다. 옆 칸은 값 자리가 아니다 */
+export const isHeadPair = (label: string, beside: string): boolean =>
+  (UNIT_END_RE.test(label.trim()) && UNIT_END_RE.test(beside.trim())) || (isItemHead(label) && isItemHead(beside))
 
 /** 덮지 않아 넣지 못한 키를 경고로 알린다. 그 키를 다른 칸에 넣었으면 알리지 않는다 */
 export function settleKept(kept: Kept[], matchedLabels: Set<string>, originalValues: Record<string, FillInput>, warnings: string[]): void {
@@ -91,6 +98,8 @@ export function settleKept(kept: Kept[], matchedLabels: Set<string>, originalVal
     const name = original.get(k.key) ?? k.key
     warnings.push(k.reason === "fuzzy"
       ? `입력 "${name}" 의 값은 넣지 않았습니다: 이름이 앞부분만 같은 칸 "${label}" ${k.where} 자리(${at})는 글이 든 다른 칸이라 덮지 않았습니다. 넣을 칸 이름을 문서에 적힌 그대로 주세요`
+      : k.reason === "wide"
+        ? `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 여러 열에 걸친 칸의 글이라 덮지 않았습니다`
       : k.reason === "note"
         ? `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 안내 글(※)만 든 칸이라 덮지 않았습니다`
         : k.reason === "form"
@@ -121,5 +130,14 @@ export const isGroupName = (label: Span, first: boolean, beside: Span, text: str
 
 /** 열 머리보다 좁은 아래 칸에 글이 있으면 그 칸은 묶음 머리("공동구매 현황" 3칸)의 하위 머리("총 가구수" · "소화기(개)")다. 값 자리가 아니다.
  *  종전엔 묶음 머리 값이 첫 하위 머리를 덮었다. 빈 칸이나 시각·날짜("일시" 아래 "10:00~10:05"·"8.27(목)")면 쓴다 */
-export const isUnderGroupHead = (headSpan: number, cellSpan: number, lines: string[]): boolean =>
+const isUnderGroupHead = (headSpan: number, cellSpan: number, lines: string[]): boolean =>
   cellSpan < headSpan && !isBlankSlot(lines) && !/^\s*\d{1,2}(?::\d{2}|\.\s?\d{1,2})/.test(lines.join(""))
+
+/** 열 머리 아래 칸이 그 머리의 값 자리가 아닌 이유. 머리보다 넓은 칸의 글은 여러 열에 걸친 원고·안내문이다(종전엔 "카테고리" 값이 아래 원고 전체를 덮었다) */
+export const notUnderHead = (headSpan: number, cellSpan: number, lines: string[]): Kept["reason"] | undefined =>
+  isUnderGroupHead(headSpan, cellSpan, lines) ? "head" : cellSpan > headSpan && !isBlankSlot(lines) ? "wide" : undefined
+
+/** 두 칸짜리 첫 행 아래가 표 폭 전체의 글 한 칸이면 열 머리가 아니라 "이름표 | 값" 행이다("카테고리 | 구정소식" 아래 소식지 원고). 옆 칸이 이름 낱말을 품은
+ *  이름표("신청인 | 대표자")면 아니다. first: 첫 행 칸, below: 둘째 행 칸 (글과 열 병합) */
+export const isPairOverBody = (first: Array<{ text: string; colSpan: number }>, below: Array<{ text: string; colSpan: number }>): boolean =>
+  first.length === 2 && below.length === 1 && below[0].colSpan >= first[0].colSpan + first[1].colSpan && !isBlankSlot([below[0].text]) && !isKeywordLabel(first[1].text)

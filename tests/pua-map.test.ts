@@ -143,4 +143,11 @@ describe("sanitizeText — 소프트 하이픈", () => {
     assert.equal(sanitizeText("­7,445"), "-7,445")
     assert.equal(sanitizeText("infor­mation"), "infor­mation")
   })
+
+  it("거꾸로 적힌 두 자리 번호 조각(일의 자리 → 십의 자리)도 한 번호로 옮긴다", () => {
+    const tens = "\u{F0289}", six = "\u{F0298}", seven = "\u{F0299}"
+    assert.equal(mapPuaText(`${seven}${tens}\n수입`), "⑰\n수입")
+    assert.equal(mapPuaText(`${tens}${six}${tens}${seven}`), "⑯⑰")
+    assert.equal(mapPuaText(`${seven}${tens}${six}`), "7⑯")
+  })
 })
