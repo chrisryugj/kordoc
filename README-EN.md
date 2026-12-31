@@ -142,7 +142,7 @@ Extract Markdown for format-preserving patches with `--keep-layout-tables`. Unsu
 
 ## Validation
 
-Results use fixed corpora and reference criteria. Measured with the 4.26.33 code (2026-12-31). The HWPX render layout row dates from 4.26.11 (2026-12-24) and the 80 documents checked side by side in Hangul from 4.24.29 (2026-10-31).
+Results use fixed corpora and reference criteria. Measured with the 4.26.34 code (2026-12-31). The HWPX render layout row dates from 4.26.11 (2026-12-24) and the 80 documents checked side by side in Hangul from 4.24.29 (2026-10-31).
 
 | Target | Population | Result |
 | --- | --- | --- |
