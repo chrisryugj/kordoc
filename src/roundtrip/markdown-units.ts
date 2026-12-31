@@ -865,6 +865,17 @@ export function tableShapesKnown(trimmedMarkdown: string, editedMarkdown: string
   return splitMarkdownUnits(editedMarkdown).every(u => { const s = tableSkeleton(u.raw); return s === null || takeOne(known, s) })
 }
 
+/** 표식 개수를 센다. sub 에 든 만큼 뺀다 */
+function countTokens(units: MdUnit[], tokens: (u: MdUnit) => string[], sub: MdUnit[] = []): Map<string, number> {
+  const n = new Map<string, number>()
+  for (const [list, d] of [[units, 1], [sub, -1]] as const) for (const u of list) for (const t of tokens(u)) n.set(t, (n.get(t) ?? 0) + d)
+  return n
+}
+
+/** 낱말이 놓인 자리: 표 안인지 글인지, 글이면 첫 줄인지 이어진 줄인지(틀의 여러 줄은 keep 에서 한 단위, 기본 출력에서 문단 여럿) */
+const placedWords = (u: MdUnit): string[] => u.lines.flatMap((line, i) =>
+  line.split(/<[^>]*>|[\s|]+/).filter(w => /[\p{L}\p{N}]/u.test(w)).map(w => `${u.kind}${u.kind === "text" && i ? "+" : ""}:${w}`))
+
 /** 편집본이 끝 빈 열 보존(keepTrailingEmptyCols) 추출에서 나왔나 — 채운 표는 어느 추출 원문과도 같지 않으니 칸 글을 비운
  *  표 뼈대(행·칸 수·병합)로 견준다 (#144) */
 export function editedFromWideCols(trimmedMarkdown: string, wideMarkdown: string, editedMarkdown: string): boolean {
@@ -890,7 +901,18 @@ export function editedFromVisual(keepMarkdown: string, visualMarkdown: string, e
     if (keep.has(u.raw)) k++
     if (visual.has(u.raw)) v++
   }
-  if (v <= k) return false
+  if (v < k) return false
+  // 두 출력이 다른 자리를 모두 고친 편집본은 그대로 남은 단위로 못 가린다. 종전엔 keep 으로 보아 틀 표를 지우고 문단으로 바꿨다.
+  // 공통 단위를 뺀 낱말이 어느 출력에만 있는 자리(표·글)에 놓였는지 보고, 같으면 단위의 종류와 줄 수가 가까운 쪽으로 본다
+  if (v === k) {
+    const common = keepUnits.filter(u => visual.has(u.raw)), rest = countTokens(editedUnits, placedWords, common)
+    const found = (units: MdUnit[], other: Set<string>) =>
+      [...countTokens(units.filter(u => !other.has(u.raw)), placedWords)].reduce((sum, [t, c]) => sum + Math.min(c, Math.max(0, rest.get(t) ?? 0)), 0)
+    const words = found(visualUnits, keep) - found(keepUnits, visual)
+    if (words) return words > 0
+    const gap = (units: MdUnit[]) => [...countTokens(editedUnits, u => [`${u.kind}:${u.lines.length}`], units).values()].reduce((sum, c) => sum + Math.abs(c), 0)
+    return gap(visualUnits) < gap(keepUnits)
+  }
   // 틀 하나가 문서 전부인 별표에서 첫 줄 뒤를 띄우면 그 줄만 기본 출력의 문단과 같아진다. 틀의 이어진 두 줄이 남아 있으면 keep 출력을 고친 것이다
   // (기본 출력은 그 줄들을 빈 줄로 띄운 문단으로 낸다)
   const joined = (units: MdUnit[]) => new Set(units.flatMap(u => u.kind === "text" ? u.lines.slice(1).map((l, i) => `${u.lines[i]}\n${l}`) : []))

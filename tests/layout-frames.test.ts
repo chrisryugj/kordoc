@@ -317,6 +317,17 @@ describe("패치 편집본 모드 판별 (editedFromVisual)", () => {
     const visual = "■ 별표 1\n\n가. 첫째"
     assert.equal(editedFromVisual(keep, visual, "■ 별표 1\n\n가. 고친 첫째"), true)
     assert.equal(editedFromVisual(keep, visual, keep.replace("첫째", "고친 첫째")), false)
+    // 두 출력이 다른 자리를 모두 고치면 그대로 남은 줄로는 못 가린다: 단위의 종류와 줄 수로 가린다
+    const row = "머리\n\n| 보도시점 | 배포 |\n| --- | --- |\n\n본문", flat = "머리\n\n보도시점 배포\n\n본문"
+    assert.equal(editedFromVisual(row, flat, flat.replace("배포", "즉시")), true)
+    assert.equal(editedFromVisual(row, flat, flat.replace("배포", "즉시") + "\n\n덧붙인 문단\n\n또 한 문단"), true)
+    assert.equal(editedFromVisual(row, flat, row.replace("배포", "즉시")), false)
+    assert.equal(editedFromVisual(row, flat, row.replace("배포 |\n", "즉시 |\n").replace("본문", "본문\n\n덧붙인 문단")), false)
+    assert.equal(editedFromVisual(row, flat, "머리\n\n본문"), false, "격자 출력에서 틀 표를 지운 편집본")
+    assert.equal(editedFromVisual(row, flat, "고친 머리\n\n본문"), false)
+    const two = "첫 줄\n둘째 줄", apart = "첫 줄\n\n둘째 줄"
+    assert.equal(editedFromVisual(two, apart, "첫 줄\n고친 줄\n\n덧붙인 문단\n\n또 한 문단"), false)
+    assert.equal(editedFromVisual(two, apart, "고친 첫 줄\n\n고친 줄"), true)
     // 틀 표가 없는 문서(두 출력이 같음)는 늘 keep 경로
     assert.equal(editedFromVisual(visual, visual, "■ 별표 1\n\n가. 고친 첫째"), false)
   })
