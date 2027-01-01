@@ -35,7 +35,8 @@ function splitSpanLines(s: IRSpan): IRSpan[] {
 
 /**
  * 왕복 채널 run-span → 강조 마커 재방출. 마커는 텍스트에 밀착해야 유효하므로
- * span 가장자리 공백은 마커 밖으로 옮긴다. 코드 span 내부는 이스케이프 없이 원문.
+ * span 가장자리 공백은 마커 밖으로 옮긴다. 코드 span 내부는 이스케이프 없이 원문 — IR 의 \$ 도 $ 로 푼다(escapeLiteralDollar 역).
+ * 코드 안에서는 역슬래시가 글자라, 그대로 내면 `echo $HOME` 이 `echo \$HOME` 이 되고 왕복할 때마다 역슬래시가 늘었다
  */
 function spansToMarkdown(spans: IRSpan[], inCell = false, label = false): string {
   let out = ""
@@ -66,7 +67,7 @@ function spansToMarkdown(spans: IRSpan[], inCell = false, label = false): string
       close = pad + "`".repeat(run + 1)
     }
     if (uWrap) { open = "<u>" + open; close = close + "</u>" } // <u>~~**…**~~</u>
-    out += lead + open + (s.code ? core : escapeGfm(core, inCell, label)) + close + tail
+    out += lead + open + (s.code ? core.replace(/\\\$/g, "$") : escapeGfm(core, inCell, label)) + close + tail
   }
   return out
 }

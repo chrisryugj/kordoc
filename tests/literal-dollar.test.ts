@@ -8,6 +8,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
+import { markdownToHwpx, parse, patchHwpx } from "../src/index.js"
 import { escapeGfm, escapeLiteralDollar } from "../src/table/builder.js"
 import { parseHwpxDocument } from "../src/hwpx/parser.js"
 import { parseSection, createHwp5DocState } from "../src/hwp5/parser.js"
@@ -136,5 +137,43 @@ describe("라운드트립·생성 — \\$ 를 원문 $ 로", () => {
     const spans = parseInlineMarkdown("echo \\$HOME **\\$PATH**")
     assert.equal(spans.map(s => s.text).join(""), "echo $HOME $PATH")
     assert.ok(spans.some(s => s.bold && s.text === "$PATH"))
+  })
+})
+
+describe("코드 스팬 안의 $ — 역슬래시가 글자라 \\$ 로 내지 않는다", () => {
+  const toMarkdown = async (hwpx: ArrayBuffer | Uint8Array): Promise<string> => {
+    const r = await parse(hwpx as ArrayBuffer)
+    assert.ok(r.success)
+    return r.markdown.trim()
+  }
+
+  it("마크다운 → HWPX → 마크다운을 되풀이해도 그대로", async () => {
+    const src = [
+      "값 \\$5 와 `echo $HOME $PATH` 끝", "`a\\$b`", "- `$x$`", "| 명령 | 뜻 |\n| --- | --- |\n| `cd $DIR` | \\$1 |",
+    ].join("\n\n")
+    let md = src
+    for (let i = 0; i < 3; i++) {
+      md = await toMarkdown(await markdownToHwpx(md))
+      assert.equal(md, src)
+    }
+  })
+
+  it("코드 블록의 셸 변수와 프롬프트", async () => {
+    const md = await toMarkdown(await markdownToHwpx("```bash\n$ export PATH=$HOME/bin:$PATH\n```"))
+    assert.equal(md, "`$ export PATH=$HOME/bin:$PATH`")
+  })
+
+  it("같은 문단의 다른 글이나 코드를 고쳐도 문서에 역슬래시를 넣지 않는다", async () => {
+    const original = new Uint8Array(await markdownToHwpx("처음 `echo $HOME $PATH` 끝"))
+    const md = await toMarkdown(original)
+    for (const [from, to] of [["처음", "먼저"], ["echo", "print"]]) {
+      const r = await patchHwpx(original, md.replace(from, to))
+      assert.ok(r.success && r.data)
+      const zip = await JSZip.loadAsync(r.data)
+      const xml = await zip.file("Contents/section0.xml")!.async("string")
+      assert.ok(xml.includes("$HOME $PATH"), "코드 글이 바뀜")
+      assert.ok(!xml.includes("\\$"), "문서에 역슬래시가 들어감")
+      assert.ok(xml.includes(to))
+    }
   })
 })
