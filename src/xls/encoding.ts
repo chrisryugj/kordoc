@@ -11,6 +11,8 @@
  * 참조: docs/biff8-spec.md §3.3, §5
  */
 
+import { decodeCp1252 } from "../shared/cp1252.js"
+
 /**
  * UTF-16LE 디코딩 (Buffer.toString('utf16le')는 LE 가정으로 안전).
  */
@@ -52,14 +54,7 @@ function decodeCp949(buf: Buffer): string {
 function decodeByCodePage(buf: Buffer, codePage: number): string {
   if (codePage === 1200) return decodeUtf16Le(buf)
   if (codePage === 949) return decodeCp949(buf)
-  if (codePage === 1252 || codePage === 65001) {
-    try {
-      return new TextDecoder(codePage === 65001 ? "utf-8" : "windows-1252", {
-        fatal: false,
-      }).decode(buf)
-    } catch {
-      return buf.toString("latin1")
-    }
-  }
+  if (codePage === 1252) return decodeCp1252(buf)
+  if (codePage === 65001) return new TextDecoder("utf-8", { fatal: false }).decode(buf)
   return buf.toString("latin1")
 }

@@ -6,6 +6,7 @@
  * Wingdings 글꼴은 하위 바이트를 공용 Wingdings 표로 읽는다.
  */
 
+import { decodeCp1252 } from "../shared/cp1252.js"
 import { wingdingsChar } from "../shared/symbol-fonts.js"
 
 /** Adobe Symbol 0x20–0x7E · 0xA0–0xFE (한 글자씩, "\0" 은 대응 글자 없음 — 근호 연장선·미정의) */
@@ -47,8 +48,6 @@ export function symbolText(text: string, ascii = false): string {
   return text.replace(ascii ? /[\u0021-\u007e\uf020-\uf0ff]/g : /[\uf020-\uf0ff]/g, c => symbolChar("Symbol", c.charCodeAt(0).toString(16)) || c)
 }
 
-const ANSI = new TextDecoder("windows-1252")
-
 /**
  * SYMBOL 필드(ECMA-376 1부 §17.16.5.61)의 글자. 글자 번호는 10진수나 0x 16진수, 글꼴은 \f(없으면 그 실행의 글꼴 runFont)이고 표시부는
  * 저장하지 않는다. \u 가 없는 0x80~0x9F 는 ANSI 자리다(150 = –). SYMBOL 이 아니거나 모르는 글자면 ""
@@ -65,7 +64,7 @@ export function symbolFieldChar(instr: string, runFont: string | null): string {
     return text.includes("\ufffd") ? "" : text
   }
   const ansi = code >= 0x80 && code <= 0x9f && !/\\u(?![a-z])/i.test(rest) && !isSymbolFont(font) && !DINGBAT_FONT_RE.test(font ?? "")
-  return ansi ? ANSI.decode(Uint8Array.of(code)) : symbolChar(font, code.toString(16))
+  return ansi ? decodeCp1252(Uint8Array.of(code)) : symbolChar(font, code.toString(16))
 }
 
 /** 글꼴 이름이 Symbol 인지 */

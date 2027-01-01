@@ -49,11 +49,22 @@ function parseEq(instr: string): Item[] | null | undefined {
     }
     if (s[i] !== "(") return null
     i++
-    const start = i
-    let args = list(depth + 1, ",")
-    // 소수점이 쉼표인 지역 설정은 인수를 쌍반점으로 나눈다
-    if (args?.length === 1 && (op === "f" || op === "i" || op === "r") && s.slice(start, i).includes(";")) { i = start; args = list(depth + 1, ";") }
+    const args = list(depth + 1, op === "f" || op === "i" || op === "r" ? separatorFrom(i) : ",")
     return args && { op, subs, args }
+  }
+
+  /** 여는 괄호 뒤부터 그 괄호의 인수 구분자: 쉼표, 쉼표가 없고 쌍반점이 있으면 쌍반점(소수점이 쉼표인 지역 설정). 겹친 괄호 안은 보지 않는다 */
+  const separatorFrom = (at: number): string => {
+    let open = 0, semicolon = false
+    for (; at < s.length; at++) {
+      const c = s[at]
+      if (c === "\\") at++
+      else if (c === "(") open++
+      else if (c === ")") { if (!open--) break }
+      else if (!open && c === ",") return ","
+      else if (!open && c === ";") semicolon = true
+    }
+    return semicolon ? ";" : ","
   }
 
   /** 닫는 괄호까지(맨 바깥은 끝까지) 인수로 나눈다. 인수 안에서 짝이 맞는 괄호는 글이다 */

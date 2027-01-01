@@ -48,6 +48,8 @@ describe("DOCX EQ 필드", () => {
     assert.equal(await eq("EQ \\f(a;b)"), "$\\frac{a}{b}$")
     assert.equal(await eq("EQ \\f(1\\,000,f(x,y))"), "$\\frac{1,000}{f(x,y)}$")
     assert.equal(await eq("EQ \\b(\\(가)"), "((가)")
+    assert.equal(await eq("EQ \\f(\\f(1;2);3)"), "$\\frac{\\frac{1}{2}}{3}$")
+    assert.equal(await eq("EQ \\f(\\f(1;2),3)"), "$\\frac{\\frac{1}{2}}{3}$")
   })
 
   it("읽지 못하는 식과 숨긴 필드는 종전처럼 내지 않는다", async () => {
@@ -89,5 +91,8 @@ it("EQ 글이 든 문단의 메모는 그 문단과 자리를 찾고, 필드가 
   // 겹친 \o 는 겹마다 인수 글을 다시 풀면 겹 수의 지수로 는다
   const deep = `EQ ${"\\o(○,".repeat(15)}1\\f(1,2)${")".repeat(15)}`
   assert.equal(await line(field(deep).repeat(200)), "$1\\frac{1}{2}$".repeat(200))
+  // 쌍반점으로 나눈 식도 겹마다 두 번 읽지 않는다
+  const semicolons = `EQ ${"\\f(".repeat(15)}1;2${"가".repeat(3_800)}${")".repeat(15)}`
+  assert.ok((await line(field(semicolons).repeat(50))).length > 50 * 3_800)
   assert.ok(performance.now() - t0 < budget(3_000))
 })
