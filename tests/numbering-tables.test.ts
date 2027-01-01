@@ -5,7 +5,7 @@
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { readdirSync, readFileSync, statSync } from "node:fs"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 import {
   cycleTable, tableOrDigits, CIRCLED_HANJA_DIGITS, GAPEUL_HANGUL, GAPEUL_HANJA, ZODIAC_HANJA,
 } from "../src/shared/numbering.js"
@@ -27,10 +27,11 @@ describe("번호 글자 표 공용", () => {
   })
 
   it("표 글자는 src 안 한 파일에만 있다", () => {
-    const files = sourceFiles(join(import.meta.dirname, "..", "src"))
+    const root = join(import.meta.dirname, "..")
+    const files = sourceFiles(join(root, "src"))
     for (const table of [GAPEUL_HANJA, GAPEUL_HANGUL, CIRCLED_HANJA_DIGITS, ZODIAC_HANJA]) {
       const hits = files.filter(f => readFileSync(f, "utf8").includes(table))
-      assert.deepEqual(hits.map(f => f.slice(f.indexOf("src"))), [join("src", "shared", "numbering.ts")], table)
+      assert.deepEqual(hits.map(f => relative(root, f)), [join("src", "shared", "numbering.ts")], table)
     }
   })
 })

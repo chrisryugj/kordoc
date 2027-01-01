@@ -11,7 +11,7 @@ import { parseHwp5Document } from "../src/hwp5/parser.js"
 import { patchHwpx } from "../src/roundtrip/patcher.js"
 import { patchHwp } from "../src/roundtrip/hwp5-patch.js"
 import { buildHwp, paragraph, rec } from "./fixtures/hwp5-patch-fixture.js"
-import { budget } from "./time-budget.js"
+import { budget, stopwatch } from "./time-budget.js"
 
 const NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"`
 const COLORS = ["#000000", "#999999", "#FFFFFF"]
@@ -199,7 +199,7 @@ describe("빈 칸에 숨은 안내 글자 색", () => {
     const doc = await hwpx(tbl([["가", "나", "다", "라"].map(t => text(t)), ...Array.from({ length: n }, () => [0, 1, 2, 3].map(() => blank(1)))]))
     let k = 0
     const edited = (await md(doc)).split("\n").map((l, i) => i >= 2 && l.startsWith("|") ? `| ${++k} | 나${k} | 다${k} | 라${k} |` : l).join("\n")
-    const t = performance.now(), r = await patchHwpx(doc, edited), ms = performance.now() - t
+    const took = stopwatch(), r = await patchHwpx(doc, edited), ms = took()
     assert.equal(r.applied, n * 4, JSON.stringify(r.skipped.slice(0, 3)))
     assert.equal((await look(r.data!, "라4000")).color, "#000000")
     assert.ok(ms < budget(5000), `${Math.round(ms)}ms`)

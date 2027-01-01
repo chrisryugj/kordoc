@@ -18,6 +18,7 @@
 import { runLintSuite, type LintSuiteOptions } from "../src/hwpx/lint-suite.js"
 import { lintBlocks, type LintBlock } from "../src/hwpx/lint-blocks.js"
 import { builtinWriting } from "../src/hwpx/writing-builtin.js"
+import { stopwatch } from "./time-budget.js"
 
 const [kind, nRaw, optsRaw] = process.argv.slice(2)
 const n = Number(nRaw)
@@ -54,9 +55,9 @@ const cases: Record<string, () => { chars: number; run: () => unknown }> = {
 
 const c = cases[kind]()
 const baseRssMB = Math.round(process.resourceUsage().maxRSS / 1024)
-const t0 = performance.now()
+const took = stopwatch()
 const result = c.run() as { findings?: unknown[]; numbers?: { review: unknown[] } }
-const ms = Math.round(performance.now() - t0)
+const ms = Math.round(took())
 process.stdout.write(JSON.stringify({
   kind, n, chars: c.chars, ms, baseRssMB, maxRssMB: Math.round(process.resourceUsage().maxRSS / 1024),
   findings: result.findings?.length ?? 0, review: result.numbers?.review.length ?? 0,

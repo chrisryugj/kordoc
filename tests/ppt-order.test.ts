@@ -3,7 +3,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { parse } from "../src/index.js"
 import { box, deck, OTHER, rec, text, TITLE, u32 } from "./review65-ppt-build.js"
-import { budget } from "./time-budget.js"
+import { budget, stopwatch } from "./time-budget.js"
 
 const i32 = (...vs: number[]) => { const b = Buffer.alloc(4 * vs.length); vs.forEach((v, i) => b.writeInt32LE(v, i * 4)); return b }
 const i16 = (...vs: number[]) => { const b = Buffer.alloc(2 * vs.length); vs.forEach((v, i) => b.writeInt16LE(v, i * 2)); return b }
@@ -83,9 +83,9 @@ describe("PPT 도형 읽는 순서 (pptxOrder)", () => {
     const N = 400, G = 12
     const groups = Array.from({ length: G }, (_, g) => groupOf(client([0, g * 20, 10, g * 20 + 10]),
       Array.from({ length: N }, (_, i) => textShape(`g${g}-${i}`, child([N - i, N - i, N - i + 1, N - i + 1])))))
-    const t0 = performance.now()
+    const took = stopwatch()
     const got = await read(groups, position)
-    const ms = performance.now() - t0
+    const ms = took()
     const stored = (g: number) => Array.from({ length: N }, (_, i) => `g${g}-${i}`)
     assert.equal(got.length, N * G)
     assert.deepEqual(got.slice(0, N), stored(0).reverse(), "첫 그룹은 위치대로")

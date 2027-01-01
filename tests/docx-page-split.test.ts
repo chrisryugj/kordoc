@@ -10,6 +10,7 @@ import { parse, parseDocx, type ParseOptions, type ParseResult } from "../src/in
 import { MAX_DOC_TEXT } from "../src/text-budget.js"
 import { toArrayBuffer } from "../src/utils.js"
 import { IMAGE_REL, W_NS, blipPara, makeDocx } from "./review46-ooxml.js"
+import { budget, stopwatch } from "./time-budget.js"
 
 const r = (text: string) => `<w:r><w:t xml:space="preserve">${text}</w:t></w:r>`
 const p = (...runs: string[]) => `<w:p>${runs.join("")}</w:p>`
@@ -253,9 +254,9 @@ test("그림 설명이 든 칸은 가르지 않고 경고를 남긴다", async (
 
 /** 표지가 아주 많은 문서: 상한을 넘으면 가르지 않고 끝나야 한다. 정상이면 1초 안쪽이라 10초로 넉넉히 잰다 */
 async function convertHuge(body: string, breaks: number) {
-  const from = performance.now()
+  const took = stopwatch()
   const res = await convert(body, breaks + 1)
-  assert.ok(performance.now() - from < 10_000)
+  assert.ok(took() < budget(10_000))
   assert.deepEqual(res.approximate, [1])
   return res
 }
@@ -327,9 +328,9 @@ test("닫지 않은 표 태그 글자가 길게 되풀이되는 문단·칸: 가
   // 종전에는 4만 번에 6초 남짓이고 두 배마다 네 배로 늘었다
   const para = p(r(front + "&lt;td ".repeat(80_000)), BREAK, r(back))
   for (const body of [para, tbl(tr(tc(para)))]) {
-    const from = performance.now()
+    const took = stopwatch()
     const res = await convert(body, 2)
-    assert.ok(performance.now() - from < 5_000)
+    assert.ok(took() < budget(5_000))
     assert.deepEqual(res.pages?.[1], [back])
     assert.deepEqual(res.approximate, [])
   }
@@ -342,9 +343,9 @@ test("긴 그림 설명 하나를 그림 수천 개가 가리킨다: 설명은 �
   const buf = await makeDocx(body, {
     relationships: `<Relationship Id="i0" Type="${IMAGE_REL}" Target="media/a.png"/>`, files: { "word/media/a.png": new Uint8Array([0x89, 0x50, 0x4e, 0x47]) },
   })
-  const from = performance.now()
+  const took = stopwatch()
   const res = await parse(buf, { imageAlt: true })
-  assert.ok(performance.now() - from < 2_000)
+  assert.ok(took() < budget(2_000))
   assert.ok(res.success)
   assert.equal(res.markdown.match(/\*그림: 세포막의 인지질\*/g)?.length, 2_000)
 })
@@ -451,9 +452,9 @@ test("칸 글의 긴 빈칸 묶음: 결과는 그대로이고 시간은 길이�
   }
   const row = (gap: string) => tbl(rowOf(p(r("항목")), crossing(`앞쪽 글${gap}가운데 글 `, "뒤쪽 글")))
   for (const options of [{}, { htmlTables: true }]) {
-    const from = performance.now()
+    const took = stopwatch()
     const res = await convert(row("\u3000".repeat(100_000)), 2, options)
-    assert.ok(performance.now() - from < 2_000)
+    assert.ok(took() < budget(2_000))
     assert.equal(res.pages?.length, 2)
   }
 })

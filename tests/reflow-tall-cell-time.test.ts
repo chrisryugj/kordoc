@@ -11,7 +11,7 @@ import JSZip from "jszip"
 import { parse } from "../src/index.js"
 import { renderHwpxPages } from "../src/render/svg-render.js"
 import { PageProbe } from "../src/render/page-probe.js"
-import { budget } from "./time-budget.js"
+import { budget, stopwatch } from "./time-budget.js"
 
 const NS = `xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph"`
 const HEAD = `<?xml version="1.0"?><hh:head xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" version="1.4" secCnt="1"><hh:refList><hh:charProperties itemCnt="1"><hh:charPr id="0" height="1000"/></hh:charProperties></hh:refList></hh:head>`
@@ -32,9 +32,9 @@ async function doc(body: string, lead = ""): Promise<Buffer> {
   return zip.generateAsync({ type: "nodebuffer", compression: "DEFLATE" })
 }
 async function timed(buf: Buffer): Promise<{ ms: number; pages: number | undefined; mode: string | undefined }> {
-  const t0 = performance.now(), r = await parse(buf)
+  const took = stopwatch(), r = await parse(buf)
   assert.ok(r.success)
-  return { ms: performance.now() - t0, pages: r.success ? r.metadata?.pageCount : undefined, mode: r.success ? r.metadata?.pageMode : undefined }
+  return { ms: took(), pages: r.success ? r.metadata?.pageCount : undefined, mode: r.success ? r.metadata?.pageMode : undefined }
 }
 
 describe("쪽을 여럿 넘는 칸의 다시 짜기 시간", () => {

@@ -13,6 +13,7 @@ import JSZip from "jszip"
 import { compare, diffBlocks, hwpToHwpx, hwpxToHwp, markdownToHwpx } from "../src/index.js"
 import type { IRBlock } from "../src/types.js"
 import { call, withRoot } from "./review46-mcp.js"
+import { budget, stopwatch } from "./time-budget.js"
 
 const ab = (u: Uint8Array | ArrayBuffer): ArrayBuffer => new Uint8Array(u).slice().buffer as ArrayBuffer
 const SAME = { added: 0, removed: 0, modified: 0 }
@@ -228,9 +229,9 @@ describe("compare: 그림", () => {
   it("닫히지 않은 그림 표기가 많은 글도 제곱으로 느려지지 않는다", () => {
     const block: IRBlock = { type: "paragraph", text: "![".repeat(200_000) }
     const images = [{ filename: "image_001.png", data: RED, mimeType: "image/png" }]
-    const start = performance.now()
+    const took = stopwatch()
     assert.equal(diffBlocks([block], [block], { images: [images, images] }).stats.unchanged, 1)
-    assert.ok(performance.now() - start < 5_000)
+    assert.ok(took() < budget(5_000))
   })
 
   it("XLSX: 시트 그림이 바뀌면 변경 1, xlsxImages: false 면 견주지 않는다", async () => {

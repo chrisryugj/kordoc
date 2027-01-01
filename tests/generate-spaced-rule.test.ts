@@ -3,6 +3,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import { markdownToHwpx, parse } from "../src/index.js"
 import { parseMarkdownToBlocks } from "../src/hwpx/md-runs.js"
+import { budget, stopwatch } from "./time-budget.js"
 
 const types = (md: string) => parseMarkdownToBlocks(md).map(b => b.type)
 async function back(md: string): Promise<string> {
@@ -33,9 +34,9 @@ describe("띄어 쓴 구분선", () => {
   })
 
   it("부호와 빈칸이 아주 긴 줄도 바로 판정한다", () => {
-    const t0 = performance.now()
+    const took = stopwatch()
     parseMarkdownToBlocks(`${"* ".repeat(50_000)}가`)
     parseMarkdownToBlocks(`* *${" ".repeat(100_000)}가`)
-    assert.ok(performance.now() - t0 < 3_000)
+    assert.ok(took() < budget(3_000))
   })
 })

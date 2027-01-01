@@ -5,7 +5,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { markdownToHwpx, patchHwpx, parse } from "../src/index.js"
 import { alignUnitsEx } from "../src/roundtrip/markdown-units.js"
-import { budget } from "./time-budget.js"
+import { budget, stopwatch } from "./time-budget.js"
 
 let seed = 57
 const rnd = () => (seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff
@@ -20,11 +20,12 @@ const variant = (k: number, salt: number) => {
 test("patchHwpx: 비슷한 문단 1,000개를 500개로 모두 고친 편집의 갭 짝짓기가 제곱 × 글 길이가 아니다", async () => {
   const hwpx = await markdownToHwpx(Array.from({ length: 1000 }, (_, k) => variant(k, 1)).join("\n\n"))
   const edited = Array.from({ length: 500 }, (_, k) => variant(k, 2)).join("\n\n")
-  const t0 = performance.now()
+  const took = stopwatch()
   const r = await patchHwpx(hwpx, edited)
+  const ms = took()
   assert.ok(r.success)
   // 고치기 전: 2.8초(문단 2,000→1,000·1,000자면 63초). 갭이 긴 쪽 후보를 갭 길이 차만큼 매번 편집 거리로 견줬다
-  assert.ok(performance.now() - t0 < budget(1500), `${Math.round(performance.now() - t0)}ms`)
+  assert.ok(ms < budget(1500), `${Math.round(ms)}ms`)
 })
 
 test("alignUnitsEx: 작은 갭은 종전처럼 비슷한 짝을 찾고(지운 문단은 삭제) 거친 정렬이 아니다", () => {

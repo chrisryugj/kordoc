@@ -19,13 +19,22 @@ describe("renderHtml 의 폭 맞춤 CSS", () => {
 })
 
 describe("markdownToPdf 의 종이 폭", { skip: !findChromiumPath() && !process.env.PUPPETEER_EXECUTABLE_PATH }, () => {
-  /** 쪽의 글 조각: 글, 왼쪽·오른쪽 자리(pt), 글자 크기(pt). 종이 밖으로 나가 잘린 글은 PDF 에 들어가지 않는다 */
+  /**
+   * 쪽의 글 조각: 글, 왼쪽·오른쪽 자리(pt), 글자 크기(pt). 종이 밖으로 나가 잘린 글은 PDF 에 들어가지 않는다.
+   * 쉼표와 숫자의 글꼴이 다른 컴퓨터에서는 "123,456,789" 가 조각 다섯으로 온다(#542). 같은 줄에 빈틈 없이 이어진 같은 크기의 조각은 한 조각으로 본다
+   */
   async function items(md: string, options?: PrintOptions): Promise<{ str: string; left: number; right: number; size: number }[]> {
     const { getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs")
     const doc = await getDocument({ data: new Uint8Array(await markdownToPdf(md, options)), useSystemFonts: true }).promise
     try {
       const list = (await (await doc.getPage(1)).getTextContent()).items as { str: string; transform: number[]; width: number }[]
-      return list.filter(i => i.str?.trim()).map(i => ({ str: i.str, left: i.transform[4], right: i.transform[4] + i.width, size: i.transform[0] }))
+      const out: { str: string; left: number; right: number; size: number; y: number }[] = []
+      for (const { str, transform: [size, , , , left, y], width } of list.filter(i => i.str?.trim())) {
+        const last = out.at(-1)
+        if (last && last.y === y && last.size === size && Math.abs(left - last.right) < size * 0.1) { last.str += str; last.right = left + width }
+        else out.push({ str, left, right: left + width, size, y })
+      }
+      return out
     } finally {
       await doc.destroy()
     }

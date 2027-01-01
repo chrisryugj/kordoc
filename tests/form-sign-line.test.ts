@@ -6,6 +6,7 @@ import JSZip from "jszip"
 import { extractFormSchema, fillForm, markdownToHwpx, parse } from "../src/index.js"
 import { signSlot } from "../src/form/match.js"
 import { processChartRows } from "../src/form/process-chart.js"
+import { budget, stopwatch } from "./time-budget.js"
 
 const sp = (n: number): string => " ".repeat(n)
 
@@ -107,9 +108,9 @@ describe("signSlot", () => {
     assert.deepEqual(signSlot("신청인   (인) "), { label: "신청인", start: 3, end: 6 })
   })
   it("빈칸이 아주 길어도 빠르다", () => {
-    const t0 = performance.now()
+    const took = stopwatch()
     signSlot(sp(200_000) + "(인)"); signSlot(`신청인${sp(200_000)}`); signSlot("(".repeat(200_000))
-    assert.ok(performance.now() - t0 < 2000)
+    assert.ok(took() < budget(2000))
   })
 })
 
