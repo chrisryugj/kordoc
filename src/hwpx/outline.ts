@@ -14,6 +14,7 @@
 
 import { LINK_DEST, type MdBlock } from "./md-runs.js"
 import { stripChapterNumber, stripTitleBullet } from "./gaejosik.js"
+import { isPictureCaption, isPictureOnly } from "./gen-image.js"
 import { legalHangulMarkers, numberClass } from "./hangul-marker.js"
 import { leadsWithDate } from "../shared/numbering.js"
 
@@ -24,7 +25,8 @@ export type OutlineNode =
   /** h3~h6 헤딩을 항목이 아니라 서식 틀(절 띠·소제목 박스·항목 띠)로 남긴 것 — headingFrames 옵션 */
   | { kind: "heading"; level: number; text: string }
   | { kind: "ref"; depth: number; text: string; /** 원고 부호가 * (주석 줄) */ star?: boolean }
-  | { kind: "para"; depth: number; text: string; align?: "CENTER" | "RIGHT" }
+  /** picture: 그림만 든 문단 또는 그 바로 아래 설명 줄("그림 1. …") */
+  | { kind: "para"; depth: number; text: string; align?: "CENTER" | "RIGHT"; picture?: "image" | "caption" }
   | { kind: "attach"; text: string }
   | { kind: "summary"; text: string }
   /** 결론 상자("⇒ …")·참고 상자(본문 인용문 "> ※ 참고 …"): callouts 옵션(광진구 보고서) */
@@ -309,9 +311,12 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
           else pushItem(lm.depth, lm.rest, undefined, false, undefined, true, lm.marker)
           break
         }
-        nodes.push({ kind: "para", depth: 0, text })
+        const prev = nodes[nodes.length - 1]
+        const picture = isPictureOnly(text) ? "image" : prev?.kind === "para" && prev.picture === "image" && isPictureCaption(text) ? "caption" : undefined
+        nodes.push({ kind: "para", depth: 0, text, ...(picture ? { picture } : {}) })
         seenBody = true
-        lastExplicitDepth = -1; listBase = -1
+        // 목록 사이의 그림과 설명 줄은 표처럼 항목의 자료다: 뒤 목록의 단계를 끊지 않는다
+        if (!picture) { lastExplicitDepth = -1; listBase = -1 }
         break
       }
       case "blockquote": {

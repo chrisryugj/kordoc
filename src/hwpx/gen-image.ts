@@ -268,3 +268,15 @@ export function splitImageRefs(text: string): { text: string; urls: string[] } {
   const out = replaceImageRefs(text, (_alt, dest) => { urls.push(imageRefUrl(dest)); return "" })
   return { text: out, urls }
 }
+
+/** 그림만 든 문단인가 */
+export function isPictureOnly(text: string): boolean {
+  const { text: rest, urls } = splitImageRefs(text)
+  return urls.length > 0 && !rest.trim()
+}
+
+/** 그림 설명 줄 — "그림 1. 전경"·"[사진 2] 점검 후". "사진 3장을 붙입니다" 같은 본문 문장은 아니다 */
+export function isPictureCaption(text: string): boolean {
+  const t = text.trim().replace(/^\*+|\*+$/g, "").trim()
+  return t.length <= 60 && /^[[<＜〈【(]?\s*(?:그림|사진)\s*\d{1,3}(?!\d|\s*(?:장|매|개|점|건))/.test(t) && !/[다요]\.?$/.test(t)
+}

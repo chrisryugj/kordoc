@@ -384,7 +384,8 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       const { text: rest, urls } = splitImageRefs(node.text)
       if (urls.length > 0 && !rest.trim()) {
         const pics = urls.map((u) => { const part = images.take(u); return part ? images.inlinePicXml(part) : null })
-        if (pics.every(Boolean)) return `<hp:p paraPrIDRef="${reg.para({ align: "CENTER", lineSp: scheme.lineSp })}" styleIDRef="0"><hp:run charPrIDRef="${reg.char({ font: st.font, pt: st.pt })}">${pics.join("")}</hp:run></hp:p>`
+        const captionNext = nextNode?.kind === "para" && nextNode.picture === "caption"
+        if (pics.every(Boolean)) return `<hp:p paraPrIDRef="${reg.para({ align: "CENTER", lineSp: scheme.lineSp, keepWithNext: captionNext })}" styleIDRef="0"><hp:run charPrIDRef="${reg.char({ font: st.font, pt: st.pt })}">${pics.join("")}</hp:run></hp:p>`
       }
     }
     // 서울 보고서 계열 캡션 줄 — "< 표 제목 >" 한컴돋움 13 굵게 가운데, "【 소제목 】" HY헤드라인M 15 (방침서 정답지 8줄: 굵게 6·가운데 4,
@@ -408,7 +409,9 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       charBreaks = !!cb
     }
     const base = { font: st.font, pt: st.pt, bold: st.bold, ratio, spacing }
-    const paraId = reg.para({ align: node.align ?? "JUSTIFY", lineSp: scheme.lineSp, keepWord: !charBreaks, widowOrphan: true })
+    // 그림 설명 줄은 가운데 (실문서 본문 설명 줄 39건 모두 가운데)
+    const align = node.align ?? (node.picture === "caption" ? "CENTER" : "JUSTIFY")
+    const paraId = reg.para({ align, lineSp: scheme.lineSp, keepWord: !charBreaks, widowOrphan: true })
     return generateParagraph(node.text, paraId, reg.char(base), inlineMapper(reg, base))
   }
 
@@ -573,8 +576,9 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       }
       // 마크다운 리스트 사이에 본문 문단이 끼면 번호 재시작(리스트 run 종료). 원고가 "2." 로 이어 쓴 목록은 numberer.next 의 written 이 잇는다. 헤딩(##/###)에서 온
       // 항목은 그 아래 서술 문단이 내용이므로 번호를 잇는다 (기안문 "1. 개요 / 내용 / 2. 성과").
-      // 재시작도 헤딩이 차지한 단계 아래만: 장 안 목록 뒤 서술 문단이 장 번호까지 지워 다음 장이 다시 "1." 이 되었다
-      case "para": xml = renderPara(node); if (!node.align && !lastItemFromHeading) numberer.reset(headingLevels); lastTextNode = node; break
+      // 재시작도 헤딩이 차지한 단계 아래만: 장 안 목록 뒤 서술 문단이 장 번호까지 지워 다음 장이 다시 "1." 이 되었다.
+      // 그림과 그 설명 줄은 표처럼 번호를 잇는다 ("가. 항목 / 그림 / 나. 항목" 의 뒤 항목이 다시 "가." 였다)
+      case "para": xml = renderPara(node); if (!node.align && !node.picture && !lastItemFromHeading) numberer.reset(headingLevels); lastTextNode = node; break
       case "attach": {
         // 같은 붙임 블록(다음 붙임 머리 전까지)에 번호 줄 "2. …" 이 있는가
         let more = false

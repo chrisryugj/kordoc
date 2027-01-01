@@ -36,7 +36,7 @@ import { type DocframeIds, buildReportInfo, buildNoticeHead, buildNoticeFoot, bu
 import { generateEquationParagraph } from "./equation-generate.js"
 import { parseChartFence, buildChartSpaceXml, buildChartElementXml } from "./chart-gen.js"
 import { A4_W_HU, A4_H_HU, CHART_TABLE_ID_BASE } from "./geometry.js"
-import { ImageRegistry, splitImageRefs } from "./gen-image.js"
+import { ImageRegistry, isPictureCaption, isPictureOnly, splitImageRefs } from "./gen-image.js"
 import { type ResolvedPage, columnColPrXml, headerFooterCtrl } from "./gen-page.js"
 
 /** 장 제목 글에서 원고의 번호·말머리를 뗀다. 문자 참조로 쓴 것("1&#46; 계획")은 번호가 아니라 글자라 앞에 표시를 두어 남긴다 */
@@ -373,7 +373,7 @@ function renderHeading(block: MdBlock, blockIdx: number, ctx: SectionCtx): strin
   return generateParagraph(block.text || "", pAligned, cId, undefined, styleId)
 }
 
-function renderParagraph(block: MdBlock, blockIdx: number, ctx: SectionCtx, prevType: string | null = null): string {
+function renderParagraph(block: MdBlock, blockIdx: number, ctx: SectionCtx, prevType: string | null = null, prev?: MdBlock, next?: MdBlock): string {
   const { gongmun, measured, fit, vBase } = ctx
   // 범용 생성의 <center>·<right> 문단
   const aligned = splitAlign(gongmun ? "" : block.text || "")
@@ -389,7 +389,8 @@ function renderParagraph(block: MdBlock, blockIdx: number, ctx: SectionCtx, prev
         return part ? ctx.images!.inlinePicXml(part) : null
       })
       if (pics.every(Boolean)) {
-        return `<hp:p paraPrIDRef="${paraId}" styleIDRef="0"><hp:run charPrIDRef="${CHAR_NORMAL}">${pics.join("")}</hp:run></hp:p>`
+        const captioned = gongmun && next?.type === "paragraph" && isPictureCaption(next.text || "")
+        return `<hp:p paraPrIDRef="${captioned ? GONGMUN_CENTER : paraId}" styleIDRef="0"><hp:run charPrIDRef="${CHAR_NORMAL}">${pics.join("")}</hp:run></hp:p>`
       }
     }
   }
@@ -411,6 +412,8 @@ function renderParagraph(block: MdBlock, blockIdx: number, ctx: SectionCtx, prev
   const rgt = gongmun ? (/^<right>([\s\S]*)<\/right>$/i.exec((block.text || "").trim())?.[1]
     ?? (prevType === "table" && GJ_SOURCE_RE.test(pTrim.trim()) ? pTrim : null)) : null
   if (ctr) return generateParagraph(ctr[1].trim(), GONGMUN_CENTER)
+  // 그림 바로 아래 설명 줄 "그림 1. …" 은 그림과 함께 가운데 (gen-gongmun 과 같은 규칙)
+  if (gongmun && prev?.type === "paragraph" && isPictureOnly(prev.text || "") && isPictureCaption(pTrim)) return generateParagraph(pTrim.trim(), GONGMUN_CENTER)
   if (rgt !== null) {
     const t = rgt.trim()
     // '출처:'·'자료:' 캡션은 본문-3pt 전용체(실측 한양중고딕/비실측 본문 폰트)로 —
@@ -688,7 +691,7 @@ export function blocksToSectionXml(
     ctx.prevBlockType = block.type
     switch (block.type) {
       case "heading": xml = renderHeading(block, blockIdx, ctx); break
-      case "paragraph": xml = renderParagraph(block, blockIdx, ctx, prevType); break
+      case "paragraph": xml = renderParagraph(block, blockIdx, ctx, prevType, blocks[blockIdx - 1], blocks[blockIdx + 1]); break
       case "code_block": xml = renderCodeBlock(block, blockIdx, ctx); break
       case "equation": xml = renderEquation(block, blockIdx, ctx); break
       case "blockquote": xml = blockIdx === ctx.gjSummary?.plan.quoteIdx ? "" : renderBlockquote(block, ctx); break
