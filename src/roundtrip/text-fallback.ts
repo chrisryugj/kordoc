@@ -277,6 +277,15 @@ function editRun(ctx: FallbackCtx, paras: ScanParagraph[], origPlain: string, ne
   return true
 }
 
+/** 글(prepareFallback 을 거친 평문)이 든 원문 문단 묶음. occ·total·scope 는 fallbackTextEdit 와 같다 */
+export function findTextRun(scans: SectionScan[], origPlain: string, opt: boolean[], occ = 0, total = 1, scope?: ScanParagraph[]): ScanParagraph[] | undefined {
+  const runsIn = (paras: ScanParagraph[]) => findRuns(paras.map(shownText), origPlain, opt).map(([i, j]) => paras.slice(i, j + 1))
+  const runs = scope ? scans.flatMap((_, s) => runsIn(scope.filter(p => p.sectionIndex === s)))
+    : scans.flatMap(s => runsIn(sectionParagraphs(s)))
+  // 같은 글이 여러 곳이면 등장 순번으로 — 짧은 글("1" "계")은 순번이 어긋나기 쉬워 하나뿐일 때만
+  return runs.length === 1 ? runs[0] : runs.length === total && key(origPlain).length >= 4 ? runs[occ] : undefined
+}
+
 /**
  * 글 편집 하나를 원문에서 글로 찾아 고친다. occ = 같은 글의 IR 등장 순번(0부터), total = IR 등장 수.
  * scope 를 주면 그 문단들(문서 순서, 섹션마다 따로 잇는다)에서만 찾는다. 순번도 그 범위 안의 것. 고쳤으면 true
@@ -286,11 +295,7 @@ export function fallbackTextEdit(
 ): boolean {
   const { origPlain, newPlain, opt } = prepareFallback(origLines, newLines)
   if (!key(origPlain) || origPlain === newPlain) return false
-  const runsIn = (paras: ScanParagraph[]) => findRuns(paras.map(shownText), origPlain, opt).map(([i, j]) => paras.slice(i, j + 1))
-  const runs = scope ? ctx.scans.flatMap((_, s) => runsIn(scope.filter(p => p.sectionIndex === s)))
-    : ctx.scans.flatMap(s => runsIn(sectionParagraphs(s)))
-  // 같은 글이 여러 곳이면 등장 순번으로 — 짧은 글("1" "계")은 순번이 어긋나기 쉬워 하나뿐일 때만
-  const run = runs.length === 1 ? runs[0] : runs.length === total && key(origPlain).length >= 4 ? runs[occ] : undefined
+  const run = findTextRun(ctx.scans, origPlain, opt, occ, total, scope)
   return !!run && editRun(ctx, run, origPlain, newPlain, opt, style)
 }
 

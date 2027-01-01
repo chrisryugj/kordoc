@@ -25,8 +25,11 @@ import {
 import { patchZipEntries } from "./zip-patch.js"
 import { refreshHwpxPreview } from "./preview-text.js"
 import { resolveSectionEntryNames } from "./hwpx-entries.js"
-import { resolveHeaderEntryName, removeNoteMarks, diffUnitLists } from "./patcher.js"
-import { resolveParagraphMappings, buildTableOrdinals, buildOrigUnits, type ParaMapping } from "./block-map.js"
+import { resolveHeaderEntryName, removeNoteMarks, diffUnitLists, fallbackText, unitKeysOf, unitScope, type FindCtx } from "./patcher.js"
+import { resolveParagraphMappings, buildTableOrdinals, buildOrigUnits, type OrigUnit, type ParaMapping } from "./block-map.js"
+import { fallbackTextEdit, findTextRun, prepareFallback, type StyledText } from "./text-fallback.js"
+import { sameLinkPair } from "./link-fields.js"
+import { blocksToMarkdown } from "../table/builder.js"
 import { noteObjectMove } from "./cell-plan.js"
 import { cellHeads } from "./cell-heads.js"
 import { cellBox } from "./check-box.js"
@@ -34,7 +37,7 @@ import { applyCellEdit, cellTextMatchesScan, scanCellText, CELL_COMPLEX_SKIP, ST
 import { splitMarkdownUnits, normForMatch, rereadsDifferent, REREAD_SKIP, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker, scriptSpans, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP } from "./markdown-units.js"
 import { maskMath, sameMaths } from "../math-span.js"
 import { mapPuaText } from "../shared/pua.js"
-import { lineBreakTextSplices } from "./line-break-edit.js"
+import { lineBreakTextSplices, paraLines } from "./line-break-edit.js"
 import { charPrBook } from "./char-pr.js"
 import { minimalTextSplices, styledInline } from "./inline-edit.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
@@ -76,7 +79,8 @@ export interface BlockEdit {
   /** session.blocks 기준 0-based 블록 인덱스 */
   blockIndex: number
   /**
-   * 문단/헤딩 블록의 새 텍스트 (평문).
+   * 문단/헤딩 블록의 새 텍스트 (평문). 원래 글에 줄바꿈이 있는 문단이면 "\n" 은 강제 줄바꿈이고, 아니면 한 문단으로 잇는다.
+   * 링크가 든 문단은 블록 글의 `[글](주소)` 표기를 둔 채 글만 고친다.
    * 빈 문자열(비우기)은 미지원 — patchHwpx의 "블록 삭제 미지원"과 정합
    * (비우면 재파싱 시 블록 핸들이 사라져 세션으로 복구 불가).
    */
@@ -98,8 +102,11 @@ interface SessionState {
   paraMap: Map<number, ParaMapping>
   scanTables: ScanTable[]
   tableOrdinals: Map<number, number>
-  /** 여러 마크다운 유닛으로 갈라지는 블록 (부분 수정 불가) */
+  /** 여러 블록이 한 유닛으로 합쳐지거나 '|' 줄로 갈라지는 블록 (부분 수정 불가) */
   fragmentBlocks: Set<number>
+  units: OrigUnit[]
+  /** 좌표 매핑이 없는 문단을 글로 찾을 때 (처음 쓸 때 만든다) */
+  find?: FindCtx
   /** header.xml 엔트리 (글자 모양 책용, 못 찾으면 없음) */
   header?: { name: string; xml: string }
 }
@@ -126,9 +133,11 @@ async function buildState(bytes: Uint8Array): Promise<SessionState> {
   const tableOrdinals = buildTableOrdinals(parsed.blocks)
   const fragmentBlocks = new Set<number>()
   const unitBlocks = new Set<number>()
-  for (const u of buildOrigUnits(parsed.blocks)) {
+  const units = buildOrigUnits(parsed.blocks)
+  for (const u of units) {
     unitBlocks.add(u.blockIdx)
-    if (u.fragment) fragmentBlocks.add(u.blockIdx)
+    // 강제 줄바꿈으로 갈라진 한 문단(part)은 세션이 문단 글 전체를 받으므로 고칠 수 있다
+    if (u.fragment && u.part === undefined) fragmentBlocks.add(u.blockIdx)
   }
   // 유닛이 없는 문단/헤딩 블록 = [별표] 병합 등으로 다른 블록 유닛에 흡수됨 —
   // patchHwpx가 fragment로 skip하는 영역이므로 세션도 잠가 동등성 유지
@@ -140,7 +149,7 @@ async function buildState(bytes: Uint8Array): Promise<SessionState> {
   }
   return {
     bytes, blocks: parsed.blocks, markdown: parsed.markdown,
-    sectionPaths, scans, paraMap, scanTables, tableOrdinals, fragmentBlocks, header,
+    sectionPaths, scans, paraMap, scanTables, tableOrdinals, fragmentBlocks, units, header,
   }
 }
 
@@ -171,6 +180,40 @@ const flatText = (s: string): string => sanitizeText(s).replace(/\s+/g, " ").tri
 /** 고친 문단: 다시 만든 상태에서 그 블록 글이 want 인지 본다 */
 interface ParaCheck { edit: number; para: ScanParagraph; want: string; before: string; after: string }
 
+/** 글로 찾아 고친 블록(looseEdit): 같은 번호의 블록 글이 편집 글 그대로인지 본다 */
+interface BlockCheck { edit: number; block: number; before: string; after: string }
+
+/** 좌표 매핑이 없는 문단 블록(누리집 링크가 든 글·글상자 글)을 글로 찾을 글과 범위. 유닛 하나로 나가는 글 블록만 */
+function looseText(st: SessionState, i: number): { raw: string; text: StyledText; scope: ScanParagraph[]; occ: number; total: number } | null {
+  const oi = st.units.findIndex(u => u.blockIdx === i), u = st.units[oi]
+  if (!u || u.kind !== "text" || st.units[oi + 1]?.blockIdx === i || st.blocks[i].headOnly) return null
+  st.find ??= {
+    origBlocks: st.blocks, paraMap: st.paraMap, scans: st.scans, scanTables: st.scanTables, obTableOrdinals: st.tableOrdinals,
+    unitKeys: unitKeysOf(st.units, st.blocks), origUnits: st.units,
+  }
+  return { raw: u.raw, text: fallbackText(u.raw, st.blocks[i]), ...unitScope(oi, st.find) }
+}
+
+/** 좌표 매핑이 없는 문단 블록을 글로 찾아 고친다 (patchHwpx 의 modifyUnit 과 같은 길). 링크 주소·첨자·수식을 바꾼 편집은 받지 않는다 */
+function looseEdit(st: SessionState, i: number, newText: string, sectionSplices: SpliceEdit[][]): boolean {
+  const at = looseText(st, i), block = st.blocks[i]
+  if (!at || at.text.maths?.length || scriptsChanged(block.text ?? "", newText)) return false
+  const text = block.text?.includes("\n") ? newText : newText.split("\n").map(l => l.trim()).filter(Boolean).join(" ")
+  const edited = splitMarkdownUnits(blocksToMarkdown([{ ...block, text }]))
+  if (edited.length !== 1 || edited[0].kind !== "text") return false
+  const [o, e] = sameLinkPair(at.text, fallbackText(edited[0].raw, block))
+  return fallbackTextEdit({ scans: st.scans, sectionSplices }, o.plain, e.plain, at.occ, Math.max(at.total, 1), at.scope)
+}
+
+/** 좌표 매핑이 없는 문단 블록의 글을 원문에서 찾을 수 있는가 */
+function looseFound(st: SessionState, i: number): boolean {
+  const at = looseText(st, i)
+  if (!at || at.text.maths?.length) return false
+  const { origPlain, opt } = prepareFallback(sameLinkPair(at.text, at.text)[0].plain, "")
+  return !!findTextRun(st.scans, origPlain, opt, at.occ, Math.max(at.total, 1), at.scope)
+}
+
+const BREAK_MARK_SKIP = "강제 줄바꿈 문단의 각주·자동번호 — 수정 미지원"
 const PARA_VERIFY_SKIP = "다시 읽은 글이 편집과 다름: 원문에 그대로 쓸 수 없는 글이라 원본 유지"
 
 /** 섹션의 문단 매핑 대상(본문·글상자 문단, 장식표 제목 칸 문단). 글만 고친 패치는 문단 수·차례를 바꾸지 않아 전후 같은 자리다 */
@@ -273,11 +316,13 @@ export class HwpxSession {
       if (st.fragmentBlocks.has(blockIndex)) {
         return { capability: "locked", reasonCode: "PARA_SPLIT", reason: "문단 분절(강제 줄바꿈/병합 유닛) — 부분 수정은 미지원 (v1)" }
       }
-      if (block.text && block.text.includes("\n")) {
-        return { capability: "locked", reasonCode: "FORCED_LINE_BREAK", reason: "문단 내 강제 줄바꿈 포함 — 수정 시 줄바꿈 보존 불가로 미지원 (v1)" }
-      }
-      if (!st.paraMap.get(blockIndex)?.para) {
+      const mapping = st.paraMap.get(blockIndex)
+      if (!mapping?.para) {
+        if (looseFound(st, blockIndex)) return { capability: "text" }
         return { capability: "locked", reasonCode: "SOURCE_MAP_MISS", reason: "문단 소스맵 매핑 실패 (머리말/글상자/캡션 영역이거나 텍스트 불일치)" }
+      }
+      if (block.text?.includes("\n") && (mapping.noteMarks?.length || mapping.prefixStripped)) {
+        return { capability: "locked", reasonCode: "FORCED_LINE_BREAK", reason: BREAK_MARK_SKIP }
       }
       return { capability: "text" }
     }
@@ -297,7 +342,7 @@ export class HwpxSession {
       for (let r = 0; r < table.rows; r++) {
         const row: CellCapability[] = []
         for (let c = 0; c < table.cols; c++) {
-          const info = cellStaticCheck(table, scanTable, r, c)
+          const info = cellStaticCheck(table, scanTable, r, c, st.scans)
           if (info.editable) anyEditable = true
           row.push(info)
         }
@@ -345,7 +390,7 @@ export class HwpxSession {
     const cellCtx = { scans: st.scans, sectionSplices, skipped, charBook }
     const seenParas = new Set<number>()
     const seenCells = new Set<string>()
-    const checks: ParaCheck[] = []
+    const checks: ParaCheck[] = [], blockChecks: BlockCheck[] = []
 
     for (let k = 0; k < edits.length; k++) {
       const edit = edits[k]
@@ -424,7 +469,7 @@ export class HwpxSession {
           skipped.push({ reasonCode: "DUPLICATE_EDIT", reason: "같은 블록에 중복 편집 — 먼저 적용된 편집 유지", after: summarize(edit.newText) })
           continue
         }
-        const n = this.patchParagraphPlain(i, block, edit.newText, sectionSplices, skipped, k, checks)
+        const n = this.patchParagraphPlain(i, block, edit.newText, sectionSplices, skipped, k, checks, blockChecks)
         // splice가 실제 생성된 편집만 슬롯 점유 (no-op/skip은 후속 편집 허용)
         if (n > 0) seenParas.add(i)
         applied += n
@@ -480,7 +525,7 @@ export class HwpxSession {
       return { success: false, applied, skipped, error: `패치본 재파싱 실패 — 패치 중단: ${err instanceof Error ? err.message : String(err)}` }
     }
     // 고친 블록 글이 의도한 글인지 다시 읽어 본다. 다르면 그 편집을 빼고 처음부터 다시 적용하고 건너뜀으로 알린다(세션 상태는 아직 그대로)
-    const bad = mismatchedParaEdits(st, newState, checks)
+    const bad = [...mismatchedParaEdits(st, newState, checks), ...blockChecks.filter(c => flatText(newState.blocks[c.block]?.text ?? "") !== flatText(c.after))]
     if (bad.length) {
       const drop = new Set(bad.map(c => c.edit))
       const res = await this.patchBlocksInner(edits.filter((_, k) => !drop.has(k)), options)
@@ -501,7 +546,7 @@ export class HwpxSession {
   /** 문단/헤딩 평문 편집 — patcher.patchParagraphUnit의 평문 입력 버전 */
   private patchParagraphPlain(
     blockIndex: number, block: IRBlock, newTextRaw: string,
-    sectionSplices: SpliceEdit[][], skipped: PatchSkip[], editNo: number, checks: ParaCheck[],
+    sectionSplices: SpliceEdit[][], skipped: PatchSkip[], editNo: number, checks: ParaCheck[], blockChecks: BlockCheck[],
   ): number {
     const skip = (reasonCode: PatchSkipCode, reason: string) => {
       skipped.push({ reasonCode, reason, before: summarize(block.text ?? ""), after: summarize(newTextRaw) })
@@ -517,24 +562,30 @@ export class HwpxSession {
     if (st.fragmentBlocks.has(blockIndex)) {
       return skip("PARA_SPLIT", "문단 분절(강제 줄바꿈/병합 유닛) — 부분 수정은 미지원 (v1)")
     }
-    if (block.text && block.text.includes("\n")) {
-      return skip("FORCED_LINE_BREAK", "문단 내 강제 줄바꿈 포함 — 수정 시 줄바꿈 보존 불가로 미지원 (v1)")
-    }
     const mapping = st.paraMap.get(blockIndex)
     if (!mapping?.para) {
+      if (looseEdit(st, blockIndex, newTextRaw, sectionSplices)) {
+        blockChecks.push({ edit: editNo, block: blockIndex, before: block.text ?? "", after: newTextRaw })
+        return 1
+      }
       return skip("SOURCE_MAP_MISS", "문단 소스맵 매핑 실패 (머리말/글상자/캡션 영역이거나 텍스트 불일치)")
     }
+    // 강제 줄바꿈이 든 문단은 줄바꿈을 "\n" 으로 맞대 바뀐 자리만 고친다(patchLineBreakParagraph 와 같다). 편집 글의 줄바꿈도 강제 줄바꿈이다
+    const broken = !!block.text?.includes("\n")
+    if (broken && (mapping.noteMarks?.length || mapping.prefixStripped)) return skip("FORCED_LINE_BREAK", BREAK_MARK_SKIP)
 
     // 여러 줄 입력은 한 문단으로 (마크다운 soft-wrap과 동일 규칙). 원래 글·편집 글 모두 IR 이스케이프(\$·\<)를 원래 글자로, 첨자
     // 표지를 서식 조각으로 걷어 원문 hp:t 와 같은 평문 좌표에 둔다. 종전엔 IR 글 그대로 맞대 늘 어긋나 문단을 통째로 다시 썼다
     // (역슬래시·태그가 본문 글자로 들어가고 고친 글이 첫 run 에 몰림, 53차 리뷰)
     // 수식 개체는 그대로 두고 앞뒤 글만 고친다 (patcher 와 같다)
-    const joined = newTextRaw.split("\n").map(l => l.trim()).filter(Boolean).join(" "), eq = !!mapping.para.drawn
-    const nm = maskMath(joined), om = maskMath(block.text ?? "")
+    const byLine = (t: string) => t.split("\n").map(l => l.trim()).join("\n").trim()
+    const joined = broken ? byLine(newTextRaw) : newTextRaw.split("\n").map(l => l.trim()).filter(Boolean).join(" "), eq = !!mapping.para.drawn
+    const origText = broken ? byLine(block.text!) : block.text ?? ""
+    const nm = maskMath(joined), om = maskMath(origText)
     if (eq && !sameMaths(om.maths, nm.maths)) return skip("MATH_EDIT", MATH_EDIT_SKIP)
     // 한컴 사용자 영역 기호는 patchHwpx 가 받는 마크다운처럼 표시 글자로 맞댄다. 종전엔 그 기호가 든 문단의 편집을 모두 건너뛰었다
     const newInline = irInline(mapPuaText(eq ? nm.text : joined))
-    const origInline = irInline(mapPuaText(eq ? om.text : block.text ?? ""))
+    const origInline = irInline(mapPuaText(eq ? om.text : origText))
     let newPlain = newInline.plain
     // 바뀐 자리를 잡을 원래 글: 편집 글과 같은 규칙(각주 부호·머리 기호 떼기)을 거친 IR 평문
     let origPlain = origInline.plain
@@ -574,9 +625,9 @@ export class HwpxSession {
     // 서식 조각(첨자 run 경계)이 양쪽에 같은 수면 조각마다 제 run 에 쓴다. 각주 부호·머리 기호를 뗀 글은 조각 좌표가 어긋나 문단 단위로
     const segsUsable = !mapping.noteMarks?.length && !mapping.prefixStripped
     const xml = st.scans[mapping.para.sectionIndex]?.xml
-    const splices = eq ? xml ? lineBreakTextSplices(mapping.para, xml, origPlain, newPlain) : null : (xml ? minimalTextSplices(mapping.para, xml, origPlain, newPlain, segsUsable ? origInline.segs : undefined, segsUsable ? newInline.segs : undefined) : null)
+    const splices = eq || broken ? xml ? lineBreakTextSplices(mapping.para, xml, origPlain, newPlain) : null : (xml ? minimalTextSplices(mapping.para, xml, origPlain, newPlain, segsUsable ? origInline.segs : undefined, segsUsable ? newInline.segs : undefined) : null)
       ?? buildParagraphSplices(mapping.para, newPlain, xml)
-    if (splices === null) return eq ? skip("INLINE_OBJECT", DRAWN_ALIGN_SKIP) : skip("TEXT_SLOT_MISSING", "문단에 텍스트 노드를 만들 수 없음")
+    if (splices === null) return eq ? skip("INLINE_OBJECT", DRAWN_ALIGN_SKIP) : broken ? skip("FORCED_LINE_BREAK", "강제 줄바꿈 문단을 원문과 맞대지 못함: 미지원") : skip("TEXT_SLOT_MISSING", "문단에 텍스트 노드를 만들 수 없음")
     sectionSplices[mapping.para.sectionIndex].push(...splices)
     checks.push({ edit: editNo, para: mapping.para, want: newPlain, before: block.text ?? "", after: newTextRaw })
     return 1
@@ -588,7 +639,7 @@ const cellMapped = (irCell: IRCell, cell: ScanCell): boolean =>
   !!cellBox(irCell, cell) || cellTextMatchesScan(irCell, scanCellText(cell)) || !!cellHeads(irCell.text, cell.paragraphs.map(shownText))
 
 /** 셀 정적 편집 가능성 — table-patch applyCellEdit의 정적 게이트 사전 판정 */
-function cellStaticCheck(table: IRTable, scanTable: ScanTable, r: number, c: number): CellCapability {
+function cellStaticCheck(table: IRTable, scanTable: ScanTable, r: number, c: number, scans: SectionScan[]): CellCapability {
   const irCell = table.cells[r]?.[c]
   if (!irCell) return { editable: false, reasonCode: "CELL_OUT_OF_RANGE", reason: "셀 좌표 범위 밖" }
 
@@ -608,7 +659,9 @@ function cellStaticCheck(table: IRTable, scanTable: ScanTable, r: number, c: num
     return { editable: true }
   }
   const lines = irCellLines(sanitizeText(irCell.text))
-  if (lines.length !== nonEmpty.length) {
+  // 강제 줄바꿈이 든 문단은 줄마다 고친다 (editCell 과 같다)
+  const shown = nonEmpty.flatMap(p => paraLines(p, scans[p.sectionIndex].xml)).filter(l => normForMatch(l) !== "")
+  if (lines.length !== nonEmpty.length && lines.length !== shown.length) {
     return { editable: false, reasonCode: "FORCED_LINE_BREAK", reason: "셀 줄 경계 매핑 모호 (리터럴 <br>/문단 내 줄바꿈) — 미지원" }
   }
   return { editable: true }

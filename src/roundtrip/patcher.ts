@@ -195,7 +195,7 @@ export async function patchHwpx(
   const structural = options?.structure !== false && !coarse
   const charBook = tableInsert && charPrBook(tableInsert.headerXml)
   const ctx: PatchCtx = { origBlocks, paraMap, scans, scanTables, obTableOrdinals, sectionSplices, skipped, tableInsert, structure: structural, borders, charBook,
-    unitKeys: origUnits.map(u => (u.kind === "text" && !origBlocks[u.blockIdx]?.headOnly ? fallbackText(u.raw, origBlocks[u.blockIdx]).plain.replace(/\s+/g, "") : "")), origUnits }
+    unitKeys: unitKeysOf(origUnits, origBlocks), origUnits }
   const ordered = structural ? pairTablesInGaps(pairs, origUnits, editedUnits) : pairs
   const struct = structural ? createStructureEditor({
     keptUnits: new Set(ordered.flatMap(([oi, ei]) => (oi !== null && ei !== null ? [oi] : []))),
@@ -333,12 +333,22 @@ interface TableInsertState {
   nextId: number
 }
 
-interface PatchCtx {
+/** 좌표로 못 잡은 글을 원문에서 글로 찾는 데 쓰는 것 */
+export interface FindCtx {
   origBlocks: IRBlock[]
   paraMap: Map<number, ParaMapping>
   scans: SectionScan[]
   scanTables: ScanTable[]
   obTableOrdinals: Map<number, number>
+  /** 원본 유닛별 글 열쇠(공백 뺀 평문, 글 유닛만) — 글로 찾아 고치기의 등장 순번 */
+  unitKeys: string[]
+  /** 원본 유닛: 글로 찾아 고칠 범위(앞뒤로 원문 자리를 아는 유닛 사이) */
+  origUnits: OrigUnit[]
+  /** 글로 찾아 고치기 대상 문단 전부 (문서 순서, 처음 쓸 때 만든다) */
+  allParas?: ScanParagraph[]
+}
+
+interface PatchCtx extends FindCtx {
   sectionSplices: SpliceEdit[][]
   skipped: PatchSkip[]
   /** 문단→표 인플레이스 변환용 (header 엔트리 해석 실패 시 undefined) */
@@ -347,18 +357,12 @@ interface PatchCtx {
   structure?: boolean
   /** 행 추가 복제 행 테두리 고침 (table-rows) */
   borders?: BorderVariants
-  /** 원본 유닛별 글 열쇠(공백 뺀 평문, 글 유닛만) — 글로 찾아 고치기의 등장 순번 */
-  unitKeys: string[]
-  /** 원본 유닛: 글로 찾아 고칠 범위(앞뒤로 원문 자리를 아는 유닛 사이) */
-  origUnits: OrigUnit[]
-  /** 글로 찾아 고치기 대상 문단 전부 (문서 순서, 처음 쓸 때 만든다) */
-  allParas?: ScanParagraph[]
   /** header 글자 모양 책 — 새 글을 마크다운 서식대로 넣을 때 서식만 다른 글자 모양 (header 를 못 읽으면 없음) */
   charBook?: CharPrBook
 }
 
 /** 원본 유닛의 원문 자리 [섹션, XML 위치, 안쪽 마지막 위치(표)]: 문단 매핑·표 서수로 짚은 유닛만 */
-function unitPos(u: OrigUnit, ctx: PatchCtx): UnitPos | undefined {
+function unitPos(u: OrigUnit, ctx: FindCtx): UnitPos | undefined {
   const b = ctx.origBlocks[u.blockIdx]
   if (b?.type === "table" && b.table) {
     if (ctx.obTableOrdinals.size !== ctx.scanTables.length) return undefined
@@ -415,6 +419,17 @@ export function fallbackScope<P extends { sectionIndex: number; pageText?: "head
     if (i < oi) occ++
   }
   return { scope, occ, total }
+}
+
+/** 글 유닛마다 공백을 뺀 평문 (다른 유닛은 "") */
+export const unitKeysOf = (units: OrigUnit[], blocks: IRBlock[]): string[] =>
+  units.map(u => (u.kind === "text" && !blocks[u.blockIdx]?.headOnly ? fallbackText(u.raw, blocks[u.blockIdx]).plain.replace(/\s+/g, "") : ""))
+
+/** 유닛 oi 를 글로 찾을 범위와 순번 (fallbackScope) */
+export function unitScope(oi: number, ctx: FindCtx): { scope: ScanParagraph[]; occ: number; total: number } {
+  ctx.allParas ??= ctx.scans.flatMap(s => sectionParagraphs(s))
+  return fallbackScope(oi, ctx.origUnits, ctx.unitKeys, ctx.allParas, p => p.start,
+    u => unitPos(u, ctx), u => ctx.paraMap.get(u.blockIdx)?.pageText)
 }
 
 /** 글로 찾아 고치기용 글(줄은 "\n"): 그림 줄은 빼고 강조 표지·첨자 태그는 서식 비트로 (원문 hp:t 에 없는 표기) */
@@ -480,9 +495,7 @@ function modifyUnit(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx): 
   let failed: CellEdit[] = [], unstyled: CellEdit[] = [], styleOnly: CellEdit[] = []
   let hidden: CellEdit[] = []
   // 글로 찾을 범위: 앞뒤로 자리를 아는 원문 블록 사이 (문서 전체에서 찾으면 같은 글의 다른 칸·머리말을 고친다)
-  ctx.allParas ??= ctx.scans.flatMap(s => sectionParagraphs(s))
-  const range = fallbackScope(oi, ctx.origUnits, ctx.unitKeys, ctx.allParas, p => p.start,
-    u => unitPos(u, ctx), u => ctx.paraMap.get(u.blockIdx)?.pageText)
+  const range = unitScope(oi, ctx)
   if (orig.kind === "text") {
     const [o, e] = sameLinkPair(fallbackText(orig.raw, block), fallbackText(edited.raw, block))
     const style = fallbackStyle(o, e, ctx.charBook)
