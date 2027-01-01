@@ -213,7 +213,7 @@ export interface HwpxPartReader {
   image(name: string): PackedImage | Promise<PackedImage>
 }
 
-function zipPartReader(zip: JSZip): HwpxPartReader {
+export function zipPartReader(zip: JSZip): HwpxPartReader {
   const images = new Map<string, Promise<PackedImage>>()
   return {
     names: Object.keys(zip.files).filter(n => !zip.files[n].dir),

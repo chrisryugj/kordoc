@@ -7,6 +7,10 @@
  * 처음 그린 쪽만 쓴다.
  */
 
+/** 그린 글 조각: 글, 글자(코드 유닛)마다 왼쪽 x 와 마지막 글자의 오른쪽 끝 xs, 글자 상자의 세로 가운데 mid, 문단이 든 칸(본문이면 단)의 오른쪽 끝 right,
+ *  문단 안 줄 번호, 전역 0-based 쪽. 자리는 쪽 안 HWPUNIT */
+export interface ProbedText { text: string; xs: number[]; mid: number; right: number; line: number; page: number }
+
 /** 렌더러가 부르는 자리(svg-render renderHwpxParts·renderSectionRoots, hwp5-scene, svg-section, svg-content drawPara·drawObject) */
 export interface RenderProbe {
   /** 구역 XML 을 DOM 으로 짓기 직전(key: 구역 파트 이름): 크기를 이미 아는 구역은 여기서 크기 상한을 본다 */
@@ -21,8 +25,10 @@ export interface RenderProbe {
   paged(total: number): void
   /** 문단 p 의 li 번째 줄을 전역 0-based 쪽에 그렸다 */
   line(p: Element, page: number, li: number): void
-  /** 개체를 전역 0-based 쪽에 그렸다 */
-  obj(el: Element, page: number): void
+  /** 개체를 전역 0-based 쪽의 (x, y) 에 그렸다 */
+  obj(el: Element, page: number, x: number, y: number): void
+  /** 문단 p 의 글 조각 하나를 그렸다(form/seal-spot.ts 가 도장 기준 문구의 자리를 찾는다) */
+  text?(p: Element, piece: ProbedText): void
 }
 
 /** 구역 하나의 기록: 읽은 직후 요소 차례의 이름(names)과, 그 차례 번호로 찾는 구역 안 0-based 쪽 */

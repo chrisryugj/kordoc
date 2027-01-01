@@ -14,9 +14,9 @@ import { placeSealHwpx } from "../src/form/seal.js"
 import { addMemoHwpx } from "../src/form/memo.js"
 import { registerFormTools } from "../src/mcp/tools-form.js"
 import { brokenSecondSectionDoc } from "./review52-h2x.js"
+import { assertOnAnchor, stamp } from "./seal-drawn.js"
 
 const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64")
-const HU_PER_MM = 7200 / 25.4
 const dir = mkdtempSync(join(tmpdir(), "kordoc-r54-seal-"))
 after(() => rmSync(dir, { recursive: true, force: true }))
 
@@ -70,27 +70,27 @@ describe("54차 도장: 자리", () => {
   })
 
   it("줄이 넘어가는 120자 문단 끝 도장은 용지 안·셋째 줄이고 경고를 단다 (종전 posX 425mm, 경고 없음)", async () => {
-    const md = "가".repeat(120) + " (인)"
-    const p = await seal(await markdownToHwpx(md))
+    const r = await stamp(await markdownToHwpx("가".repeat(120) + " (인)")), p = r.placed[0]
+    assertOnAnchor(r)
     assert.ok(p.posXMm >= 0 && p.posXMm + p.sizeMm <= 175, `posX ${p.posXMm}mm (A4 본문 폭 175mm)`)
     assert.ok(p.warnings?.some((w) => /3번째 줄/.test(w)), JSON.stringify(p.warnings))
-    const one = await seal(await markdownToHwpx("가 (인)"))
-    assert.ok(p.posYMm - one.posYMm > 10, `셋째 줄은 첫 줄보다 아래: ${one.posYMm} → ${p.posYMm}`)
+    const one = await stamp(await markdownToHwpx("가 (인)"))
+    assert.ok(r.seals[0].y - one.seals[0].y > 28, `셋째 줄은 첫 줄보다 아래(pt): ${one.seals[0].y} → ${r.seals[0].y}`)
   })
 
   it("한글이 남긴 줄 배치 캐시가 있으면 줄 수와 세로 위치는 캐시대로", async () => {
-    const doc = await markdownToHwpx("가".repeat(120) + " (인)")
-    const seg = (v: number) => `<hp:lineseg textpos="0" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="49604" flags="393216"/>`
-    const withSegs = (vs: number[]) => editSection(doc, (x) => x.replace("(인)</hp:t></hp:run></hp:p>", `(인)</hp:t></hp:run><hp:linesegarray>${vs.map(seg).join("")}</hp:linesegarray></hp:p>`))
-    const plain = await seal(doc)
-    const cached = await seal(await withSegs([0, 2000, 4000]))
-    assert.ok(Math.abs(cached.posYMm - (plain.posYMm - 2 * 1600 / HU_PER_MM + 4000 / HU_PER_MM)) < 0.05, `캐시 vertpos 4000: ${plain.posYMm} → ${cached.posYMm}`)
-    // 캐시가 한 줄이면 줄 나눔을 흉내 내지 않는다(첫 줄 자리). 이 글은 글자 폭으로 재면 용지를 넘어 용지 안으로 당긴다
-    const single = await seal(await withSegs([0]))
-    const first = await seal(await markdownToHwpx("가 (인)"))
-    assert.equal(single.posYMm, first.posYMm)
-    assert.deepEqual(single.warnings, ["도장이 용지 오른쪽 끝을 넘어 용지 안으로 당겼습니다 (dx 로 보정)"])
-    assert.ok(single.posXMm + single.sizeMm <= 210, `posX ${single.posXMm}mm`)
+    const doc = await markdownToHwpx(`앞\n\n${"가".repeat(120)} (인)`)
+    const seg = (textpos: number, v: number) => `<hp:lineseg textpos="${textpos}" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="49604" flags="393216"/>`
+    const withSegs = (lines: number[][]) => editSection(doc, (x) => x.replace("(인)</hp:t></hp:run></hp:p>", `(인)</hp:t></hp:run><hp:linesegarray>${lines.map(([at, v]) => seg(at, v)).join("")}</hp:linesegarray></hp:p>`))
+    const plain = await stamp(doc)
+    const cached = await stamp(await withSegs([[0, 1600], [49, 3600], [98, 5600]]))
+    assertOnAnchor(cached)
+    assert.ok(Math.abs(cached.seals[0].y - plain.seals[0].y - 8) < 0.1, `셋째 줄이 새로 짜면 4800, 캐시는 5600: ${plain.seals[0].y} → ${cached.seals[0].y}`)
+    // 캐시가 한 줄이면 줄 나눔을 흉내 내지 않는다: 줄 폭에 눌러 그린 첫 줄의 문구 위
+    const single = await stamp(await withSegs([[0, 1600]]))
+    assertOnAnchor(single)
+    assert.ok(Math.abs(plain.seals[0].y - single.seals[0].y - 32) < 0.1, `첫 줄: ${single.seals[0].y}`)
+    assert.equal(single.placed[0].warnings, undefined)
   })
 
   it("도장 크기 300mm·dx·dy 1000mm 를 넘거나 숫자가 아니면 거절한다 (종전 1e12mm 가 hp:sz width=\"283464566929134\")", async () => {

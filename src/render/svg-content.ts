@@ -643,6 +643,11 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
         const nb = plan.spaceAdd || plan.charAdd || st.fontSpace ? (k: number): boolean => !!m.chars[i + at + k]?.nb : undefined
         const spread = i >= plan.fixedTo ? { spaceAdd: plan.spaceAdd, charAdd: plan.charAdd, skipLead: Math.max(0, plan.spFrom - i - at), tail: plan.tail - i - at, nb } : { ...NO_SPREAD, nb }
         const parts = textParts(text, st, spread), sw = parts.reduce((a, p) => a + p.w, 0), by = glyphY(st.height)
+        if (ctx.probe?.text) {
+          const xs = [cx], col = depth === 0 && ctx.cols ? columnAt(ctx.cols, seg.horzpos) : undefined
+          for (let s = i + at; s < i + at + text.length; s++) xs.push(xs[xs.length - 1] + charW(m.chars[s], ctx.styles, m.chars[s - 1]) + (i >= plan.fixedTo ? spreadAfter(plan, m.chars[s], s) : 0))
+          ctx.probe.text(p, { text, xs, mid: by - Math.round(st.height * 0.35), right: ox + (col === undefined ? areaW : columnLeft(ctx.cols!, col) + columnWidth(ctx.cols!, col)), line: li, page: ctx.pageBase + ctx.page })
+        }
         // 앞 조각과 이어 묶을 수 있는 것은 이 조각의 첫 마디뿐(형광펜으로 나뉜 뒤 마디는 아니다)
         let join = joinable
         joinable = false
@@ -778,7 +783,7 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
 const isPicture = (tag: string, el: Element): boolean => tag === "pic" || (tag === "chart" || tag === "ole") && el.hasAttribute("binaryItemIDRef")
 
 function drawObject(o: ParaObj, x: number, y: number, baseV: number, areaW: number, ctx: Ctx, depth: number): void {
-  ctx.probe?.obj(o.el, ctx.pageBase + ctx.page)
+  ctx.probe?.obj(o.el, ctx.pageBase + ctx.page, x, y)
   if (!o.inline && depth === 0 && ctx.paintJobs) {
     const wrap = o.el.getAttribute("textWrap")
     const layer = wrap === "BEHIND_TEXT" ? -1 : wrap === "IN_FRONT_OF_TEXT" ? 1 : 0

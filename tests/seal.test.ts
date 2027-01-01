@@ -8,6 +8,7 @@ import { placeSealHwpx } from "../src/form/seal.js"
 import { validateHwpx } from "../src/validate.js"
 import { parse } from "../src/index.js"
 import { KordocError } from "../src/utils.js"
+import { assertOnAnchor, stamp } from "./seal-drawn.js"
 
 /** 1×1 투명 PNG */
 const PNG_1PX = new Uint8Array(
@@ -147,11 +148,11 @@ describe("도장 배치 엣지 회귀 (seal-1/4/5/8)", () => {
       (err: unknown) => err instanceof KordocError && /매직바이트/.test((err as Error).message),
     )
   })
-  it("seal-8: 중첩표 셀 앵커는 근사 한계 경고를 낸다", async () => {
+  it("seal-8: 중첩표 셀 앵커에도 문구 위에 놓는다 (종전엔 근사 한계 경고만)", async () => {
     const md = `<table><tr><td>외곽<table><tr><td>서명 (인)</td></tr></table></td></tr></table>`
-    const buf = await markdownToHwpx(md)
-    const r = await placeSealHwpx(buf, [{ anchor: "(인)", image: PNG_1PX }])
-    assert.ok(r.placed[0].warnings?.some(w => /중첩표/.test(w)), `중첩표 경고 기대: ${JSON.stringify(r.placed[0].warnings)}`)
+    const r = await stamp(await markdownToHwpx(md))
+    assertOnAnchor(r)
+    assert.equal(r.placed[0].warnings, undefined)
   })
   it("seal-1: 가로 병합(colspan) 제목행이 아래 데이터행 열 오프셋을 밀지 않는다", async () => {
     // colspan2 헤더 + 3열 데이터행. col2 앵커 오프셋이 헤더가 3열로 분리된 동일 표와 같아야 —
