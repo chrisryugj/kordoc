@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "kordoc-documents",
-  "version": "4.26.39",
+  "version": "4.26.40",
   "description": "Check public Korean document excerpts and budget arithmetic via MCP. Read and create Korean HWP and HWPX documents with the KorDoc CLI skill in a compatible code environment.",
   "author": {
     "name": "Seungin Ryu",
@@ -48,7 +48,7 @@
         "termsOfServiceURL": "https://mcp.gomdori.app/kordoc/terms"
       },
       "publication": {
-        "release_notes": "Updates the file skill from KorDoc 4.26.38 to 4.26.39. Numbers that follow a circled number in a scan are now read on their own, PDF pages whose text is already correct are no longer replaced with recognized text, and neighbouring amounts in financial tables stay apart. Word button fields, symbol fields and old WordArt text are now included. The two remote checks, their server and their inputs are unchanged.",
+        "release_notes": "Updates the file skill from KorDoc 4.26.39 to 4.26.40. Touching digits in low-resolution scans are no longer turned into circled numbers, and small stacked or slashed fractions in scans are read as 1/2 instead of a single digit. Paragraphs and cells with forced line breaks, and paragraphs with links, can now be edited in place. The two remote checks, their server and their inputs are unchanged.",
         "countries": [],
         "translations": {
           "ko-KR": {
