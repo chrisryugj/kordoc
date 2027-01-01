@@ -15,6 +15,7 @@ import { registerRenderCommands } from "./cli/commands-render.js"
 import { registerSystemCommands } from "./cli/commands-system.js"
 import { registerServeCommand } from "./cli/commands-serve.js"
 import { installPasswordHint } from "./cli/password-hint.js"
+import { plainTerminal } from "./cli/plain-terminal.js"
 import { registerWorkerCommands } from "./cli/commands-worker.js"
 
 // 파이프로 받는 표준 출력·오류는 비동기라 큰 JSON 을 쓴 뒤 process.exit 하면 64KB 에서 잘렸다(맥: lint --json 이 표기법 위반 많은
@@ -189,7 +190,10 @@ program.configureHelp({
 // stdout 은 마크다운·JSON·생성 바이너리 채널 — pdfjs 등이 console 로 찍는 경고가 섞이지 않게 stderr 로
 // (parse-worker·MCP 와 같은 처리). setup 은 사람이 보는 설치 화면이라 그대로 둔다
 program.hook("preAction", (_program, action) => {
-  if (action.name() !== "setup") routeConsoleToStderr()
+  if (action.name() !== "setup") {
+    routeConsoleToStderr()
+    plainTerminal()
+  }
   installPasswordHint(program, action)
 })
 

@@ -22,6 +22,12 @@ function jsonObject(text: string, what: string, hint = '{"성명":"홍길동"} �
   return data as Record<string, string>
 }
 
+/** -o 없이 만든 HWPX 는 파이프나 파일로만 보낸다. 화면에 내면 압축 파일의 바이트가 글자로 찍히고, 그 안의 제어 문자를 터미널이 명령으로 읽는다 */
+function writeHwpxToStdout(bytes: ArrayBuffer): void {
+  if (process.stdout.isTTY) throw new KordocError("HWPX 파일 내용은 화면에 내지 않습니다. -o 로 저장할 경로를 주세요")
+  process.stdout.write(Buffer.from(bytes))
+}
+
 export function registerDocCommands(program: Command): void {
   program
     .command("watch <dir>")
@@ -310,7 +316,7 @@ export function registerDocCommands(program: Command): void {
               writeResult(resolve(opts.output), await hwpxOut(hwpxResult.buffer))
               if (!opts.silent) process.stderr.write(`[kordoc] → ${resolve(opts.output)}\n`)
             } else {
-              process.stdout.write(Buffer.from(hwpxResult.buffer))
+              writeHwpxToStdout(hwpxResult.buffer)
             }
             return
           }
@@ -353,7 +359,7 @@ export function registerDocCommands(program: Command): void {
             writeResult(resolve(opts.output), await hwpxOut(hwpxBuffer))
             if (!opts.silent) process.stderr.write(`[kordoc] → ${resolve(opts.output)}\n`)
           } else {
-            process.stdout.write(Buffer.from(hwpxBuffer))
+            writeHwpxToStdout(hwpxBuffer)
           }
         } else {
           if (opts.output) {
