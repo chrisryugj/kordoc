@@ -4,7 +4,9 @@
 
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { mkdtemp, writeFile, rm, readdir } from "node:fs/promises"
+import { execFileSync } from "node:child_process"
+import { fileURLToPath } from "node:url"
+import { mkdtemp, readFile, writeFile, rm, readdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseCsv, readRoster, rosterFileNames, fillRoster } from "../src/form/batch.js"
@@ -144,6 +146,18 @@ async function fixture(run: (root: string, fill: (args: Record<string, unknown>)
     await rm(root, { recursive: true, force: true })
   }
 }
+
+test("fill -f: 키 앞 공백은 허용하고 값 안의 쉼표는 보존한다", async () => {
+  await fixture(async root => {
+    const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
+    const out = join(root, "out.hwpx")
+    execFileSync(process.execPath, ["--import", "tsx", cli, "fill", join(root, "form.hwpx"), "-f", "성명=A, 과정=기초, 심화", "-o", out])
+    const result = await parse(Uint8Array.from(await readFile(out)).buffer)
+    assert.ok(result.success)
+    assert.match(result.markdown, /성명\s*\|\s*A\s*\|/)
+    assert.match(result.markdown, /과정\s*\|\s*기초, 심화/)
+  })
+})
 
 test("fill_form rows_file: 명단 한 줄마다 파일 하나, 응답에는 값 대신 열마다 채운 수", async () => {
   await fixture(async (root, fill) => {
