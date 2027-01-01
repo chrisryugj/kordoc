@@ -26,6 +26,7 @@ import { openOoxml } from "../shared/ooxml-package.js"
 import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, joinDeletedParagraphs, MARKER_RE, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
 import { formFieldValue, hasPageNumberField, HIDDEN_RUN_RE, markStyleHidden, parseFootnotes } from "./inline.js"
+import { wordArtToTextboxes } from "./word-art.js"
 import { collectTextboxParagraphs, endSection, nestBulletItems, parseParagraph, parseTable } from "./blocks.js"
 import { PageSplitBudget, SPLIT_WARNINGS, approximateWarning, countRenderedPageBreaks, markPageCuts, paragraphCuts } from "./page-breaks.js"
 import {
@@ -265,6 +266,7 @@ export async function parseDocxDocument(
   const prepare = async (part: Document, xml: string): Promise<void> => {
     if (part !== doc) markStyleHidden(part, xml, styles) // 문단을 잇기 전에: 이은 문단의 글은 저마다 제 문단 스타일로 숨는다
     if (/[<:](?:del|moveFrom)\s/.test(xml)) joinDeletedParagraphs(part)
+    if (/[<:]textpath\s/.test(xml)) wordArtToTextboxes(part)
     if (dropPlaceholders) await dropPlaceholders(part, xml)
     if (INVISIBLE_RUN_HINT.test(xml)) await noteInvisibleRuns(part)
   }
