@@ -961,7 +961,7 @@ export function hasPua(text: string): boolean { return PUA_RE.test(text) }
  * (tContentToText), PUA 기호는 표시값(sanitizePua 의 mapPuaText·남은 보조 PUA 지움). 엔티티·PUA 에서 나온 글자는 그 원문 전체, 요소
  * 글자는 그 태그 범위. paraTText 가 못 다루는 문단(hp:t 안 엔티티·요소, PUA)의 정밀 치환 좌표계 (buildMappedRangeSplices)
  */
-export function paraTCharMap(para: ScanParagraph, xml: string): TCharMap {
+export function paraTCharMap(para: Pick<ScanParagraph, "tRanges">, xml: string): TCharMap {
   const m: TCharMap = { text: "", seg: [], from: [], to: [] }
   const add = (c: string, k: number, a: number, b: number): void => { m.text += c; m.seg.push(k); m.from.push(a); m.to.push(b) }
   para.tRanges.forEach((t, k) => {

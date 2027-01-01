@@ -50,13 +50,16 @@ export interface RowOpsInput {
 }
 
 /** 행이 아니라 쪽·구역에 걸리는 정의(머리말·꼬리말·쪽 번호). 칸 안의 단 정의는 그 칸에만 걸린다. 행과 함께 지우면 문서의 다른 쪽이 바뀐다 */
-const PAGE_CTRL_RE = /<(?:\w+:)?(?:header|footer|pageNum|newNum|pageHiding|secPr)\b/
+export const PAGE_CTRL_RE = /<(?:\w+:)?(?:header|footer|pageNum|newNum|pageHiding|secPr)\b/
 
 /** 행에 글이 아닌 것(중첩표·그림·필드·양식 개체)이 있는지 */
 const ROW_OBJECT_RE = /<(?:\w+:)?(?:tbl|pic|equation|ole|container|rect|ellipse|line|arc|polygon|curve|connectLine|textart|video|chart|ctrl|checkBtn|radioBtn|btn|comboBox|listBox|scrollBar|edit|compose|dutmal)\b/
 
 /** 행에서 글(hp:t)만 남긴다: 개체를 복제하면 옛 그림·표·글이 새 행에 함께 간다. 태그가 안 맞으면 null */
-function withoutObjects(xml: string): string | null {
+const withoutObjects = (xml: string): string | null => keepInRuns(xml, el => /^<(?:\w+:)?t[\s/>]/.test(el))
+
+/** run 바로 아래 요소 가운데 keep 이 받는 것만 남긴다 (개체 안의 run 은 개체와 함께). 태그가 안 맞으면 null */
+export function keepInRuns(xml: string, keep: (element: string) => boolean): string | null {
   let out = "", from = 0
   const run = /<(?:\w+:)?run\b(?:"[^"]*"|'[^']*'|[^>"'])*>/g
   for (let m = run.exec(xml); m; m = run.exec(xml)) {
@@ -68,7 +71,7 @@ function withoutObjects(xml: string): string | null {
       if (xml[at + 1] === "/") break
       const end = findElementEnd(xml, at)
       if (end < 0) return null
-      if (!/^<(?:\w+:)?t[\s/>]/.test(xml.slice(at, at + 40))) { out += xml.slice(from, at); from = end }
+      if (!keep(xml.slice(at, end))) { out += xml.slice(from, at); from = end }
       at = end
     }
     run.lastIndex = at
@@ -219,11 +222,7 @@ export function patchTableRows(input: RowOpsInput): number {
 
   // ── 최종 행 인덱스 계산 ──
   const finalIndex = new Map(finalRows.map((e, k) => [e, k]))
-  // 행 높이: 세로로 합친 칸은 여러 행의 높이라 뺀다
-  const heights = scanTable.rowRanges.map((rr, r) => {
-    const cells = scanTable.rows[r]
-    return cells.every(c => c.rowSpan === 1) ? rowHeightOf(xml.slice(rr.start, rr.end)) : Math.max(0, ...cells.map(c => (c.rowSpan === 1 && cellHeight(xml, c)?.value) || 0))
-  })
+  const heights = rowHeights(xml, scanTable)
   const newHeights = finalRows.map(e => heights[e.kind === "keep" ? e.oi! : planOf.get(e)!.template])
   const total = (list: number[], from: number, rows: number) => list.slice(from, from + rows).reduce((a, b) => a + b, 0)
 
@@ -423,7 +422,7 @@ function buildRowFragment(
 const EMPHASIS_ROW_NOTE = "삽입 행 칸의 첨자·강조 서식을 글자 모양으로 만들지 못함: 글만 적용, 기준 행 글자 모양 유지"
 
 /** 셀의 <hp:cellAddr> 태그에서 rowAddr 값만 교체하는 splice */
-function rowAddrRewrite(xml: string, cell: ScanCell, newRow: number): SpliceEdit | null {
+export function rowAddrRewrite(xml: string, cell: ScanCell, newRow: number): SpliceEdit | null {
   if (!cell.addrTagRange) return null
   const tag = xml.slice(cell.addrTagRange.start, cell.addrTagRange.end)
   const m = tag.match(/\browAddr\s*=\s*"(\d+)"/)
@@ -434,19 +433,25 @@ function rowAddrRewrite(xml: string, cell: ScanCell, newRow: number): SpliceEdit
 }
 
 /** 칸의 <hp:cellSz> height 값과 그 자리 (cellAddr·cellSpan 바로 뒤) */
-function cellHeight(xml: string, cell: ScanCell): { value: number; at: number; len: number } | null {
+export function cellHeight(xml: string, cell: ScanCell): { value: number; at: number; len: number } | null {
   const from = (cell.spanTagRange ?? cell.addrTagRange)?.end
   const m = from === undefined ? null : /^(?:\s|<\/?(?:\w+:)?cell(?:Addr|Span)\b[^>]*>)*<(?:\w+:)?cellSz\b[^>]*?\bheight\s*=\s*"(\d+)"/.exec(xml.slice(from, from! + 400))
   return m && { value: +m[1], at: from! + m[0].length - 1 - m[1].length, len: m[1].length }
 }
 
 /** 칸의 rowSpan 과 높이를 고치는 splice. 합치기 표기(cellSpan)가 없으면 null */
-function rowSpanRewrite(xml: string, cell: ScanCell, rowSpan: number, height: number): SpliceEdit[] | null {
+export function rowSpanRewrite(xml: string, cell: ScanCell, rowSpan: number, height: number): SpliceEdit[] | null {
   const range = cell.spanTagRange, m = range && /\browSpan\s*=\s*"(\d+)"/.exec(xml.slice(range.start, range.end))
   if (!range || !m) return null
   const start = range.start + m.index + m[0].length - 1 - m[1].length, h = cellHeight(xml, cell)
   return [{ start, end: start + m[1].length, replacement: String(rowSpan) }, ...(h ? [{ start: h.at, end: h.at + h.len, replacement: String(Math.max(0, height)) }] : [])]
 }
+
+/** 행마다의 높이. 세로로 합친 칸은 여러 행의 높이라 뺀다 */
+export const rowHeights = (xml: string, scanTable: ScanTable): number[] => scanTable.rowRanges.map((rr, r) => {
+  const cells = scanTable.rows[r]
+  return cells.every(c => c.rowSpan === 1) ? rowHeightOf(xml.slice(rr.start, rr.end)) : Math.max(0, ...cells.map(c => (c.rowSpan === 1 && cellHeight(xml, c)?.value) || 0))
+})
 
 /** tr 조각의 행 높이 — 셀 cellSz height의 최댓값 (없으면 0) */
 function rowHeightOf(fragment: string): number {
@@ -462,7 +467,7 @@ function rowHeightOf(fragment: string): number {
  * 표 자체 <hp:sz>의 height를 delta만큼 조정하는 splice.
  * 첫 tr 앞 구간에서 첫 sz 태그를 찾는다 (스키마상 tbl 첫 자식). 못 찾으면 null.
  */
-function tableSzHeightSplice(
+export function tableSzHeightSplice(
   xml: string, scanTable: ScanTable, tblOpenLen: number, delta: number,
 ): SpliceEdit | null {
   const from = scanTable.start + tblOpenLen
@@ -479,7 +484,7 @@ function tableSzHeightSplice(
 }
 
 /** 칸 영역 목록(cellzoneList, 첫 행 바로 앞)의 행 번호를 새 행 순서에 맞춘다. 종전엔 그대로 두어 영역 테두리가 다른 행에 그려졌다 */
-function zoneSplice(xml: string, scanTable: ScanTable, rows: NewRow[]): SpliceEdit | null {
+export function zoneSplice(xml: string, scanTable: ScanTable, rows: NewRow[]): SpliceEdit | null {
   const to = scanTable.rowRanges[0].start, head = xml.slice(scanTable.start, to)
   const at = head.lastIndexOf("<hp:cellzoneList")
   if (at < 0) return null
@@ -497,7 +502,7 @@ function zoneSplice(xml: string, scanTable: ScanTable, rows: NewRow[]): SpliceEd
 const TC_BF_RE = /<(\/?)hp:tbl\b|<hp:tc\b[^>]*?\bborderFillIDRef="(\d+)"/g
 
 /** 행 XML 안 셀 여는 태그의 borderFillIDRef 값 위치 (행 시작 기준, 중첩표의 칸은 뺀다) */
-function cellBorderRefs(rowXml: string): Array<{ id: number; at: number; len: number }> {
+export function cellBorderRefs(rowXml: string): Array<{ id: number; at: number; len: number }> {
   const out: Array<{ id: number; at: number; len: number }> = []
   let depth = 0
   for (const m of rowXml.matchAll(TC_BF_RE)) {
@@ -512,7 +517,7 @@ function cellBorderRefs(rowXml: string): Array<{ id: number; at: number; len: nu
  * 머리 행 바로 아래 행을 복제하면 윗변 이중선(머리 구분선)이, 마지막 행을 복제하면 아랫변 굵은 바깥선이 행마다 그어졌다.
  * 안쪽 가로선은 셋째 행부터의 윗변 → 견본 행이 마지막 행이 아니면 그 아랫변 → 같은 칸 안쪽 세로선 순으로 찾는다
  */
-function rowBorders(xml: string, scanTable: ScanTable, borders: BorderVariants) {
+export function rowBorders(xml: string, scanTable: ScanTable, borders: BorderVariants) {
   const rows = scanTable.rowRanges.map(rr => xml.slice(rr.start, rr.end))
   const refs = rows.map(cellBorderRefs)
   const last = rows.length - 1
@@ -542,6 +547,16 @@ function rowBorders(xml: string, scanTable: ScanTable, borders: BorderVariants) 
         out = out.slice(0, cells[ci].at) + id + out.slice(cells[ci].at + cells[ci].len)
       }
       return out
+    },
+    /** row 행 ci 칸(지금 정의 id)의 윗변·아랫변을 표 끝에 닿으면(true) 바깥선, 안쪽이 되면(false) 안쪽 선으로 바꾼 정의 */
+    edged(id: number, row: number, ci: number, top?: boolean, bottom?: boolean): number {
+      const line = (side: "top" | "bottom", edge: number, atEdge?: boolean): string | undefined => {
+        if (!atEdge) return atEdge === undefined ? undefined : inner(row, ci)
+        const from = refs[edge][refs[edge].length === refs[row].length ? ci : 0]
+        return from && borders.sides(from.id)?.[side]
+      }
+      const t = line("top", 0, top), b = line("bottom", last, bottom)
+      return borders.variant(id, { ...(t && { top: t }), ...(b && { bottom: b }) })
     },
     unlast(row: number): SpliceEdit[] {
       const base = scanTable.rowRanges[row].start
