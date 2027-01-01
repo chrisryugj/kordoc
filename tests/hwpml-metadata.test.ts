@@ -32,6 +32,21 @@ describe("HWPML 메타데이터 — HEAD/DOCSUMMARY", () => {
     assert.equal(res.metadata?.createdAt, "2025-05-01")
   })
 
+  it("한글이 쓰는 날짜 글은 다른 포맷처럼 ISO 8601 로, 모르는 꼴은 그대로 낸다", async () => {
+    const dates: Array<[raw: string, expected: string]> = [
+      ["2019년 9월 6일 금요일 오후 5:03:01", "2019-09-06T17:03:01"],
+      ["2012년 5월 29일 화요일 오후 12:32:40", "2012-05-29T12:32:40"],
+      ["2012년 5월 29일 화요일 오전 12:05:00", "2012-05-29T00:05:00"],
+      ["2012년 12월 29일 토요일 오전 9:05:00", "2012-12-29T09:05:00"],
+      ["지난 금요일", "지난 금요일"],
+    ]
+    for (const [raw, expected] of dates) {
+      const res = await parse(toArrayBuffer(`<?xml version="1.0" encoding="UTF-8"?><HWPML Version="2.9"><HEAD SecCnt="1"><DOCSUMMARY><DATE>${raw}</DATE></DOCSUMMARY></HEAD><BODY><SECTION Id="0"><P><TEXT><CHAR>본문</CHAR></TEXT></P></SECTION></BODY></HWPML>`), { filename: "sample.hml" })
+      assert.equal(res.success, true)
+      assert.equal(res.metadata?.createdAt, expected)
+    }
+  })
+
   it("루트 직하위 <DOCSUMMARY> 구형 폴백도 계속 동작한다", async () => {
     const hml = `<?xml version="1.0" encoding="UTF-8"?>
 <HWPML Version="2.9">

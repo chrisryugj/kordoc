@@ -15,6 +15,14 @@ const MAX_TABLE_ROWS = 5000
 const MAX_TABLE_COLS = 500
 const MAX_HWPML_BYTES = 50 * 1024 * 1024  // 50MB 상한
 
+/** 한글이 쓰는 저장 날짜 "2019년 9월 6일 금요일 오후 5:03:01" → 시간대 없는 ISO 8601(저장한 PC 의 시각). 모르는 꼴은 그대로 */
+function isoDate(text: string): string {
+  const m = /^(\d{4})년 (\d{1,2})월 (\d{1,2})일 \S요일 (오전|오후) (\d{1,2}):(\d{2}):(\d{2})$/.exec(text)
+  if (!m) return text
+  const two = (n: number | string) => String(n).padStart(2, "0")
+  return `${m[1]}-${two(m[2])}-${two(m[3])}T${two(Number(m[5]) % 12 + (m[4] === "오후" ? 12 : 0))}:${m[6]}:${m[7]}`
+}
+
 /**
  * 깊이 상한에서 글을 버렸나. 각주 안 표 안 각주 … 가 25겹쯤에서 끊겨도 말없이 성공했다. 파싱은 동기라 진입점에서 내리고
  * 끝에서 한 번 PARTIAL_PARSE 로 알린다
@@ -79,7 +87,7 @@ export function parseHwpmlDocument(buffer: ArrayBuffer, options?: ParseOptions):
     const date = findChild(docSummary, "DATE")
     if (title) metadata.title = textContent(title).trim()
     if (author) metadata.author = textContent(author).trim()
-    if (date) metadata.createdAt = textContent(date).trim() || undefined
+    if (date) metadata.createdAt = isoDate(textContent(date).trim()) || undefined
   }
 
   // ─── HEAD: 문단 머리(개요·번호·글머리표) ───────────────
