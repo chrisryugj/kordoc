@@ -37,6 +37,7 @@ import { fallbackCellEdit, styledText } from "./text-fallback.js"
 import { CELL_TOKEN_RE, PICTURE, noteObjectMove, planCellEdit, skipObjectMove, type CellPlan } from "./cell-plan.js"
 import { besideBox, cellBox } from "./check-box.js"
 import { headedCellEdit, noteHeads, type CellHeads } from "./cell-heads.js"
+import { loneLines } from "./lone-lines.js"
 
 /** 표 패치에 필요한 컨텍스트 (patcher.ts PatchCtx의 부분집합) */
 export interface TablePatchCtx {
@@ -634,12 +635,24 @@ function editCell(
   // 셀 콘텐츠 검증 — 스캔 문단 합산과 IR 셀 텍스트의 정규화 일치
   // (IR 셀 텍스트의 이미지 토큰은 스캔 문단에 없는 평탄화 산물이므로 제외)
   const scanJoined = scanCellText(cell)
+  const linesOf = (p: ScanParagraph): string[] => paraLines(p, ctx.scans[p.sectionIndex].xml)
   if (irCell && !cellTextMatchesScan(irCell, scanJoined)) {
     // 중첩표/글상자 등 구조 셀 — 평탄화 텍스트가 섞여 1:1 치환 불가
     if (normForMatch(irCell.text) !== "" || normForMatch(scanJoined) !== "") {
       if (!matchesOutsideNested(irCell, scanJoined)) {
-        const bare = headedCellEdit(irCell.text, cell.paragraphs.map(shownText), before, after, newLines, !!ctx.structure)
-        if (!bare) return skip("CELL_COMPLEX", CELL_COMPLEX_SKIP)
+        const bare = headedCellEdit(irCell.text, cell.paragraphs.map(p => linesOf(p).join("\n")), before, after, newLines, !!ctx.structure)
+        if (!bare) {
+          const lone = loneLines(before, after, cell.paragraphs.map(p => (p.deleted ? "" : shownText(p))))
+          if (!lone) {
+            // 고친 줄에 링크가 든 칸: 칸 글 전체를 링크의 글로 맞댄다 (fallbackCellEdit 가 링크의 주소를 뗀다)
+            const md = (s: string) => styledText(stripCellTokens(s).replace(CELL_BR, "\n")), whole = fallbackCellEdit(ctx, cell, md(before), md(after))
+            if (!whole) return skip("CELL_COMPLEX", CELL_COMPLEX_SKIP)
+            if (whole.unstyled) ctx.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
+            return 1
+          }
+          const only = new Map([[`${gridR},${gridC}`, { ...cell, paragraphs: lone.at.map(i => cell.paragraphs[i]) }]])
+          return editCell(undefined, { ...scanTable, cellByAnchor: only }, gridR, gridC, lone.newLines, ctx, lone.before, lone.after, lone.newLines.length, order) || (noteApplied ? 1 : 0)
+        }
         ;({ before, after, newLines, heads: order.heads } = bare)
       }
     }
@@ -661,7 +674,6 @@ function editCell(
 
   const nonEmpty = cell.paragraphs.filter(p => normForMatch(p.text) !== "")
   const paras = cell.paragraphs.filter(p => !p.inTextbox)
-  const linesOf = (p: ScanParagraph): string[] => paraLines(p, ctx.scans[p.sectionIndex].xml)
   const plan = ctx.structure ? planCellEdit(paras.map(p => ({ lines: linesOf(p), objects: objectsOf(p, ctx.scans) })), before, after) : undefined
   if (plan?.noop) { order.plan = plan; return 0 }
   /** 줄을 더하거나 뺀 편집은 줄 계획대로. 줄 수가 같은 강제 줄바꿈 칸은 아래 낱말 단위 치환이 한다 */

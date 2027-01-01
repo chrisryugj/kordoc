@@ -165,6 +165,16 @@ describe("patchHwp — 안전 게이트", () => {
     assert.equal(textOf(r.data!).toString("utf16le"), "2026.\u001f8. 29.(토) 12:00\n< 8. 30.(일) 조간 >\r")
   })
 
+  it("낱말 수가 달라져도 특수 공백은 앞에서부터 짝지어 남긴다", async () => {
+    const hwp = buildHwp([ctrlPara(["주의 : 8월", 0x1f, "30일 (일요일)", 0x1f, "낮 12시부터 보도가능"], (1 << 31) >>> 0)])
+    const md = parseHwp5Document(Buffer.from(hwp)).markdown
+    for (const [to, want] of [["7월 15일 (수요일) 오전 11시 20분부터", "7월\u001f15일 (수요일)\u001f오전 11시 20분부터"], ["7월 15일(수) 낮부터", "7월\u001f15일(수)\u001f낮부터"]]) {
+      const r = await patchHwp(hwp, md.replace(/8월\s30일 \(일요일\)\s낮 12시부터/, to))
+      assert.equal(r.applied, 1, JSON.stringify(r.skipped))
+      assert.equal(textOf(r.data!).toString("utf16le"), `주의 : ${want} 보도가능\r`)
+    }
+  })
+
   it("낱말 수가 달라져 특수 공백 자리를 못 정하면 건너뛴다", async () => {
     const hwp = buildHwp([ctrlPara(["가을", 0x1f, "행사", 0x1f, "안내"], (1 << 31) >>> 0)])
     const md = parseHwp5Document(Buffer.from(hwp)).markdown

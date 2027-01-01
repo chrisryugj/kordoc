@@ -12,6 +12,7 @@ import { buildParagraphSplices, shownText, type SectionScan, type ScanCell, type
 import { paraTokens, putBreaks, tokenSplices, type TextTok } from "./line-break-edit.js"
 import { BR_MARK } from "../table/break-marks.js"
 import { MATH_MARK, maskMath, sameMaths } from "../math-span.js"
+import { LINK_MARK, sameLinkPair } from "./link-fields.js"
 import { styledFill } from "./structure-edit.js"
 import { wordHunks, styleSplice, styledInline, trimStyled, flagsPerChar, EMPH_SCRIPT, type InsertStyle, type RawEdit } from "./inline-edit.js"
 import { recolorBlankCell, type CharPrBook } from "./char-pr.js"
@@ -19,7 +20,8 @@ import { AUTONUM_PREFIX_RE, MATH_EDIT_SKIP } from "./markdown-units.js"
 import type { PatchSkipCode } from "../types.js"
 
 const isWs = (c: string | undefined): boolean => c !== undefined && /\s/.test(c)
-const key = (s: string): string => s.replace(/\s+/g, "")
+const SKIPPED = new RegExp(`[\\s${LINK_MARK}]+`, "g")
+const key = (s: string): string => s.replace(SKIPPED, "")
 
 /** 글로 찾아 고칠 글: 평문(줄은 "\n", 수식은 MATH_MARK)과 글자마다 서식 비트 (EMPH_*), 수식 스팬 목록 */
 export interface StyledText { plain: string; flags: number[]; maths?: string[] }
@@ -40,9 +42,9 @@ export function fallbackStyle(orig: StyledText, next: StyledText, book: CharPrBo
   return { orig: orig.flags, flags: next.flags, known: knownFlags(orig), flagsOf: id => book?.flagsOf(id), variant: (id, f) => book?.variant(id, f) }
 }
 
-const CUTS = new RegExp(`[\\n${MATH_MARK}]`), NOT_CUTS = new RegExp(`[^\\n${MATH_MARK}]+`, "g")
+const CUTS = new RegExp(`[\\n${MATH_MARK}${LINK_MARK}]`), NOT_CUTS = new RegExp(`[^\\n${MATH_MARK}${LINK_MARK}]+`, "g")
 
-/** 낱말 diff (wordHunks). 줄과 수식의 차례가 같으면 그 사이 글끼리 맞댄다: 여러 줄을 다 고친 칸의 새 글이 첫 줄 자리에 몰리고 뒤 문단이 비지 않게 */
+/** 낱말 diff (wordHunks). 줄·수식·링크의 차례가 같으면 그 사이 글끼리 맞댄다: 여러 줄을 다 고친 칸의 새 글이 첫 줄 자리에 몰리고 뒤 문단이 비지 않게 */
 function editHunks(orig: string, next: string): ReturnType<typeof wordHunks> {
   const a = orig.split(CUTS), b = next.split(CUTS)
   if (orig.replace(NOT_CUTS, "") !== next.replace(NOT_CUTS, "")) return wordHunks(orig, next)
@@ -122,7 +124,7 @@ function withOptionalLeads(plain: string): { text: string; opt: boolean[] } {
 /** 이어 붙인 글(공백 무시)이 target 과 같은 문단 묶음들 — target 의 머리 부호 글자는 원문에 없어도 된다. 빈 문단으로 시작하지 않는다 */
 export function findRuns(texts: string[], target: string, opt: boolean[]): Array<[number, number]> {
   const tch: string[] = [], topt: boolean[] = []
-  for (let k = 0; k < target.length; k++) if (!isWs(target[k])) { tch.push(target[k]); topt.push(opt[k]) }
+  for (let k = 0; k < target.length; k++) if (!isWs(target[k])) { tch.push(target[k]); topt.push(opt[k] || target[k] === LINK_MARK) }
   const keys = texts.map(key)
   /** 문단 글 k 를 target 위치 t 부터 맞대 다음 위치 (못 맞추면 -1) */
   const eat = (k: string, t: number): number => {
@@ -152,6 +154,7 @@ function align(raw: string, norm: string, opt?: boolean[]): { pos: number[]; zw:
   let j = 0
   for (let i = 0; i < norm.length; i++) {
     const a = norm[i]
+    if (a === LINK_MARK) { pos[i] = j; zw[i] = true; continue }
     for (;;) {
       const b = raw[j]
       if (b !== undefined && (a === b || (isWs(a) && isWs(b)))) { pos[i] = j++; break }
@@ -172,10 +175,22 @@ function mapHunks(T: string, origPlain: string, newPlain: string, opt?: boolean[
   const n = origPlain.length
   const endOf = (k: number): number => pos[k] + (zw[k] ? 0 : 1)
   const tail = n > 0 ? endOf(n - 1) : 0
-  return editHunks(origPlain, newPlain).map(h => {
+  const out: RawEdit[] = []
+  for (const h of editHunks(origPlain, newPlain)) {
+    if (h.text.includes(LINK_MARK)) return null
+    // 링크 바로 앞뒤에 넣는 글: 넣는 자리만으로는 링크 안인지 밖인지 모른다. 같은 쪽 옆 글자까지 바꾸는 편집으로 넓힌다
+    const after = origPlain[h.s] === LINK_MARK, before = origPlain[h.s - 1] === LINK_MARK
+    if (h.s === h.e && (after || before)) {
+      const k = before ? h.s : h.s - 1
+      if (k < 0 || k >= n || zw[k] || after && before) return null
+      const c = T[pos[k]]
+      out.push({ start: pos[k], end: pos[k] + 1, text: before ? h.text + c : c + h.text, at: before ? h.t : h.t - 1 })
+      continue
+    }
     const start = h.s < n ? pos[h.s] : tail
-    return { start, end: h.e > h.s ? Math.max(start, endOf(h.e - 1)) : start, text: h.text, at: h.t }
-  })
+    out.push({ start, end: h.e > h.s ? Math.max(start, endOf(h.e - 1)) : start, text: h.text, at: h.t })
+  }
+  return out
 }
 
 /** 줄 머리 부호 표시를 붙인 평문 — fallbackTextEdit 와 같은 꼴(줄은 "\n") 입력 */
@@ -203,13 +218,14 @@ export function planRunEdits(texts: string[], origPlain: string, newPlain: strin
       out[k].push({ start: a - offs[k], end: b - offs[k], text: placed ? "" : e.text, at: e.at })
       placed = true
     }
-    if (placed) continue
+    if (placed || !e.text) continue
     // 넣기(또는 문단 경계만 덮은 덩어리) — 시작 자리를 담은 문단에
     const k = offs.findIndex((off, i) => e.start >= off && e.start <= off + texts[i].length)
     if (k < 0) return null
     out[k].push({ start: e.start - offs[k], end: e.start - offs[k], text: e.text, at: e.at })
   }
-  return out
+  // 문서에 없는 줄머리 기호만 지운 편집은 바꿀 글이 없다
+  return out.some(l => l.length) ? out : null
 }
 
 function overlaps(a: SpliceEdit, b: SpliceEdit): boolean {
@@ -283,6 +299,7 @@ export function fallbackTextEdit(
  * 늘리거나 줄인 편집은 문단을 더하고 빼는 일이라 받지 않는다. 고쳤으면 못 옮긴 서식이 있는지, 못 맞대면 null
  */
 export function fallbackCellEdit(ctx: FallbackCtx, cell: ScanCell, before: StyledText, after: StyledText): { unstyled: boolean } | null {
+  [before, after] = sameLinkPair(before, after)
   if (before.plain.split("\n").length !== after.plain.split("\n").length) return null
   const style = fallbackStyle(before, after, ctx.charBook)
   return editRun(ctx, cell.paragraphs, before.plain, after.plain, undefined, style) ? { unstyled: !!style.missed } : null
@@ -322,6 +339,9 @@ export function fallbackTableEdits(
 ): { applied: number; failed: CellEdit[]; unstyled: CellEdit[]; styleOnly: CellEdit[] } {
   let applied = 0
   const failed: CellEdit[] = [], unstyled: CellEdit[] = [], styleOnly: CellEdit[] = []
+  const pairs = origCells.map((r, i) => r.map((c, j) => sameLinkPair(c, newCells[i][j])))
+  origCells = pairs.map(r => r.map(p => p[0]))
+  newCells = pairs.map(r => r.map(p => p[1]))
   const origRows = origCells.map(r => r.map(c => c.plain)), newRows = newCells.map(r => r.map(c => c.plain))
   const scope = table ? scanTableParagraphs(table) : around
   // 칸 글 등장 순번 (표 안에서)
@@ -352,7 +372,8 @@ export function fallbackTableEdits(
       if (table && cell) {
         ok = key(o[c]) ? editRun(ctx, cell.paragraphs, o[c], e[c], undefined, style) : fillEmptyCell(ctx, table, cell, e[c], style)
       }
-      if (!ok && key(o[c])) {
+      // 글 찾기는 줄을 공백으로 이어 맞댄다: 줄 수를 바꾼 편집을 넣으면 새 줄이 앞 줄 끝에 이어진다
+      if (!ok && key(o[c]) && o[c].split("\n").length === e[c].split("\n").length) {
         const k = allOrig[flat]
         ok = fallbackTextEdit(ctx, o[c], e[c], occOf[flat], allOrig.filter(x => x === k).length, scope, style)
       }

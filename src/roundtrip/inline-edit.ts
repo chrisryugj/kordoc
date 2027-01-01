@@ -202,7 +202,8 @@ export function alignToRaw(raw: string, norm: string): number[] | null {
     for (;;) {
       if (j >= raw.length) return null
       const a = norm[i], b = raw[j]
-      if (a === b || (isWs(a) && isWs(b))) break
+      // 소프트 하이픈은 파서가 "-" 로 낸다 (sanitizePua)
+      if (a === b || (isWs(a) && isWs(b)) || (a === "-" && b === "\u00ad")) break
       if (isWs(b)) { j++; continue }
       return null
     }

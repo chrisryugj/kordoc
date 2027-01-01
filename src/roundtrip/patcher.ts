@@ -55,7 +55,7 @@ import { fallbackTextEdit, fallbackTableEdits, fallbackStyle, sectionParagraphs,
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { refreshHwpxPreview } from "./preview-text.js"
 import { createStructureEditor, dropPlacementNotes, noteMovedParas, pairTablesInGaps, charStyles } from "./structure-edit.js"
-import { linkFieldSplices, newLinks, noteTextLinks } from "./link-fields.js"
+import { linkFieldSplices, newLinks, noteTextLinks, sameLinkPair } from "./link-fields.js"
 import { renumberImages, takeImageSwaps } from "./image-swap.js"
 import { applyHwpxImageSwaps, droppedPictures } from "./image-swap-hwpx.js"
 
@@ -245,7 +245,7 @@ export async function patchHwpx(
   const replacements = new Map<string, Uint8Array>(swapped.files)
   const edited: Array<{ name: string; xml: string; splices: SpliceEdit[] }> = []
   const encoder = new TextEncoder()
-  const links = newLinks(origParsed.markdown, editedMarkdown)
+  const links = newLinks(origParsed.markdown, editedMarkdown, ordered.flatMap(([oi, ei]): Array<[string, string]> => (oi !== null && ei !== null ? [[origUnits[oi].raw, editedUnits[ei].raw]] : [])))
   const sections = scans.map((s, i) => ({ name: sectionPaths[i], before: s.xml, after: s.xml }))
   let dropped: Set<string>
   try {
@@ -484,7 +484,7 @@ function modifyUnit(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx): 
   const range = fallbackScope(oi, ctx.origUnits, ctx.unitKeys, ctx.allParas, p => p.start,
     u => unitPos(u, ctx), u => ctx.paraMap.get(u.blockIdx)?.pageText)
   if (orig.kind === "text") {
-    const o = fallbackText(orig.raw, block), e = fallbackText(edited.raw, block)
+    const [o, e] = sameLinkPair(fallbackText(orig.raw, block), fallbackText(edited.raw, block))
     const style = fallbackStyle(o, e, ctx.charBook)
     if (sameMaths(o.maths ?? [], e.maths ?? []) && fallbackTextEdit(ctx, o.plain, e.plain, range.occ, Math.max(range.total, 1), range.scope, style)) applied = 1
     if (style.missed) unstyled = [{ before: orig.raw, after: edited.raw }]

@@ -17,6 +17,9 @@ export interface ParaMapping5 {
 }
 
 
+/** 문단 전체를 감싼 밑줄·취소선 표지를 뗀다 (파서가 글자 모양으로 단 것) */
+export const withoutDeco = (text: string): string => text.replace(/^(?:<u>|~~)+|(?:<\/u>|~~)+$/g, "")
+
 /**
  * 같은 정규화 텍스트끼리 등장 순서대로 페어링 (중복 문단 대응) — HWPX 패처와 동일 방식.
  * 셀 문단도 버킷에 포함 (flattenLayoutTables로 해체된 레이아웃 표 문단이 IR에선 문단 블록).
@@ -74,12 +77,14 @@ export function resolveParaMappings(blocks: IRBlock[], scans: SectionScan5[], ta
         if (alt && buckets.has(alt)) { key = alt; prefixStripped = true }
       }
     }
-    // 각주가 달린 문단: 파서가 각주 자리에 끼운 번호 표기를 빼고 재시도 (HWPX resolveParagraphMappings 의 noteMarks 와 같다)
-    const marks = noteMarksOf(b.footnoteText)
-    if (!buckets.has(key) && marks.length) {
-      const r = removeNoteMarks(text, marks)
-      const alt = r.missing.length ? "" : normForMatch(r.text)
-      if (alt && buckets.has(alt)) { key = alt; noteMarks = marks }
+    // 각주가 달린 문단: 파서가 각주 자리에 끼운 번호 표기를 빼고 재시도 (HWPX resolveParagraphMappings 의 noteMarks 와 같다. 접두 제거와도
+    // 조합). 각주 글 안의 "; " 뒤 낱말도 번호 표기로 잡히므로 본문에 없는 것은 뺀다
+    if (!buckets.has(key) && b.footnoteText) {
+      const bare = withoutDeco(text), missing = removeNoteMarks(bare, noteMarksOf(b.footnoteText)).missing
+      const marks = noteMarksOf(b.footnoteText).filter(m => !missing.includes(m)), plain = removeNoteMarks(bare, marks).text, sp = plain.indexOf(" ")
+      const whole = normForMatch(plain), alt = sp > 0 ? normForMatch(plain.slice(sp + 1)) : ""
+      if (marks.length && whole && buckets.has(whole)) { key = whole; noteMarks = marks }
+      else if (marks.length && alt && buckets.has(alt)) { key = alt; noteMarks = marks; prefixStripped = true }
     }
     const found = buckets.get(key)
     const list = found ? pairable(key, found) : null

@@ -11,10 +11,13 @@ import { boxLinesChanged, type OrigUnit } from "./block-map.js"
 import { cellParas5, stageCellLines, type CellLineStyles } from "./hwp5-cell-lines.js"
 import { noteObjectMove, planCellEdit, skipObjectMove, type CellPlan } from "./cell-plan.js"
 import { besideBox, cellBox5, skipBoxPara } from "./check-box.js"
+import { loneLines } from "./lone-lines.js"
 import { cellHeads, headedCellEdit, newRowHeads, noteHeads, type CellHeads } from "./cell-heads.js"
 import { stageTableRows, stageRowOps, rowOpsFromPairs, type RowTemplate } from "./hwp5-table-rows.js"
 import { movedStarts, ROWSPAN_SKIP } from "./row-order.js"
-import { findRuns, keptRestyled, knownFlags, planRunEdits, prepareFallback, sameCellText, styledText, type CellEdit, type StyledText } from "./text-fallback.js"
+import { findRuns, keptRestyled, prepareFallback, sameCellText, styledText, type CellEdit, type StyledText } from "./text-fallback.js"
+import { markScans, restoreScans, stageRun5 } from "./hwp5-run-edit.js"
+import { sameLinkPair } from "./link-fields.js"
 import { alignUnits, looseRaw, normForMatch, rereadsDifferent, REREAD_SKIP, parseGfmTable, summarize, isInlineColumnTable, oneCellLines, replicateTableToHtml, replicateHtmlTable, parseHtmlTable, htmlCellInnerToLines, literalMarks, extractTopLevelTables, stripHeadMarker, stripShownHeadMarker, isNotedLine, notelessCellLines, NOTED_LINES_SKIP, noScriptTags, scriptSpans, removeNoteMarks, splitCellNote, planNoteEdits, noteParaEdit, NOTE_TEXT_UNSUPPORTED, type MdUnit } from "./markdown-units.js"
 import { markBreaks, breaksToLines } from "../table/break-marks.js"
 import { CELL_BR, hasNonTextMarkup, MD_LINK } from "../table/md-escape.js"
@@ -23,7 +26,7 @@ import { cellLineStyles, type HwpCharBook, type HwpInsertStyle } from "./hwp5-ch
 import { styledInline, flagsPerChar, restyledKept } from "./inline-edit.js"
 import { stageParaPatch } from "./hwp5-para-stage.js"
 import type { RawRecord, ScanPara5, ScanTable5, SectionScan5 } from "./hwp5-patch.js"
-import type { ParaMapping5 } from "./hwp5-edit-map.js"
+import { withoutDeco, type ParaMapping5 } from "./hwp5-edit-map.js"
 
 export interface PatchCtx5 {
   origBlocks: IRBlock[]
@@ -77,9 +80,7 @@ function handleModified(orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5): number 
  */
 export function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx5, unitKeys: string[], units: OrigUnit[]): number {
   if (ctx.origBlocks[orig.blockIdx]?.headOnly) return skipBoxPara(orig, edited, ctx.skipped)
-  const snapshot = () => ctx.scans.map(s => ({ repl: new Map(s.repl), inserts: new Map([...s.inserts].map(([k, v]): [number, RawRecord[]] => [k, [...v]])) }))
-  const restore = (snap: ReturnType<typeof snapshot>) => ctx.scans.forEach((s, i) => { s.repl = snap[i].repl; s.inserts = snap[i].inserts })
-  const before = snapshot()
+  const before = markScans(ctx.scans)
   const skipSnap = ctx.skipped.length
   const n = handleModified(orig, edited, ctx)
   const fresh = ctx.skipped.slice(skipSnap)
@@ -90,8 +91,8 @@ export function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: Pat
   if (boxLinesChanged(orig, edited, ctx.origBlocks[orig.blockIdx])) return n
   // 첨자를 바꾼 편집은 글 찾기가 태그를 걷고 평문으로 써 "10<sup>4</sup>" 가 "104" 가 된다: 좌표 경로의 건너뜀을 그대로 둔다
   if (scriptSpans(orig.raw) !== scriptSpans(edited.raw)) return n
-  const after = snapshot()
-  restore(before)
+  const after = markScans(ctx.scans)
+  restoreScans(ctx.scans, before)
 
   // 글로 찾을 범위: 앞뒤로 원문 자리(문단 머리·표 레코드)를 아는 블록 사이 (HWPX patcher 와 같다). 문서 전체에서 찾으면
   // 같은 글이 든 다른 표 칸·머리말을 고쳤다 (48차 리뷰)
@@ -110,43 +111,15 @@ export function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: Pat
 
   const failed: CellEdit[] = [], unstyled: CellEdit[] = [], styleOnly: CellEdit[] = []
   const edit = (o: StyledText, e: StyledText, occ: number, total: number, scope: ScanPara5[], report: CellEdit): boolean => {
+    ;[o, e] = sameLinkPair(o, e)
     const { origPlain, newPlain, opt } = prepareFallback(o.plain, e.plain)
     if (!origPlain.trim() || origPlain === newPlain) return false
     const groups = ctx.scans.map((_, s) => scope.filter(p => p.sectionIndex === s))
     const runs = groups.flatMap(ps => findRuns(ps.map(p => p.rawText), origPlain, opt).map(([i, j]) => ps.slice(i, j + 1)))
     const run = runs.length === 1 ? runs[0] : runs.length === total && origPlain.replace(/\s+/g, "").length >= 4 ? runs[occ] : undefined
-    const plan = run && planRunEdits(run.map(p => p.rawText), origPlain, newPlain, opt)
-    if (!run || !plan) return false
-    const mark = snapshot()
-    let missed = keptRestyled(origPlain, newPlain, o.flags, e.flags)
-    for (let k = 0; k < run.length; k++) {
-      if (!plan[k].length) continue
-      const raw = run[k].rawText
-      let next = "", at = 0
-      /** next 의 글자마다 서식 비트 (새 글 자리만 쓰인다) */
-      const flags: number[] = []
-      const push = (s: string, from?: number): void => {
-        next += s
-        for (let i = 0; i < s.length; i++) flags.push(from === undefined ? 0 : e.flags[from + i] ?? 0)
-      }
-      for (const h of [...plan[k]].sort((a, b) => a.start - b.start)) {
-        push(raw.slice(at, h.start))
-        push(h.text, h.at)
-        at = h.end
-      }
-      push(raw.slice(at))
-      // 줄바꿈 든 새 글은 통째 쓰기 경로라 앞뒤 공백을 그쪽이 붙인다
-      const lead = next.includes("\n") ? next.length - next.trimStart().length : 0
-      if (next.includes("\n")) next = next.trim()
-      const style: HwpInsertStyle | undefined = ctx.charBook && { flags: flags.slice(lead), known: knownFlags(o), book: ctx.charBook }
-      if (!stageParaPatch(ctx.scans[run[k].sectionIndex], run[k], next, () => 0, ctx.keepLineseg, raw, style)) {
-        restore(mark)
-        return false
-      }
-      if (style ? style.missed : flags.some(Boolean)) missed = true
-    }
-    if (missed) unstyled.push(report)
-    return true
+    const done = run && stageRun5(ctx, run, o, e)
+    if (done?.missed) unstyled.push(report)
+    return !!done
   }
 
   let applied = 0
@@ -179,7 +152,7 @@ export function modifyUnit5(oi: number, orig: OrigUnit, edited: MdUnit, ctx: Pat
     }
   }
   if (applied === 0) {
-    restore(after)
+    restoreScans(ctx.scans, after)
     return n
   }
   ctx.skipped.length = skipSnap
@@ -253,7 +226,7 @@ function patchParagraph(
   // 접어 <br>→\n 복원본과 절대 같아질 수 없어, 표기만 바꾼(\n↔<br>) no-op 편집을 수정으로
   // 오판하고 문단을 재기록해 중간 서식(CHAR_SHAPE 다중 런)을 파괴했다 (hwp5-1)
   let origPlain = block.text != null ? noScriptTags(block.text) : origStyled.plain
-  if (mapping.noteMarks?.length) origPlain = removeNoteMarks(origPlain, mapping.noteMarks).text
+  if (mapping.noteMarks?.length) origPlain = removeNoteMarks(withoutDeco(origPlain), mapping.noteMarks).text
   // 각주 글만 고친 편집 — 각주 문단에 실었으면 적용, 못 실었으면 위에서 알렸다
   if (newPlain === origPlain) return noteEdited ? (noteApplied ? 1 : 0) : skip("STYLE_ONLY", "텍스트 외 변경(헤딩 레벨/서식)만 감지 — 스타일 변경은 미지원")
   // 재파싱 정리에서 바뀌는 글(이중 공백 등)은 미지원 — 단 원문 문단이 이미 그 꼴(마크다운에 이중 공백이 그대로 보이는 문단)이면
@@ -351,7 +324,8 @@ function patchGfmCells(
       let beforeParts = stripCellTokens(origRows[r][c]).split(CELL_BR)
       let afterParts = stripCellTokens(editedRows[r][c]).split(CELL_BR)
       const irCell = table.cells[rowOf[r]]?.[c]
-      if (pictures || cellBox5(irCell, cell) || cellHeads(irCell?.text ?? "", cell.paras.map(p => p.rawText))) {
+      // 링크가 든 줄이 섞인 칸은 바뀐 줄만 제 문단에 (loneLines)
+      if (pictures || beforeParts.some(hasNonTextMarkup) || cellBox5(irCell, cell) || cellHeads(irCell?.text ?? "", cell.paras.map(p => p.rawText))) {
         const lines = (parts: string[]) => parts.map(l => styledInline(l).plain.trim()).filter(Boolean)
         applied += applyCellEdit5(table, scanTable, rowOf[r], c, lines(afterParts), ctx, origRows[r][c], editedRows[r][c], lines(beforeParts).length)
         continue
@@ -612,6 +586,9 @@ function applyCellEdit5(
   return n
 }
 
+/** 칸 마크다운 → 줄을 "\n" 으로 이은 평문과 글자마다 서식 비트 */
+const cellText = (md: string): StyledText => styledText(stripCellTokens(md).replace(CELL_BR, "\n"))
+
 /** applyCellEdit5 본체. 그림·중첩 표가 든 칸을 계획대로 고쳤으면 order.plan 에 그 계획 (HWPX editCell 과 같다) */
 function editCell5(
   irCell: IRCell | undefined, scanTable: ScanTable5, gridR: number, gridC: number,
@@ -636,7 +613,19 @@ function editCell5(
     if (normForMatch(irCell.text) !== "" || normForMatch(scanJoined) !== "") {
       if (!matchesOutsideNested(irCell, scanJoined)) {
         const bare = headedCellEdit(irCell.text, cell.paras.map(p => p.rawText), before, after, newLines, true)
-        if (!bare) return skip("CELL_COMPLEX", CELL_COMPLEX_SKIP)
+        if (!bare) {
+          const lone = loneLines(before, after, cell.paras.map(p => p.rawText))
+          if (!lone) {
+            // 고친 줄에 링크가 든 칸: 칸 글 전체를 링크의 글로 맞댄다
+            const [o, e] = sameLinkPair(cellText(before), cellText(after))
+            const whole = o.plain.split("\n").length === e.plain.split("\n").length ? stageRun5(ctx, cell.paras, o, e) : null
+            if (!whole) return skip("CELL_COMPLEX", CELL_COMPLEX_SKIP)
+            if (whole.missed) ctx.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
+            return 1
+          }
+          const only = new Map([[`${gridR},${gridC}`, { ...cell, paras: lone.at.map(i => cell.paras[i]) }]])
+          return editCell5(undefined, { ...scanTable, cells: only }, gridR, gridC, lone.newLines, ctx, lone.before, lone.after, lone.newLines.length, order)
+        }
         ;({ before, after, newLines, heads: order.heads } = bare)
       }
     }

@@ -209,6 +209,8 @@ export function stageParaPatch(
   origPlain?: string,
   /** 바뀐 자리 새 글을 마크다운 서식대로 (글자 모양 구간을 서식만 다른 짝으로) */
   style?: HwpInsertStyle,
+  /** 이미 맞댄 편집(rawText 좌표, at 은 newPlain 좌표). 주면 다시 맞대지 않는다 */
+  given?: RawEdit[],
 ): number {
   if (!scan.safe) return skip("HWP_RECORD_UNSAFE", "섹션 레코드 재직렬화 불일치 — 안전을 위해 이 섹션은 미지원")
   if (para.textIdx === -2) return skip("HWP_RECORD_UNSAFE", "복수 PARA_TEXT 레코드 문단 — 미지원 (v1)")
@@ -256,7 +258,7 @@ export function stageParaPatch(
 
   // 미기입 누름틀 안내문이 든 문단 — 안내문을 뺀 보이는 글로 맞대 바뀐 자리만 고치고, 누름틀 자리에 쓴 값은 누름틀에 채운다
   if (para.guides.length || para.ctrlTexts) {
-    return stageInlineEdit(scan, para, newPlain, origPlain ?? para.rawText.trim(), keepLineseg, style)
+    return stageInlineEdit(scan, para, newPlain, origPlain ?? para.rawText.trim(), keepLineseg, style, given)
       ? 1 : skip("INLINE_OBJECT", para.ctrlTexts ? "수식·겹친 글자가 든 문단: 편집이 그 자리에 걸쳐 미지원" : "미기입 누름틀 문단: 편집이 누름틀·제어 문자에 걸쳐 미지원")
   }
 
@@ -265,7 +267,7 @@ export function stageParaPatch(
   // PARA_TEXT를 [선두 control][텍스트 코어][말미 control/문단끝]로 분해
   const seg = splitParaText(textRec.data)
   if (!seg) {
-    if (origPlain !== undefined && stageInlineEdit(scan, para, newPlain, origPlain, keepLineseg, style)) return 1
+    if (origPlain !== undefined && stageInlineEdit(scan, para, newPlain, origPlain, keepLineseg, style, given)) return 1
     return para.ctrlMask !== 0
       ? skip("CONTROL_CHAR", "컨트롤 문자(탭/필드/특수공백 등 텍스트 중간) 포함 문단 — 미지원 (v1)")
       : skip("HWP_RECORD_UNSAFE", "PARA_TEXT 재구성 불일치 — 원문 보존 불가로 미지원")
@@ -277,7 +279,7 @@ export function stageParaPatch(
   // 글자 모양을 첫 글자 하나로 합친다. 원문 코어와 IR 평문을 맞대어 diff 범위만 바꾸고 CHAR_SHAPE run 은 위치만 민다.
   // 강제 줄바꿈(0x000a)은 코어와 IR 양쪽에 "\n" 한 글자라 그대로 맞댄다
   // 고친 자리는 낱말 덩어리마다 — 뒤에서부터 적용하면 앞 자리 좌표가 그대로다
-  const edits = origPlain !== undefined ? alignedTextEdits(para.rawText, origPlain, newPlain) : null
+  const edits = given ?? (origPlain !== undefined ? alignedTextEdits(para.rawText, origPlain, newPlain) : null)
   const desc = edits?.length ? [...edits].sort((x, y) => y.start - x.start) : undefined
   if (para.rangeTagCount && !desc) return skip("RANGE_TAG", RANGE_SKIP)
   if ((desc ?? [{ text: newPlain }]).some(e => ctrlsIn(e.text))) return skip("CONTROL_CHAR", "새 텍스트에 제어문자 포함: 미지원")
@@ -328,24 +330,36 @@ export function stageParaPatch(
   return 1
 }
 
-/** 편집을 공백 줄마다 나눈다 — 양쪽 공백 줄 수가 같을 때만. 그대로인 낱말은 빠진다 */
-function splitAtSpaces(text: string, e: RawEdit): RawEdit[] {
-  const words = (s: string) => {
-    const out: Array<{ at: number; word: string }> = []
-    let at = 0
-    for (const m of s.matchAll(/\s+/g)) { out.push({ at, word: s.slice(at, m.index) }); at = m.index + m[0].length }
-    return [...out, { at, word: s.slice(at) }]
+/**
+ * 편집을 공백에서 나눈다. 공백 수가 같으면 낱말마다, 다르면("낮 12시부터" → "오전 11시 20분부터") 특수 공백(gap)에서만 나누고 그 자리는
+ * 앞에서부터 짝짓는다. 특수 공백이 새 글의 공백보다 많으면 못 나눈다
+ */
+function splitAtSpaces(text: string, e: RawEdit, gap: (from: number, to: number) => boolean): RawEdit[] {
+  const runs = (s: string) => [...s.matchAll(/\s+/g)].map(m => [m.index, m.index + m[0].length])
+  const was = text.slice(e.start, e.end), a = runs(was), b = runs(e.text), cuts: number[][][] = []
+  if (a.length === b.length) a.forEach((r, k) => cuts.push([r, b[k]]))
+  else {
+    const own = a.flatMap((r, k) => (gap(e.start + r[0], e.start + r[1]) ? [k] : []))
+    if (own.length > b.length) return [e]
+    let t = -1
+    own.forEach((k, j) => { t = Math.min(Math.max(k, t + 1), b.length - own.length + j); cuts.push([a[k], b[t]]) })
   }
-  const was = words(text.slice(e.start, e.end)), now = words(e.text)
-  if (was.length !== now.length) return [e]
-  return was.flatMap((w, k) => w.word === now[k].word ? [] : [{ start: e.start + w.at, end: e.start + w.at + w.word.length, text: now[k].word, at: (e.at ?? 0) + now[k].at }])
+  const out: RawEdit[] = []
+  let i = 0, j = 0
+  for (const [x, y] of [...cuts, [[was.length], [e.text.length]]]) {
+    const next = e.text.slice(j, y[0])
+    if (was.slice(i, x[0]) !== next) out.push({ start: e.start + i, end: e.start + x[0], text: next, at: (e.at ?? 0) + j })
+    i = x[1]
+    j = y[1]
+  }
+  return out
 }
 
 /**
  * 글 가운데 탭·필드·특수 공백 같은 제어 문자가 든 문단 — 바뀐 자리가 일반 글자만 덮으면 그 바이트만 바꾼다. 제어 문자는 바이트째
  * 그대로 두고, CHAR_SHAPE run 은 위치만 민다. 편집이 제어 문자에 걸치거나 원문과 못 맞대면 false
  */
-function stageInlineEdit(scan: SectionScan5, para: ScanPara5, newPlain: string, origPlain: string, keepLineseg: boolean, style?: HwpInsertStyle): boolean {
+function stageInlineEdit(scan: SectionScan5, para: ScanPara5, newPlain: string, origPlain: string, keepLineseg: boolean, style?: HwpInsertStyle, given?: RawEdit[]): boolean {
   // 줄바꿈이 든 문단의 줄 정보 합성(keepLineseg)은 보이는 글자 수로 자리를 세어, 8칸짜리 제어 문자가 끼면 어긋난다
   if (keepLineseg && !para.ctrlTexts && (origPlain.includes("\n") || newPlain.includes("\n"))) return false
   const data = scan.records[para.textIdx].data
@@ -378,10 +392,10 @@ function stageInlineEdit(scan: SectionScan5, para: ScanPara5, newPlain: string, 
   // 컨트롤이 그린 글은 그대로이니 그 사이 글끼리만 맞댄다("⑫견고" → "⑫튼튼" 의 낱말 덩어리에 ⑫ 가 들지 않게)
   const drawn = para.ctrlTexts && [...para.ctrlTexts].sort((a, b) => a[0] - b[0]).map(x => x[1])
   const segs = drawn && [segsAround(origPlain, drawn), segsAround(newPlain, drawn)]
-  const aligned = !origPlain && !text.trim() ? [{ start: 0, end: 0, text: newPlain, at: 0 }] : alignedTextEdits(text, origPlain, newPlain, segs?.[0], segs?.[1])
-  // 특수 공백(고정폭·비분리 빈칸·탭)을 사이에 둔 낱말들을 한 덩어리로 바꾸는 편집은 낱말마다 나눈다: 공백은 바이트째 남는다
+  const aligned = given ?? (!origPlain && !text.trim() ? [{ start: 0, end: 0, text: newPlain, at: 0 }] : alignedTextEdits(text, origPlain, newPlain, segs?.[0], segs?.[1]))
+  // 특수 공백(고정폭·비분리 빈칸·탭)을 사이에 둔 낱말들을 한 덩어리로 바꾸는 편집은 그 공백에서 나눈다: 공백은 바이트째 남는다
   const gaps = spans.filter(x => !x.tok.plain && !x.hidden && x.to > x.from && !text.slice(x.from, x.to).trim())
-  const found = aligned?.flatMap(e => gaps.some(g => g.from >= e.start && g.to <= e.end) ? splitAtSpaces(text, e) : [e])
+  const found = aligned?.flatMap(e => gaps.some(g => g.from >= e.start && g.to <= e.end) ? splitAtSpaces(text, e, (from, to) => gaps.some(g => g.from >= from && g.to <= to)) : [e])
   if (!found?.length || found.some(e => ctrlsIn(e.text))) return false
   /** 보이는 글 편집 → PARA_TEXT 바이트 범위. 넣기는 이웃 글자 경계, 바꾸기는 일반 글자만 덮을 때(사이에 제어 문자·안내문 없음) */
   const byteRange = (e: { start: number; end: number }): { byteStart: number; byteEnd: number; landing?: number } | null => {

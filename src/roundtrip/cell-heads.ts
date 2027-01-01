@@ -53,18 +53,20 @@ function dropMark(mark: string, line: string): { text: string; note?: string } {
 
 /**
  * 기호가 든 칸의 편집을 기호 없는 편집으로 바꾼다. paras 는 칸 문단의 글, newLines 는 after 의 평문 줄. grow 가 아니면 줄 수를
- * 바꾼 편집은 받지 않는다. 다룰 수 없으면 null
+ * 바꾼 편집은 받지 않는다. 다룰 수 없으면 null. heads 가 없으면 줄 수가 그대로라 줄 짝이 필요 없는 편집이다
  */
-export function headedCellEdit(irText: string, paras: string[], before: string, after: string, newLines: string[], grow: boolean): { before: string; after: string; newLines: string[]; heads: CellHeads } | null {
-  const olds = cellHeads(irText, paras)
-  if (!olds) return null
+export function headedCellEdit(irText: string, paras: string[], before: string, after: string, newLines: string[], grow: boolean): { before: string; after: string; newLines: string[]; heads?: CellHeads } | null {
+  const marks = cellHeads(irText, paras)
+  if (!marks) return null
+  const olds = paras.map(textRows).filter(rows => rows.length).flatMap((rows, i) => rows.map((_, k) => (k ? "" : marks[i])))
+  const broken = olds.length !== marks.length
   const split = (md: string) => md.replace(CELL_BR, "\n").split("\n").map(l => l.trim())
   const plain = (line: string) => styledInline(stripCellTokens(line)).plain.trim()
   const isText = (line: string) => normForMatch(plain(line)) !== ""
   const was = split(before), now = split(after), oldRows = was.filter(isText), newRows = now.filter(isText)
-  // 강제 줄바꿈이 든 칸은 문단의 첫 줄에만 기호가 있어 줄을 더하고 뺀 자리를 가리지 않는다
   if (oldRows.length !== olds.length || newRows.length !== newLines.length || newRows.some((l, i) => plain(l) !== newLines[i])) return null
-  if (!grow && newRows.length !== oldRows.length) return null
+  // 강제 줄바꿈이 든 칸은 문단의 첫 줄에만 기호가 있어 줄을 더하고 뺀 자리를 가리지 않는다
+  if ((broken || !grow) && newRows.length !== oldRows.length) return null
 
   const bare: string[] = []
   for (const [i, line] of oldRows.entries()) {
@@ -99,7 +101,8 @@ export function headedCellEdit(irText: string, paras: string[], before: string, 
     rows.push(r.text)
   }
   const put = (lines: string[], texts: string[]) => { let k = 0; return lines.map(l => (isText(l) ? texts[k++] : l)).join("<br>") }
-  return { before: put(was, bare), after: put(now, rows), newLines: rows.map(plain), heads }
+  if (broken && heads.note) return null
+  return { before: put(was, bare), after: put(now, rows), newLines: rows.map(plain), ...(broken ? {} : { heads }) }
 }
 
 /** 새 줄(기호 mark)이 본뜰 문단: 같은 부류의 기호를 찍는 가장 가까운 문단 번호. 없으면 -1 */

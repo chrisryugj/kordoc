@@ -750,7 +750,7 @@ export async function patchHwp(
       verification = diffUnitLists(got, want)
       dropPlacementNotes(skipped, verification)
       noteMovedParas(skipped, got, want, added)
-      noteTextLinks(skipped, newLinks(origParsed.markdown, editedMarkdown), origParsed.markdown, reparsed.markdown)
+      noteTextLinks(skipped, newLinks(origParsed.markdown, editedMarkdown, pairs.flatMap(([oi, ei]): Array<[string, string]> => (oi !== null && ei !== null ? [[origUnits[oi].raw, editedUnits[ei].raw]] : []))), origParsed.markdown, reparsed.markdown)
     } catch (err) {
       return { success: false, applied, skipped, error: `패치본 재파싱 실패 — 패치 중단: ${msg(err)}` }
     }

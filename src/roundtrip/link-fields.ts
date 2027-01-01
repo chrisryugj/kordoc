@@ -22,14 +22,59 @@ function linksOf(md: string): string[] {
     href ? [keyOf(decodeXmlEntities(text), decodeXmlEntities(href))] : label && !bang ? [keyOf(unescapeMd(label), decodeXmlEntities(unescapeMd(url)))] : [])
 }
 
-/** 원본에 없던 링크 → 그 수 */
-export function newLinks(orig: string, edited: string): Map<string, number> {
+/** 원본에 없던 링크 → 그 수. pairs 는 고친 유닛의 원본·편집본: 주소가 같은 차례로 같으면 링크의 글만 고친 것이라 세지 않는다 */
+export function newLinks(orig: string, edited: string, pairs: Array<[string, string]> = []): Map<string, number> {
   const count = new Map<string, number>()
   if (!/\]\(https?:|<a href="https?:/i.test(edited)) return count
   for (const k of linksOf(edited)) count.set(k, (count.get(k) ?? 0) + 1)
   for (const k of linksOf(orig)) if (count.has(k)) count.set(k, count.get(k)! - 1)
+  const urls = (ks: string[]) => ks.map(k => k.slice(k.lastIndexOf("](") + 2)).join("\n")
+  if ([...count.values()].some(n => n > 0)) for (const [o, e] of pairs) {
+    const ok = linksOf(o), ek = linksOf(e)
+    if (ok.length && o.split("\n").length === e.split("\n").length && urls(ok) === urls(ek)) ek.forEach((k, i) => { if (k !== ok[i] && count.has(k)) count.set(k, count.get(k)! - 1) })
+  }
   for (const [k, n] of count) if (n <= 0) count.delete(k)
   return count
+}
+
+/** 글을 맞댈 때 링크의 앞뒤 자리를 나타내는 글자 (MATH_MARK 와 같은 비문자). 원문 글에는 없다 */
+export const LINK_MARK = "\uFDDB"
+const SHOWN_LINK = /(?<!!)\[([^[\]\n]*)\]\(((?:https?:|mailto:|tel:|www\.|#)(?:[^()\s]|\([^()\s]*\))*)\)/gi
+
+/** 평문과 글자마다 서식 비트에서 링크 "[글](주소)" 를 LINK_MARK 로 감싼 글로 바꾼다 */
+function dropUrls(s: { plain: string; flags: number[] }): { plain: string; flags: number[]; urls: string[] } {
+  const flags: number[] = [], urls: string[] = []
+  let plain = "", from = 0
+  const keep = (a: number, b: number): void => { plain += s.plain.slice(a, b); for (let i = a; i < b; i++) flags.push(s.flags[i]) }
+  const mark = (): void => { plain += LINK_MARK; flags.push(0) }
+  for (const m of s.plain.matchAll(SHOWN_LINK)) {
+    keep(from, m.index)
+    mark()
+    // 라벨의 대괄호는 문자 참조다 (escapeLinkLabel)
+    let at = m.index + 1
+    for (const part of m[1].split(/(&#9[13];)/)) {
+      const shown = unescapeLinkLabel(part)
+      if (shown === part) keep(at, at + part.length)
+      else { plain += shown; flags.push(s.flags[at]) }
+      at += part.length
+    }
+    mark()
+    from = m.index + m[0].length
+    urls.push(m[2])
+  }
+  keep(from, s.plain.length)
+  return { plain, flags, urls }
+}
+
+/**
+ * 링크가 든 글의 원본·편집본 쌍: 주소가 같은 차례로 같으면 글만 남긴다(주소는 문서의 필드에 있다). 링크가 없거나 주소를 바꾸거나 더하고
+ * 뺀 편집은 그대로 돌려준다
+ */
+export function sameLinkPair<T extends { plain: string; flags: number[] }>(orig: T, edited: T): [T, T] {
+  if (!orig.plain.includes("](") || !edited.plain.includes("](")) return [orig, edited]
+  const o = dropUrls(orig), e = dropUrls(edited)
+  if (!o.urls.length || o.urls.join("\n") !== e.urls.join("\n")) return [orig, edited]
+  return [{ ...orig, plain: o.plain, flags: o.flags }, { ...edited, plain: e.plain, flags: e.flags }]
 }
 
 /** 넣은 글의 at 자리를 감싼 열린 run 의 여는 태그. 글(hp:t) 안이 아니면 null */
