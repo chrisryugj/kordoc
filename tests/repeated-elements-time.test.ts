@@ -11,11 +11,12 @@ import { extractLevelStyles } from "../src/hwpx/level-styles.js"
 import { paraAligns } from "../src/hwpx/template-scan.js"
 import { flowTableRows } from "../src/hwp-table-page.js"
 import { markdownToHwpx, parse } from "../src/index.js"
+import { footNoteStories } from "../src/render/page-stories.js"
 import { charStyles } from "../src/roundtrip/structure-edit.js"
 import { MAX_XML_DEPTH, pruneDeepElements } from "../src/shared/xml.js"
 import type { ParseSuccess } from "../src/types.js"
 import { DOMParser } from "../src/xml/dom.js"
-import { budget, cpuMs } from "./time-budget.js"
+import { assertGrowth, budget, cpuMs } from "./time-budget.js"
 
 const SECTION = "Contents/section0.xml", HEADER = "Contents/header.xml"
 const run = (inner: string, charPr = 0) => `<hp:run charPrIDRef="${charPr}">${inner}</hp:run>`
@@ -44,29 +45,48 @@ async function read(buffer: ArrayBuffer, limit: number): Promise<ParseSuccess> {
   return result
 }
 
+/**
+ * 요소 n 개를 읽는 시간이 n/8 개의 14배 아래인지 본다. 큰 문서라 절대 상한으로는 느린 CI 러너(이 시험을 쓴 맥의 4~5배)와 제곱으로 느는 코드를 가르지 못했다.
+ * 고친 코드는 8~11배, 고치기 전은 첨자 28배·링크 29배
+ */
+async function readGrowth(n: number, make: (n: number) => Promise<ArrayBuffer>): Promise<ParseSuccess> {
+  const small = await make(n / 8), big = await make(n)
+  let result: ParseSuccess | undefined
+  const time = (buffer: ArrayBuffer) => async () => {
+    const started = cpuMs(), parsed = await parse(buffer), ms = cpuMs() - started
+    assert.ok(parsed.success, JSON.stringify(parsed))
+    result = parsed
+    return ms
+  }
+  await assertGrowth(time(small), time(big), a => a * 14)
+  return result!
+}
+
 describe("되풀이가 많은 HWPX 읽기 시간", () => {
   it("한 문단의 첨자 32,000개", async () => {
-    const buffer = await withParagraph("제목\n\n본문<sup>1)</sup>", "1)", p => {
+    const { markdown } = await readGrowth(32_000, n => withParagraph("제목\n\n본문<sup>1)</sup>", "1)", p => {
       const sup = Number(/charPrIDRef="(\d+)"[^>]*><hp:t>1\)/.exec(p)![1])
-      return (run(text("주 ")) + run(text("1)"), sup)).repeat(32_000)
-    })
-    const { markdown } = await read(buffer, 2500)
+      return (run(text("주 ")) + run(text("1)"), sup)).repeat(n)
+    }))
     assert.equal(markdown.split("주 <sup>1)</sup>").length - 1, 32_000)
   })
 
   it("한 문단의 링크 32,000개", async () => {
     const link = (i: number) => run(`<hp:ctrl><hp:fieldBegin id="${i}" type="HYPERLINK" name="" editable="1" dirty="0" zorder="-1" fieldid="${i}"><hp:parameters cnt="1" name=""><hp:stringParam name="Path">https://a.b/${i}</hp:stringParam></hp:parameters></hp:fieldBegin></hp:ctrl>`) +
       run(text("링크 ")) + run(`<hp:ctrl><hp:fieldEnd beginIDRef="${i}" fieldid="${i}"/></hp:ctrl>`)
-    const buffer = await withParagraph("제목\n\n본문", "본문", () => Array.from({ length: 32_000 }, (_, i) => link(i + 1)).join(""))
-    const { markdown } = await read(buffer, 5000)
+    const { markdown } = await readGrowth(32_000, n => withParagraph("제목\n\n본문", "본문", () => Array.from({ length: n }, (_, i) => link(i + 1)).join("")))
     assert.equal(markdown.split("](https://a.b/").length - 1, 32_000)
     assert.ok(markdown.includes("](https://a.b/1)") && markdown.includes("](https://a.b/32000)"))
   })
 
-  it("두 쪽에 걸친 문단의 각주 16,000개", async () => {
-    const note = (i: number) => run(`<hp:ctrl><hp:footNote number="${i}" instId="${i}"><hp:subList id="">${`<hp:p id="0" paraPrIDRef="0" styleIDRef="0">${run(text("각주"))}</hp:p>`}</hp:subList></hp:footNote></hp:ctrl>`) + run(text("글 "))
-    const buffer = await withParagraph("제목\n\n본문", "본문", () => Array.from({ length: 16_000 }, (_, i) => note(i + 1)).join("") + `<hp:linesegarray>${seg(0, 1600)}${seg(80_000, 0)}</hp:linesegarray>`)
-    await read(buffer, 2500)
+  it("두 쪽에 걸친 문단의 각주 32,000개", async () => {
+    // 각주마다 참조 글자를 문단 앞에서부터 찾았다. 문서 읽기 전체로 비교하면 다른 일에 묻혀 고치기 전에도 통과해, 각주를 쪽에 놓는 함수만 본다
+    const note = (i: number) => run(`<hp:ctrl><hp:footNote number="${i}" instId="${i}"><hp:subList id=""><hp:p id="0" paraPrIDRef="0" styleIDRef="0">${run(text("각주"))}</hp:p></hp:subList></hp:footNote></hp:ctrl>`) + run(text("글 "))
+    const notes = Array.from({ length: 32_000 }, (_, i) => note(i + 1)).join("")
+    const root = new DOMParser().parseFromString(`<hs:sec xmlns:hs="s" xmlns:hp="p"><hp:p id="0" paraPrIDRef="0" styleIDRef="0">${notes}<hp:linesegarray>${seg(0, 1600)}${seg(160_000, 0)}</hp:linesegarray></hp:p></hs:sec>`, "text/xml").documentElement as unknown as Element
+    const p = root.getElementsByTagName("hp:p")[0]
+    const { stories } = await within(1000, () => footNoteStories(root, new Map([[p, [0, 1]]]), { ML: 0, MT: 0, BODY_W: 42_520, BODY_H: 1e9 }))
+    assert.deepEqual([...new Set(stories.map(s => s.page))], [0, 1])
   })
 
   it("저장 높이보다 길게 자란 표 16,000행", async () => {
