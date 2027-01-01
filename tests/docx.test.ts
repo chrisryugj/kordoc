@@ -843,6 +843,21 @@ describe("DOCX SVG 그림", () => {
     assert.deepEqual(r.blocks.filter(b => b.type === "image").map(b => b.text), ["image_001.bin", "image_002.svg"])
     assert.deepEqual(r.images?.map(i => [i.filename, i.mimeType]), [["image_001.bin", "application/octet-stream"], ["image_002.svg", "image/svg+xml"]])
   })
+
+  it("파트 이름의 확장자가 그림 형식이 아니면 .bin 으로 낸다(그림 폴더에 .html·.sh 파일이 생겼다). 그림 형식은 그대로", async () => {
+    const IMG = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+    const parts = ["a.html", "b.SH", "c.exe", "d", "e.jfif", "f.EMZ", "g.jpeg", "h.webp"]
+    const zip = await JSZip.loadAsync(await createDocx(parts.map((_, i) => `<w:p><w:r><w:drawing><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData><a:blip r:embed="rIdP${i}"/></a:graphicData></a:graphic></w:drawing></w:r></w:p>`).join(""), {
+      relationships: parts.map((n, i) => `<Relationship Id="rIdP${i}" Type="${IMG}" Target="media/${n}"/>`).join(""),
+    }))
+    for (const n of parts) zip.file(`word/media/${n}`, "<script>alert(1)</script>")
+    const buffer = await zip.generateAsync({ type: "arraybuffer" })
+    const names = ["image_001.bin", "image_002.bin", "image_003.bin", "image_004.bin", "image_005.jfif", "image_006.emz", "image_007.jpeg", "image_008.webp"]
+    const r = await parseDocxDocument(buffer)
+    assert.deepEqual(r.images?.map(i => i.filename), names)
+    assert.deepEqual([...r.markdown.matchAll(/!\[image\]\(([^)]*)\)/g)].map(m => m[1]), names)
+    assert.deepEqual((await parseDocxDocument(buffer, { images: false })).blocks.map(b => b.text), names)
+  })
 })
 
 describe("DOCX 쪽 번호 — Word 조판 표지(w:lastRenderedPageBreak)", () => {

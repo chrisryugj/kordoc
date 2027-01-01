@@ -68,6 +68,12 @@ describe("ODT 그림", () => {
     ])
   })
 
+  it("파트 이름의 확장자가 그림 형식이 아니면 manifest 형식·바이트로 정한 확장자로 낸다", async () => {
+    const parts = { "Pictures/a.html": PNG, "Pictures/b.sh": Buffer.from("echo 1"), "Pictures/c.exe": Buffer.from("echo 1") }
+    const parsed = await ok(await archive(Object.keys(parts).map(p => frame(`<d:image l:href="${p}"/>`)).join(""), parts, { "Pictures/b.sh": "image/jpeg" }))
+    assert.deepEqual(parsed.images?.map(i => [i.filename, i.source]), [["image_001.png", "Pictures/a.html"], ["image_002.jpg", "Pictures/b.sh"]])
+  })
+
   it("프레임은 첫 대체 표현만 읽고, 읽지 못한 그림은 번호를 차지하지 않고 다음 표현으로 넘어간다", async () => {
     const file = await archive([
       // 글상자가 먼저면 그림은 읽지 않는다

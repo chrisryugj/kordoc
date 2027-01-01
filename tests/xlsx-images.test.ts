@@ -106,6 +106,15 @@ describe("XLSX 그림", () => {
     assert.equal(skipped(r).length, 2, JSON.stringify(r.warnings))
   })
 
+  it("파트 이름의 확장자가 그림 형식이 아니면 바이트로 정한 확장자로 낸다", async () => {
+    const r = await parseXlsx(await xlsx([{
+      cell: "본문", drawing: pic("rId1") + pic("rId2"), rels: imageRel("rId1", "../media/a.html") + imageRel("rId2", "../media/b.sh"),
+    }], { "xl/media/a.html": PNG, "xl/media/b.sh": Buffer.from("echo 1") }))
+    assert.ok(r.success)
+    assert.deepEqual(r.images?.map(i => [i.filename, i.source]), [["image_001.png", "xl/media/a.html"]])
+    assert.equal(skipped(r).length, 1, JSON.stringify(r.warnings))
+  })
+
   it("mc:Fallback 안 그림은 Choice 의 사본이라 내지 않고, svgBlip 만 있는 그림은 SVG 로", async () => {
     const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>')
     const svgBlip = `<a:blip><a:extLst><a:ext uri="{96DAC541-7B7A-43D3-8B79-37D633B846F1}"><asvg:svgBlip xmlns:asvg="http://schemas.microsoft.com/office/drawing/2016/SVG/main" r:embed="rId2"/></a:ext></a:extLst></a:blip>`

@@ -446,10 +446,16 @@ export function classifyError(err: unknown): ErrorCode {
   return "PARSE_ERROR"
 }
 
-/** ZIP 파트 경로의 확장자 — 마지막 경로 조각에서만, 없으면 "bin". "ppt/media.v2/image1" 의 "v2/image1" 이 그림 파일 이름에 들어가
- *  저장 경로가 깨졌다 */
+/** 오피스가 그림으로 넣는 형식의 확장자 */
+const PICTURE_EXT = new Set([
+  "png", "jpg", "jpeg", "jpe", "jfif", "gif", "bmp", "dib", "tif", "tiff", "svg", "webp", "wmf", "emf", "wmz", "emz", "ico", "heic", "heif", "avif",
+])
+
+/** 그림 파트 경로의 확장자: 마지막 경로 조각에서만 읽는다. "ppt/media.v2/image1" 의 "v2/image1" 이 그림 파일 이름에 들어가 저장 경로가 깨졌다.
+ *  없거나 그림 형식이 아니면 "bin". 파트 이름은 문서를 만든 쪽이 정하므로 "a.html"·"a.sh" 를 그대로 쓰면 그림 폴더에 그런 파일이 생겼다 */
 export function partExtension(path: string): string {
-  return (/\.([A-Za-z0-9]{1,5})$/.exec(path.slice(path.lastIndexOf("/") + 1))?.[1] ?? "bin").toLowerCase()
+  const ext = /\.([A-Za-z0-9]{1,5})$/.exec(path.slice(path.lastIndexOf("/") + 1))?.[1].toLowerCase()
+  return ext && PICTURE_EXT.has(ext) ? ext : "bin"
 }
 
 /**

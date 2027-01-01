@@ -449,6 +449,18 @@ describe("PPTX 파서", () => {
     assert.deepEqual(r.images?.map(i => [i.filename, i.mimeType]), [["image_001.bin", "application/octet-stream"], ["image_002.svg", "image/svg+xml"]])
   })
 
+  it("파트 이름의 확장자가 그림 형식이 아니면 .bin 으로 낸다(그림 폴더에 .html·.sh 파일이 생겼다). 그림 형식은 그대로", async () => {
+    const parts = ["a.html", "b.SH", "c.exe", "d", "e.jfif", "f.EMZ", "g.jpeg", "h.webp"]
+    const pics = parts.map((_, i) => `<p:pic><p:nvPicPr><p:cNvPr id="${i + 3}" name="p"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rIdP${i}"/></p:blipFill><p:spPr/></p:pic>`).join("")
+    const rels = parts.map((n, i) => `<Relationship Id="rIdP${i}" Type="${REL}/image" Target="../media/${n}"/>`).join("")
+    const buffer = await createPptx([{ xml: slide(pics), rels }], { files: Object.fromEntries(parts.map(n => [`ppt/media/${n}`, "<script>alert(1)</script>"])) })
+    const names = ["image_001.bin", "image_002.bin", "image_003.bin", "image_004.bin", "image_005.jfif", "image_006.emz", "image_007.jpeg", "image_008.webp"]
+    const r = await parsePptxDocument(buffer)
+    assert.deepEqual(r.images?.map(i => i.filename), names)
+    assert.deepEqual([...r.markdown.matchAll(/!\[image\]\(([^)]*)\)/g)].map(m => m[1]), names)
+    assert.deepEqual((await parsePptxDocument(buffer, { images: false })).blocks.filter(b => b.type === "image").map(b => b.text), names)
+  })
+
   it("차트·SmartArt 는 글을 읽지 않고 경고한다", async () => {
     const chart = `<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="6" name="c"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr><p:xfrm/>`
       + `<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="x" r:id="rId9"/></a:graphicData></a:graphic></p:graphicFrame>`
