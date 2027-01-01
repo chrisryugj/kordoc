@@ -273,11 +273,11 @@ const ringed = (g: Gen, faint: number, up = 0, inside = ""): Draw => c => {
   if (JAMO[inside]) for (const [x, y, w, h] of JAMO[inside]) c.rect(c.mid + x, y, w, h)
   else stroke(c)
 }
-prop("고리 안에 홀로 든 숫자·자모·영문 한 글자는 고리가 옅거나 앞 붙임표가 붙어도 원문자가 되고, 고리 밖이나 둥근 괄호 안이거나 낱말 속이면 그대로다", 100, (g, i) => {
+prop("고리 안에 홀로 든 숫자·자모·영문 한 글자는 고리가 옅거나 앞 붙임표가 붙어도 원문자가 되고, 고리 밖이나 둥근 괄호 안이거나 낱말 속이면 그대로다(숫자는 옆이 숫자여도 원문자, #530)", 100, (g, i) => {
   const c = g.pick("19ㄱㅂㅎabekzCSX"), faint = g.pick([0, 110, 170]), alone = CIRCLED.get(c.toLowerCase())!, mate = /\d/.test(c) ? "7" : /[a-z]/i.test(c) ? "m" : "ㅍ"
   check(g, ["가", ...nth<Line>([
     [[mate, mate, stroke, 0.4], "나", [c, alone, ringed(g, faint), 0.95], "나", [mate, mate, stroke, 0.4]], [["-", "-", c => c.rect(0, 0.5, 0.5, 0.07), 0.35, 0], [c, alone, ringed(g, faint), 0.95]],
-    [mate, [c, c, ringed(g, faint), 0.95]], [["(", "(", bracket(BRACKETS[1], false), 0.23], [c, c, stroke, 0.4], [")", ")", bracket(BRACKETS[1], true), 0.23]],
+    [mate, [c, /\d/.test(c) ? alone : c, ringed(g, faint), 0.95]], [["(", "(", bracket(BRACKETS[1], false), 0.23], [c, c, stroke, 0.4], [")", ")", bracket(BRACKETS[1], true), 0.23]],
   ], i), "나다"])
 }) // 4c7fe0fe 238a0ede
 

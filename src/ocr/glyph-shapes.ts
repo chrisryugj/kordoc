@@ -52,6 +52,8 @@ class Piece implements Rect {
       return s
     })
   }
+  /** 왼쪽 width 칸만 떼어 낸 조각 */
+  left(width: number) { return new Piece(this.x0, Math.min(this.x1, this.x0 + width), this.y0, this.y1, this.ids, this.label, this.stride) }
   /** 가로줄마다의 단면 */
   get rows() { return this.lines ??= this.cut(1, this.cw, this.stride, this.ch, this.x0) }
   /** 세로줄마다의 단면 */
@@ -182,16 +184,18 @@ export const bracketBeside = onLine(({ pieces, charH }, x: number, side: -1 | 1)
 
 /** 숫자가 고리에 닿아 한 성분이 된 원문자: 둥근 성분(글자 높이 70% 이상, 가로세로 0.85~1.18배, 맨 윗줄과
  *  맨 아랫줄은 폭의 80% 안이고 가운데)의 가운데에 숫자가 있고, 가운데 40% 줄 대부분이 왼쪽 고리·숫자·오른쪽 고리 세 토막이다. 맞닿은 두 글자("0p")는
- *  윗줄이 한쪽으로 쏠린다 */
-const touching = onLine(({ pieces, charH }, xs: number[]) => xs.map(x => pieces.some(c => {
+ *  윗줄이 한쪽으로 쏠린다. bars: 가운데 줄의 토막 수. 두 자리 수가 든 고리(⑩)는 넷 이상이다. 맞닿은 "10" 은 고리가 없어 셋이다.
+ *  뒤 글자까지 맞닿아 옆으로 긴 성분("⑩3")은 왼쪽 정사각 구간만 본다 */
+export const touching = onLine(({ pieces, charH }, xs: number[], bars: number = 3) => xs.map(x => pieces.some(whole => {
+  const c = bars > 3 && whole.cw > whole.ch * 1.18 ? whole.left(whole.ch) : whole
   if (off(c, x) > c.cw * 0.2 || c.ch < charH * 0.7 || !between(c.cw / c.ch, 0.85, 1.18)) return false
   if ([c.rows[0], c.rows[c.ch - 1]].some(s => s.hi - s.lo + 1 > c.cw * 0.8 || Math.abs((s.lo + s.hi) / 2 - midX(c)) > c.cw * 0.15)) return false
   const core = c.rows.slice(Math.floor(c.ch * 0.3), Math.ceil(c.ch * 0.7)), edge = c.cw * 0.15
-  return core.filter(s => s.runs.length >= 3 && s.lo <= c.x0 + edge && s.hi >= c.x1 - 1 - edge).length >= core.length * 0.7
+  return core.filter(s => s.runs.length >= bars && s.lo <= c.x0 + edge && s.hi >= c.x1 - 1 - edge).length >= core.length * 0.7
 })))
 
-/** 원문자 고리 상자(박스 로컬)와 고리 속 글자 성분을 감싼 상자, 그 글자의 획 꼴(ringJamo) */
-export interface Ring extends Rect { inner: Rect; jamo: string | null }
+/** 원문자 고리 상자(박스 로컬)와 고리 속 글자 성분을 감싼 상자, 그 글자의 획 꼴(ringJamo). round: 맨 윗줄·맨 아랫줄이 폭의 80% 안 — 네모 칸(표 괘선)이 아니다 */
+export interface Ring extends Rect { inner: Rect; jamo: string | null; round: boolean }
 
 /** 원문자 고리 상자 — 둥근 고리 성분이 안에 글자 성분을 둔 것(circledAt 의 판정) */
 export function ringBoxes(gray: Uint8Array, w: number, h: number, ink: InkStats): Ring[] {
@@ -210,7 +214,8 @@ const ringsAt = onLine(({ pieces, charH, join }) => single(pieces.flatMap((r): R
   const band = Math.max(1, Math.round(r.ch * 0.3)), arcs = [...r.rows.slice(0, band), ...r.rows.slice(-band)]
   const ring = { ...extent(arcs), y0: r.y0, y1: r.y1 }, inside = held(ring), text = join(inside)
   if (!inside.length || !between((ring.x1 - ring.x0) / r.ch, 0.8, 1.25)) return []
-  return [{ ...ring, inner: { x0: text.x0, x1: text.x1, y0: text.y0, y1: text.y1 }, jamo: ringJamo(text) }]
+  return [{ ...ring, inner: { x0: text.x0, x1: text.x1, y0: text.y0, y1: text.y1 }, jamo: ringJamo(text),
+    round: [r.rows[0], r.rows[r.ch - 1]].every(s => s.hi - s.lo + 1 <= (ring.x1 - ring.x0) * 0.8) }]
 })))
 
 /** 겹고리(이중 원 숫자)는 원문자 하나다 — 맨 안쪽 고리의 속 글자를, 그 고리 하나만 품은 가장 바깥 고리 자리에 둔다 */

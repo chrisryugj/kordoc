@@ -4,7 +4,7 @@
  * glyph-shapes.ts·checkbox-frames.ts, 여기는 글자열 배선만. 글자 배열은 CTC 글자와 1:1 로 두고 칸마다 바꿔 넣거나(빈 글·여러 글자 허용) 끝에 잇는다
  */
 import { grayAt, grayCrop, inkStats } from "./ink.js"
-import { type Span, bracketBeside, bracketFeatures, bracketShape, circledAt, dashRatio, discAt, gapGlyphs, leadingBullet, median, midX, nearest, quoteHead, ringBoxes, ringBullet, romanStems, serifOne, slantedPair, starRun } from "./glyph-shapes.js"
+import { type Span, bracketBeside, bracketFeatures, bracketShape, circledAt, dashRatio, discAt, gapGlyphs, leadingBullet, median, midX, nearest, quoteHead, ringBoxes, ringBullet, romanStems, serifOne, slantedPair, starRun, touching } from "./glyph-shapes.js"
 import { type CheckboxFrame, checkboxFrames } from "./checkbox-frames.js"
 import type { Box } from "./crop.js"
 import { DEFAULT_OCR_TUNING } from "./engine-params.js"
@@ -46,7 +46,11 @@ export function ringAsks(rgba: Uint8Array, pageW: number, box: Box, text: string
   const line = /[가-힣]/.test(text) ? openLine(rgba, pageW, box, text, steps, stepPx) : null
   if (!line) return []
   const rings = ringBoxes(...line.ink), owner = ringOwners(line, rings)
-  return rings.flatMap(({ x0, x1, inner: r, jamo }, k) => (/^[^①-⑨]/.test(line.at(owner.indexOf(k))) ? []
+  // 한 고리를 두 글자로 읽은 자리("⑩" → "1①")는 두 자리 원문자다
+  const held = (k: number) => line.chars.filter((_, i) => owner[i] === k), split = (k: number) => held(k).length > 1 && held(k).some(c => /^[①-⑨]$/.test(c))
+  // 둥근 고리 속을 "1" 하나로 읽은 것은 ⑪·⑰ 을 줄여 읽은 것일 수 있다
+  const asked = (k: number, c: string) => !/^[^①-⑨]/.test(c) || split(k) || (rings[k].round && held(k).join("") === "1")
+  return rings.flatMap(({ x0, x1, inner: r, jamo }, k) => (!asked(k, line.at(owner.indexOf(k))) ? []
     : [{ x0, x1, jamo, box: { x: box.x + r.x0 - 1, y: box.y + r.y0 - 1, w: r.x1 - r.x0 + 2, h: r.y1 - r.y0 + 2 } }]))
 }
 
@@ -71,6 +75,7 @@ export function ringGlyph(read: string, jamo: string | null = null, confidence =
   const t = read.trim()
   // 획 자리가 증거라 인식 신뢰도와 상관없이 — 고리 속 "□" 를 0.4~0.5 로 읽었다
   if (jamo && /^[가-힣□口ㄱ-ㅎ]$/.test(t) && !SYLLABLE.includes(t)) return String.fromCharCode(0x3260 + JAMO.indexOf(jamo))
+  if (confidence >= DEFAULT_OCR_TUNING.textScore && /^(?:1\d|20)$/.test(t)) return String.fromCharCode(0x245f + Number(t))
   return confidence < DEFAULT_OCR_TUNING.textScore || [...t].length !== 1 || /[oO0ㅇ]/.test(t) ? null : enclose(t)
 }
 
@@ -79,7 +84,7 @@ export function restoreGlyphs(rgba: Uint8Array, pageW: number, box: Box, text: s
   const line = openLine(rgba, pageW, box, text, steps, stepPx)
   if (!line) return text
   const { chars, cx, live } = line
-  for (const fix of [brackets, cornerQuotes, quotes, circled, ringBrackets, stars, discs, dashes, gaps]) fix(line)
+  for (const fix of [brackets, cornerQuotes, quotes, circled, ringBrackets, ringSpaces, stars, discs, dashes, gaps]) fix(line)
   // 「 는 brackets("[" → 「)·gaps(빠진 「 되살림)가 넣은 것일 수 있어 그 뒤에 본다
   cornerCommas(line)
   note.ringLead = ring(line)
@@ -92,7 +97,11 @@ export function restoreGlyphs(rgba: Uint8Array, pageW: number, box: Box, text: s
   for (const r of [...rings].sort((a, b) => a.x0 - b.x0)) {
     const at = owner.indexOf(rings.indexOf(r)), prev = cells.filter(i => cx(i) < r.x0).pop()
     // 첫 글자만 바꾼다 — 칸 끝에 이어 붙인 글을 덮어쓰지 않게
-    if (at >= 0) chars[at] = r.glyph + [...chars[at]].slice(1).join("")
+    if (at >= 0) {
+      chars[at] = r.glyph + [...chars[at]].slice(1).join("")
+      // 두 자리 원문자를 두 글자로 읽은 자리의 나머지 글자
+      if (/^[⑩-⑳]$/.test(r.glyph)) owner.forEach((o, i) => { if (i !== at && o === owner[at] && /^[\d①-⑨]/.test(chars[i])) chars[i] = chars[i].slice(1) })
+    }
     else if (prev !== undefined) chars[prev] += r.glyph
     else head += r.glyph
   }
@@ -309,10 +318,24 @@ function dashes(line: Line) {
  * 원문자 — 모델이 고리를 버리고 읽은 홀로 선 숫자 1~9(앞뒤가 숫자 아님)를 그 자리 고리 성분(circledAt)으로 ①~⑨.
  * 사전에 없는 원문자 자모 ㉠~㉭·영문 ⓐ~ⓩ 도 — 모델은 고리 속 글자만 "ㄴ"·"a" 로 읽는다(수능 국어 "ⓐ방패연에" → "a방패연에").
  * 자모·영문은 앞뒤가 같은 갈래 글자가 아닐 때만(낱말 속 글자는 고리를 볼 까닭이 없다).
- * 대소문자 모양이 같은 영문(C·S·U·V·W·X·Z)은 대문자로도 읽는다("ⓒ가" → "C가")
+ * 대소문자 모양이 같은 영문(C·S·U·V·W·X·Z)은 대문자로도 읽는다("ⓒ가" → "C가").
+ * 숫자가 이어진 자리는 먼저 둥근 고리 안의 숫자만 본다 — "④ 8세" 를 "48세", "⑩ 3교대" 를 "103교대" 로 읽어 나이와 근무 형태가 다른 값이 됐다(#530).
+ * 한 고리에 든 두 숫자는 ⑩~⑳ 이다. 네모 칸은 표의 연번 칸일 수 있어 여기서는 빼고, 그 밖의 이어진 숫자는 수다
  */
 function circled(line: Line) {
   const { chars, at, cx, live, ink } = line
+  const digit = (i: number) => /^\d$/.test(at(i)), run = live().filter(i => digit(i) && (digit(i - 1) || digit(i + 1)))
+  for (const r of run.length ? ringBoxes(...ink) : []) {
+    const own = r.round ? run.filter(i => cx(i) >= r.x0 && cx(i) <= r.x1) : [], n = own.map(at).join("")
+    if (!/^(?:[1-9]|1\d|20)$/.test(n) || own.some((i, k) => i !== own[0] + k)) continue
+    own.forEach((i, k) => { chars[i] = k ? "" : String.fromCharCode(0x245f + Number(n)) })
+  }
+  // 고리가 숫자와 맞닿아 한 덩어리가 된 ⑩~⑳. 모델이 두 숫자를 따로 원문자로 읽기도 한다("⑭" → "①④"). "1①" 은 ⑩ 일 수도 있어 둔다
+  const plain = (i: number) => at(i).replace(/[①-⑨]/, c => String(c.charCodeAt(0) - 0x245f))
+  for (const i of live()) {
+    const n = plain(i) + plain(i + 1)
+    if (/^(?:1\d|20)$/.test(n) && at(i + 1) !== "①" && touching(...ink, [(cx(i) + cx(i + 1)) / 2], 4)[0]) { chars[i] = String.fromCharCode(0x245f + Number(n)); chars[i + 1] = "" }
+  }
   const lone = live().filter(i => /^[1-9ㄱ-ㅎa-zCSUVWXZ]$/.test(chars[i]) && ![/^\d$/, /^[ㄱ-ㅎ]$/, /^[A-Za-z]$/].some(kin => kin.test(chars[i]) && (kin.test(at(i - 1)) || kin.test(at(i + 1)))))
   if (!lone.length) return
   const hit = circledAt(...ink, lone.map(cx))
@@ -329,6 +352,16 @@ function ringBrackets({ chars, at, cx, ink }: Line) {
     if (closed && !open(chars.slice(0, i - wrapped), "(", ")") && !bracketBeside(...ink, cx(i), 1)) chars[i + 1] = ""
     if (wrapped && !open(chars.slice(i + 1 + closed), ")", "(") && !bracketBeside(...ink, cx(i), -1)) chars[i - 1] = ""
   })
+}
+
+/** 원문자와 바로 뒤 숫자 사이의 빈칸 — 붙여 읽은 "④8세" 를 고리와 숫자 사이가 벌어졌으면 "④ 8세" 로 띄운다. 고리 오른쪽 끝에서 숫자 가운데까지가
+ *  띄어 쓴 글은 고리 폭의 0.6배 넘고, 붙여 쓴 글("⑩3교대")은 0.35배를 넘지 않는다 */
+function ringSpaces({ chars, at, cx, after, ink }: Line) {
+  const tight = chars.flatMap((c, i) => (/^[①-⑳]$/.test(c) && /^\d/.test(at(after(i))) && !chars.slice(i + 1, after(i)).includes(" ") ? [i] : []))
+  for (const r of tight.length ? ringBoxes(...ink) : []) {
+    const i = tight.find(k => cx(k) >= r.x0 && cx(k) <= r.x1)
+    if (i !== undefined && cx(after(i)) - r.x1 >= (r.x1 - r.x0) * 0.5) chars[i] += " "
+  }
 }
 
 /** 별표 겹침 — CTC 가 붙은 같은 글자를 하나로 합친 "**" → "*" 를 그 자리 별표 조각 수(starRun)만큼 채운다 */

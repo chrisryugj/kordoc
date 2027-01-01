@@ -80,3 +80,44 @@ describe("ringGlyph — 고리 속 글자 → 원문자", () => {
     assert.equal(ringGlyph("x", null, 0.3), null)
   })
 })
+
+describe("원문자 바로 뒤가 숫자 — \"④ 8세\" 를 \"48세\" 로 읽은 줄 (#530)", () => {
+  // stepPx 1: 자리 = 글자 가운데 x
+  const read = (draw: Parameters<typeof page>[0], text: string, xs: number[]) => restoreGlyphs(page(draw), W, box, text, xs, 1)
+  const digit = (set: (x: number, y: number) => void, cx: number, w = 8) => rect(set, cx - w / 2, 12, cx + w / 2, 28)
+  const word = (set: (x: number, y: number) => void) => { for (const x of [70, 96]) rect(set, x, 6, x + 20, 34) }
+  /** 두 자리 수 "10" — 세로 획 하나와 속 빈 0 */
+  const ten = (set: (x: number, y: number) => void) => { rect(set, 8, 13, 10, 27); rect(set, 13, 13, 21, 27) }
+
+  it("고리 안 숫자만 원문자로 바꾸고, 벌어져 있으면 띄운다", () => {
+    assert.equal(read(set => { ring(set); digit(set, 15); digit(set, 50); word(set) }, "48세이", [15, 50, 80, 106]), "④ 8세이")
+    assert.equal(read(set => { ring(set); digit(set, 15); digit(set, 36); word(set) }, "48세이", [15, 36, 80, 106]), "④8세이")
+    assert.equal(read(set => { ring(set); digit(set, 15); digit(set, 44); digit(set, 54); word(set) }, "718세이", [15, 44, 54, 80, 106]), "⑦ 18세이")
+  })
+  it("모델이 이미 원문자로 읽고 붙인 것도 띄운다", () => {
+    assert.equal(read(set => { ring(set); digit(set, 15); digit(set, 50); word(set) }, "④8세이", [15, 50, 80, 106]), "④ 8세이")
+    assert.equal(read(set => { ring(set); digit(set, 15); digit(set, 50); word(set) }, "④ 8세이", [15, 32, 50, 80, 106]), "④ 8세이")
+  })
+  it("한 고리에 든 두 숫자는 ⑩~⑳", () => {
+    assert.equal(read(set => { ring(set); ten(set); digit(set, 36); word(set) }, "103교대", [9, 17, 36, 80, 106]), "⑩3교대")
+  })
+  it("고리가 뒤 숫자와 맞닿아도 ⑩", () => {
+    const hollow = (set: (x: number, y: number) => void) => { for (const x of [8, 14, 20]) rect(set, x, 8, x + 2, 32) }
+    assert.equal(read(set => { ring(set); hollow(set); rect(set, 28, 18, 40, 21); digit(set, 36); word(set) }, "103교대", [9, 18, 36, 80, 106]), "⑩3교대")
+  })
+  it("고리 없는 수와 네모 칸 속 수는 그대로", () => {
+    assert.equal(read(set => { digit(set, 15); digit(set, 36); word(set) }, "48세이", [15, 36, 80, 106]), "48세이")
+    const frame = (set: (x: number, y: number) => void) => { rect(set, 2, 7, 28, 9); rect(set, 2, 31, 28, 33); rect(set, 2, 7, 4, 33); rect(set, 26, 7, 28, 33) }
+    assert.equal(read(set => { frame(set); digit(set, 15); digit(set, 36); word(set) }, "48세이", [15, 36, 80, 106]), "48세이")
+  })
+  it("고리 하나를 두 글자로 읽었거나 \"1\" 하나로 읽은 자리는 속을 다시 읽어 ⑩~⑳ 으로", () => {
+    const rgba = page(set => { ring(set); ten(set); word(set) })
+    assert.equal(ringAsks(rgba, W, box, "1①교대", [9, 17, 80, 106], 1).length, 1)
+    assert.equal(ringAsks(rgba, W, box, "1교대", [15, 80, 106], 1).length, 1)
+    assert.equal(ringAsks(rgba, W, box, "10교대", [9, 17, 80, 106], 1).length, 0)
+    assert.equal(restoreGlyphs(rgba, W, box, "1①교대", [9, 17, 80, 106], 1, {}, [{ x0: 2, x1: 28, glyph: "⑩" }]), "⑩교대")
+    assert.equal(ringGlyph("10"), "⑩")
+    assert.equal(ringGlyph("20"), "⑳")
+    assert.equal(ringGlyph("25"), null)
+  })
+})
