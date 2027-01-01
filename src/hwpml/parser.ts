@@ -71,7 +71,8 @@ export function parseHwpmlDocument(buffer: ArrayBuffer, options?: ParseOptions):
 
   // ─── 메타데이터 추출 ──────────────────────────────────
   const metadata: DocumentMetadata = {}
-  const docSummary = findChild(root, "DOCSUMMARY")
+  const head = findChild(root, "HEAD")
+  const docSummary = (head && findChild(head, "DOCSUMMARY")) ?? findChild(root, "DOCSUMMARY")
   if (docSummary) {
     const title = findChild(docSummary, "TITLE")
     const author = findChild(docSummary, "AUTHOR")
