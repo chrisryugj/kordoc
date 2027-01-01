@@ -5,6 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.26.39] - 2027-01-01
+
+스캔한 규정과 협약의 "① 11주"가 "111주"로 나오던 것을 고쳤다. 글자가 멀쩡한 PDF 쪽을 OCR 글로 바꾸지 않고, 재무표의 이웃한 금액이 한 칸에 합쳐지지 않는다. DOCX 의 단추·기호 필드와 옛 워드아트 글이 빠지지 않는다.
+
+| 같은 도구로 잰 값 | 4.26.38 | 4.26.39 |
+| --- | --- | --- |
+| 원문자 뒤에 숫자가 오는 줄을 그려 읽었을 때 맞은 줄(①~⑳, 100·150·200dpi) | 600줄 중 188줄 | 490줄 |
+
+### Added
+
+- DOCX: 옛 워드아트(`v:textpath`)의 글 (#535, billy-baek)
+
+### Fixed
+
+- OCR: 원문자 바로 뒤에 숫자가 오면 둘을 한 수로 읽던 것("④ 8세" → "48세", "⑩ 3교대" → "103교대"). 사이가 벌어져 있으면 띄어 쓴다 (#530, bigone-kcrew)
+- PDF: 공백을 제어 문자로 적은 PDF 를 `ocr: true` 로 읽으면 맞던 글이 OCR 글로 바뀌던 것("배우자" → "백우장"). 쪽마다 OCR 글과 낱말이 80% 이상 같으면 텍스트층을 둔다 (#531, bigone-kcrew)
+- PDF: 행마다 클립 상자를 씌운 재무표에서 이웃한 칸의 금액이 한 칸에 합쳐지던 것. 칸을 가르지 못한 줄에서도 금액끼리는 띄어 쓴다 (#532, bigone-kcrew)
+- DOCX: 단추 필드(MACROBUTTON·GOTOBUTTON)의 글이 빠져 수식 번호 "(2.1)"이 "21"로 나오던 것 (#533, billy-baek)
+- DOCX: EQ 필드의 원 문자·분수와 SYMBOL 필드의 글이 빠지던 것 (#534, billy-baek)
+- DOCX: 옛 가로 병합(`w:hMerge`)을 병합한 칸으로 읽는다 (#536, billy-baek)
+- 생성: 띄어 쓴 구분선 `* * *`·`- - -` 가 글자나 목록으로 나오던 것 (#537, billy-baek)
+- XLS·WMF·DOCX: Windows-1252 글의 "–"·"…"·"€" 가 Node 20 에서 제어 글자로 나오던 것
+- HWP: 8~10수준 문단 번호와 십간(甲·乙·丙) 번호를 제 모양으로 적는다
+
 ## [4.26.38] - 2027-01-01
 
 고친 마크다운을 원본 한글 문서에 반영할 때 링크·각주·글상자·줄바꿈이 섞인 문단과 표 칸도 고친다. 문서 속 사진에 남은 촬영 위치를 찾고 지운다.
