@@ -6,6 +6,7 @@
 import { grayAt, grayCrop, inkStats } from "./ink.js"
 import { type Span, bracketBeside, bracketFeatures, bracketShape, circledAt, dashRatio, discAt, gapGlyphs, leadingBullet, median, midX, nearest, quoteHead, ringBoxes, ringBullet, romanStems, serifOne, slantedPair, starRun, touching } from "./glyph-shapes.js"
 import { type CheckboxFrame, checkboxFrames } from "./checkbox-frames.js"
+import { type FractionRead, ownChars } from "./fractions.js"
 import type { Box } from "./crop.js"
 import { DEFAULT_OCR_TUNING } from "./engine-params.js"
 
@@ -80,7 +81,7 @@ export function ringGlyph(read: string, jamo: string | null = null, confidence =
 }
 
 /** text 는 CTC 글자와 1:1 이어야 한다 — 아니면 그대로 돌려준다. note.ringLead: 줄 머리 고리를 픽셀로 정했다(restoreSymbols 의 O → ○ 를 건너뛸 것) */
-export function restoreGlyphs(rgba: Uint8Array, pageW: number, box: Box, text: string, steps: number[], stepPx: number, note: { ringLead?: boolean } = {}, rings: RingRead[] = []): string {
+export function restoreGlyphs(rgba: Uint8Array, pageW: number, box: Box, text: string, steps: number[], stepPx: number, note: { ringLead?: boolean } = {}, rings: RingRead[] = [], fractions: FractionRead[] = []): string {
   const line = openLine(rgba, pageW, box, text, steps, stepPx)
   if (!line) return text
   const { chars, cx, live } = line
@@ -107,7 +108,24 @@ export function restoreGlyphs(rgba: Uint8Array, pageW: number, box: Box, text: s
   }
   if (cells.length) chars[cells[0]] = head + chars[cells[0]]
   checkboxes(line)
+  for (const f of fractions) putFraction(line, f)
   return chars.join("")
+}
+
+const ONE_GLYPH: Record<string, string> = { "1/2": "\u00bd", "1/4": "\u00bc", "3/4": "\u00be", "1/3": "\u2153", "2/3": "\u2154" }
+
+/** 다시 읽은 분수를 제자리에 — 그 자리를 잘못 읽은 글자를 바꾸고, 없으면 앞 글자 뒤에 넣는다. 그림에서 벌어진 쪽과 숫자 옆은 띄운다. 이미 "½" 로 바로 읽었으면 둔다 */
+function putFraction({ chars, at, cx, live }: Line, f: FractionRead) {
+  const own = ownChars(f, chars, cx), prev = live().filter(i => cx(i) < f.x0 && !own.includes(i)).pop() ?? -1, put = own[0] ?? prev
+  if (own.length && own.map(i => chars[i]).join("") === ONE_GLYPH[f.text]) return
+  own.forEach(i => { chars[i] = "" })
+  if (!f.text) return
+  const next = prev + 1 + chars.slice(prev + 1).findIndex(c => c.trim()), blank = (from: number, to: number) => chars.slice(from, to).some(c => /\s/.test(c))
+  // 숫자 옆에 그대로 적으면 "2½" 이 "21/2" 로 다른 수가 된다
+  const left = prev >= 0 && (f.spaceLeft || /\d$/.test(chars[prev])) && !(own.length && blank(prev + 1, own[0])) ? " " : ""
+  const right = next > prev && (f.spaceRight || /^\d/.test(chars[next])) && !blank(own.length ? own[own.length - 1] + 1 : prev + 1, next) ? " " : ""
+  if (put < 0) chars[0] = f.text + right + at(0)
+  else chars[put] += left + f.text + right
 }
 
 /** 체크 칸 자리에서 모델이 읽는 글 — 칸·표시를 글자로 잘못 읽는다(V·N·M·C·ㄷ·√·~·【1·(V) */

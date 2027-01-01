@@ -7,6 +7,7 @@ import type { OcrChar, OcrLineCandidate } from "../types.js"
 import { bandBoxes, type Box, splitBoxAtCellRules, splitBoxAtRowRules } from "./crop.js"
 import { type CharScore, joinChars, lineChars, median } from "./engine-decode.js"
 import { above, DET_MAX_BOXES, DET_MIN_SIZE, FLIP_MIN_BOXES, FLIP_WIDE_RATIO, KEEP_MARGIN, LEADER_CONTEXT, LEADER_MIN_DOTS, type LeaderLine, type LineJob, LOW_MARK_SCORE, MARK_GLYPH, MIN_INK_RATIO, MULTI_LINE_RATIO, NUMBER_STRETCH, type OcrItem, type OcrPageStats, type OcrTuning, ORIENT_GAIN, ORIENT_MIN_TALL, ORIENT_MIN_CONF, ORIENT_SAMPLE, ORIENT_TALL_OVER_WIDE, RETRY_SCORE, ROTATE_RATIO, SOLE_BAND_RATIO, STACK_WORD_GAP, TALL_LINE_RATIO, TALL_LINE_SCORE, TALL_RATIO, WEAK_LINE_SCORE } from "./engine-params.js"
+import { type FractionAsk, type FractionRead, fractionAsks, fractionText, sameSpot } from "./fractions.js"
 import { restoreGlyphs, ringAsks, ringGlyph, type RingRead, trimInklessEnds } from "./glyph-restore.js"
 import { arrowGlyph, edgeTrim, grayCrop, inkBounds, type InkStats, inkStats, leaderRuns, leadingBullet, leadingRing, leadingTriangle, splitRowBands, stackedGlyphBands, tallInkCount, tallInkRuns, valleyBands } from "./line-split.js"
 import { badThousands, DECIMAL_PAIR, NUMBER_PAIR, rereadDecimalPair, rereadNumberText, singleNumberText } from "./number-reread.js"
@@ -161,6 +162,7 @@ export class PageRead {
     const best = await this.readBest(jobs)
     if (tuning.postprocess && tuning.retryWatermarkRows && jobs.length <= DET_MAX_BOXES) await this.narrowEmptyRows(jobs, best)
     const rings = tuning.postprocess ? await this.readRings([...best.values()]) : undefined
+    const fractions = tuning.postprocess ? await this.readFractions([...best.values()]) : undefined
 
     /** 상자 하나를 읽은 그대로의 글에만 다는 읽기 후보와 글자 — 이어 붙이거나 다시 읽어 고친 줄은 그 상자의 것이 아니다 */
     const extras = new Map<OcrItem, { text: string; candidates?: OcrLineCandidate[]; chars?: OcrChar[] | null }>()
@@ -172,7 +174,7 @@ export class PageRead {
     /** 신뢰도에 걸려 버린 상자와, 그 가운데 한 글자 표시 기호(○·× 등)와 버린 줄 */
     const lost: Box[] = [], lowMarks: Array<[mark: OcrItem, dropped: OcrItem]> = []
     for (const r of best.values()) {
-      const { job, confidence } = r, { box, join } = job, restored = this.restore(job, r, rings?.get(job))
+      const { job, confidence } = r, { box, join } = job, restored = this.restore(job, r, rings?.get(job), fractions?.get(job))
       let { text } = restored
       if (job.footer) {
         // 막대는 붙임표로(OCR 코퍼스 정답 쪽 번호 31곳 모두 "-")
@@ -365,13 +367,34 @@ export class PageRead {
     return out
   }
 
+  /** 한 글자 크기 분수의 두 수를 따로 읽는다 — 한 줄로 읽으면 "½" 이 "2" 가 되거나 빠진다 */
+  private async readFractions(best: Best[]): Promise<Map<LineJob, FractionRead[]>> {
+    const asks = best.flatMap(r => {
+      if (r.job.rot !== 0) return []
+      const { gray, ink } = this.look(r.job.box)
+      return fractionAsks(gray, r.job.box, ink, r.text, r.steps, r.stepPx).map(ask => ({ job: r.job, ask }))
+    })
+    const res = await this.readGroups(asks.map(a => a.ask.parts)), out = new Map<LineJob, FractionRead[]>()
+    const found = asks.flatMap(({ job, ask }, k) => {
+      const text = fractionText(ask, res[k], this.tuning.textScore)
+      return text ? [{ job, ask, text }] : []
+    })
+    // 이웃한 상자 둘이 분수에서 겹치면 더 온전히 보이는 상자에만 적는다 — 둘 다 적으면 "1/4 1/4" 이 된다
+    const width = (f: FractionAsk) => f.x1 - f.x0
+    found.forEach(({ job, ask, text }, k) => {
+      const shared = found.some((o, i) => o.job !== job && sameSpot(o.ask, ask) && (width(o.ask) > width(ask) || (width(o.ask) === width(ask) && i < k)))
+      out.set(job, [...out.get(job) ?? [], { ...ask, text: shared ? "" : text }])
+    })
+    return out
+  }
+
   /** 읽은 글에 모델이 내지 못하는 기호를 글자 모양으로 되살린다. ring: 맨 앞 ◎ 를 모양으로 정했다 */
-  private restore(job: LineJob, r: LineRead, rings?: RingRead[]): { text: string; read: string; steps: number[]; ring?: boolean } {
+  private restore(job: LineJob, r: LineRead, rings?: RingRead[], fractions?: FractionRead[]): { text: string; read: string; steps: number[]; ring?: boolean } {
     const { rgba, width, tuning } = this, { box } = job
     if (!tuning.postprocess) return { text: r.text, read: r.text, steps: r.steps }
     if (job.rot !== 0) return { text: restoreSymbols(r.text.trim()), read: r.text, steps: r.steps }
     const { text: read, steps } = trimInklessEnds(rgba, width, box, r.text, r.steps, r.stepPx), note: { ringLead?: boolean } = {}
-    const plain = restoreSymbols(restoreGlyphs(rgba, width, box, read, steps, r.stepPx, note, rings).trim(), note.ringLead), { gray, ink } = this.look(box)
+    const plain = restoreSymbols(restoreGlyphs(rgba, width, box, read, steps, r.stepPx, note, rings, fractions).trim(), note.ringLead), { gray, ink } = this.look(box)
     // 빗금 하나만 든 칸을 "(/:"·"(/" 로 지어 읽었다(여수 인원표 "현원/정원" 칸) — 키 큰 잉크 덩어리가 하나뿐이면 "/"
     const lone = /^[(:;/)]+$/.test(plain) && plain.includes("/") && tallInkCount(gray, box.w, box.h, ink) === 1
     const marked = this.headMark(lone ? "/" : plain, box, read, steps, r.stepPx)
