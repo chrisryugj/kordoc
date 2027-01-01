@@ -19,6 +19,12 @@ describe("checkTableNumbers", () => {
   it("표에 그 단위가 없거나 단어의 일부면 대조하지 않는다 ('3건씩', '대부분')", () => {
     assert.deepEqual(review("3건씩 처리하고 대부분 교체"), [])
   })
+  it("계약·예약의 약은 근삿값 표시가 아니다", () => {
+    assert.deepEqual(review("계약 20명"), ["20명"])
+    assert.deepEqual(review("예약 20명"), ["20명"])
+    assert.deepEqual(review("약 20명"), [])
+    assert.deepEqual(review("약20명"), [])
+  })
   it("기준값 표현은 대조하지 않는다", () => {
     assert.deepEqual(review("인원 목표 20명, 30명 이상 확보"), [])
   })
