@@ -351,7 +351,9 @@ mlxProp("MLX 가 없거나 죽거나 멎거나 틀린 값이나 딴 글을 내�
   process.env.KORDOC_TEST_FAULT = fault
   const said: string[] = [], write = process.stderr.write
   process.stderr.write = ((s: string) => { said.push(String(s)); return true }) as typeof write
-  const pool = Object.assign(new OrtPool(pathToFileURL(file).href, true, python), fault === "hang" ? { silentMs: 1000 } : {}), model = { key: "m", source: "m.onnx", softmax: true }
+  const pool = new OrtPool(pathToFileURL(file).href, true, python), model = { key: "m", source: "m.onnx", softmax: true }
+  // 1초는 MLX 에만: 시험이 몰리면 다음 실행기는 켜지는 데만 1초를 넘겨 멀쩡한데도 버려졌다
+  if (fault === "hang") Object.defineProperty(pool, "silentMs", { get: () => said.some(s => s.includes("MLX 를 쓸 수 없어")) ? 60_000 : 1000 })
   try {
     let approx = 0
     for (let round = 0; round < 4; round++) {
