@@ -4,7 +4,7 @@
 
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 import { mkdtemp, readFile, writeFile, rm, readdir } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -157,6 +157,19 @@ test("fill -f: 키 앞 공백은 허용하고 값 안의 쉼표는 보존한다"
     assert.match(result.markdown, /성명\s*\|\s*A\s*\|/)
     assert.match(result.markdown, /과정\s*\|\s*기초, 심화/)
   })
+})
+
+test("fill -f: 가운뎃점·빗금이 든 칸 이름에서도 나누고, 값 속 주소의 = 에서는 나누지 않는다", async () => {
+  const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
+  const plan = (fields: string) => fixture(async root => {
+    const r = spawnSync(process.execPath, ["--import", "tsx", cli, "fill", join(root, "form.hwpx"), "-f", fields, "--dry-run"], { encoding: "utf8" })
+    assert.equal(r.status, 0, r.stderr)
+    plans.push(JSON.parse(r.stdout))
+  })
+  const plans: Array<{ unmatched: string[] }> = []
+  await plan("성명=A, 담당·직위=주무관, 전화/팩스=1, 면적(m2)=3")
+  await plan("성명=https://a.kr, https://b.kr/?x=1")
+  assert.deepEqual(plans.map(p => p.unmatched), [["담당·직위", "전화/팩스", "면적(m2)"], []])
 })
 
 test("fill_form rows_file: 명단 한 줄마다 파일 하나, 응답에는 값 대신 열마다 채운 수", async () => {

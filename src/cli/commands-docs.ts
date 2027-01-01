@@ -228,8 +228,9 @@ export function registerDocCommands(program: Command): void {
             values = jsonObject(fieldsStr, "-f", "윈도우 명령 창은 따옴표를 빼고 넘기기도 하니 -f 성명=홍길동 꼴이나 -j 값.json 을 쓰세요")
           } else {
             // "key1=value1,key2=value2" 파싱 — 값에 쉼표가 있을 수 있으므로
-            // '=' 앞의 키를 기준으로 분리 (쉼표 뒤 공백과 키의 숫자·괄호·붙임표 허용)
-            const pairs = fieldsStr.split(/,(?=\s*[가-힣A-Za-z][가-힣A-Za-z0-9\s()-]*=)/)
+            // '=' 앞의 키를 기준으로 분리 (쉼표 뒤 공백과 키의 숫자·괄호·붙임표·가운뎃점·빗금 허용: "면적(m2)"·"성명·직위"·"전화/팩스").
+            // 키에 쌍점은 넣지 않는다: 값 "https://a.kr, https://b.kr/?x=1" 이 갈린다
+            const pairs = fieldsStr.split(/,(?=\s*[가-힣A-Za-z][가-힣A-Za-z0-9\s()·ㆍ/-]*=)/)
             for (const pair of pairs) {
               const eqIdx = pair.indexOf("=")
               if (eqIdx > 0) {

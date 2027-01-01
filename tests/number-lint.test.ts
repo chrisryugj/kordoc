@@ -25,6 +25,10 @@ describe("checkTableNumbers", () => {
     assert.deepEqual(review("약 20명"), [])
     assert.deepEqual(review("약20명"), [])
   })
+  it("약국·약품처럼 약으로 시작하는 낱말도 근삿값 표시가 아니다", () => {
+    assert.deepEqual(review("약국 직원 20명"), ["20명"])
+    assert.deepEqual(review("(약 20명)"), [])
+  })
   it("기준값 표현은 대조하지 않는다", () => {
     assert.deepEqual(review("인원 목표 20명, 30명 이상 확보"), [])
   })
