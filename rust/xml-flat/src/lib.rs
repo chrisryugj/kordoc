@@ -644,19 +644,20 @@ fn find_lt_gt(hay: &[u8]) -> Option<usize> {
 }
 /// 속성 값 훑기: (값 안에 '<' 가 있는가, 바꿀 글자 &·탭·줄바꿈이 있는가)
 fn value_flags(v: &[u8]) -> (bool, bool) {
-    let mut special = false;
+    let (mut lt, mut special) = (false, false);
     let mut i = 0;
     while i + 8 <= v.len() {
         let x = word(v, i);
         // '<' & 탭 \n \r 은 모두 0x40 아래 — 그런 바이트가 없는 8바이트는 한 번에 넘긴다
         if has_less(x, 0x40) {
-            if has_byte(x, b'<') { return (true, special) }
+            // '<' 에서 그치지 않는다: 복구 모드는 그 뒤의 엔티티와 줄바꿈도 바꾼다
+            if has_byte(x, b'<') { lt = true }
             if !special && (has_byte(x, b'&') || has_byte(x, b'\t') || has_byte(x, b'\n') || has_byte(x, b'\r')) { special = true }
         }
         i += 8;
     }
-    for &b in &v[i..] { if b == b'<' { return (true, special) } if b == b'&' || b == b'\t' || b == b'\n' || b == b'\r' { special = true } }
-    (false, special)
+    for &b in &v[i..] { if b == b'<' { lt = true } if b == b'&' || b == b'\t' || b == b'\n' || b == b'\r' { special = true } }
+    (lt, special)
 }
 
 /// @xmldom grammar.js 의 NameStartChar (XML 1.1, 정규식 범위 그대로)
