@@ -17,6 +17,7 @@ import { charStyle, joinsJamo, isLatinCp, glyphWidth } from "./reflow-glyph.js"
 import { HFT } from "./hft-symbols.js"
 import { shadowReach } from "./pic-effects.js"
 import { rubyBox } from "./ruby-text.js"
+import { firstIndex } from "../shared/first-index.js"
 
 /** 표 높이 측정용 새 memo — reflow 는 줄을 고쳐 쓰므로 캐시는 매번 새로, 문단 기하는 떠 있는 개체 위치(문단 위 간격 앞)에 쓴다 */
 export const geomMemo = (styles: RenderStyles): ExtentMemo => ({ cell: new WeakMap(), table: new WeakMap(), paraGeom: styles.paraGeom })
@@ -601,15 +602,15 @@ export function reflowPara(
   const lineObjAsc = new Array<number>(wrap.starts.length).fill(0)
   /** 줄마다 '줄 간격에 영향'(pos affectLSpacing="1") 개체가 있는지 — 그 줄은 줄 간격 몫을 개체까지 든 줄 높이로 잰다 */
   const lineObjLs = new Array<boolean>(wrap.starts.length).fill(false)
-  const lineOf = (slot: number): number => {
-    let li = 0
-    for (let k = 1; k < wrap.starts.length; k++) if ((wrap.starts[k] < realIdx.length ? realIdx[wrap.starts[k]] : Infinity) <= slot) li = k
-    return li
-  }
+  const lineSlots = wrap.starts.slice(1).map(s => (s < realIdx.length ? realIdx[s] : Infinity))
+  const lineOf = (slot: number): number => firstIndex(lineSlots, s => s > slot)
+  /** 수식이 든 줄 */
+  const equationLines = new Set<number>()
   for (const o of m.objs) {
     if (!o.inline) continue
     const om = findChildByLocalName(o.el, "outMargin")
     const li = lineOf(o.index)
+    if (o.tag === "equation") equationLines.add(li)
     const h = num(om, "top") + effHOf(o) + num(om, "bottom")
     // 폭을 넘긴 표를 시도했던 컨트롤 전용 줄은 점유 높이를 남긴다. 실제 줄 전진은 글자 높이 그대로다.
     if (o.tag === "tbl" && li > 0 && o.omL + o.width + o.omR > (lineWidth?.(li - 1) ?? (li === 1 ? firstWrapWidth : contWidth))
@@ -634,6 +635,8 @@ export function reflowPara(
   // 첫 줄은 늘 0 — 문단 앞 컨트롤(구역·단 정의, 개체) 슬롯도 첫 줄에 속한다(한컴 저장 lineseg)
   // 줄 나눔으로 끝난 문단의 마지막 빈 줄은 문단 끝 칸에서 시작한다(한컴 저장본: "·네이버AI⏎" 둘째 줄 textpos 8)
   const textposOf = wrap.starts.map((startReal, li) => (li === 0 ? 0 : startReal < realIdx.length ? realIdx[startReal] : realIdx.length ? m.chars.length : 0))
+  /** 글자 자리 at 부터 시작하는 첫 run (runs 는 자리 순) */
+  const runFrom = (at: number): number => firstIndex(m.runs, r => r.at >= at)
   const heightOf = (prId: string | null): number => (prId != null ? styles.charPr.get(prId)?.height : undefined) || 0
   /** 줄 li 의 글자 높이 — 그 줄 슬롯의 글자와 그 자리 run(마지막 줄은 문단 끝 빈 run 까지) 중 가장 큰 글자 크기.
    *  한컴 저장 lineseg 실측: 표 run 1200 + 문단 끝 빈 run 1500 → 줄간격 180% 의 spacing 1200(1500 기준) */
@@ -641,7 +644,7 @@ export function reflowPara(
     const s = textposOf[li], last = li === wrap.starts.length - 1, e = last ? m.chars.length : textposOf[li + 1]
     let h = 0
     for (let k = s; k < e; k++) h = Math.max(h, heightOf(m.chars[k].prId))
-    for (const r of m.runs) if (r.at >= s && (last ? r.at <= e : r.at < e)) h = Math.max(h, heightOf(r.prId))
+    for (let k = runFrom(s), end = runFrom(last ? e + 1 : e); k < end; k++) h = Math.max(h, heightOf(m.runs[k].prId))
     // 문단 번호·글머리표 머리 글은 첫 줄의 글이다 — 머리 글자 모양이 더 크면 첫 줄이 그 높이(한컴 저장본: 1000 문제 발문의 번호 글자 1200 → 줄 1200·간격 960)
     if (li === 0 && bu?.ch && bu.charPrId != null) h = Math.max(h, heightOf(bu.charPrId))
     return h || height
@@ -690,7 +693,7 @@ export function reflowPara(
     const [rubyH, rubyAsc] = rubyOf(li)
     const textH = Math.max(textH0, boxAll, rubyH)
     // 글 없이 수식만 든 줄은 수식이 글자보다 낮아도 줄 높이가 수식 높이다 — 줄 간격은 글자 높이로(한컴 저장본: 높이 32 수식 줄 vertsize 32, spacing 720 = 1200 × 60%)
-    const objOnly = lineObjH[li] > 0 && lineObjH[li] < textH && (() => { const s0 = textposOf[li], e = li === wrap.starts.length - 1 ? m.chars.length : textposOf[li + 1]; for (let k = s0; k < e; k++) { const c = m.chars[k]; if (c.ch && c.ch.trim() !== "") return false } return m.objs.some(o => o.inline && o.tag === "equation" && lineOf(o.index) === li) })()
+    const objOnly = lineObjH[li] > 0 && lineObjH[li] < textH && (() => { const s0 = textposOf[li], e = li === wrap.starts.length - 1 ? m.chars.length : textposOf[li + 1]; for (let k = s0; k < e; k++) { const c = m.chars[k]; if (c.ch && c.ch.trim() !== "") return false } return equationLines.has(li) })()
     // 글 없이 표만 든 문단 끝 줄은 줄 높이가 표(바깥 여백 포함)와 문단 끝 run 의 글자 크기 중 큰 것 — 표를 담은 run 의 글자 크기는 줄 높이에
     // 들지 않고 줄 간격 몫만 정한다(한컴 저장본: 2600 run 의 1848 표 + 1500 빈 run → 줄 2414·간격 −260 = 2600 × 90%, 표와 빈 글이 한 2600 run 이면 2600).
     // 기준선도 그 둘로(2414 × 85% = 2052)
@@ -727,7 +730,7 @@ export function reflowPara(
     // 다음 줄 첫 글자가 큰 run의 시작이면 앞줄 점유 상자에도 든다. 글높이·기준선·줄 전진은 자체 높이를 유지한다.
     const nextStart = textposOf[li + 1], nextChar = m.chars[nextStart]
     const boundaryH = !m.objs.length && !geom.fontLineHeight && nextChar?.ch.trim() &&
-      m.runs.some(r => r.at === nextStart && r.prId === nextChar.prId) ? heightOf(nextChar.prId) : 0
+      m.runs.slice(runFrom(nextStart), runFrom(nextStart + 1)).some(r => r.prId === nextChar.prId) ? heightOf(nextChar.prId) : 0
     const occupiedH = Math.max(lineH, collisionHeights[li] ?? 0, boundaryH)
     v += lineH + spacing
     const isFirst = li === 0

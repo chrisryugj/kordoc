@@ -163,6 +163,8 @@ export function footNoteStories(root: Element, paraPages: Map<Element, number[]>
     const pages = paraPages.get(p) ?? []
     // 각주는 참조 글자가 든 줄의 쪽 — 쪽에 걸친 문단의 뒤 줄 각주는 다음 쪽(한컴 PDF: 쪽 바닥을 넘어 다음 쪽 첫 줄에 든 참조의 각주가 그 쪽 아래)
     const m = pages.length > 1 ? buildPara(p) : null
+    const noteAt = new Map<Element, number>()
+    m?.chars.forEach((c, i) => { if (c.note && !noteAt.has(c.note)) noteAt.set(c.note, i) })
     let table: HostPages | undefined
     for (const run of elements(p)) if (ln(run) === "run") for (const ctrl of elements(run)) {
       const at = hosted?.at.get(ctrl), start = at?.keys().next().value
@@ -171,7 +173,8 @@ export function footNoteStories(root: Element, paraPages: Map<Element, number[]>
       const fn = ln(ctrl) === "ctrl" ? findChildByLocalName(ctrl, "footNote") : null
       if (!fn || isDeletedControl(fn)) continue
       let page = pages[0] ?? 0
-      if (m) { const at = m.chars.findIndex(c => c.note === fn); if (at >= 0) { let k = 0; m.segs.forEach((sg, i) => { if (sg.textpos <= at) k = i }); page = pages[k] ?? page } }
+      const ref = noteAt.get(fn)
+      if (m && ref !== undefined) { let k = 0; m.segs.forEach((sg, i) => { if (sg.textpos <= ref) k = i }); page = pages[k] ?? page }
       add(fn, page, table)
     }
   }

@@ -8,7 +8,7 @@ import { isFormLabelLine, KordocError, stripDtd } from "../utils.js"
 import type { IRBlock, ParseWarning } from "../types.js"
 import { HEADING_RATIO_H1, HEADING_RATIO_H2, HEADING_RATIO_H3 } from "../types.js"
 import { isBodySentence } from "../shared/body-sentence.js"
-import { createXmlParser, findChildByLocalName, MAX_DECOMPRESS_SIZE, readZipEntry } from "./parser-shared.js"
+import { findChildByLocalName, MAX_DECOMPRESS_SIZE, parseHeaderXml, readZipEntry } from "./parser-shared.js"
 import type { ScriptKind } from "../script-tags.js"
 import type { Edges } from "../table/layout-frames.js"
 import { TOC_ENTRY_BLOCKS } from "../toc-entry.js"
@@ -118,8 +118,7 @@ export async function extractHwpxStyles(zip: JSZip, decompressed?: { total: numb
         decompressed.total += xml.length * 2
         if (decompressed.total > MAX_DECOMPRESS_SIZE) throw new KordocError("ZIP 압축 해제 크기 초과 (ZIP bomb 의심)")
       }
-      const parser = createXmlParser()
-      const doc = parser.parseFromString(stripDtd(xml), "text/xml")
+      const doc = parseHeaderXml(stripDtd(xml))
       if (!doc.documentElement) continue
       const verFile = zip.file("version.xml")
       const xmlVersion = verFile ? hwpxXmlVersion(await readZipEntry(verFile, "text", decompressed?.total).catch(() => undefined)) : undefined

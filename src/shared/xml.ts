@@ -71,6 +71,22 @@ export function elementChildren(parent: Element): Element[] {
   return out
 }
 
+/**
+ * XML 요소 깊이가 maxDepth 를 넘는 요소를 뺀다(뺐으면 true). 파서(section-walker)도 같은 깊이 MAX_XML_DEPTH 에서 자른다.
+ * 묶음 개체·표·글상자가 수만 겹인 문서는 그리기·다시 짜기의 재귀(칸·글상자 안 흐름, 묶음 개체)가 호출 스택을 넘어 렌더 전체가 실패했다.
+ * 손으로 쌓는 스택으로 한 번 훑는다
+ */
+export function pruneDeepElements(root: Element, maxDepth: number): boolean {
+  let cut = false
+  const stack: Array<[Element, number]> = [[root, 0]]
+  while (stack.length) {
+    const [el, d] = stack.pop()!, kids = elementChildren(el)
+    if (d < maxDepth) for (const ch of kids) stack.push([ch, d + 1])
+    else if (kids.length) { (el as unknown as { removeElementChildren(): void }).removeElementChildren(); cut = true }
+  }
+  return cut
+}
+
 /** 텍스트를 담는 노드 타입 — TEXT_NODE(3)과 CDATA_SECTION_NODE(4).
  *  CDATA 를 빠뜨리면 `<hp:t><![CDATA[본문]]></hp:t>` 로 저장된 문서의 텍스트가
  *  경고 없이 통째로 사라진다 (rhwp f4c7de75 와 같은 결함). 한컴 저장본은 CDATA 를

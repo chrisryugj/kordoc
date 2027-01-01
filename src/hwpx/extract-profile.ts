@@ -11,7 +11,7 @@
  */
 
 import JSZip from "jszip"
-import { createXmlParser, findChildByLocalName, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES } from "./parser-shared.js"
+import { createXmlParser, findChildByLocalName, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES, parseHeaderXml } from "./parser-shared.js"
 import { KordocError, precheckZipSize, toArrayBuffer } from "../utils.js"
 import { detectFormat, detectZipFormat } from "../detect.js"
 import { MAX_COLS } from "../table/builder.js"
@@ -283,7 +283,7 @@ export async function hwpxToProfile(input: ArrayBuffer | Buffer): Promise<Format
   const headerFile = zip.file("Contents/header.xml") ?? zip.file(/[Hh]eader\.xml$/)?.[0]
   let headerXml = "<root/>"
   if (headerFile) headerXml = await readZipEntry(headerFile, "text")
-  const headerDoc = parser.parseFromString(headerXml, "text/xml") as unknown as Document
+  const headerDoc = parseHeaderXml(headerXml)
   const borderFills = parseBorderFills(headerDoc)
   const charPrs = parseCharPrs(headerDoc, parseHangulFonts(headerDoc))
 

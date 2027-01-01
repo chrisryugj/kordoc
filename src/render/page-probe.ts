@@ -83,14 +83,15 @@ export const oversize = (s: ProbeSize, max: ProbeSize): boolean => s.chars > max
 /** 구역 뿌리의 크기. 요소 목록을 만들지 않고 센다(파서도 제 DOM 으로 같은 값을 구해 PageProbe 에 미리 알린다) */
 export function sectionProbeSize(root: Element): ProbeSize {
   const size: ProbeSize = { chars: 0, units: 0 }
-  const stack: Element[] = [root]
+  const stack: Element[] = [root], depth = [0] // depth: 그 요소를 품은 hp:t 의 수. 글은 품은 hp:t 마다 한 번씩 센다
   while (stack.length) {
-    const el = stack.pop()!
-    const n = nameOf(el)
+    const el = stack.pop()!, n = nameOf(el), texts = depth.pop()! + (n === "t" ? 1 : 0)
     if (n === "p" || n === "tc") size.units++
-    else if (n === "t") size.chars += el.textContent?.length ?? 0
     const kids = el.childNodes
-    for (let i = (kids?.length ?? 0) - 1; i >= 0; i--) if (kids[i].nodeType === 1) stack.push(kids[i] as Element)
+    for (let i = (kids?.length ?? 0) - 1; i >= 0; i--) {
+      if (kids[i].nodeType === 1) { stack.push(kids[i] as Element); depth.push(texts) }
+      else if (texts && (kids[i].nodeType === 3 || kids[i].nodeType === 4)) size.chars += kids[i].nodeValue!.length * texts
+    }
   }
   return size
 }

@@ -3,7 +3,7 @@
  * 파서 IR과 무관하게 렌더에 필요한 속성만 추출한다.
  */
 
-import { createXmlParser, findChildByLocalName } from "../hwpx/parser-shared.js"
+import { findChildByLocalName, parseHeaderXml } from "../hwpx/parser-shared.js"
 import { isRealStrikeShape } from "../hwpx/styles.js"
 import { nameTable } from "../shared/name-table.js"
 
@@ -566,7 +566,7 @@ export function parseRenderStyles(headXml: string, opts?: { appMajor?: number; a
   // 3622·3901 저장본은 압축 없이 채워야 줄 나눔이 맞다(그 사이 빌드는 표본 없음)
   const early2024 = major === 13 && build > 0 && build < 3622
   const styles: RenderStyles = { charPr: new Map(), paraAlign: new Map(), paraGeom: new Map(), borderFill: new Map(), ...(before2024 ? { before2024 } : {}), ...(early2024 ? { early2024 } : {}) }
-  const doc = createXmlParser().parseFromString(headXml, "text/xml")
+  const doc = parseHeaderXml(headXml)
   const root = doc.documentElement as unknown as Element | null
   if (!root) return styles
 

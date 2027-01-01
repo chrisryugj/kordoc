@@ -14,7 +14,8 @@ type XmlElement = Element
 import { extractHwpxStyles } from "./styles.js"
 import { resolveSectionPaths } from "./zip-sections.js"
 import { parseLeadingMarker } from "./outline.js"
-import { createXmlParser, readZipEntry } from "./parser-shared.js"
+import { parseHeaderXml, readZipEntry } from "./parser-shared.js"
+import { MAX_XML_DEPTH, pruneDeepElements } from "../shared/xml.js"
 import { readSectionSource, sectionSourceDocument } from "./section-source.js"
 import { KordocError, stripDtd, precheckZipSize } from "../utils.js"
 import { detectFormat } from "../detect.js"
@@ -94,7 +95,7 @@ function inDataTable(p: XmlElement): boolean {
 /** 글자 모양 id → 한글 글꼴명 — 한컴 HWPX 는 글꼴을 번호(<hh:fontRef hangul="1">)로 가리키고 이름은 글꼴 목록
  *  (<hh:fontface lang="HANGUL"><hh:font id face>)에 둔다 */
 function hangulFaces(headerXml: string): Map<string, string> {
-  const doc = createXmlParser().parseFromString(stripDtd(headerXml), "text/xml")
+  const doc = parseHeaderXml(stripDtd(headerXml))
   const faces = new Map<string, string>()
   const fontfaces = doc.getElementsByTagNameNS("*", "fontface")
   for (let i = 0; i < fontfaces.length; i++) {
@@ -130,6 +131,7 @@ export async function extractLevelStyles(buffer: ArrayBuffer): Promise<LevelStyl
     const src = await readSectionSource(file, decompressed.total)
     decompressed.total += src.chars * 2
     const doc = sectionSourceDocument(src)
+    if (doc.documentElement) pruneDeepElements(doc.documentElement as unknown as XmlElement, MAX_XML_DEPTH) // 파서가 읽지 않는 깊이
     const paras = doc.getElementsByTagNameNS("*", "p")
     for (let i = 0; i < paras.length; i++) {
       const p = paras[i]

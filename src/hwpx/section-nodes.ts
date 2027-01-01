@@ -8,6 +8,7 @@ import { editText, formButtonLabel, pushButtonText } from "../shared/form-object
 import { clickHereCommandGuide } from "../shared/field-command.js"
 import type { IRSpan, MemoNote } from "../types.js"
 import { findChildByLocalName, MAX_XML_DEPTH, type WalkCtx } from "./parser-shared.js"
+import { childrenByLocalName, elementChildren, localName } from "../shared/xml.js"
 
 /** tbl 하위에서 __kordoc_ 마커 셀 탐색 (중첩표 안까지는 내려가지 않음) */
 export function findKordocMarkedCell(el: Node, depth: number): { cell: Element; name: string } | null {
@@ -160,6 +161,12 @@ export function runHasOnlyText(run: Element): boolean {
     }
   }
   return true
+}
+
+/** run 의 글(hp:t)에 글자를 더하거나 표시만 하는 요소뿐인지. 필드 경계처럼 문단 안 글 위치를 적는 요소(비표준)가 없으면 이 run 만 따로 읽어도 된다 */
+export function runTextIsFlat(run: Element): boolean {
+  return childrenByLocalName(run, "t").every(t => elementChildren(t).every(e =>
+    !e.firstChild && /^(?:tab|br|lineBreak|[fh]wSpace|nbSpace|hyphen|titleMark|(?:markpen|insert|delete)(?:Begin|End))$/.test(localName(e))))
 }
 
 /** 자동번호 접두가 붙은 문단이면 접두를 평문 span 으로 앞에 — span 을 이으면 블록 글과 같다 */

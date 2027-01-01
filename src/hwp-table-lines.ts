@@ -299,8 +299,12 @@ export function grownTailSpills(t: FlowTable, body: number): boolean {
 /** 칸 저장 높이가 음수(uint32 로 적힌 int32)인 칸은 내용 높이로(licbyl 별표: 칸 높이 4294961368) */
 const savedHeight = (c: FlowCellInput): number => c.height > 0 && c.height < 2 ** 31 ? c.height : 0
 
-/** 행 r 의 한 행 칸 저장 높이들 */
-export const byRowSaved = (t: FlowTable, r: number): number[] => t.cells.filter(c => c.row === r && c.rowSpan === 1).map(savedHeight)
+/** 행마다 한 행 칸 저장 높이의 최댓값 (그런 칸이 없는 행은 -Infinity) */
+export function savedRowMax(t: FlowTable): number[] {
+  const out = new Array<number>(t.rows).fill(-Infinity)
+  for (const c of t.cells) if (c.rowSpan === 1 && c.row in out) out[c.row] = Math.max(out[c.row], savedHeight(c))
+  return out
+}
 
 /**
  * 행 높이: 칸 저장 높이와 칸 내용(줄 바닥 + 칸 위아래 여백) 중 큰 값, 여러 행 칸은 hwp-row-solver.ts. 줄 없는 글 칸은 내용 높이를 모른다(저장 높이만 근거).

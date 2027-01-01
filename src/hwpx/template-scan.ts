@@ -440,12 +440,11 @@ export function charHeights(headerXml: string): Map<string, number> {
 /** paraPr id → 가로 정렬 */
 export function paraAligns(headerXml: string): Map<string, string> {
   const out = new Map<string, string>()
-  for (const m of headerXml.matchAll(/<hh:paraPr\b[^>]{0,4096}>/g)) {
+  const opens = [...headerXml.matchAll(/<hh:paraPr\b[^>]{0,4096}>/g)]
+  for (const [i, m] of opens.entries()) {
     const id = /\bid="(\d{1,10})"/.exec(m[0])?.[1]
-    if (!id) continue
-    const close = headerXml.indexOf("</hh:paraPr>", m.index!)
-    const body = headerXml.slice(m.index!, close < 0 ? m.index! + m[0].length : close)
-    out.set(id, /<hh:align\b[^>]{0,512}\bhorizontal="(\w{1,20})"/.exec(body)?.[1] ?? "JUSTIFY")
+    // 다음 정의 앞까지만 본다: 닫는 태그가 빠진 정의마다 끝까지 찾으면 정의 수의 제곱이었다
+    if (id) out.set(id, /<hh:align\b[^>]{0,512}\bhorizontal="(\w{1,20})"/.exec(headerXml.slice(m.index, opens[i + 1]?.index))?.[1] ?? "JUSTIFY")
   }
   return out
 }

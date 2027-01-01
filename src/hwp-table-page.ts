@@ -14,7 +14,7 @@ import type { IRBlock, IRCell, IRTable, ParseWarning } from "./types.js"
 import { CELL_END_PAGES, CELL_PAGES, CELL_PARA_PAGES, HEADER_COPIES, PAGE_GUESSES } from "./table/layout-frames.js"
 import { splitPageTables } from "./pdf/table-pages.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
-import { byRowSaved, cellLines, pagedResets, pagedSpanHeights, rowHeights, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
+import { cellLines, pagedResets, pagedSpanHeights, rowHeights, savedRowMax, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
 
 export { applyLineMarks, grownTailSpills, linePageMarks, paraFirstZero } from "./hwp-table-lines.js"
 export type { CellParaPage, FlowCellInput, FlowPara, FlowSeg, FlowTable, LineSrc, TableFlow } from "./hwp-table-lines.js"
@@ -243,7 +243,8 @@ export function flowTableRows(t: FlowTable, top: number, body: number, slack: nu
   // 2쪽으로). 글자처럼 놓은 그림 한 줄로 자란 행·저장 높이째 행은 아래 여백까지 둔다(한컴 2022: 그림 행 표 2쪽에 걸치지 않음)
   const declaredCut = (k: number): boolean => k > 0 && k < n && Math.abs(rowY[k] - t.declared) <= 2
   const crossRow = Math.max(0, rowY.findIndex(v => top + v > body) - 1)
-  const rowGrew = (c: FlowCellInput): boolean => c.rowSpan === 1 && c.row >= crossRow && c.row < n && rowH[c.row] > Math.max(...byRowSaved(saved, c.row)) + 100
+  const savedH = savedRowMax(saved)
+  const rowGrew = (c: FlowCellInput): boolean => c.rowSpan === 1 && c.row >= crossRow && c.row < n && rowH[c.row] > savedH[c.row] + 100
   const splitGrown = top + t.declared <= body
     ? t.cells.some(rowGrew)
     : t.cells.some((c, k) => c.row === crossRow && rowGrew(c) && lines[k].length > 1)

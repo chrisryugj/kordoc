@@ -16,7 +16,7 @@ import type { SectionPageDetect } from "./page-boundary.js"
 import type { NoteNumberFormat } from "./notes.js"
 import type { Edges } from "../table/layout-frames.js"
 import type { CellZone } from "../table/cell-zones.js"
-import { MAX_XML_DEPTH, extractTextFromNode } from "../shared/xml.js"
+import { MAX_XML_DEPTH, extractTextFromNode, pruneDeepElements } from "../shared/xml.js"
 import { newTableCellBudget, type TableCellBudget } from "../table/builder.js"
 import { inflatedFront, inflatedHead, plainImage, type PackedImage } from "../image/packed.js"
 
@@ -350,6 +350,13 @@ export function createXmlParser(warnings?: ParseWarning[]): DOMParser {
       warnings?.push({ code: "MALFORMED_XML", message: `XML ${level === "warning" ? "경고" : "오류"}: ${msg}` })
     },
   })
+}
+
+/** header.xml 을 읽는다. 닫는 태그가 빠진 정의는 뒤 정의를 모두 품으므로 MAX_XML_DEPTH 를 넘게 겹친 것은 뺀다(글자 모양 16,000개를 읽는 데 15초였다) */
+export function parseHeaderXml(xml: string): Document {
+  const doc = createXmlParser().parseFromString(xml, "text/xml")
+  if (doc.documentElement) pruneDeepElements(doc.documentElement, MAX_XML_DEPTH)
+  return doc
 }
 
 /** 수집된 머리말/꼬리말을 본문 앞/뒤 문단으로 배치 */

@@ -7,7 +7,8 @@
  * 엄격 모드가 거절한 문서(깨진 XML·DOCTYPE·선언 안 된 접두사 등)는 복구 모드로 다시 읽는다. 복구 모드는 깨진 곳을 고쳐 읽고
  * onError 로 알린다 — @xmldom 이 경고만 내던 것(따옴표 없는 속성 값 등)은 "warning", 그 밖은 "error". 루트 요소를 못 찾으면
  * "fatalError" 를 알리고 던진다. 고치는 규칙은 rust/xml-flat/src/lib.rs.
- * kordoc 이 쓰는 읽기 API 와 렌더 경로의 고치기 API(setAttribute·removeChild·appendChild·insertBefore·cloneNode·createElement)만 둔다.
+ * kordoc 이 쓰는 읽기 API 와 렌더 경로의 고치기 API(setAttribute·removeChild·appendChild·insertBefore·cloneNode·createElement)에
+ * 깊은 요소를 뺄 때 쓰는 removeElementChildren 만 둔다.
  */
 
 import { XML_FLAT_WASM } from "./xml-flat-wasm.js"
@@ -128,6 +129,20 @@ abstract class XNode {
     if (node.nextSibling) node.nextSibling.previousSibling = node.previousSibling
     node.parentNode = node.previousSibling = node.nextSibling = null
     return node
+  }
+  /** 자식 요소를 모두 뺀다(글은 둔다). 하나씩 removeChild 하면 자식 수의 제곱이다(20만 개 42초) */
+  removeElementChildren(): void {
+    const kept: XNode[] = []
+    for (const n of this.childNodes) {
+      const last = kept[kept.length - 1]
+      n.parentNode = n.nodeType === 1 ? null : this
+      n.previousSibling = n.nodeType === 1 ? null : last ?? null
+      n.nextSibling = null
+      if (n.nodeType === 1) continue
+      if (last) last.nextSibling = n
+      kept.push(n)
+    }
+    this.childNodes = kept
   }
   getElementsByTagName(name: string): XElement[] {
     const out: XElement[] = []

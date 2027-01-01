@@ -246,24 +246,6 @@ export function readSectionGeom(root: Element): PageGeom {
 }
 
 /**
- * XML 요소 깊이가 maxDepth 를 넘는 요소를 뺀다(뺐으면 true). 파서(section-walker)도 같은 깊이 MAX_XML_DEPTH 에서 자른다.
- * 묶음 개체·표·글상자가 수만 겹인 문서는 그리기·다시 짜기의 재귀(칸·글상자 안 흐름, 묶음 개체)가 호출 스택을 넘어 렌더 전체가 실패했다.
- * 손으로 쌓는 스택으로 한 번 훑는다
- */
-export function pruneDeepElements(root: Element, maxDepth: number): boolean {
-  let cut = false
-  const stack: Array<[Element, number]> = [[root, 0]]
-  while (stack.length) {
-    const [el, d] = stack.pop()!
-    for (const ch of elements(el)) {
-      if (d >= maxDepth) { el.removeChild(ch); cut = true }
-      else stack.push([ch, d + 1])
-    }
-  }
-  return cut
-}
-
-/**
  * 그림 머리에 적힌 화소 수가 limit 을 넘으면 경고 글, 아니면 undefined. PNG IHDR·JPEG SOF·BMP 는 imagePixelCount,
  * BMP 옛 머리(12바이트, 16비트 가로·세로)와 GIF 논리 화면은 여기서 읽는다
  */

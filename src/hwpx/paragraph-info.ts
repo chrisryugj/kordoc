@@ -11,7 +11,7 @@ import type { IRBlock, IRSpan, InlineStyle, MemoNote } from "../types.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { mathSpan } from "../math-span.js"
 import { extractTextFromNode, findChildByLocalName, MAX_XML_DEPTH, type WalkCtx, warnDepthCut } from "./parser-shared.js"
-import { hasPageAutoNum, isInlineTbl, formButtonText, formFieldText, PH_OPEN, PH_CLOSE, clickHereGuide, extractHyperlinkHref, isInDeletedRange, runHasOnlyText, stripPlaceholderMarks, memoOf, hiddenCommentText } from "./section-nodes.js"
+import { hasPageAutoNum, isInlineTbl, formButtonText, formFieldText, PH_OPEN, PH_CLOSE, clickHereGuide, extractHyperlinkHref, isInDeletedRange, runHasOnlyText, runTextIsFlat, stripPlaceholderMarks, memoOf, hiddenCommentText } from "./section-nodes.js"
 import type { HwpxStyleMap } from "./styles.js"
 import { takeTocLeaders, TOC_LEADER } from "../toc-entry.js"
 import { noteAttrsOf, noteAutoNumOf, noteRefMark } from "./notes.js"
@@ -354,6 +354,9 @@ export function readParagraphInfo(para: Element, readSubList: ReadSubList, style
           const runCharPr = child.getAttribute("charPrIDRef")
           if (runCharPr && !charPrId) charPrId = runCharPr
           const runProp = runCharPr ? styleMap?.charProperties.get(runCharPr) : undefined, script = runProp?.script
+          // 첨자 run 은 앞 글을 떼어 두고 읽는다: 문단 글 전체를 run 마다 다시 자르면 첨자 run 수만 개인 문단에서 시간이 제곱으로 는다
+          const before = script && runHasOnlyText(child) && runTextIsFlat(child) ? text : ""
+          if (before) text = ""
           const start = text.length, nLinks = linkRanges.length, nOpen = openFields.length
           walk(child, depth + 1)
           if (script && linkRanges.length === nLinks && openFields.length === nOpen && runHasOnlyText(child)) {
@@ -361,7 +364,8 @@ export function readParagraphInfo(para: Element, readSubList: ReadSubList, style
             // 글만 든 run 의 $ 는 리터럴(\$)이라 감싸도 된다(수식은 글만 든 run 이 아니다). 종전엔 $ 가 든 첨자 글을 감싸지 않아 "x<sup>\$a\$</sup>" 가 "x\$a\$"
             if (added && !/[\x1E\n]/.test(added)) text = text.slice(0, start) + wrapScript(added, script)
           }
-          if (runProp?.invisible) faint.push({ run: child, reason: runProp.invisible, from: start, to: text.length })
+          text = before + text
+          if (runProp?.invisible) faint.push({ run: child, reason: runProp.invisible, from: before.length + start, to: text.length })
           break
         }
 
@@ -376,18 +380,23 @@ export function readParagraphInfo(para: Element, readSubList: ReadSubList, style
   // anchor가 줄바꿈·표 경계 마커를 품으면 문법이 깨지므로 그 필드는 건너뛴다. 대괄호는 문자 참조로(escapeLinkLabel) :
   // 종전엔 대괄호 든 필드를 건너뛰어 문단 전체 href 폴백이 "[전 a]b 후](주소)" 로 문단째 깨진 링크를 냈다
   {
-    const applied: Array<[number, number]> = []
+    // 뒤에서부터 바꾼 조각을 모아 한 번에 합친다. 바꾼 범위와 겹치는지는 그 가운데 맨 앞의 시작(from)만 보면 된다
+    const parts: string[] = []
+    let from = Infinity
     const closed = linkRanges
       .filter(r => r.end !== undefined && r.end > r.start)
       .sort((a, b) => b.start - a.start)
     for (const r of closed) {
-      if (applied.some(([s, e]) => r.start < e && r.end! > s)) continue
+      if (r.end! > from) continue
       const anchor = text.slice(r.start, r.end!)
       if (!anchor.trim() || /[\n\x1E]/.test(anchor)) continue
-      text = text.slice(0, r.start) + `[${escapeLinkLabel(anchor)}](${r.url})` + text.slice(r.end!)
-      applied.push([r.start, r.end!])
+      parts.push(text.slice(r.end!, from), `[${escapeLinkLabel(anchor)}](${r.url})`)
+      from = r.start
     }
-    if (applied.length) href = undefined // 문단 전체 href 중복 방지
+    if (parts.length) {
+      text = text.slice(0, from) + parts.reverse().join("")
+      href = undefined // 문단 전체 href 중복 방지
+    }
   }
 
   // run 마다 감싼 첨자 태그 정리(이웃 합치기·공백은 밖으로) — 링크 치환이 글 위치를 다 쓴 뒤
