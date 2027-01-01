@@ -41,7 +41,7 @@ export function isRealStrikeShape(shape: string): boolean {
   switch (shape) {
     case "SOLID": case "DASH": case "DOT": case "DASH_DOT": case "DASH_DOT_DOT":
     case "LONG_DASH": case "CIRCLE": case "DOUBLE_SLIM": case "SLIM_THICK":
-    case "THICK_SLIM": case "SLIM_THICK_SLIM": case "WAVE": case "DOUBLE_WAVE":
+    case "THICK_SLIM": case "SLIM_THICK_SLIM": case "WAVE": case "DOUBLE_WAVE": case "DOUBLEWAVE":
       return true
     default:
       return false

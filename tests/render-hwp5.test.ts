@@ -107,6 +107,10 @@ describe("hwp5-scene: DocInfo → RenderStyles", () => {
     assert.equal(b3.bottom!.color, "#FF0000")
     assert.equal(b3.fill, "#DFE6F7")
   })
+  it("borderFill: 선 종류 2 는 DOT(긴 점선), 3 은 DASH(짧은 점선). 한글이 .hwp·.hwpx 로 함께 저장한 짝 1,145건의 대응", () => {
+    const b = buildHwp5RenderStyles([docBorderFill([[2, 1], [3, 1], [13, 1], [14, 1]])]).borderFill.get("1")!
+    assert.deepEqual([b.left!.type, b.right!.type, b.top!.type, b.bottom!.type], ["DOT", "DASH", "DOUBLE_WAVE", "THICK3D"])
+  })
   it("DocInfo 가 비어도 기본 테이블", () => {
     const st = buildHwp5RenderStyles([])
     assert.equal(st.charPr.size, 0); assert.equal(st.borderFill.size, 0)

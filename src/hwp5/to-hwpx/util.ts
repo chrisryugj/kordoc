@@ -89,9 +89,9 @@ export const pick = (names: readonly string[], i: number): string => names[i] ??
 
 /** 테두리 선 종류 (BORDER_FILL 4변·대각선, 문단 테두리) — 0 은 없음 */
 export const BORDER_TYPES = ["NONE", "SOLID", "DOT", "DASH", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH", "CIRCLE", "DOUBLE_SLIM",
-  "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLE_WAVE", "THICK_3D", "THICK_3D_REVERSE", "3D", "3D_REVERSE"] as const
-/** 밑줄·취소선·구분선 모양 — 0 은 실선 */
-export const LINE_SHAPES = BORDER_TYPES.slice(1)
+  "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLE_WAVE", "THICK3D", "THICKREV3D", "3D", "REV3D"] as const
+/** 밑줄·취소선·구분선 모양 — 0 은 실선. 이중 물결만 테두리(DOUBLE_WAVE)와 이름이 다르다(한글 저장본) */
+export const LINE_SHAPES = BORDER_TYPES.slice(1).map(t => (t === "DOUBLE_WAVE" ? "DOUBLEWAVE" : t))
 /** 테두리 선 굵기 */
 export const BORDER_WIDTHS = ["0.1 mm", "0.12 mm", "0.15 mm", "0.2 mm", "0.25 mm", "0.3 mm", "0.4 mm", "0.5 mm", "0.6 mm", "0.7 mm",
   "1.0 mm", "1.5 mm", "2.0 mm", "3.0 mm", "4.0 mm", "5.0 mm"] as const

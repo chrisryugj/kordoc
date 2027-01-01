@@ -360,7 +360,7 @@ function lineOf(u: Element | null, s: Element | null): Partial<RenderCharStyle> 
   const uc = docColor(u?.getAttribute("color")), sc = docColor(s?.getAttribute("color"))
   return {
     ...(type === "CENTER" || type === "TOP" ? { ulPos: type } : {}), ...(shape !== "SOLID" ? { ulShape: shape } : {}), ...(type && type !== "NONE" && uc ? { ulColor: uc } : {}),
-    ...(isRealStrikeShape(sShape) || sShape === "DOUBLEWAVE" ? { strike: { shape: sShape, ...(sc ? { color: sc } : {}) } } : {}),
+    ...(isRealStrikeShape(sShape) ? { strike: { shape: sShape, ...(sc ? { color: sc } : {}) } } : {}),
   }
 }
 

@@ -30,6 +30,7 @@ import {
 } from "../hwp5/record.js"
 import { joinedSections, openHwp5Container, readHwp5DocInfoRecords, readHwp5SectionStreams, readHwp5SectionRecords, readHwp5BinData } from "../hwp5/parser.js"
 import { indexHwp5Tables } from "../hwp5/table-ids.js"
+import { BORDER_TYPES } from "../hwp5/to-hwpx/util.js"
 import { detectImageMime, packedBin } from "../hwp5/images.js"
 import { mapPuaText } from "../shared/pua.js"
 import { createXmlParser } from "../hwpx/parser-shared.js"
@@ -75,15 +76,13 @@ function colorHex(c: number): string | null {
 
 /** 테두리선 굵기 코드(u8) → mm (스펙 표 26) */
 const BORDER_WIDTH_MM = [0.1, 0.12, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0]
-/** 테두리선 종류 코드(u8) → HWPX type 명 (0 없음 · 1 실선 · 8 이중선, pairs 실측) */
-const BORDER_TYPE = ["NONE", "SOLID", "DASH", "DOT", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH", "CIRCLE", "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLE_WAVE", "THICK_3D", "THICK_3D_LIFTED", "3D", "3D_LIFTED"]
 const MM_TO_PT = 2.834645
 
 function borderEdge(d: Buffer, o: number): RenderBorderEdge | undefined {
   const type = d[o]
   if (type === 0) return undefined
   const mm = BORDER_WIDTH_MM[d[o + 1]] ?? 0.12
-  return { type: BORDER_TYPE[type] ?? "SOLID", widthPt: mm * MM_TO_PT, color: colorHex(d.readUInt32LE(o + 2)) ?? "#000000" }
+  return { type: BORDER_TYPES[type] ?? "SOLID", widthPt: mm * MM_TO_PT, color: colorHex(d.readUInt32LE(o + 2)) ?? "#000000" }
 }
 
 function borderFillOf(d: Buffer): RenderBorderFill {

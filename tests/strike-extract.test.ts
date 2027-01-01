@@ -2,6 +2,7 @@ import { describe, it } from "node:test"
 import assert from "node:assert/strict"
 import JSZip from "jszip"
 import { hasRealStrike } from "../src/hwp5/parser.js"
+import { BORDER_TYPES, LINE_SHAPES } from "../src/hwp5/to-hwpx/util.js"
 import { isRealStrikeShape, extractHwpxStyles } from "../src/hwpx/styles.js"
 import { blocksToMarkdown } from "../src/table/builder.js"
 import type { IRBlock } from "../src/types.js"
@@ -38,9 +39,17 @@ describe("hasRealStrike — HWP5 CharShape 취소선 판정", () => {
 describe("isRealStrikeShape — HWPX strikeout shape 화이트리스트", () => {
   it("실제 선 종류 13종은 true", () => {
     for (const s of ["SOLID", "DASH", "DOT", "DASH_DOT", "DASH_DOT_DOT", "LONG_DASH",
-      "CIRCLE", "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLE_WAVE"]) {
+      "CIRCLE", "DOUBLE_SLIM", "SLIM_THICK", "THICK_SLIM", "SLIM_THICK_SLIM", "WAVE", "DOUBLE_WAVE", "DOUBLEWAVE"]) {
       assert.equal(isRealStrikeShape(s), true, s)
     }
+  })
+
+  it("HWP 모양 번호 0~15 를 바꾼 이름의 판정이 HWP 쪽 판정과 같다", () => {
+    for (let k = 0; k <= 15; k++) assert.equal(isRealStrikeShape(LINE_SHAPES[k]), hasRealStrike((1 << 18) | (k << 26)), `${k} ${LINE_SHAPES[k]}`)
+  })
+
+  it("이중 물결은 글자 선에서 DOUBLEWAVE, 테두리에서 DOUBLE_WAVE (한글 저장본)", () => {
+    assert.deepEqual([LINE_SHAPES[12], BORDER_TYPES[13]], ["DOUBLEWAVE", "DOUBLE_WAVE"])
   })
 
   it("placeholder·미지 값은 fail-closed", () => {
