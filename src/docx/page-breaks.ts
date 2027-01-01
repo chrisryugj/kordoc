@@ -56,7 +56,7 @@ export function countRenderedPageBreaks(
 // ─── 가르는 모양(허용 목록) ─────────────────────────────
 // 여기 적은 모양만 쪽마다 가른다. 나머지는 모두 시작 쪽에 그대로 두고 PAGE_BOUNDARY_APPROXIMATE 경고를 남긴다.
 //  1. 본문 문단: isTextParagraph 이고 표지마다 앞뒤에 글이 있다 (paragraphPieces, paragraphCuts)
-//  2. 표: 세로 병합·지운 칸이 없고, 표지가 든 행은 칸마다 isTextParagraph 문단뿐이며, 그 행의 표지는 행 첫 글 앞이거나 한 칸의 글과 글
+//  2. 표: 세로 병합·옛 가로 병합·지운 칸이 없고, 표지가 든 행은 칸마다 isTextParagraph 문단뿐이며, 그 행의 표지는 행 첫 글 앞이거나 한 칸의 글과 글
 //     사이에만 있다. 머리 행 안에는 표지가 없다 (tableRowBreaks). 첫 행의 쪽이 표가 시작하는 쪽과 같다 (parseTable)
 //  3. 뒤 조각이 목록·제목 표지로 시작하지 않는다 (MARKER_HEAD)
 //  4. 옵션을 다 건 끝 마크다운에서 가른 쪽들을 이은 것이 가르지 않은 것과 같다: 블록의 종류·순서와 글 (splitsCleanly, samePages)
@@ -86,7 +86,7 @@ export function tableRowBreaks(rows: Element[], head: number): RowBreaks[] | und
   const out: RowBreaks[] = []
   for (const [r, tr] of rows.entries()) {
     const cells = getChildElements(tr, "tc")
-    if (cells.some(tc => getChildElements(tc, "tcPr").some(pr => getChildElements(pr, "vMerge").length || getChildElements(pr, "cellDel").length))) return
+    if (cells.some(tc => getChildElements(tc, "tcPr").some(pr => ["vMerge", "hMerge", "cellDel"].some(name => getChildElements(pr, name).length)))) return
     const { leading, trailing } = countRenderedPageBreaks(tr)
     const row: RowBreaks = { before: 0, inside: 0 }
     out.push(row)

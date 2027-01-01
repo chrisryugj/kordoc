@@ -216,9 +216,11 @@ export function parseTable(
     }
     const breaks = rowBreaks?.[rawRows.length]
     if (breaks) rowPages.push(page += breaks.before)
+    let merging = false // 열려 있는 가로 병합 묶음(w:hMerge)이 있나
     for (const tc of getChildElements(tr, "tc")) {
       let colSpan = 1
       let vMerge: RawDocxCell["vMerge"] = null
+      let joins = false
       const tcPrEls = getChildElements(tc, "tcPr")
       if (tcPrEls.length > 0) {
         const gridSpanEls = getChildElements(tcPrEls[0], "gridSpan")
@@ -231,6 +233,11 @@ export function parseTable(
           // val 없는 <w:vMerge/>는 계속 셀 (OOXML 기본값)
           vMerge = getAttr(vMergeEls[0], "val") === "restart" ? "restart" : "continue"
         }
+        // 옛 가로 병합(w:hMerge, ECMA-376 4부 §14.4.13): 칸을 합치지 않고 줄 세워 두고 restart 로 시작, 그 뒤 값 없는(continue) 칸이 이어진다.
+        // 이 속성이 없는 칸은 묶음을 닫는다. 종전엔 읽지 않아 병합한 머리 칸이 글 칸 하나와 빈칸으로 갈라졌다
+        const hMerge = getChildElements(tcPrEls[0], "hMerge")[0]
+        joins = merging && !!hMerge && getAttr(hMerge, "val") !== "restart"
+        merging = !!hMerge && (joins || getAttr(hMerge, "val") === "restart")
         // 변경 추적으로 지운 칸(w:cellDel)은 글을 빼고 그 열은 바로 앞 칸이 차지한다. 뒤 칸은 제 열에 남는다(변경을 받아들이는 방법을 적은
         // Microsoft 문서 ee836138: 이어진 지운 칸들의 너비만큼 앞 칸의 gridSpan 을 늘린다). 행 맨 앞이면 빈자리로 둔다
         if (getChildElements(tcPrEls[0], "cellDel").length > 0) {
@@ -241,13 +248,23 @@ export function parseTable(
           col += colSpan
           continue
         }
-      }
+      } else merging = false
       // continue 셀도 텍스트를 수집한다 — 정상 Word는 빈 문단이지만 손상·타 생성기
       // docx는 내용이 있을 수 있고, 버리면 무음 소실 (리뷰 #18)
       const flow: IRBlock[] = []
       const at: Array<CellBreak | undefined> = []
       const inside = breaks?.cell === tc ? breaks.inside : 0
       const lines = collectCellText(tc, styles, numbering, footnotes, rels, 0, images, flow, inside ? { at, budget: paged!.budget } : undefined)
+      const open = joins ? row[row.length - 1] : undefined
+      if (open) {
+        // 이어지는 칸은 시작 칸에 합친다. 보통 빈 문단이지만 글이 있으면 버리지 않는다(세로 병합과 같게). 쪽 표지가 든 행은 여기 오지 않는다
+        open.colSpan += colSpan
+        const more = lines.join("\n")
+        if (more) open.text = open.text ? `${open.text}\n${more}` : more
+        for (const b of flow) open.flow.push(b)
+        col += colSpan
+        continue
+      }
       row.push({ col, colSpan, vMerge, text: lines.join("\n"), flow })
       if (inside) {
         const starts = [0]
