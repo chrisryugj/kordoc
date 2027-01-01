@@ -21,6 +21,7 @@ import { refreshHwpxPreview } from "../roundtrip/preview-text.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { KordocError, precheckZipSize } from "../utils.js"
 import type { FormField } from "../types.js"
+import { normalizeLabel } from "./match.js"
 
 /** 변수 값: 글·수, 조건(참·거짓), 묶음, 목록 */
 export type VarValue = string | number | boolean | null | undefined | VarValue[] | { [name: string]: VarValue }
@@ -106,7 +107,7 @@ function placeOf(a: Node, b: Node): { rows: Node; from: Node; to: Node } | "para
 }
 
 /** 값을 찾는 자리 하나: 문서 전체 값이거나 목록의 항목 하나 */
-interface Scope { value: VarValue; index?: number; names?: Set<string> }
+interface Scope { value: VarValue; index?: number; names?: Set<string>; from?: string }
 
 /** 구역 하나가 아니라 문서 하나의 채우기 상태 */
 export class VarFiller {
@@ -117,7 +118,10 @@ export class VarFiller {
   readonly missing = new Set<string>()
   readonly warnings = new Set<string>()
   private readonly keys = new WeakMap<object, Map<string, string>>()
-  private readonly turn = new Map<VarValue[], number>()
+  /** 글 자리에 차례로 쓴 목록 */
+  private readonly turn = new Map<VarValue[], { name: string; at: number }>()
+  /** 구획으로 반복한 목록 */
+  private readonly listed = new Set<VarValue>()
   private grown = 0
   /** 줄·문단 수가 그대로인 교체: 바깥 문단의 줄 배치 정보를 지키려고 적어 둔다 (지우면 뷰어가 떠 있는 표의 자리를 다시 잡는다) */
   private readonly still = new WeakSet<SpliceEdit>()
@@ -139,18 +143,19 @@ export class VarFiller {
     return key === undefined ? undefined : { key, value: value[key] }
   }
 
-  /** 안쪽 항목부터 찾는다. 같은 목록의 다른 항목에만 있는 이름은 빈 값, 어디에도 없으면 undefined */
-  private lookup(raw: string, scopes: Scope[]): { value: VarValue } | undefined {
+  /** 안쪽 항목부터 찾는다. 같은 목록의 다른 항목에만 있는 이름은 빈 값, 어디에도 없으면 undefined. from 은 그 값이 든 바깥 값 이름 */
+  private lookup(raw: string, scopes: Scope[]): { value: VarValue; from?: string } | undefined {
     const name = keyOf(raw)
-    if (name === ".") return { value: scopes.at(-1)!.value }
+    if (name === ".") return { value: scopes.at(-1)!.value, from: scopes.at(-1)!.from }
     if (name === "@번호") { const at = [...scopes].reverse().find(s => s.index !== undefined); return at && { value: at.index! + 1 } }
     for (let i = scopes.length - 1; i >= 0; i--) {
       let hit = this.member(scopes[i].value, name)
       const first = hit?.key ?? name.split(".")[0]
       if (!hit && name.includes(".")) for (const part of name.split(".")) { hit = this.member(hit ? hit.value : scopes[i].value, part); if (!hit) break }
       if (hit) {
-        if (i === 0) this.used.add(this.member(this.data, keyOf(first))?.key ?? first)
-        return { value: hit.value ?? "" }
+        const from = i === 0 ? this.member(this.data, keyOf(first))?.key ?? first : scopes[i].from
+        if (i === 0) this.used.add(from!)
+        return { value: hit.value ?? "", from }
       }
       if (scopes[i].names?.has(name)) return { value: "" }
     }
@@ -161,23 +166,31 @@ export class VarFiller {
   private items(token: Token | { kind: string; name: string }, scopes: Scope[]): Scope[] | undefined {
     const hit = this.lookup(token.name, scopes)
     if (!hit) { this.missing.add(token.name); return undefined }
-    const v = hit.value, empty = Array.isArray(v) ? v.length === 0 : !v
+    const v = hit.value, from = hit.from, empty = Array.isArray(v) ? v.length === 0 : !v
+    if (Array.isArray(v)) this.listed.add(v)
     if (token.kind === "^") return empty ? [{ value: undefined }] : []
     if (empty) return []
-    if (!Array.isArray(v)) return [{ value: v }]
+    if (!Array.isArray(v)) return [{ value: v, from }]
     const names = new Set(v.flatMap(item => (typeof item === "object" && item !== null && !Array.isArray(item) ? Object.keys(item).map(keyOf) : [])))
-    return v.map((value, index) => ({ value, index, names }))
+    return v.map((value, index) => ({ value, index, names, from }))
   }
 
   /** 글에 적을 값. 목록이면 나올 때마다 하나씩 (fillHwpx 의 배열 값과 같다) */
   private print(name: string, scopes: Scope[]): string | undefined {
     const hit = this.lookup(name, scopes)
     let v = hit?.value
-    if (Array.isArray(v)) { const at = this.turn.get(v) ?? 0; this.turn.set(v, at + 1); v = v[at] ?? "" }
+    if (Array.isArray(v)) { const list = v, turn = this.turn.get(list) ?? { name, at: 0 }; this.turn.set(list, turn); v = list[turn.at++] ?? "" }
     if (!hit || (typeof v === "object" && v !== null)) { this.missing.add(name); return undefined }
     const value = String(v ?? "")
-    this.filled.push({ label: name, value, row: -1, col: -1, key: keyOf(name) })
+    // 누름틀 이름처럼 서식을 만든 사람이 적은 자리라, 여러 곳에 있어도 모호한 칸으로 거부하지 않는다
+    if (keyOf(name) !== "@번호") this.filled.push({ label: name, value, row: -1, col: -1, key: normalizeLabel(hit.from ?? name), source: "clickhere" })
     return value
+  }
+
+  /** 글 자리에 차례로 쓰고 남은 목록 값 */
+  leftover(): string[] {
+    return [...this.turn].filter(([list, { at }]) => at < list.length && !this.listed.has(list))
+      .map(([list, { name, at }]) => `{{${name}}} 의 값 ${list.length}개 가운데 ${at}개만 넣었습니다: 모두 넣으려면 반복할 자리를 {{#${name}}} 와 {{/${name}}} 로 감싸고 그 안에 {{.}} 을 적으세요`)
   }
 
   // ─── 글 ───
@@ -471,6 +484,13 @@ export function listVars(sections: string[]): VarField[] {
   return root
 }
 
+/** HWPX 에 적힌 변수 목록 */
+export async function extractVars(hwpx: ArrayBuffer): Promise<VarField[]> {
+  precheckZipSize(hwpx)
+  const zip = await JSZip.loadAsync(hwpx)
+  return listVars(await Promise.all((await resolveSectionEntryNames(zip)).map(n => readZipEntry(zip.file(n)!, "text"))))
+}
+
 export interface VarFillResult {
   buffer: ArrayBuffer
   filled: FormField[]
@@ -492,7 +512,7 @@ export async function fillVars(hwpx: ArrayBuffer, data: { [name: string]: VarVal
   const borders = header ? createBorderVariants(header, () => ++border) : null, filler = new VarFiller(data, id, borders)
   const replacements = new Map<string, Uint8Array>(), encoder = new TextEncoder()
   xmls.forEach((xml, i) => { const out = filler.section(xml); if (out !== xml) replacements.set(names[i], encoder.encode(out)) })
-  const warnings = [...filler.warnings]
+  const warnings = [...filler.warnings, ...filler.leftover()]
   if (filler.missing.size) warnings.unshift(`값이 없어 그대로 둔 변수: ${[...filler.missing].slice(0, 20).map(n => `{{${n}}}`).join(", ")}${filler.missing.size > 20 ? ` 외 ${filler.missing.size - 20}개` : ""}`)
   if (!replacements.size) return { buffer: hwpx, filled: [], used: filler.used, warnings }
   if (header && borders!.added().length) replacements.set(headerName!, encoder.encode(appendBorderFills(header, borders!.added())))

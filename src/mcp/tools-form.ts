@@ -6,6 +6,8 @@ import { decodeText, readInputFile } from "../shared/input-file.js"
 import { extname, dirname, join, resolve, basename } from "path"
 import { parse, detectFormat, detectZipFormat, detectOle2Format, blocksToMarkdown, extractFormFields, markdownToHwpx, fillHwpx, patchHwpx, patchHwp, BUILTIN_TEMPLATES, resolveBuiltinTemplate, readBuiltinTemplate } from "../index.js"
 import { fillWithUniqueGuard, normalizeLabel, type FillInput, type FillValue } from "../form/match.js"
+import { isFormatted } from "../form/fill-hwpx.js"
+import type { VarValue } from "../form/vars.js"
 import { readRoster, fillRoster } from "../form/batch.js"
 import { fillBlocks, listFormFields } from "../form/fill-blocks.js"
 import { MAX_SEAL_MM, MAX_SHIFT_MM } from "../form/seal.js"
@@ -18,18 +20,21 @@ import { IMAGE_EXTENSIONS, FIELDS_FILE_EXTENSIONS, safePath, safeOutputPath, wri
 import { heavyTool } from "./limits.js"
 import { jsonPage } from "./json-page.js"
 
+/** fill_form 이 받는 값: 글·글 목록, 서식의 {{변수}} 에는 묶음·목록·참거짓도 */
+type FieldValue = FillValue | VarValue
+
 /** fields + formats 를 FillInput 맵으로 결합 (formats의 라벨은 fields와 동일 표기 기준) */
-export function buildFillInputs(fields: Record<string, FillValue>, formats?: Record<string, string>): Record<string, FillInput> {
+export function buildFillInputs(fields: Record<string, FieldValue>, formats?: Record<string, string>): Record<string, FillInput> {
   const out: Record<string, FillInput> = {}
   for (const [k, v] of Object.entries(fields)) {
     const format = formats?.[k]
-    out[k] = format ? { value: v, format } : v
+    out[k] = (format ? { value: v, format } : v) as FillInput
   }
   return out
 }
 
-/** fill_form fields_file — {라벨: 값 | 값[]} JSON. 개인정보가 담기므로 값은 오류 문구에도 싣지 않는다 */
-async function readFieldsFile(path: string): Promise<{ fields: Record<string, FillValue>; resolved: string }> {
+/** fill_form fields_file: {라벨: 값 | 값[] | 묶음 | 묶음[]} JSON. 개인정보가 담기므로 값은 오류 문구에도 싣지 않는다 */
+async function readFieldsFile(path: string): Promise<{ fields: Record<string, FieldValue>; resolved: string }> {
   const { buffer, resolved } = await readValidatedFile(path, 10 * 1024 * 1024, FIELDS_FILE_EXTENSIONS)
   let data: unknown
   try {
@@ -38,12 +43,14 @@ async function readFieldsFile(path: string): Promise<{ fields: Record<string, Fi
     throw new KordocError("fields_file 이 올바른 JSON 이 아닙니다")
   }
   if (!data || typeof data !== "object" || Array.isArray(data)) throw new KordocError("fields_file 은 {라벨: 값} JSON 객체여야 합니다")
+  // { value, format } 은 formats 를 붙인 뒤의 안쪽 꼴이라 파일에서는 받지 않는다
+  const nested = (v: unknown): boolean => typeof v === "object" && v !== null && !Array.isArray(v) && !isFormatted(v as VarValue)
   for (const [label, value] of Object.entries(data)) {
-    if (typeof value !== "string" && !(Array.isArray(value) && value.every(v => typeof v === "string"))) {
-      throw new KordocError(`fields_file 의 "${label}" 값은 문자열 또는 문자열 배열이어야 합니다`)
+    if (typeof value !== "string" && typeof value !== "boolean" && !nested(value) && !(Array.isArray(value) && (value.every(v => typeof v === "string") || value.every(nested)))) {
+      throw new KordocError(`fields_file 의 "${label}" 값은 문자열 또는 문자열 배열이어야 합니다 (서식에 적은 {{변수}} 에는 묶음·묶음 배열·참거짓도)`)
     }
   }
-  return { fields: data as Record<string, FillValue>, resolved }
+  return { fields: data as Record<string, FieldValue>, resolved }
 }
 
 /**
@@ -168,7 +175,7 @@ export function registerFormTools(mcp: McpServer): void {
 
   server.tool(
     "parse_form",
-    "한국 서식 문서에서 레이블-값 쌍을 구조화된 JSON으로 추출합니다. 양식/서식 문서에 최적화. 누름틀(CLICK_HERE)이 있으면 clickHereFields 에 이름·안내문·현재 값을 함께 냅니다: fill_form 에는 그 이름을 그대로 쓰세요. 응답이 200,000자를 넘거나 field_offset 을 주면 필드 경계에서 끊은 { total, offset, next_offset, confidence, fields } 로 답합니다(누름틀은 fields 뒤 순번): next_offset 을 field_offset 에 넣어 이어 받으세요.",
+    "한국 서식 문서에서 레이블-값 쌍을 구조화된 JSON으로 추출합니다. 양식/서식 문서에 최적화. 누름틀(CLICK_HERE)이 있으면 clickHereFields 에 이름·안내문·현재 값을, 서식에 {{변수}} 가 적혀 있으면 variables 에 이름과 종류(value 값, section 목록·조건)를 함께 냅니다: fill_form 에는 그 이름을 그대로 쓰세요. 응답이 200,000자를 넘거나 field_offset 을 주면 필드 경계에서 끊은 { total, offset, next_offset, confidence, fields } 로 답합니다(누름틀은 fields 뒤 순번): next_offset 을 field_offset 에 넣어 이어 받으세요.",
     {
       file_path: z.string().min(1).describe("서식 문서 파일의 절대 경로"),
       field_offset: z.number().int().min(0).optional().describe("이 순번(0부터) 필드부터 답합니다. 앞 응답의 next_offset 을 넣어 이어 받기"),
@@ -187,15 +194,19 @@ export function registerFormTools(mcp: McpServer): void {
         }
 
         const form = await listFormFields(buffer, result.blocks)
-        const clickHere = form.clickHereFields
-        type Item = (typeof form.fields)[number] | NonNullable<typeof clickHere>[number]
+        const { clickHereFields: clickHere, variables } = form
+        type Item = (typeof form.fields)[number] | NonNullable<typeof clickHere>[number] | NonNullable<typeof variables>[number]
         return {
           content: [{ type: "text", text: jsonPage<Item>(
             JSON.stringify(form, null, 2),
             // 누름틀도 같은 순번으로 나눠 담는다. 쪽마다 통째로 실으면 누름틀이 많은 서식은 응답 상한을 넘는다
-            clickHere ? list => ({ fields: (list as Item[]).filter(f => "label" in f), clickHereFields: (list as Item[]).filter(f => "name" in f) }) : "fields",
-            [...form.fields, ...clickHere ?? []], { confidence: form.confidence }, field_offset,
-            (f, keep) => ({ ...f, value: f.value.slice(0, cutIndex(f.value, Math.floor(f.value.length * keep))), value_truncated: true }), MAX_RESPONSE_CHARS) }],
+            clickHere || variables ? list => ({
+              fields: (list as Item[]).filter(f => "label" in f),
+              ...(clickHere ? { clickHereFields: (list as Item[]).filter(f => "name" in f && !("kind" in f)) } : {}),
+              ...(variables ? { variables: (list as Item[]).filter(f => "kind" in f) } : {}),
+            }) : "fields",
+            [...form.fields, ...clickHere ?? [], ...variables ?? []], { confidence: form.confidence }, field_offset,
+            (f, keep) => ("kind" in f ? { name: f.name, kind: f.kind, fields_truncated: true } : { ...f, value: f.value.slice(0, cutIndex(f.value, Math.floor(f.value.length * keep))), value_truncated: true }), MAX_RESPONSE_CHARS) }],
         }
       } catch (err) {
         return {
@@ -223,11 +234,11 @@ export function registerFormTools(mcp: McpServer): void {
 
   server.tool(
     "fill_form",
-    "한국 서식 문서의 빈칸을 채워서 새 문서로 출력합니다. hwpx-preserve를 사용하면 원본 서식(테두리, 폰트, 병합 등)을 100% 유지합니다 — HWP 5.x 서식은 서식 그대로 HWPX 로 바꿔 채워 HWPX 로 냅니다. 누름틀(CLICK_HERE) 필드는 이름으로 정확 매칭되어 우선 채워집니다. file_path 대신 template으로 내장 정부 표준 기안문 서식을 쓸 수 있습니다 — gian(일반기안문, 별지 제1호서식: 행정기관명·수신자·경유·제목·본문·붙임·발신명의·기안자·검토자·결재권자 등 23필드) / gian-simple(간이기안문, 별지 제2호서식: 내부결재용 13필드). 엑셀·CSV 명단으로 사람마다 한 장씩 만들 때는 사람마다 부르지 말고 rows_file + output_dir 로 한 번에 부르세요(명단 한 줄 = 파일 하나).",
+    "한국 서식 문서의 빈칸을 채워서 새 문서로 출력합니다. hwpx-preserve를 사용하면 원본 서식(테두리, 폰트, 병합 등)을 100% 유지합니다. HWP 5.x 서식은 서식 그대로 HWPX 로 바꿔 채워 HWPX 로 냅니다. 누름틀(CLICK_HERE) 필드는 이름으로 정확 매칭되어 우선 채워집니다. 서식에 {{성명}} 처럼 적힌 변수도 이름으로 채우고, {{#명단}}…{{/명단}} 으로 감싼 표 줄·문단은 목록 값의 항목 수만큼 늘립니다. file_path 대신 template으로 내장 정부 표준 기안문 서식을 쓸 수 있습니다: gian(일반기안문, 별지 제1호서식: 행정기관명·수신자·경유·제목·본문·붙임·발신명의·기안자·검토자·결재권자 등 23필드) / gian-simple(간이기안문, 별지 제2호서식: 내부결재용 13필드). 엑셀·CSV 명단으로 사람마다 한 장씩 만들 때는 사람마다 부르지 말고 rows_file + output_dir 로 한 번에 부르세요(명단 한 줄 = 파일 하나).",
     {
       file_path: z.string().min(1).optional().describe("서식 템플릿 문서의 절대 경로 (HWP, HWPX, PDF, XLSX, DOCX). template 사용 시 생략"),
       template: z.enum(["gian", "gian-simple", "일반기안문", "간이기안문"]).optional().describe("내장 정부 표준 서식 이름 — file_path 대신 사용. gian=일반기안문(별지 제1호서식), gian-simple=간이기안문(별지 제2호서식)"),
-      fields: z.record(z.string(), z.union([z.string(), z.array(z.string())])).optional().describe("채울 필드 맵 (라벨 → 값, 반복 양식은 값 배열). 예: {\"성명\": \"홍길동\", \"전화번호\": \"010-1234-5678\"}, {\"성명\": [\"홍길동\", \"김철수\"]}. 개인정보는 fields_file 로"),
+      fields: z.record(z.string(), z.union([z.string(), z.array(z.string()), z.boolean(), z.record(z.string(), z.string()), z.array(z.record(z.string(), z.string()))])).optional().describe("채울 필드 맵 (라벨 → 값, 반복 양식은 값 배열). 예: {\"성명\": \"홍길동\", \"전화번호\": \"010-1234-5678\"}, {\"성명\": [\"홍길동\", \"김철수\"]}. 서식에 {{#명단}} 처럼 적힌 목록 변수에는 {\"명단\": [{\"성명\": \"홍길동\", \"소속\": \"총무과\"}, …]}. 개인정보는 fields_file 로"),
       fields_file: z.string().min(1).optional().describe("채울 필드 JSON 파일의 절대 경로 — fields 대신. {\"성명\": \"홍길동\"} 모양(반복 양식은 값 배열). 값이 도구 인자로 대화에 남지 않고, 응답도 값 대신 글자 수만 낸다(mask_values: false 로 끔)"),
       formats: z.record(z.string(), z.string()).optional().describe("필드별 값 서식 (라벨 → 포맷). 정준값 하나로 서식마다 다른 모양을 채울 때: date:yy.mm.dd (요일 ddd, 값에 적힌 시각 hh:mm 도 가능: date:yyyy. m. d.(ddd) hh:mm) / phone:hyphen·dot·digits / rrn:hyphen·masked / mask:###-## / 자유 패턴(yyyy년 m월 d일, ###-####-####)"),
       require_unique: z.boolean().optional().describe("한 키가 서식의 2곳 이상에 매칭되면 채우지 않고 거부 — 반복 라벨 양식에서 남의 블록 오염 방지 (배열 값은 예외)"),

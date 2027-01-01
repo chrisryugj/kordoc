@@ -200,6 +200,30 @@ npx kordoc fill templates:간이기안문 -f '제목=…' -o report.hwpx   # pos
 - Multi-line values become in-paragraph line breaks; the original formatting is kept.
 - API: `extractClickHereFields` → `fillHwpx(buf, values)`. The MCP `fill_form` tool takes the same templates via `template`.
 
+### Fill a form written with `{{variables}}`
+
+Type `{{name}}` as plain text in Hangul and it is replaced with a value; everything between `{{#list}}` and `{{/list}}` is repeated once per item. The notation is [Mustache](https://mustache.github.io/mustache.5.html) variables and sections.
+
+| Notation | What it does |
+|------|---------|
+| `{{성명}}`, `{{신청인.성명}}` | inserts the value. `{{성 명}}` is the same name as `성명` |
+| `{{#명단}}` … `{{/명단}}` | repeats for each item of a list, keeps the content once for any other value, removes it when empty or `false` |
+| `{{^명단}}` … `{{/명단}}` | kept only when the value is empty |
+| `{{@번호}}`, `{{.}}` | the position in the list (from 1), the item itself when it is text |
+
+```bash
+# a form whose table row reads {{#명단}}{{@번호}} | {{성명}} | {{소속}}{{/명단}}
+npx kordoc fill roster-form.hwpx --dry-run                   # variable names and kinds (value, section) under "variables"
+npx kordoc fill roster-form.hwpx -j values.json -o roster.hwpx
+# values.json: { "제목": "교육 대상자", "명단": [{ "성명": "김가온", "소속": "총무과" }, { "성명": "박하늘", "소속": "기획과" }] }
+```
+
+- Where the opening and closing marks sit decides what is repeated: cells of one table → those rows, paragraphs → those paragraphs (with tables between them), inside one paragraph → that text. Several rows can be repeated as one group.
+- Row numbers, merged cells, heights and borders are kept consistent. If a row to repeat is merged with a row outside the group and cannot be repeated, it is left as is and reported.
+- Variables are filled first; values no variable used go to click-here fields and labelled cells. A variable without a value keeps its text and is listed in the warnings.
+- Works on HWPX and HWP 5.x forms, in every output format (`--format`), and with a roster (`--rows`).
+- API: `extractVars(buf)` → `fillHwpx(buf, values)`. In MCP, read the names from `variables` in `parse_form` and pass the values to `fill_form`.
+
 ### Generate HWPX (Markdown → HWPX)
 
 ```typescript
@@ -509,7 +533,7 @@ npx kordoc doc.pdf --format json --no-images        # no images (also --plain, -
 
 # fill forms
 npx kordoc fill form.hwpx -f '성명=홍길동,주소=서울' -o filled.hwpx
-npx kordoc fill form.hwpx -j values.json -o filled.hwpx
+npx kordoc fill form.hwpx -j values.json -o filled.hwpx            # also fills {{variables}} and {{#lists}} typed in the form
 npx kordoc fill form.hwpx --dry-run                                 # list fields only (incl. click-here and blank "Name:" lines)
 npx kordoc fill form.hwpx -j fields.json --dry-run                  # cell (table, row, col) per key and array index, writes nothing
 npx kordoc fill form.hwpx -j values.json --formats '{"날짜":"yy.mm.dd"}' # per-field value format (ddd = Korean weekday, hh:mm = the time in the value: "yyyy. m. d.(ddd) hh:mm")
@@ -690,7 +714,7 @@ On Windows, if Claude Desktop can't find `.cmd`, use `"command": "cmd", "args": 
 | `parse_table` | the Nth table only |
 | `parse_chunks` | RAG structure chunks — heading/outline breadcrumbs + standalone table chunks. With `row_pages`, table chunks carry per-row source page ranges |
 | `compare_documents` | compare two documents (cross-format). A changed block shows the new text with the old text below it, a changed table lists each cell as old → new (chart values are shown as a table). Above 200,000 characters the unchanged blocks are left out |
-| `parse_form` | form fields as JSON. Click-here fields are in `clickHereFields` (name, guide text, current value). Past 200,000 characters the reply stops at a field boundary and gives `next_offset` (pass it as `field_offset` to continue) |
+| `parse_form` | form fields as JSON. Click-here fields are in `clickHereFields` (name, guide text, current value), `{{variables}}` typed in the form are in `variables`. Past 200,000 characters the reply stops at a field boundary and gives `next_offset` (pass it as `field_offset` to continue) |
 | `fill_form` | fill a form (HWPX format-preserving, format/uniqueness guards, built-in `template`, values from a JSON `fields_file` — values stay out of the conversation and the reply shows only their lengths). ⚠️ lines in the reply name keys whose value was overwritten and fields left unfilled, with the reason |
 | `patch_document` | apply edited Markdown back into the original HWPX/HWP, format preserved |
 | `convert_to_hwpx` | HWP → HWPX — HWP 5.x keeps its formatting (fonts, paragraph shapes, tables, pictures, shapes, equations, headers, footnotes, charts), HWP 3.x carries text and tables only. Needs `output_path` when a same-name .hwpx already exists |
@@ -739,6 +763,7 @@ To tell ZIP formats apart, call `await detectZipFormat(buffer)` when `detectForm
 | `fillFormFields(blocks, values)` | replace field values on IRBlock[] |
 | `fillHwpx(buffer, values)` | direct HWPX XML manipulation (format-preserving) |
 | `extractClickHereFields(buffer)` | inspect HWPX click-here (CLICK_HERE) fields — names and guide text |
+| `extractVars(buffer)` | names and kinds (`value`, `section`) of the `{{variables}}` typed in an HWPX |
 | `resolveBuiltinTemplate(name)` / `readBuiltinTemplate(t)` | look up / load built-in draft templates (`gian` · `gian-simple`) |
 | `patchHwpx(original, editedMarkdown, options?)` | edited Markdown → format-preserving HWPX patch. The original may be a Uint8Array (Buffer) or ArrayBuffer; invalid input returns `success: false` instead of throwing |
 | `patchHwp(original, editedMarkdown, options?)` | edited Markdown → format-preserving HWP 5.x binary patch |

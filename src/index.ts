@@ -7,8 +7,7 @@
 import { readInputFile } from "./shared/input-file.js"
 import { detectFormat, detectOle2Format, detectZipFormat } from "./detect.js"
 import { fillBlocks } from "./form/fill-blocks.js"
-import { fillHwpx } from "./form/filler-hwpx.js"
-import type { FillInput } from "./form/match.js"
+import { fillHwpx, type HwpxFillInput } from "./form/fill-hwpx.js"
 import { markdownToHwpx } from "./hwpx/generator.js"
 import { parse } from "./parse.js"
 import { blocksToMarkdown } from "./table/builder.js"
@@ -58,7 +57,7 @@ export interface FillFormOutput {
  */
 export async function fillForm(
   input: string | ArrayBuffer | Buffer,
-  values: Record<string, FillInput>,
+  values: Record<string, HwpxFillInput>,
   outputFormat: FillOutputFormat = "markdown",
 ): Promise<FillFormOutput> {
   // 입력 버퍼 준비
@@ -130,7 +129,8 @@ export { fillFormFields } from "./form/filler.js"
 export { ValueCursor, formatFillValue, fillWithUniqueGuard } from "./form/match.js"
 export type { FillValue, FillInput } from "./form/match.js"
 export type { FillResult } from "./form/filler.js"
-export { fillHwpx } from "./form/filler-hwpx.js"
+export { fillHwpx, type HwpxFillInput } from "./form/fill-hwpx.js"
+export { extractVars, type VarField, type VarValue } from "./form/vars.js"
 export type { HwpxFillResult } from "./form/filler-hwpx.js"
 export { extractClickHereFields } from "./form/click-here.js"
 export type { ClickHereField } from "./form/click-here.js"

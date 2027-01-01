@@ -203,6 +203,30 @@ npx kordoc fill templates:간이기안문 -f '제목=…' -o 보고.hwpx     # �
 - 여러 줄 값은 문단 안 줄바꿈으로 들어가고, 원본 서식은 그대로입니다.
 - API: `extractClickHereFields` → `fillHwpx(buf, 값)`. MCP `fill_form` 은 `template` 파라미터로 같은 서식을 씁니다.
 
+### `{{변수}}` 를 적은 서식 채우기
+
+한글에서 글자로 적은 `{{성명}}` 을 값으로 바꾸고, `{{#명단}}` 과 `{{/명단}}` 사이를 항목 수만큼 늘립니다. 표기는 [Mustache](https://mustache.github.io/mustache.5.html) 의 변수·구획입니다.
+
+| 표기 | 하는 일 |
+|------|---------|
+| `{{성명}}`, `{{신청인.성명}}` | 값을 넣습니다. `{{성 명}}` 도 `성명` 과 같은 이름입니다 |
+| `{{#명단}}` … `{{/명단}}` | 목록이면 항목마다 반복하고, 값이 있으면 한 번 남기고, 비었거나 `false` 면 지웁니다 |
+| `{{^명단}}` … `{{/명단}}` | 비었을 때만 남깁니다 |
+| `{{@번호}}`, `{{.}}` | 반복한 차례(1부터), 항목이 글일 때 그 글 |
+
+```bash
+# 표의 한 줄에 {{#명단}}{{@번호}} | {{성명}} | {{소속}}{{/명단}} 을 적은 서식
+npx kordoc fill 명단서식.hwpx --dry-run                      # variables 에 변수 이름과 종류(value·section)
+npx kordoc fill 명단서식.hwpx -j 값.json -o 명단.hwpx
+# 값.json: { "제목": "교육 대상자", "명단": [{ "성명": "김가온", "소속": "총무과" }, { "성명": "박하늘", "소속": "기획과" }] }
+```
+
+- 늘리는 단위는 여닫는 표시를 둔 자리로 정합니다: 한 표의 칸이면 그 줄, 문단이면 그 문단들(사이의 표 포함), 한 문단 글 가운데면 그 글. 여러 줄을 한 묶음으로 늘릴 수도 있습니다.
+- 표는 줄 번호·합친 칸·높이·테두리를 함께 맞춥니다. 반복할 줄이 묶음 밖의 줄과 합쳐져 있어 늘릴 수 없으면 그대로 두고 알립니다.
+- 변수를 먼저 채우고, 변수에 쓰지 않은 값은 누름틀·이름표 칸에 넣습니다. 값이 없는 변수는 글자를 그대로 두고 경고에 적습니다.
+- HWPX·HWP 5.x 서식에서, 어느 출력 형식(`--format`)에도, 명단(`--rows`)으로 여러 장 만들 때도 됩니다.
+- API: `extractVars(buf)` → `fillHwpx(buf, 값)`. MCP 는 `parse_form` 의 `variables` 로 이름을 보고 `fill_form` 에 값을 줍니다.
+
 ### HWPX 생성 (Markdown → HWPX)
 
 ```typescript
@@ -522,7 +546,7 @@ npx kordoc 문서.pdf --format json --no-images         # 이미지 없이 (--pl
 
 # 양식 채우기
 npx kordoc fill 신청서.hwpx -f '성명=홍길동,주소=서울' -o 결과.hwpx
-npx kordoc fill 신청서.hwpx -j values.json -o 결과.hwpx
+npx kordoc fill 신청서.hwpx -j values.json -o 결과.hwpx             # 서식에 적은 {{변수}}·{{#목록}} 도 채움
 npx kordoc fill 신청서.hwpx --dry-run                              # 필드 목록만 (누름틀과 값이 빈 "성명:" 줄 포함)
 npx kordoc fill 신청서.hwpx -j fields.json --dry-run               # 키·배열 번호별 값이 들어갈 칸(표·행·열), 쓰지 않음
 npx kordoc fill 신청서.hwpx -j 값.json --formats '{"날짜":"yy.mm.dd"}' # 필드별 값 서식 (요일은 ddd, 값에 적힌 시각은 hh:mm: "yyyy. m. d.(ddd) hh:mm")
@@ -684,7 +708,7 @@ Windows 에서 Claude Desktop 이 `.cmd` 를 못 찾으면 `"command": "cmd", "a
 | `parse_table` | N번째 표만 |
 | `parse_chunks` | RAG 구조 청크 JSON — 헤딩·개조식 위계 breadcrumb + 표 독립 청크. `row_pages` 를 켜면 표 청크에 행별 원본 쪽 범위 |
 | `compare_documents` | 두 문서 비교 (교차 포맷). 바뀐 블록은 이후 글 아래 `이전:` 글, 표는 바뀐 칸마다 이전 → 이후(차트 값도 표로). 200,000자를 넘으면 같은 블록 줄을 뺀다 |
-| `parse_form` | 양식 필드를 JSON 으로. 누름틀은 `clickHereFields`(이름·안내문·현재 값). 200,000자를 넘으면 필드 경계에서 끊고 `next_offset` 을 준다(`field_offset` 으로 이어 받기) |
+| `parse_form` | 양식 필드를 JSON 으로. 누름틀은 `clickHereFields`(이름·안내문·현재 값), 서식에 적은 `{{변수}}` 는 `variables`. 200,000자를 넘으면 필드 경계에서 끊고 `next_offset` 을 준다(`field_offset` 으로 이어 받기) |
 | `fill_form` | 양식에 값 채우기 (HWPX 서식 보존, 서식·유일성 가드, 내장 `template`, 값 JSON 파일 `fields_file` — 값이 대화에 안 남고 응답은 글자 수만). 값이 덮인 키와 넣지 않은 칸의 이유는 응답의 ⚠️ 줄 |
 | `patch_document` | 편집한 Markdown 을 원본 HWPX/HWP 에 서식 보존 반영 |
 | `convert_to_hwpx` | HWP → HWPX 변환 — HWP 5.x 는 서식 그대로(글꼴·문단 모양·표·그림·도형·수식·머리말·각주·차트), HWP 3.x 는 글·표만. 같은 이름 .hwpx 가 이미 있으면 `output_path` 필요 |
@@ -733,6 +757,7 @@ ZIP 종류를 가르려면 `detectFormat()` 이 `hwpx` 일 때 `await detectZipF
 | `fillFormFields(blocks, values)` | IRBlock[] 기반 필드 값 교체 |
 | `fillHwpx(buffer, values)` | HWPX XML 직접 조작 (원본 서식 보존) |
 | `extractClickHereFields(buffer)` | HWPX 누름틀(CLICK_HERE) 필드 조사 — 이름·안내문 |
+| `extractVars(buffer)` | HWPX 에 적힌 `{{변수}}` 의 이름과 종류(`value`·`section`) |
 | `resolveBuiltinTemplate(name)` / `readBuiltinTemplate(t)` | 내장 표준 기안문 서식 조회·로드 (`gian`·`gian-simple`) |
 | `patchHwpx(original, editedMarkdown, options?)` | 편집 Markdown → 원본 HWPX 서식 보존 패치. 원본은 Uint8Array(Buffer)·ArrayBuffer, 틀린 입력은 `success: false` 로 거절 |
 | `patchHwp(original, editedMarkdown, options?)` | 편집 Markdown → 원본 HWP 5.x 바이너리 서식 보존 패치 |

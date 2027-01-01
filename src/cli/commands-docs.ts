@@ -69,7 +69,7 @@ export function registerDocCommands(program: Command): void {
     .command("fill [file]")
     .description("서식 문서의 빈칸을 채워서 출력 — kordoc fill 신청서.hwpx -f '성명=홍길동,전화=010-1234-5678' -o 결과.hwpx / 내장 기안문 서식은 kordoc fill --template gian")
     .option("-f, --fields <pairs>", "채울 필드 (key=value 쉼표 구분 또는 JSON)")
-    .option("-j, --json <path>", "채울 필드 JSON 파일 경로")
+    .option("-j, --json <path>", "채울 필드 JSON 파일 경로. 서식에 적은 {{#명단}}…{{/명단}} 에는 \"명단\": [{…}, …] 처럼 목록을 주면 줄·문단을 항목 수만큼 늘림")
     .option("-o, --output <path>", "출력 파일 경로 (확장자로 포맷 결정: .md, .hwpx, .hwp — .hwp 는 채운 뒤 HWP 5.x 로 저장)")
     .option("--format <type>", "출력 포맷: hwpx-preserve (기본, 원본 스타일 보존), hwpx, markdown", "hwpx-preserve")
     .option("--formats <json>", "필드별 값 서식 JSON (라벨→포맷) — 예: '{\"날짜\":\"yy.mm.dd\",\"주민등록번호\":\"rrn:masked\"}'")
@@ -208,9 +208,9 @@ export function registerDocCommands(program: Command): void {
             process.stderr.write(`[kordoc] 파싱 실패: ${result.error}\n`)
             process.exit(1)
           }
-          // 누름틀(CLICK_HERE) 필드도 함께 나열 — 표준 서식은 라벨 표 없이 누름틀만 있을 수 있다
+          // 누름틀(CLICK_HERE)과 {{변수}} 도 함께 나열: 표준 서식은 라벨 표 없이 누름틀만 있을 수 있다
           const form = await listFormFields(arrayBuffer, result.blocks)
-          if (form.fields.length === 0 && !form.clickHereFields) {
+          if (form.fields.length === 0 && !form.clickHereFields && !form.variables) {
             process.stderr.write(`[kordoc] 서식 필드를 찾을 수 없습니다.\n`)
             process.exit(1)
           }
