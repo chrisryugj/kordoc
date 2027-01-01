@@ -145,11 +145,35 @@ Used in:
   parsing for corrupted CFB containers)
 - src/hwp5/crypto.ts — Distribution document decryption algorithm (AES key
   extraction from MSVC LCG-scrambled payload)
+- src/hwp5/pw-crypto.ts, src/hwp3/crypto.ts — password-protected document decryption
+  (the HWP 5 part comes from volexity/hwp-extract, below)
+- src/hwp3/parser.ts, src/hwp3/drawing.ts, src/hwp3/johab.ts — HWP 3.0 record sizes, drawing
+  objects and Johab character conversion
+- src/shared/pua.ts — private-use character mapping
 
 Modifications:
 - TypeScript rewrite from Rust
 - Added sector size validation, chain length limits, and cycle detection
 - Pure JS AES-128 ECB implementation (no native dependency)
+
+License text: THIRD_PARTY/rhwp-forms.txt
+
+================================================================================
+
+hwp-extract
+https://github.com/volexity/hwp-extract
+
+Copyright (c) 2024 Volexity, Inc
+Licensed under the BSD 3-Clause License
+
+Used in:
+- src/hwp5/pw-crypto.ts — password key derivation and stream decryption of password-protected HWP 5
+  files (encrypt.py, by way of rhwp src/parser/crypto.rs)
+
+Modifications:
+- TypeScript rewrite; runs on Node's aes-128-cfb1, with a bitwise fallback where it is missing
+
+License text: THIRD_PARTY/hwp-extract.LICENSE
 
 ================================================================================
 
@@ -250,6 +274,28 @@ Used in:
 - src/validate.ts — validate.py 의 실측 검사셋 이식
 
 라이선스 전문: THIRD_PARTY/claw-hwp.LICENSE
+
+You may obtain a copy of the MIT License at:
+https://opensource.org/licenses/MIT
+
+================================================================================
+
+hwpx-skill
+https://github.com/jkf87/hwpx-skill
+
+Copyright (c) 2026 jkf87
+Licensed under the MIT License
+
+Used in:
+- src/hwpx/gongmun-lint.ts — 공문서 표기법 검사 13개 규칙을 gonmun_lint.py 에서 TS로 이식
+- src/hwpx/munche-lint.ts — 보고서 개조식 문체 검사의 임계값 근거로 쓴 수치 (references/bogo-munche.md, v1.17.0)
+- src/hwpx/gen-docframe.ts — 기안문 두문·결문의 글자 크기·굵기·정렬 실측값 (gonmun.py)
+- src/hwpx/gen-frame-seoul.ts — 칸 너비를 본문 폭과 내용 폭에서 계산하는 원칙
+
+Modifications:
+- TypeScript 재구현. 규칙마다 오탐을 막는 조건을 더했고, 그 밖의 규칙과 낱말표는 kordoc 자체 작성
+
+라이선스 전문: THIRD_PARTY/hwpx-skill.LICENSE
 
 You may obtain a copy of the MIT License at:
 https://opensource.org/licenses/MIT
