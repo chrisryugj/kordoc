@@ -21,7 +21,7 @@ import { measureTextWidth } from "./text-metrics.js"
 import { TableBfRegistry, dataCellSpec } from "./gen-table-bf.js"
 import { takeProfile, normalizeAnchor, normalizeRowAnchor, type ProfileRemap, type TableRemap } from "./gen-profile.js"
 import { DATA_TABLE_ID_BASE } from "./geometry.js"
-import { ImageRegistry, splitImageRefs } from "./gen-image.js"
+import { ImageRegistry, isPictureOnly, splitImageRefs } from "./gen-image.js"
 import { imageRefUrl, MD_IMAGE_REF_RE, replaceImageRefs } from "../shared/image-ref.js"
 import { unescapeHtml } from "../utils.js"
 
@@ -422,10 +422,12 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
 
   const rowHeights = cellWidths.map((row) => style ? estimateRowHeight(row, colWidths, measureH) : 1500)
 
+  const pictureHead = !!style && !!images && isPictureRow((rows[0] ?? []).map((cell) => closeAtBreaks(cell).split(CELL_BR)), images)
+
   const trElements = rows.map((row, rowIdx) => {
     // 부족한 셀은 빈 문자열로 채워 colCnt 맞춤
     const cells: string[] = row.length < colCnt ? [...row, ...Array<string>(colCnt - row.length).fill("")] : row
-    const isHeaderRow = rowIdx === 0
+    const isHeaderRow = rowIdx === 0 && !pictureHead
     const cellH = rowHeights[rowIdx]
     const baseCharPr = style ? style.charPr : CHAR_NORMAL
     const headerCharPr = isHeaderRow && useHeaderStyle ? CHAR_TABLE_HEADER : baseCharPr
@@ -439,7 +441,7 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
         : (isHeaderRow ? headerCharPr : baseCharPr)
       const cellCharPr = prof?.cellChar.get(k) ?? defaultCharPr
       // 셀 문단 — 실측: 헤더·짧은 열 CENTER 130%, 장문 열 LEFT (JUSTIFY 아님, TBL-11)
-      const centered = isHeaderRow || colCentered[colIdx]
+      const centered = rowIdx === 0 || colCentered[colIdx]
       const paraPrId = style
         ? (centered ? (style.tblCenterParaPr ?? style.centerParaPr) : (reg ? (style.tblLeftParaPr ?? PARA_NORMAL) : PARA_NORMAL))
         // 공문서 표는 실측 관행대로 열 내용이 정렬을 정하고, 범용 표는 원고의 구분 줄을 따른다
@@ -468,7 +470,7 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
         ?? (reg
           ? reg.get(dataCellSpec({
               row: rowIdx, rowEnd: rowIdx, col: colIdx, colEnd: colIdx,
-              rowCnt, colCnt, headerRows: 1,
+              rowCnt, colCnt, headerRows: pictureHead ? 0 : 1,
               fill: isHeaderRow ? (style!.headerFill ?? "#E6E6E6") : rowFill ?? (isLabelCell ? (style!.labelFill ?? "#E7E7E7") : undefined),
             }))
           : style && isHeaderRow ? style.headerBf : 2)
@@ -501,9 +503,16 @@ export function generateTable(rows: string[][], theme: ResolvedTheme, style: Gon
     + trElements
 
   // 공문서: 쪽 넘어가면 헤더행 반복 (repeatHeader)
-  const tbl = `<hp:tbl id="${tblId}" zOrder="0" numberingType="TABLE"${float ? FLOAT_TBL_ATTRS : ""} pageBreak="CELL" repeatHeader="${style ? 1 : 0}" rowCnt="${rowCnt}" colCnt="${colCnt}" cellSpacing="0" borderFillIDRef="2" noShading="0">${tblInner}</hp:tbl>`
+  const tbl = `<hp:tbl id="${tblId}" zOrder="0" numberingType="TABLE"${float ? FLOAT_TBL_ATTRS : ""} pageBreak="CELL" repeatHeader="${style && !pictureHead ? 1 : 0}" rowCnt="${rowCnt}" colCnt="${colCnt}" cellSpacing="0" borderFillIDRef="2" noShading="0">${tblInner}</hp:tbl>`
 
   return `<hp:p paraPrIDRef="${hostPr}" styleIDRef="0"><hp:run charPrIDRef="0">${tbl}</hp:run></hp:p>`
+}
+
+/** 사진 줄인가: 글이 든 칸마다 그림만 든 줄(<br> 구간)이 있다. 넣지 못해 대체 글로 남는 그림은 글이다. 실문서 519건의 사진 줄 651개는
+ *  모두 바탕색이 없고, 머리 줄로 적으면 쪽이 넘어갈 때마다 첫 사진 줄이 되풀이된다 */
+function isPictureRow(cells: string[][], images: ImageRegistry): boolean {
+  const filled = cells.filter((segs) => segs.some((seg) => seg.trim()))
+  return filled.length > 0 && filled.every((segs) => segs.some((seg) => isPictureOnly(seg) && splitImageRefs(seg).urls.every((u) => images.take(u))))
 }
 
 // ─── HTML 표 생성 (병합셀 colspan/rowspan + 중첩표 재귀) ───
@@ -603,6 +612,9 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
   if (!rows || rows.length === 0) return null
   const { placed, rowCnt, colCnt } = layoutHtmlRows(rows)
   if (rowCnt === 0 || colCnt === 0) return null
+  const row0Cells = placed.filter((p) => p.r === 0)
+  const pictureHead = !!style && !!images && isPictureRow(row0Cells.map((p) => htmlCellInnerToLines(p.inner, undefined, keepCellRefs).rows.map((r) => r.markdown)), images)
+  if (pictureHead) for (const p of row0Cells) p.isHeader = false
 
   const measureH = style?.charHeight ?? 1000
   // 폭 클래스 — 종전엔 설정하지 않아 직전 GFM 표의 값(또는 초기 hcr)을 물려받았다
@@ -650,7 +662,7 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
   const reg = style?.bfRegistry ?? null
   // 헤더 행 수 — 연속된 th 행 (이중선 경계 판정용)
   let htmlHeaderRows = 0
-  while (htmlHeaderRows < rows.length && rows[htmlHeaderRows].tag === "th") htmlHeaderRows++
+  while (!pictureHead && htmlHeaderRows < rows.length && rows[htmlHeaderRows].tag === "th") htmlHeaderRows++
 
   // Pass 1 — 셀별 내용 높이를 재고 행별 최대치(tableRowHeights)를 확정한다.
   //   · rowSpan은 실제 그리드 행수로 클램프 — 오버스팬은 무효 HWPX + 맨아랫줄 병합셀
@@ -711,7 +723,7 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
     const headerCharPr = isHeader && useHeaderStyle ? CHAR_TABLE_HEADER : baseCharPr
     const defaultCharPr = style && reg && isHeader ? style.boldCharPr : isHeader ? headerCharPr : baseCharPr
     const charPrId = prof?.cellChar.get(k) ?? defaultCharPr
-    const centered = isHeader || colCentered[cell.c]
+    const centered = isHeader || (pictureHead && cell.r === 0) || colCentered[cell.c]
     const paraPrId = style
       ? (centered ? (reg ? (style.tblCenterParaPr ?? style.centerParaPr) : style.centerParaPr) : (reg ? (style.tblLeftParaPr ?? PARA_NORMAL) : PARA_NORMAL))
       : PARA_NORMAL
@@ -778,7 +790,7 @@ export function generateHtmlTableXml(rawHtml: string, theme: ResolvedTheme, tota
   // 실측 모드(bfRegistry)에서 우측정렬이라 horzAlign도 같이 맞춘다
   const float = !nested && rowCnt >= 2
 
-  return `<hp:tbl id="${tblId}" zOrder="0" numberingType="TABLE"${float ? FLOAT_TBL_ATTRS : ""} pageBreak="CELL" repeatHeader="${style ? 1 : 0}" rowCnt="${rowCnt}" colCnt="${colCnt}" cellSpacing="0" borderFillIDRef="2" noShading="0">`
+  return `<hp:tbl id="${tblId}" zOrder="0" numberingType="TABLE"${float ? FLOAT_TBL_ATTRS : ""} pageBreak="CELL" repeatHeader="${style && !pictureHead ? 1 : 0}" rowCnt="${rowCnt}" colCnt="${colCnt}" cellSpacing="0" borderFillIDRef="2" noShading="0">`
     + `<hp:sz width="${tblW}" widthRelTo="ABSOLUTE" height="${tableH}" heightRelTo="ABSOLUTE" protect="0"/>`
     + tablePosXml(float, !!reg && style?.rightParaPr !== undefined)
     + tableOutMarginXml(float, measureH)
