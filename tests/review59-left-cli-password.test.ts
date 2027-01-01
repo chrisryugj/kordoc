@@ -41,7 +41,7 @@ const run = (args: string[], env: NodeJS.ProcessEnv = {}) => {
 }
 
 const ACCEPTS = /--password 옵션\(또는 환경 변수 KORDOC_PASSWORD\)에 열기 암호를 넣어 다시 실행하세요/
-const REFUSES = /이 명령은 열기 암호를 받지 않습니다\. 한글에서 암호를 해제해 저장한 사본으로 다시 실행하세요/
+const REFUSES = /이 명령은 열기 암호를 받지 않습니다\. kordoc unlock <파일> --password <암호> 로 암호를 푼 사본을 만들어 다시 실행하세요/
 const LOCKED = /암호로 보호된 HWP(X 파일|3? 문서)입니다/
 
 test("라이브러리 암호 안내는 공유 상수로 끝난다 (CLI·MCP 가 같은 문장으로 바꾼다)", () => {

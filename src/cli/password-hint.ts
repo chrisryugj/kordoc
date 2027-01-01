@@ -4,10 +4,10 @@ import type { Command } from "commander"
 import { PASSWORD_OPTION_HINT } from "../utils.js"
 
 /**
- * 열기 암호를 받는 하위 명령: to-hwpx 는 자기 --password(루트 값으로도 받음), render 는 루트 --password(rootOpts.password),
+ * 열기 암호를 받는 하위 명령: to-hwpx·unlock 은 자기 --password(루트 값으로도 받음), render 는 루트 --password(rootOpts.password),
  * __convert-worker 는 루트 변환 --jobs 의 작업 프로세스(암호는 IPC 로 받는다). 루트 변환 자신도 받는다
  */
-const PASSWORD_COMMANDS = new Set(["to-hwpx", "render", "__convert-worker"])
+const PASSWORD_COMMANDS = new Set(["to-hwpx", "unlock", "render", "__convert-worker"])
 /** 바꾸지 않는 명령: MCP 서버는 도구마다 스스로 바꾸고, parse-worker 는 요청의 password 필드로 암호를 받는다 */
 const KEEP_COMMANDS = new Set(["mcp", "parse-worker"])
 
@@ -20,7 +20,7 @@ export function installPasswordHint(program: Command, action: Command): void {
   if (KEEP_COMMANDS.has(action.name())) return
   const hint = action === program || PASSWORD_COMMANDS.has(action.name())
     ? "--password 옵션(또는 환경 변수 KORDOC_PASSWORD)에 열기 암호를 넣어 다시 실행하세요."
-    : "이 명령은 열기 암호를 받지 않습니다. 한글에서 암호를 해제해 저장한 사본으로 다시 실행하세요(읽기만 하려면 kordoc <파일>·kordoc render 의 --password)."
+    : "이 명령은 열기 암호를 받지 않습니다. kordoc unlock <파일> --password <암호> 로 암호를 푼 사본을 만들어 다시 실행하세요(읽기만 하려면 kordoc <파일>·kordoc render 의 --password)."
   const write = process.stderr.write
   process.stderr.write = function (chunk: unknown, ...rest: unknown[]) {
     const text = typeof chunk === "string" && chunk.includes(PASSWORD_OPTION_HINT) ? chunk.replaceAll(PASSWORD_OPTION_HINT, hint) : chunk

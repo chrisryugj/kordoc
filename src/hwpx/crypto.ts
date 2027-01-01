@@ -17,17 +17,19 @@ import { createDecipheriv, createHash, pbkdf2Sync, timingSafeEqual } from "crypt
 import { inflateRawSync } from "zlib"
 import type JSZip from "jszip"
 import { KordocError } from "../utils.js"
+import { decodeXmlEntities } from "../roundtrip/source-map.js"
 import { MAX_DECOMPRESS_SIZE, readZipEntry, ZipBombError } from "./parser-shared.js"
 
 /** PBKDF2 반복 횟수 상한 — 악성 manifest 가 CPU 를 무한히 태우는 것을 막는다.
  *  한컴 저장본의 실제 값은 1024. */
 const MAX_ITERATION_COUNT = 1_000_000
 
-const AES256_CBC = "http://www.w3.org/2001/04/xmlenc#aes256-cbc"
-const START_KEY_SHA256 = "http://www.w3.org/2000/09/xmldsig#sha256"
+export const ODF_MANIFEST = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"
+export const AES256_CBC = "http://www.w3.org/2001/04/xmlenc#aes256-cbc"
+export const START_KEY_SHA256 = "http://www.w3.org/2000/09/xmldsig#sha256"
 const CHECKSUM_SHA256_1K = "sha256-1k"
 /** 체크섬 대상 — 평문 선두 1KB (checksum-type `…#sha256-1k`) */
-const CHECKSUM_PREFIX_BYTES = 1024
+export const CHECKSUM_PREFIX_BYTES = 1024
 
 /** manifest 의 `<encryption-data>` 한 건 */
 interface EntryCrypto {
@@ -44,13 +46,17 @@ export function isEncryptedManifest(manifestXml: string): boolean {
   return manifestXml.includes("encryption-data")
 }
 
+/** 배포용 문서 여부 (content.hpf 의 hpf:distribution="1") */
+export async function isDistributionHwpx(zip: JSZip): Promise<boolean> {
+  const hpf = zip.file("Contents/content.hpf")
+  return /\bdistribution="1"/.test(hpf ? await readZipEntry(hpf, "text").catch(() => "") : "")
+}
+
 /** 암호를 모르는 암호 HWPX 의 안내 — 배포용 문서(content.hpf hpf:distribution="1")는 열기 암호 없이 보는 문서라 "열기 암호" 안내가 틀린다.
  *  정책브리핑 보도자료(156776047 산업활동동향)가 섹션까지 AES-256 으로 암호화된 배포용 HWPX 로 올라온다 */
 export async function lockedHwpxError(zip: JSZip): Promise<KordocError> {
-  const hpfFile = zip.file("Contents/content.hpf")
-  const hpf = hpfFile ? await readZipEntry(hpfFile, "text").catch(() => "") : ""
   return new KordocError(
-    /\bdistribution="1"/.test(hpf ?? "")
+    await isDistributionHwpx(zip)
       ? "배포용으로 암호화된 HWPX 파일입니다 (배포용 복호는 지원하지 않음). 한컴오피스에서 일반 문서로 저장한 뒤 여세요."
       : "암호로 보호된 HWPX 파일입니다. password 옵션에 열기 암호를 지정하세요.",
   )
@@ -85,7 +91,7 @@ export function parseEncryptionManifest(manifestXml: string): EntryCrypto[] {
     const [, attrs, inner] = m
     if (!inner.includes("encryption-data")) continue
 
-    const path = attrOf(attrs, "full-path")
+    const path = decodeXmlEntities(attrOf(attrs, "full-path") ?? "")
     if (!path) continue
 
     const algorithm = attrOf(inner, "algorithm-name")

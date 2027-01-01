@@ -527,6 +527,8 @@ npx kordoc to-hwpx document.hwp --engine hancom                     # Windows: s
 npx kordoc compare old.hwp new.hwpx                                 # document diff (exit 1 when they differ, --json)
 npx kordoc seal form.hwpx --image stamp.png --anchor "(인)" -o sealed.hwpx
 npx kordoc memo report.hwpx --anchor "phrase" --text "memo text" -o reviewed.hwpx   # attach a memo to an anchor phrase (.hwp converts to HWPX keeping formatting)
+npx kordoc lock report.hwpx --password 'abc-2027' -o report-locked.hwpx   # copy with an open password (.hwp converts to HWPX first)
+npx kordoc unlock report-locked.hwpx --password 'abc-2027' -o report.hwpx # copy without the open password (locked HWP becomes HWPX)
 npx kordoc validate output.hwpx                                     # HWPX structure validation (ZIP, required parts, XML)
 npx kordoc lint report.md                                           # 27-rule notation linter (md/txt or documents, '-' = stdin, exit 1 on errors)
 npx kordoc lint report.hwpx --numbers --styles                      # + body↔table number check, per-level style deviations (review lists)
@@ -595,7 +597,9 @@ npx kordoc watch ./docs --webhook https://api/hook  # webhook notification
 - `generate` strips chat-paste artefacts (invisible characters, `【…†…】` citation tags, escaped `\*\*bold\*\*`) and reports them as a warning.
 - `generate` leaves HTML comments (`<!-- … -->`) out of the body (write `\<!--` for the literal characters). Reference links (`[text][1]` with `[1]: url`) become links and their definition lines are dropped. Definitions whose target is not a link, or that nothing refers to, stay as text.
 - HWPX `patch` also checks the result at the byte/structure level (untouched entries byte-identical, replaced XML strictly well-formed, tags preserved in text-only sections) and fails instead of writing a broken file. `--no-verify` skips it together with the re-parse check (HWP 5.x patches are not covered).
-- Commands that write files (conversion `-o`/`-d`, `to-hwpx`, `render`, `render-worker`, `crop`, `tables`, `seal`, `memo`, `patch`, `fill`, `generate`, `profile`, `pack build` (samples), `redact`) refuse to write when the output is the same file as an input, including names that differ only in case, hard links and symbolic links.
+- Commands that write files (conversion `-o`/`-d`, `to-hwpx`, `render`, `render-worker`, `crop`, `tables`, `seal`, `memo`, `lock`, `unlock`, `patch`, `fill`, `generate`, `profile`, `pack build` (samples), `redact`) refuse to write when the output is the same file as an input, including names that differ only in case, hard links and symbolic links.
+- `lock` takes a password of 5 to 44 ASCII letters, digits and symbols. It locks the body, pictures and preview text the same way Hancom Office does (AES-256) and drops the first-page preview picture. The title and author in the document properties stay readable without the password. A forgotten password cannot be recovered, and a short one can be guessed by software, so choose a long one. `unlock` does not open distribution documents or Hancom DRM documents.
+- `fill -f` starts a new field wherever a comma is followed by `name=`. Use `-j values.json` when a value contains such text.
 - `to-hwpx --json` also reports failures as JSON on stdout: one file gives `{"success": false, "input", "error", "code"}` and exit 2; several files or a folder put `error` and `code` on the failed entries of the summary JSON and exit 1. Conversion warnings still appear on stderr with `--json` and are listed in the JSON `warnings`.
 - When the reader closes the pipe early (`kordoc doc.hwpx | head`), kordoc ends without an error message. The exit status is whatever was already set (usually 0).
 
@@ -742,6 +746,7 @@ To tell ZIP formats apart, call `await detectZipFormat(buffer)` when `detectForm
 | `patchHwpxBlocks(bytes, edits, options?)` | one-shot block edits without a session |
 | `placeSealHwpx(buffer, seals)` | float stamp/signature images over anchor phrases |
 | `addMemoHwpx(buffer, memos)` | attach memos to anchor phrases — `{ anchor, text, author?, occurrence? }` |
+| `lockHwpx(buffer, password)` · `unlockHwpx(buffer, password)` | copy with / without an open password (`Uint8Array`); 5 to 44 ASCII characters |
 | `validateHwpx(buffer)` | HWPX structure validation — ZIP, mimetype, required parts, XML well-formedness |
 
 ### Generate · render

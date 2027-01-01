@@ -540,6 +540,8 @@ npx kordoc to-hwpx 문서.hwp --engine hancom                         # Windows 
 npx kordoc compare 구버전.hwp 신버전.hwpx                           # 문서 비교 (차이 있으면 exit 1, --json)
 npx kordoc seal 신청서.hwpx --image 도장.png --anchor "(인)" -o 날인.hwpx
 npx kordoc memo 보고서.hwpx --anchor "찾을 문구" --text "메모 내용" -o 검토.hwpx   # 앵커 문구에 메모 달기 (.hwp 는 서식 그대로 HWPX 로)
+npx kordoc lock 보고서.hwpx --password 'abc-2027' -o 보고서_암호.hwpx   # 열기 암호를 건 사본 (.hwp 는 HWPX 로 바꿔서)
+npx kordoc unlock 보고서_암호.hwpx --password 'abc-2027' -o 보고서.hwpx # 열기 암호를 푼 사본 (암호 HWP 는 HWPX 사본으로)
 npx kordoc validate 산출물.hwpx                                    # HWPX 구조 검증 (ZIP·필수 파트·XML)
 npx kordoc lint 보고서.md                                          # 공문서 표기법 27룰 (md/txt·문서, '-'=stdin, error 면 exit 1)
 npx kordoc lint 보고서.hwpx --numbers --styles                      # + 본문↔표 수치 대조·단계별 서식 편차 (확인 목록)
@@ -606,7 +608,9 @@ npx kordoc watch ./문서 --webhook https://api/hook  # 웹훅 알림
 - `generate` 는 생성형 AI 채팅창에서 붙여 넣은 흔적(보이지 않는 글자·`【…†…】` 인용 표시·이스케이프된 `\*\*굵게\*\*`)을 정리하고 경고로 알립니다.
 - `generate` 는 원고의 HTML 주석(`<!-- … -->`)을 본문에 넣지 않습니다(글자로 쓰려면 `\<!--`). 참조 링크(`[글][1]` 과 `[1]: 주소`)는 링크로 넣고 부른 정의 줄은 뺍니다. 주소가 링크 꼴이 아니거나 부른 곳이 없는 정의 줄은 본문으로 둡니다.
 - HWPX `patch` 는 결과를 바이트·구조로도 검사합니다(교체하지 않은 엔트리 그대로·교체한 XML 엄격 파싱·글만 고친 섹션의 태그 보존). 깨지면 파일을 내지 않고 실패합니다. `--no-verify` 면 재파싱 검증과 함께 건너뜁니다(HWP 5.x 패치는 해당 없음).
-- 파일을 쓰는 명령(변환 `-o`·`-d`, `to-hwpx`, `render`, `render-worker`, `crop`, `tables`, `seal`, `memo`, `patch`, `fill`, `generate`, `profile`, `pack build`(견본), `redact`)은 출력이 입력 파일과 같은 파일이면(대소문자만 다른 이름·하드 링크·심볼릭 링크 포함) 쓰지 않고 실패합니다.
+- 파일을 쓰는 명령(변환 `-o`·`-d`, `to-hwpx`, `render`, `render-worker`, `crop`, `tables`, `seal`, `memo`, `lock`, `unlock`, `patch`, `fill`, `generate`, `profile`, `pack build`(견본), `redact`)은 출력이 입력 파일과 같은 파일이면(대소문자만 다른 이름·하드 링크·심볼릭 링크 포함) 쓰지 않고 실패합니다.
+- `lock` 의 암호는 영문·숫자·기호 5~44자입니다. 한/글이 암호를 걸어 저장한 문서와 같은 방식(AES-256)으로 본문·그림·미리보기 글을 잠그고 첫 쪽 미리보기 그림은 뺍니다. 문서 정보의 제목·작성자는 암호 없이도 보입니다. 암호를 잊으면 열 수 없고, 짧은 암호는 프로그램으로 알아낼 수 있으니 길게 정하세요. 배포용 문서와 한컴 DRM 문서는 `unlock` 으로 풀지 않습니다.
+- `fill -f` 는 쉼표 뒤에 `이름=` 이 오면 거기서 칸을 나눕니다. 값에 그런 글이 들면 `-j 값.json` 을 쓰세요.
 - `to-hwpx --json` 은 실패도 stdout 에 JSON 으로 냅니다. 파일 하나면 `{"success": false, "input", "error", "code"}` 와 exit 2, 여러 파일·폴더면 요약 JSON 의 실패 항목에 `error`·`code` 를 싣고 exit 1 입니다. 변환 경고는 `--json` 이어도 stderr 에 보이고 JSON `warnings` 에 실립니다.
 - 출력을 받는 쪽이 먼저 닫으면(`kordoc 문서.hwpx | head`) 오류 메시지 없이 끝납니다. 종료 코드는 그때까지 정해진 값(보통 0)입니다.
 
@@ -736,6 +740,7 @@ ZIP 종류를 가르려면 `detectFormat()` 이 `hwpx` 일 때 `await detectZipF
 | `patchHwpxBlocks(bytes, edits, options?)` | 세션 없이 블록 편집 1회 패치 |
 | `placeSealHwpx(buffer, seals)` | 도장/서명 이미지를 앵커 문구 위에 부유 배치 |
 | `addMemoHwpx(buffer, memos)` | 앵커 문구에 메모 달기 — `{ anchor, text, author?, occurrence? }` |
+| `lockHwpx(buffer, password)` · `unlockHwpx(buffer, password)` | 열기 암호를 건 사본 · 푼 사본(`Uint8Array`). 암호는 영문·숫자·기호 5~44자 |
 | `validateHwpx(buffer)` | HWPX 구조 검증 — ZIP·mimetype·필수 파트·XML 웰폼드 |
 
 ### 생성 · 렌더

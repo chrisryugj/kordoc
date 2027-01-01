@@ -140,6 +140,7 @@ export { placeSealHwpx } from "./form/seal.js"
 export type { SealOp, SealPlacement, PlaceSealResult } from "./form/seal.js"
 export { addMemoHwpx } from "./form/memo.js"
 export type { MemoOp, MemoPlacement, AddMemoResult } from "./form/memo.js"
+export { lockHwpx, unlockHwpx } from "./hwpx/lock.js"
 export { markdownToHwpx } from "./hwpx/generator.js"
 // HWP 5.x → HWPX 서식 그대로 변환
 export { hwpToHwpx, convertToHwpx, type HwpToHwpxOptions, type ConvertToHwpxResult } from "./hwp5/to-hwpx/index.js"

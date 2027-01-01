@@ -9,6 +9,7 @@ import { assertDistinctStems, convertParallel, registerBatchWorker } from "./cli
 import { expandWildcards } from "./cli/wildcards.js"
 import { registerDocCommands } from "./cli/commands-docs.js"
 import { registerConvertCommands } from "./cli/commands-convert.js"
+import { registerLockCommands } from "./cli/commands-lock.js"
 import { registerGenerateCommands } from "./cli/commands-generate.js"
 import { registerPackCommands } from "./cli/commands-pack.js"
 import { registerRenderCommands } from "./cli/commands-render.js"
@@ -164,6 +165,7 @@ for (const option of ocrOptions) program.addOption(option)
 
 registerDocCommands(program)
 registerConvertCommands(program)
+registerLockCommands(program)
 registerGenerateCommands(program)
 registerPackCommands(program)
 registerRenderCommands(program)
