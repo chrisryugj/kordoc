@@ -5,6 +5,7 @@ import { symbolChar } from "./symbol-font.js"
 import type { ParseWarning } from "../types.js"
 import { sanitizeHref, escapeLinkLabel } from "../utils.js"
 import { escapeLiteralDollar } from "../table/builder.js"
+import { buttonPieces, type FieldPiece } from "./field-shown.js"
 import { ommlElementToLatex, isDisplayMath } from "./equation.js"
 import { mathSpan } from "../math-span.js"
 import { depthCutWarning, markDepthCut } from "../shared/xml.js"
@@ -289,7 +290,7 @@ interface InlineResult {
  * - `w:fldSimple`(instr="HYPERLINK ...") → `[text](url)`
  * - 일반 `w:r` → 텍스트(+ bold/italic/각주)
  * 하나의 문단에 링크가 여러 개 있어도 각각 보존한다(문단당 1개 href 붕괴 수정).
- * shownForms 를 주면 글에 나온 체크 상자·목록 상자 값을 필드 시작 표지별로 담는다(메모 자리 세기, comments.ts).
+ * shownForms 를 주면 글에 나온 체크 상자·목록 상자 값은 필드 시작 표지별로, 단추 필드의 글은 w:instrText 별로 담는다(메모 자리 세기, comments.ts).
  */
 export function collectInline(
   p: Element,
@@ -325,10 +326,23 @@ export function collectInline(
   let nested = 0
   let nestedText: string | null = null
   let nestedForms: FormValue[] = []
+  // 지시부 글과 겹친 필드 글의 차례: 단추 필드(MACROBUTTON·GOTOBUTTON)는 지시부 글도 화면에 보인다. 숨긴 필드면 모으지 않는다
+  let pieces: FieldPiece[] = []
+  let fieldHidden = false
+  const addNested = (text: string) => { nestedText = (nestedText ?? "") + text; if (text) pieces.push({ text }) }
   const formText = (value: string): string => escapeLiteralTags(escapeLiteralDollar(value))
   const flushField = () => {
     if (!fieldActive) return
-    if (fieldStage === "instr" && nestedText) {
+    const button = fieldStage === "instr" && !fieldHidden ? buttonPieces(pieces) : undefined
+    if (button) {
+      button.forEach((shown, i) => {
+        const { el } = pieces[i]
+        if (!shown) return
+        parts.push(el ? formText(shown) : shown)
+        if (el) shownForms?.set(el, shown)
+      })
+      for (const form of nestedForms) shownForms?.set(...form)
+    } else if (fieldStage === "instr" && nestedText) {
       parts.push(nestedText)
       for (const form of nestedForms) shownForms?.set(...form)
     }
@@ -347,6 +361,7 @@ export function collectInline(
     nested = 0
     nestedText = null
     nestedForms = []
+    pieces = []
   }
 
   // OMML 수식 — 문단 직속(sdt·ins·dir 펼침 포함) <m:oMath>/<m:oMathPara> 는 제자리에 (#104).
@@ -390,8 +405,10 @@ export function collectInline(
       const runs = inlineRuns(el)
       runs.forEach(addNotes)
       const t = runs.map(r => extractRun(r).text).join("")
+      const shown = t || runs.length ? undefined : buttonPieces([{ text: getAttr(el, "instr") ?? "", el }])?.[0]
+      if (shown && !fieldActive) { parts.push(formText(shown)); continue }
       if (!t || PAGE_FIELD_RE.test(getAttr(el, "instr") ?? "")) continue
-      if (fieldActive && fieldStage === "instr") { nestedText = (nestedText ?? "") + t; continue }
+      if (fieldActive && fieldStage === "instr") { addNested(t); continue }
       const url = fieldUrlFromInstr(getAttr(el, "instr") ?? "")
       parts.push(url ? makeLink(t, url) : t)
       continue
@@ -407,15 +424,19 @@ export function collectInline(
           const form = ty === "begin" && !style.hidden ? formFieldValue(mark) : ""
           if (ty === "begin" && fieldActive && fieldStage === "instr") {
             nested++
-            nestedText = (nestedText ?? "") + formText(form)
+            addNested(formText(form))
             if (form) nestedForms.push([mark, form])
-          } else if (ty === "begin") { flushField(); fieldActive = true; fieldStage = "instr"; fieldForm = form ? [mark, form] : undefined }
+          } else if (ty === "begin") { flushField(); fieldActive = true; fieldHidden = style.hidden; fieldStage = "instr"; fieldForm = form ? [mark, form] : undefined }
           else if (ty === "separate") { if (fieldActive && !nested) fieldStage = "display" }
           else if (ty === "end") { if (nested) nested--; else flushField() }
         }
         // instr 텍스트 누적 (필드 지시부)
         if (fieldActive && fieldStage === "instr" && !nested) {
-          for (const it of children) if (matchesLocal(it, "instrText")) fieldInstr += it.textContent ?? ""
+          for (const it of children) {
+            if (!matchesLocal(it, "instrText")) continue
+            fieldInstr += it.textContent ?? ""
+            pieces.push({ text: it.textContent ?? "", el: it })
+          }
         }
 
         const rr = extractRun(el, 0, children, style)
@@ -423,7 +444,7 @@ export function collectInline(
         if (rr.italic) italic = true
         if (rr.text) {
           if (fieldActive && fieldStage === "display") fieldDisplay += rr.text
-          else if (fieldActive && fieldStage === "instr") { if (nestedText !== null) nestedText += rr.text /* 그 밖은 instrText로 처리됨 — 잔여 t 무시 */ }
+          else if (fieldActive && fieldStage === "instr") { if (nestedText !== null) addNested(rr.text) /* 그 밖은 instrText로 처리됨 — 잔여 t 무시 */ }
           else parts.push(rr.text)
         }
       }

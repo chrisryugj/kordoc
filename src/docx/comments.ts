@@ -12,14 +12,14 @@ const attr = (el: Element, name: string): string | null => {
   return null
 }
 
-/** 본문에 보이는 것. forms 는 문단 → 체크 상자·목록 상자 값(필드 시작 표지 → 값), hidden 은 실행 → 숨긴 글인지 */
+/** 본문에 보이는 것. forms 는 문단 → 체크 상자·목록 상자 값(필드 시작 표지 → 값)과 단추 필드 글(w:instrText → 글), hidden 은 실행 → 숨긴 글인지 */
 interface Shown { forms: Map<Element, Map<Element, string>>; hidden: Map<Element, boolean> }
 
 /** 요소 하나가 문단(p) 글에 더하는 글. 글을 내는 요소가 아니면 undefined (그 안을 더 본다). 문단 글과 메모 자리가 같은 글을 세야 한다.
  *  숨긴 실행의 글은 본문에 없어 세지 않는다. 체크 상자·목록 상자 값은 본문 글을 모으는 collectInline 이 낸 것만 센다(다른 필드의 지시부 안 상자,
  *  표시부에 글이 있는 필드는 빠진다). 이모지는 본문(extractRun)처럼 mc:Fallback 바로 아래 w:t 다 */
 function pieceText(el: Element, name: string, p: Element | null, { forms, hidden }: Shown): string | undefined {
-  if (name !== "t" && name !== "tab" && name !== "fldChar" && name !== "Fallback") return undefined
+  if (name !== "t" && name !== "tab" && name !== "fldChar" && name !== "instrText" && name !== "Fallback") return undefined
   const run = (name === "Fallback" ? el.parentNode!.parentNode : el.parentNode) as Element
   let skip = hidden.get(run)
   if (skip === undefined) hidden.set(run, skip = isHiddenRun(run))
@@ -27,7 +27,8 @@ function pieceText(el: Element, name: string, p: Element | null, { forms, hidden
   if (name === "t") return el.textContent ?? ""
   if (name === "Fallback") return getChildElements(el, "t").map(t => t.textContent ?? "").join("")
   if (name === "tab") return " "
-  if (!p || !formFieldValue(el)) return ""
+  // 지시부 글은 단추 필드(MACROBUTTON·GOTOBUTTON)의 것만 화면에 보인다
+  if (!p || (name === "fldChar" && !formFieldValue(el))) return ""
   let shown = forms.get(p)
   if (!shown) {
     forms.set(p, shown = new Map())
@@ -47,7 +48,7 @@ function paraText(p: Element, shown: Shown): string {
       const piece = pieceText(c as Element, n, p, shown)
       if (piece !== undefined) out += piece
       // w:pPr/w:tabs 의 w:tab 은 탭 위치 정의다 (글자가 아니다)
-      else if (n !== "delText" && n !== "instrText" && n !== "tabs" && n !== "txbxContent" && n !== "Fallback") walk(c as Element)
+      else if (n !== "delText" && n !== "tabs" && n !== "txbxContent" && n !== "Fallback") walk(c as Element)
     }
   }
   walk(p)
@@ -122,7 +123,7 @@ export function docxComments(commentsXml: Document, body: Element): MemoNote[] {
         if (piece !== undefined) {
           add(piece)
           paraPos += piece.length
-        } else if (n !== "delText" && n !== "instrText" && n !== "tabs" && n !== "Fallback") walk(el) // Fallback 은 Choice 의 사본
+        } else if (n !== "delText" && n !== "tabs" && n !== "Fallback") walk(el) // Fallback 은 Choice 의 사본
       }
     }
   }
