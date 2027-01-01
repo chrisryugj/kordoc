@@ -566,7 +566,7 @@ npx kordoc watch ./inbox -d ./converted             # folder watch (keeps subfol
 npx kordoc watch ./docs --webhook https://api/hook  # webhook notification
 ```
 
-- A human must check PII-masking results before publication. Text inside images is outside automatic detection.
+- A human must check PII-masking results before publication. Text inside images is outside automatic detection. With the `address` rule on, the capture location (EXIF/XMP latitude and longitude) of JPEG and PNG photos inside HWPX and HWP files is cleared too.
 - `redact --keep <text>` (repeatable; MCP `redact_document` `keep`; library `redactText`/`redactMarkdown` `keep`) leaves text you want to keep,
   such as an office phone number or the official in charge, unmasked from the start. A hit is kept when it equals a keep entry (ignoring
   spaces, hyphens, dots, brackets and letter case) or appears as a whole word inside one (the number in "가온시청 031-123-4567"); a hit
@@ -764,6 +764,7 @@ To tell ZIP formats apart, call `await detectZipFormat(buffer)` when `detectForm
 | `lintGongmunText(text, { document?, parsed? })` | 27 official-notation rules + 2 AI-slop rules (`document: true` adds document-level attachment / "끝." checks; `parsed: true` for text parsed from a document skips manuscript-only rules) |
 | `redactMarkdown(text, options?)` / `redactText(...)` | PII detection + masking at text level (file level: CLI `redact`, MCP `redact_document`). Pass learned-model spans as `modelSpans` to merge them into names and addresses. `keep` leaves listed text unmasked and reports the count as `kept` |
 | `redactKeepMatcher(keep)` | The keep comparison used by masking, `(hit, text containing it, offset) => keep?`; `undefined` when no entry has two or more characters |
+| `findPhotoLocations(buffer)` | Names of embedded photos that still carry a capture location (latitude and longitude): JPEG and PNG in HWPX, HWP 5.x, DOCX, PPTX, XLSX and ODT. Coordinates are not returned |
 | `loadPiiModel({ variant? })` | Person-name and address model (schift-ko-pii-ax-v1, int8 or q4) — feed `await m.detect(text)` to `redactMarkdown(text, { rules, modelSpans })` on the same `text` |
 | `blocksToChunks(blocks, options?)` | RAG structure chunks — heading/outline breadcrumbs + standalone table chunks |
 | `blocksToMarkdown(blocks)` | IRBlock[] → Markdown |

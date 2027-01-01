@@ -17,6 +17,7 @@ const PNG_TEXT_MAX = 16 * 1024 * 1024
 import { readZipEntry } from "./hwpx/parser-shared.js"
 import { assertCfbLibraryInput } from "./hwp5/cfb-read.js"
 import { isBlankUnitLine, isEvenlySpaced, isParenGap } from "./table/md-escape.js"
+import { exifLocation, xmpLocation } from "./image/location.js"
 
 const CFB = cfb as { parse(data: Buffer): { FileIndex: Array<{ type?: number; content?: Buffer | Uint8Array }>; FullPaths: string[] } }
 
@@ -679,6 +680,16 @@ const EXIF_USER_COMMENT = 0x9286
 /** 하위 IFD 를 가리키는 태그: Exif IFD·GPS IFD·상호 운용 IFD */
 const EXIF_IFD_POINTERS = new Set([0x8769, 0x8825, 0xa005])
 
+/** 사진의 촬영 위치를 가린 곳 목록에 적는 글 (좌표는 적지 않는다) */
+export const PHOTO_LOCATION_MARK = "사진의 촬영 위치"
+
+/** 촬영 위치(위도·경도)는 주소 룰로 본다: 어디서 찍었는지가 집·직장 주소와 같은 정보다 */
+function scrubLocation(find: typeof exifLocation, b: Buffer, start: number, end: number, ctx: ScrubCtx, mode: "mask" | "check", onHit: (h: RedactHit) => void): boolean {
+  if (!ctx.rules.includes("address") || !find(b, start, end, mode === "mask")) return false
+  onHit({ rule: "address", masked: PHOTO_LOCATION_MARK, index: 0, length: 0 })
+  return mode === "mask"
+}
+
 /**
  * EXIF(TIFF 구조, [tiff, end)) 의 글 값. ASCII 태그(설명·작성자·저작권 등)는 ASCII 자리만 "*", XP* 태그(UTF-16LE)와 UserComment
  * (8바이트 문자 집합 머리 "ASCII"·"UNICODE" 뒤)는 같은 길이로 가린다. IFD0·다음 IFD(섬네일)·하위 IFD 를 IFD 마다 한 번씩 본다.
@@ -691,6 +702,7 @@ function scrubExif(b: Buffer, tiff: number, end: number, ctx: ScrubCtx, mode: "m
   const le = order === "II"
   const u16 = (o: number): number => (le ? b.readUInt16LE(o) : b.readUInt16BE(o))
   const u32 = (o: number): number => (le ? b.readUInt32LE(o) : b.readUInt32BE(o))
+  const located = scrubLocation(exifLocation, b, tiff, end, ctx, mode, onHit)
   // 글 구간: 1바이트 글("a")·UTF-16 작은 끝("l")·큰 끝("b"). UTF-16 은 시작 짝홀이 같은 것끼리만 합친다
   const spans = new Map<string, Array<[number, number]>>()
   const add = (kind: "a" | "l" | "b", s: number, e: number): void => {
@@ -725,7 +737,7 @@ function scrubExif(b: Buffer, tiff: number, end: number, ctx: ScrubCtx, mode: "m
     }
     if (at + 2 + n * 12 + 4 <= end) queue.push(u32(at + 2 + n * 12))
   }
-  let changed = false
+  let changed = located
   for (const [key, list] of spans) {
     list.sort((x, y) => x[0] - y[0])
     const merged: Array<[number, number]> = []
@@ -744,7 +756,7 @@ function scrubExif(b: Buffer, tiff: number, end: number, ctx: ScrubCtx, mode: "m
 
 /**
  * 이미지 메타데이터의 글자: JPEG EXIF(APP1, 설명·작성자·XP 글 태그·UserComment)·XMP(APP1, 포토샵 레이어 이름·설명 등)·
- * JPEG 주석(COM)·PNG tEXt/iTXt/eXIf. 같은 길이로 가린다(1바이트 글은 ASCII 자리만 "*"). PNG 는 청크 CRC 를 다시 계산한다.
+ * JPEG 주석(COM)·PNG tEXt/iTXt/eXIf. 주소 룰이면 촬영 위치(image/location.ts)도 지운다. 같은 길이로 가린다(1바이트 글은 ASCII 자리만 "*"). PNG 는 청크 CRC 를 다시 계산한다.
  * 압축 텍스트(zTXt·압축 iTXt)는 가리지 않고 잔존으로 보고되게 탐지만 한다. 화소 데이터는 보지 않는다(오탐·손상 방지). buf 제자리 수정.
  */
 export function scrubImageMeta(buf: Buffer, ctx: ScrubCtx, mode: "mask" | "check", onHit: (h: RedactHit) => void): boolean {
@@ -758,6 +770,7 @@ export function scrubImageMeta(buf: Buffer, ctx: ScrubCtx, mode: "mask" | "check
       const segStart = o + 4
       const segEnd = Math.min(buf.length, o + 2 + len)
       if (m === 0xe1 && buf.toString("latin1", segStart, segStart + XMP_HEADER.length) === XMP_HEADER) {
+        if (scrubLocation(xmpLocation, buf, segStart + XMP_HEADER.length, segEnd, ctx, mode, onHit)) changed = true
         if (scrubTextBytes(buf, segStart + XMP_HEADER.length, segEnd, ctx, mode, onHit)) changed = true
       } else if (m === 0xe1 && buf.toString("latin1", segStart, segStart + EXIF_HEADER.length) === EXIF_HEADER) {
         if (scrubExif(buf, segStart + EXIF_HEADER.length, segEnd, ctx, mode, onHit)) changed = true
@@ -790,7 +803,10 @@ export function scrubImageMeta(buf: Buffer, ctx: ScrubCtx, mode: "mask" | "check
             textStart = -1
           }
         }
-        if (k >= 0 && textStart > 0 && textStart <= dEnd) chunkChanged = scrubTextBytes(buf, textStart, dEnd, ctx, mode, onHit)
+        if (k >= 0 && textStart > 0 && textStart <= dEnd) {
+          chunkChanged = scrubLocation(xmpLocation, buf, textStart, dEnd, ctx, mode, onHit)
+          if (scrubTextBytes(buf, textStart, dEnd, ctx, mode, onHit)) chunkChanged = true
+        }
       } else if (type === "eXIf") {
         chunkChanged = scrubExif(buf, dStart, dEnd, ctx, mode, onHit)
       } else if (type === "zTXt" && mode === "check") {

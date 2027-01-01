@@ -579,7 +579,7 @@ npx kordoc watch ./수신함 -d ./변환결과              # 폴더 감시 (하
 npx kordoc watch ./문서 --webhook https://api/hook  # 웹훅 알림
 ```
 
-- 개인정보 마스킹 결과는 공개 전에 사람이 최종 확인해야 합니다. 이미지 속 글자는 자동 탐지 범위에 포함되지 않습니다.
+- 개인정보 마스킹 결과는 공개 전에 사람이 최종 확인해야 합니다. 이미지 속 글자는 자동 탐지 범위에 포함되지 않습니다. 주소 룰(`address`)을 켜면 HWPX·HWP 에 든 JPEG·PNG 사진의 촬영 위치(EXIF·XMP 의 위도·경도)도 지웁니다.
 - `redact` 종료 코드: 0 은 다 가림, 1 은 실패(잘못된 옵션·빈 `--rules`·`-o` 확장자가 결과 형식과 다름), 2 는 가린 뒤에도 남았거나 검사하지 못한 곳이
   있음입니다. 글자층 없는 PDF 쪽, 읽지 못한 표·개체·문서 이력, 형식을 모르는 미리보기 그림이 2에 듭니다(MCP 는 `isError`). `-o` 는 HWPX·HWP 면 원본과
   같은 확장자, 그 밖의 형식이면 `.md`·`.markdown`·`.txt` 만 받습니다.
@@ -758,6 +758,7 @@ ZIP 종류를 가르려면 `detectFormat()` 이 `hwpx` 일 때 `await detectZipF
 | `lintGongmunText(text, { document?, parsed? })` | 공문서 표기법 27룰 + AI 슬롭 2룰 (`document: true` 면 붙임·"끝." 문서 단위 검사 포함, `parsed: true` 는 문서를 파싱한 글 — 원고 전용 규칙 제외) |
 | `redactMarkdown(text, options?)` / `redactText(...)` | 개인정보 탐지 + 마스킹: 텍스트 단위 (파일 단위는 CLI `redact`·MCP `redact_document`). `modelSpans` 에 학습 모델 스팬을 주면 인명·주소에 섞는다. `keep` 에 남길 글을 주면 가리지 않고 `kept` 에 그 수 |
 | `redactKeepMatcher(keep)` | 가리기의 남길 글 비교 함수 `(걸린 글, 그 글이 든 글, 자리) => 남길지`. 두 글자 넘는 남길 글이 없으면 `undefined` |
+| `findPhotoLocations(buffer)` | 촬영 위치(위도·경도)가 남은 사진의 문서 안 이름 목록. HWPX·HWP 5.x·DOCX·PPTX·XLSX·ODT 의 JPEG·PNG. 좌표는 돌려주지 않음 |
 | `loadPiiModel({ variant? })` | 인명·주소 학습 모델(schift-ko-pii-ax-v1, int8·q4) — `await m.detect(text)` 의 스팬을 같은 `text` 의 `redactMarkdown(text, { rules, modelSpans })` 로 |
 | `blocksToChunks(blocks, options?)` | RAG 구조 청크 — 헤딩·개조식 위계 breadcrumb + 표 독립 청크 |
 | `blocksToMarkdown(blocks)` | IRBlock[] → Markdown |
