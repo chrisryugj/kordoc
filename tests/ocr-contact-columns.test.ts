@@ -9,17 +9,17 @@ const table = (cells: IRCell[][]): IRBlock => ({ type: "table", table: { rows: c
 describe("OCR 연락처 열 가르기 (splitOcrContactColumns)", () => {
   it("직급·이름·전화(메일) 칸 열을 세 열로 — 걸친 칸은 두 열 더 걸친다", () => {
     const b = table([
-      [c("담당 부서", 4), c("재정경제부\n민생경제총괄과", 2), c("책임자"), c("과장 임혜영 (044-215-2810)")],
-      [c(""), c(""), c("담당자"), c("주무관 송유찬 6chan@korea.kr")],
-      [c(""), c("재정경제부\n물가정책과", 2), c("책임자"), c("과  장 양윤영(044-215-2820)")],
-      [c(""), c(""), c("담당자"), c("사무관 박창규 ckpar k0916@korea.kr")],
+      [c("담당 부서", 4), c("재정경제부\n민생경제총괄과", 2), c("책임자"), c("과장 홍가온 (044-000-0001)")],
+      [c(""), c(""), c("담당자"), c("주무관 김나래 6narae@example.go.kr")],
+      [c(""), c("재정경제부\n물가정책과", 2), c("책임자"), c("과  장 이다온(044-000-0002)")],
+      [c(""), c(""), c("담당자"), c("사무관 박라온 raonp k0916@example.go.kr")],
     ])
     splitOcrContactColumns([b])
     const t = b.table!
     assert.equal(t.cols, 6)
-    assert.deepEqual(t.cells[0].slice(3).map(x => x.text), ["과장", "임혜영", "(044-215-2810)"])
-    assert.deepEqual(t.cells[2].slice(3).map(x => x.text), ["과  장", "양윤영", "(044-215-2820)"])
-    assert.deepEqual(t.cells[3].slice(3).map(x => x.text), ["사무관", "박창규", "ckpark0916@korea.kr"])
+    assert.deepEqual(t.cells[0].slice(3).map(x => x.text), ["과장", "홍가온", "(044-000-0001)"])
+    assert.deepEqual(t.cells[2].slice(3).map(x => x.text), ["과  장", "이다온", "(044-000-0002)"])
+    assert.deepEqual(t.cells[3].slice(3).map(x => x.text), ["사무관", "박라온", "raonpk0916@example.go.kr"])
     assert.ok(t.cells.every(row => row.length === 6))
   })
 
@@ -32,8 +32,8 @@ describe("OCR 연락처 열 가르기 (splitOcrContactColumns)", () => {
   it("꼴이 아닌 칸이 많으면 그대로", () => {
     const b = table([
       [c("구분"), c("내용")],
-      [c("1"), c("과장 임혜영 (044-215-2810)")],
-      [c("2"), c("주무관 송유찬 6chan@korea.kr")],
+      [c("1"), c("과장 홍가온 (044-000-0001)")],
+      [c("2"), c("주무관 김나래 6narae@example.go.kr")],
       [c("3"), c("세부 내용은 붙임 참조")],
     ])
     splitOcrContactColumns([b])

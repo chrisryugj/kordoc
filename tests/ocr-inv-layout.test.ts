@@ -81,7 +81,7 @@ const comma = (g: Gen) => g.int(1000, 9_999_999).toLocaleString("en-US")
 const sentence = (g: Gen) => `${g.times(6, () => g.word(4)).join(" ")}다`
 const TEXT: Record<string, (g: Gen, lines: number) => string> = {
   글: g => g.word(3), 빈칸: () => "", 수: comma, 문장: g => g.pick(["", "※ "]) + sentence(g),
-  연락처: g => `과장 ${g.word(3)} ${g.pick(["(044-215-2810)", "ab c@korea.kr"])}`,
+  연락처: g => `과장 ${g.word(3)} ${g.pick(["(044-000-0001)", "ab c@korea.kr"])}`,
   순위: g => `${g.word(3)}${g.pick(["", " "])}${comma(g)}${g.chance(0.2) ? "\n" + g.word(2) : ""}`,
   쌓임: (g, n) => g.times(n - (n > 4 && g.chance(0.2) ? 1 : 0), () => comma(g)).join("\n"),
   머리: (g, n) => g.times(n, () => g.word(2)).join(" "),
