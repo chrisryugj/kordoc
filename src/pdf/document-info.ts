@@ -40,12 +40,15 @@ export function isPreciseGapProducer(info: Record<string, string>): boolean {
   return [info.Producer, info.Creator].some(v => typeof v === "string" && /^\s*(?:microsoft: print to pdf|libreoffice)\b/i.test(v))
 }
 
-/** PDF 날짜 형식 (D:YYYYMMDDHHmmSS) → ISO 8601 변환 */
+/** PDF 날짜 형식 (D:YYYYMMDDHHmmSS[Z|±HH'mm']) → ISO 8601 변환 */
 function parsePdfDate(dateStr: string): string | undefined {
-  const m = dateStr.match(/D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?/)
+  const m = dateStr.match(
+    /D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(?:([Zz])|([+-])(\d{2})(?:'?(\d{2})'?)?)?/,
+  )
   if (!m) return undefined
-  const [, year, month = "01", day = "01", hour = "00", min = "00", sec = "00"] = m
-  return `${year}-${month}-${day}T${hour}:${min}:${sec}`
+  const [, year, month = "01", day = "01", hour = "00", min = "00", sec = "00", z, sign, tzH, tzM = "00"] = m
+  const tz = z ? "Z" : sign && tzH ? `${sign}${tzH}:${tzM}` : ""
+  return `${year}-${month}-${day}T${hour}:${min}:${sec}${tz}`
 }
 
 /** 메타데이터만 추출 (전체 파싱 없이) — MCP parse_metadata용 */
