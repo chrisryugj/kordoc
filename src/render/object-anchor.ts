@@ -24,6 +24,26 @@ export function paraVertOffset(pos: Element | null): number {
   return pos?.getAttribute("flowWithText") === "0" ? vo : Math.max(0, vo)
 }
 
+/** 글을 밀지 않는 문단 기준 개체(글 앞·글 뒤)인가 */
+export const isOverText = (el: Element): boolean =>
+  /^(IN_FRONT_OF_TEXT|BEHIND_TEXT)$/.test(el.getAttribute("textWrap") ?? "") && (findChildByLocalName(el, "pos")?.getAttribute("vertRelTo") ?? "PARA") === "PARA"
+
+/**
+ * 글을 밀지 않는 문단 기준 개체의 세로 기준(줄 vertpos 좌표): 개체 글자가 든 줄 k 의 위, 첫 줄이면 거기서 위 간격만큼 위(문단 영역 위 areaTop 까지).
+ * 그 줄이 위아래 배치 개체에 밀렸으면 쪽 영역 제한을 끈(flowWithText 0, free) 개체는 밀린 자리, 켠 개체는 밀리기 전 자리가 기준이다.
+ * 칸 안에서 제한을 끈 개체는 표 글자가 든 최상위 문단의 줄로 같은 셈을 한다.
+ * 한글 맥 12.30 화면: 위 간격 20pt 문단의 개체는 문단 영역 위, 둘째 줄 개체는 뒤에 글이 있어도 둘째 줄 위. 위아래 그림에 밀린 줄에서는 제한을 끈 개체만
+ * 밀린 줄 위고, 문단 안 차례는 상관없다
+ */
+export function overTextOrigin(m: ParaModel, k: number, areaTop: number | undefined, spaceBefore: number, free: boolean): number {
+  const v = m.segs[k].vertpos, prev = m.segs[k - 1]
+  // 새 쪽·새 단 첫 줄은 areaTop 이 앞 쪽·앞 단 끝이라 줄보다 아래다: 쓰지 않는다
+  const top = areaTop !== undefined && areaTop <= v ? areaTop : undefined
+  if (!prev) return free ? Math.max(top ?? 0, v - spaceBefore) : top ?? Math.max(0, v - spaceBefore)
+  const end = prev.vertpos + prev.textheight + (prev.spacing ?? 0)
+  return free || v < prev.vertpos ? v : Math.min(v, end)
+}
+
 /**
  * 앞에 놓인 개체 가운데 가로로 겹치는 것의 바닥 최댓값(없으면 init). 가로 범위가 같은 개체는 한 칸(바닥 최댓값)으로 모아, 같은 자리 개체가
  * 이어지는 문단(한 문단 떠 있는 표 1만6천 개)에서 개체 수의 제곱으로 늘지 않는다. 결과는 앞 개체를 모두 훑는 셈과 같다
@@ -262,7 +282,7 @@ export function anchorObject(o: ParaObj, ox: number, oy: number, baseV: number, 
     const origin = vrel === "PARA" && wrap === "SQUARE" ? paraStartV ?? baseV : baseV
     // 첫 줄 뒤 줄에 앵커한 어울림 개체는 그 줄 위 + 오프셋(위아래 배치의 나중 줄 앵커와 같다 — 같은 판 한컴 PDF: 여섯째 줄 24640 에 앵커한
     // vertOffset 2080 사진이 24640 + 2080, 문단 위 + 오프셋이면 20.5pt 위)
-    // 글 앞·글 뒤 개체도 같다(rhwp issue7482 margin1034 한컴 2020 PDF: 줄을 채운 표 뒤 빈칸이 간 둘째 줄에 앵커한 글 앞 결재 표가 앞 표 아래. 문단 위에 두어 앞 표를 덮었다)
+    // 글 앞·글 뒤 개체는 floatPlacer 가 overTextOrigin 으로 놓는다
     // 문단 끝(뒤 글 없음)에 앵커한 것만 그 줄 기준. 문단 중간 글자 앵커는 앵커 줄보다 위로 못 가지만, 첫 줄부터 앵커 줄만큼 좁게 저장된
     // 문단(anchorAt "top")은 문단 위 기준(같은 판 한컴 PDF: 둘째 줄 글자에 앵커한 vertOffset 0 사진이 첫 줄 자리)
     const later = vrel === "PARA" && anchorAt === "end" && anchorLineV !== undefined && anchorLineV > baseV
@@ -381,6 +401,12 @@ export function floatPlacer(p: Element, m: ParaModel, ox: number, oy: number, ar
       // 문단 중간 글자 앵커인데 첫 줄부터 앵커 줄만큼 좁게 저장됐으면 개체는 문단 위에 있다(같은 판 한컴 PDF: 둘째 줄 앵커 사진, 네 줄 모두 34602)
       lastInk >= o.index && !!anchorSeg && m.segs[0] !== anchorSeg &&
         Math.abs(m.segs[0].horzsize - anchorSeg.horzsize) <= 100 && anchorSeg.horzpos + anchorSeg.horzsize < aw - 1000 ? "top" : lastInk >= o.index ? "mid" : "end")
+    // rhwp issue7482 margin1034 한컴 2020 PDF: 줄을 채운 표 뒤 빈칸이 간 둘째 줄에 앵커한 글 앞 결재 표가 앞 표 아래
+    if (isOverText(o.el)) {
+      const k = Math.max(0, anchorK), page = segPages && segPages[k] !== segPages[0] ? segPages[k] : undefined
+      const pos = findChildByLocalName(o.el, "pos")
+      return { x, y: oy + overTextOrigin(m, k, flowTop, sbA, pos?.getAttribute("flowWithText") === "0") + num(findChildByLocalName(o.el, "outMargin"), "top") + paraVertOffset(pos), page }
+    }
     if (depth === 0 && tbFloats === 1 && !noInk && atParaTop(o, m, anchorLineV ?? baseV, anchorLineH, pTop, sbA, ctx.geom.BODY_H)) y = oy + pTop! + num(findChildByLocalName(o.el, "outMargin"), "top") + paraVertOffset(findChildByLocalName(o.el, "pos"))
     if (carried !== undefined) {
       y = oy + carried + num(findChildByLocalName(o.el, "outMargin"), "top") + paraVertOffset(findChildByLocalName(o.el, "pos"))

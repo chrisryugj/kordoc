@@ -7,8 +7,8 @@ const ns = 'xmlns:hh="http://www.hancom.co.kr/hwpml/2011/head" xmlns:hp="http://
 const head = `<hh:head ${ns}><hh:fontfaces><hh:fontface lang="HANGUL"><hh:font id="0" face="함초롬바탕" type="TTF"/></hh:fontface></hh:fontfaces>` +
   `<hh:charProperties><hh:charPr id="0" height="1000"><hh:fontRef hangul="0"/></hh:charPr></hh:charProperties>` +
   `<hh:paraProperties><hh:paraPr id="0"><hh:align horizontal="LEFT"/></hh:paraPr></hh:paraProperties></hh:head>`
-/** 저장 줄: [글자 자리, 세로 자리] 목록 */
-const segs = (...at: Array<[number, number]>) => `<hp:linesegarray>${at.map(([t, v]) => `<hp:lineseg textpos="${t}" vertpos="${v}" vertsize="1000" textheight="1000" baseline="850" spacing="600" horzpos="0" horzsize="19000"/>`).join("")}</hp:linesegarray>`
+/** 저장 줄: [글자 자리, 세로 자리, 줄 높이(기본 1000)] 목록 */
+const segs = (...at: Array<[number, number, number?]>) => `<hp:linesegarray>${at.map(([t, v, h = 1000]) => `<hp:lineseg textpos="${t}" vertpos="${v}" vertsize="${h}" textheight="${h}" baseline="${h * 0.85}" spacing="600" horzpos="0" horzsize="19000"/>`).join("")}</hp:linesegarray>`
 const para = (body: string, lines = "", attrs = "") => `<hp:p paraPrIDRef="0" ${attrs}><hp:run charPrIDRef="0">${body}</hp:run>${lines}</hp:p>`
 const t = (s: string) => `<hp:t>${s}</hp:t>`
 type Cell = { h: number; body: string }
@@ -62,11 +62,10 @@ describe("render: 같은 문단이나 앞 문단의 표와 겹쳐 그리던 떠 
     assert.deepEqual(r.at("둘째"), [[4, 850]])
   })
 
-  it("문단 끝 줄에 앵커한 글 앞 표는 그 줄 아래에 놓이고, 뒤에 글이 있으면 문단 위에서 잰다", async () => {
+  it("글 앞 표는 표 글자가 든 줄에서 잰다. 그 줄 뒤에 글이 있어도 같다", async () => {
     // 줄을 채운 글자처럼 놓은 표 10000 뒤의 빈칸이 둘째 줄 10600 으로 간다. 글 앞 표를 문단 위에 두어 앞 표를 덮었다
-    const doc = (after: string) => draw(newPage(tbl([row("앞표", 10000)], { inline: true }) + t("      ") + tbl([row("글앞", 5000)], { wrap: "IN_FRONT_OF_TEXT", vo: 700 }) + t(after), segs([0, 0], [10, 10600])))
-    assert.deepEqual((await doc("")).at("글앞"), [[2, 12150]])
-    assert.deepEqual((await doc("뒷글")).at("글앞"), [[2, 1550]])
+    const doc = (after: string) => draw(newPage(tbl([row("앞표", 10000)], { inline: true }) + t("      ") + tbl([row("글앞", 5000)], { wrap: "IN_FRONT_OF_TEXT", vo: 700 }) + t(after), segs([0, 0, 10000], [10, 10600])))
+    for (const after of ["", "뒷글"]) assert.deepEqual((await doc(after)).at("글앞"), [[2, 12150]], after || "뒤 글 없음")
   })
 
   it("앞 쪽에 이어지는 자리로 저장된 쪽 나누기 문단은 새 쪽 맨 위에서 시작하고, 제 표에 밀린 자리면 표가 맨 위다", async () => {

@@ -101,7 +101,7 @@ describe("문단 머리 폭", () => {
 describe("개요 번호", () => {
   const paraHead = (level: number, text: string, format = "DIGIT") => `<hh:paraHead start="1" level="${level}" align="LEFT" useInstWidth="0" autoIndent="1" widthAdjust="0" textOffsetType="PERCENT" textOffset="50" numFormat="${format}" charPrIDRef="4294967295">${text}</hh:paraHead>`
   const head = `<hh:head ${NS}><hh:fontfaces><hh:fontface lang="HANGUL"><hh:font id="0" face="함초롬바탕" type="TTF"/></hh:fontface><hh:fontface lang="LATIN"><hh:font id="0" face="함초롬바탕" type="TTF"/></hh:fontface></hh:fontfaces><hh:charProperties><hh:charPr id="0" height="1000"><hh:fontRef hangul="0" latin="0"/></hh:charPr></hh:charProperties>` +
-    `<hh:numberings><hh:numbering id="1">${paraHead(1, "^1.")}${paraHead(2, "^2)", "HANGUL_SYLLABLE")}</hh:numbering><hh:numbering id="2">${paraHead(1, "제^1장", "ROMAN_CAPITAL")}</hh:numbering></hh:numberings>` +
+    `<hh:numberings><hh:numbering id="1">${paraHead(1, "^1.")}${paraHead(2, "^2)", "HANGUL_SYLLABLE")}</hh:numbering><hh:numbering id="2">${paraHead(1, "제^1장", "ROMAN_CAPITAL")}</hh:numbering><hh:numbering id="3">${paraHead(1, "")}</hh:numbering></hh:numberings>` +
     `<hh:paraProperties>${[0, 1, 2].map(l => `<hh:paraPr id="${l}"><hh:align horizontal="LEFT"/><hh:heading type="OUTLINE" idRef="0" level="${l}"/><hh:breakSetting breakNonLatinWord="BREAK_WORD"/></hh:paraPr>`).join("")}</hh:paraProperties></hh:head>`
   async function texts(outline: string, levels: number[]) {
     const p = (pr: number, i: number) => `<hp:p paraPrIDRef="${pr}"><hp:run charPrIDRef="0">${i ? "" : `<hp:secPr${outline}><hp:pagePr width="30000" height="60000"><hp:margin left="1000" right="1000" top="1000" bottom="1000"/></hp:pagePr></hp:secPr>`}<hp:t>제목${i}</hp:t></hp:run></hp:p>`
@@ -114,6 +114,10 @@ describe("개요 번호", () => {
     const got = await texts(' outlineShapeIDRef="2"', [0, 0])
     assert.deepEqual(got.map(t => t[0]), ["제I장", "제목0", "제II장", "제목1"])
     assert.deepEqual(got.map(t => t[1]), [10, 40, 10, 40]) // 10pt 머리: 전각 2 + 번호 0.5em + 거리 0.5em = 30pt. 번호 길이와 상관없다
+  })
+  it("번호 형식이 빈 개요도 본문과의 거리만큼 들인다", async () => {
+    // rhwp issue3460 한컴 2024 PDF: 거리 50% 인 15pt 개요 문단이 왼쪽 여백에서 7.5pt 더 들어가 시작한다
+    assert.deepEqual(await texts(' outlineShapeIDRef="3"', [0, 0]), [["제목0", 15], ["제목1", 15]])
   })
   it("구역에 정의가 없으면 1번 정의고, 정의에 없는 수준은 머리 없이 그린다", async () => {
     const got = await texts("", [0, 1, 1, 0, 1, 2])

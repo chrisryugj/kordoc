@@ -17,7 +17,7 @@ import { planTableRows } from "./table-pages.js"
 import { flipSigns, mulAffine, renderingMatrix, rotatedBounds, shapeFrame, SHAPE_TAGS, type Affine, type RegionRotation } from "./shape-geometry.js"
 import { shapeSvg } from "./shape-draw.js"
 import { shadowReach } from "./pic-effects.js"
-import { anchorObject, floatPlacer } from "./object-anchor.js"
+import { anchorObject, floatPlacer, isOverText, overTextOrigin } from "./object-anchor.js"
 import { effectCopies, NO_SPREAD, partAttrs, partFamily, partRatio, partShift, partSize, textParts, type RunSpread, type TextPart } from "./text-run.js"
 import { puaMarkSvg } from "./pua-display.js"
 import { drawCompose } from "./compose-char.js"
@@ -53,8 +53,9 @@ export interface Ctx {
   }
   /** 최상위 문단의 문단 영역 위(앞 문단 끝, 새 쪽이면 0) — 첫 줄이 개체 아래로 밀려 저장된 문단의 개체 기준 */
   paraTops?: Map<Element, number>
-  /** 그리는 최상위 문단의 문단 영역 위(절대)·본문 왼쪽·폭 — 칸 안에서 쪽 영역 안으로 제한을 끈(flowWithText 0) 문단 기준 개체의 기준 */
-  escOrigin?: { x: number; y: number; w: number }
+  /** 그리는 최상위 문단의 문단 영역 위(절대)·본문 왼쪽·폭 — 칸 안에서 쪽 영역 안으로 제한을 끈(flowWithText 0) 문단 기준 개체의 기준.
+   *  over 는 그 가운데 글을 밀지 않는 개체의 기준 높이와 쪽(그리는 표 글자가 든 줄, overTextOrigin) */
+  escOrigin?: { x: number; y: number; w: number; over?: { y: number; page: number } }
   /** 다단 구역의 단 폭·간격 — 최상위 떠 있는 개체의 단(COLUMN·PARA) 기준을 앵커 줄의 단으로 잡는다 */
   cols?: { w: number; gap: number; xs?: number[]; ws?: number[] }
   /** 지역 좌표 다단 구역의 본문 — 쪽을 넘는 최상위 표는 다음 단으로 이어진다(단 수·폭·간격·본문 왼쪽) */
@@ -716,6 +717,12 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
   /** 떠 있는 개체 자리. 문단마다 한 번만 만든다 */
   let placeOf: ReturnType<typeof floatPlacer> | undefined
   for (const o of m.objs) {
+    if (depth === 0 && ctx.escOrigin) {
+      let k = 0
+      m.segs.forEach((sg, i) => { if (sg.textpos <= o.index) k = i })
+      const sb = m.paraPrId != null ? ctx.styles.paraGeom.get(m.paraPrId)?.spaceBefore ?? 0 : 0
+      ctx.escOrigin = { ...ctx.escOrigin, over: { y: oy + overTextOrigin(m, k, ctx.paraTops?.get(p), sb, true), page: segPages?.[k] ?? ctx.page } }
+    }
     if (o.inline) {
       let planIdx = 0
       for (let k = 0; k < plans.length; k++) {
@@ -745,8 +752,12 @@ export function drawPara(p: Element, ox: number, oy: number, areaW: number, ctx:
       // (한컴 PDF: 칸 문단의 vertOffset 10436 그림이 본문 위 + 104.4pt·본문 왼쪽, 표는 그 그림 아래로 밀린 줄에)
       const posE = findChildByLocalName(o.el, "pos")
       if (depth > 0 && ctx.escOrigin && posE?.getAttribute("flowWithText") === "0" && (posE.getAttribute("vertRelTo") ?? "PARA") === "PARA") {
-        const { x, y } = anchorObject(o, ctx.escOrigin.x, ctx.escOrigin.y, 0, ctx.escOrigin.w, ctx, undefined, 0)
+        const esc = ctx.escOrigin, over = isOverText(o.el) ? esc.over : undefined, cellPage = ctx.page
+        const { x, y } = anchorObject(o, esc.x, over?.y ?? esc.y, 0, esc.w, ctx, undefined, 0)
+        // 표가 쪽을 넘어가도 표 글자가 든 줄의 쪽에 그린다(한글 맥 12.30 화면: 두 쪽 표의 둘째 쪽 칸에 넣은 글 앞 그림이 첫 쪽 표 위에)
+        if (over) ctx.page = over.page
         drawObject(o, x, y, baseV, areaW, ctx, depth)
+        ctx.page = cellPage
         continue
       }
       const { x, y, page } = (placeOf ??= floatPlacer(p, m, ox, oy, areaW, ctx, depth, segPages))(o)

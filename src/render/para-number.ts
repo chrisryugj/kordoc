@@ -78,7 +78,8 @@ function numberOf(geom: RenderParaGeom, p: Element): { id: string; level: number
   return heads?.has(geom.outline.level) ? { id, level: geom.outline.level, heads } : undefined
 }
 
-/** 문단 하나의 머리. 번호 문단이면 그 수준 번호를 하나 늘린다. 머리가 없거나 찍을 글이 없으면 undefined */
+/** 문단 하나의 머리. 번호 문단이면 그 수준 번호를 하나 늘린다. 머리가 없으면 undefined.
+ *  형식 글이 빈 번호도 본문과의 거리는 차지한다(rhwp issue3460 한컴 2024 PDF: 왼쪽 여백 230 인 15pt 개요 문단이 거리 50% 만큼 더 들어간 980 에서 시작) */
 export function nextParaHead(counters: NumberCounters, geom: RenderParaGeom | undefined, p: Element): ParaHead | undefined {
   if (!geom) return undefined
   if (geom.bullet) return geom.bullet.image || geom.bullet.useInstWidth === false ? { ...geom.bullet, cells: geom.bullet.image ? 2 : cellsOf(geom.bullet.ch) } : geom.bullet
@@ -97,7 +98,7 @@ export function nextParaHead(counters: NumberCounters, geom: RenderParaGeom | un
     cells += cellsOf(n.slice(0, 1)) // 번호는 자릿수와 상관없이 한 글자 몫
     return n
   }).join("")
-  return ch ? { ...head, ch, ...(head.useInstWidth === false ? { cells } : {}), ...(ch.includes("•") ? { latinDot: true } : {}) } : undefined
+  return { ...head, ch, ...(head.useInstWidth === false ? { cells } : {}), ...(ch.includes("•") ? { latinDot: true } : {}) }
 }
 
 /**
