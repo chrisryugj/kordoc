@@ -164,16 +164,16 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.26.40](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.40)** · 2027-01-01
+Latest release: **[4.26.41](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.41)** · 2027-01-01
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.26.41 | **Seals are placed where the anchor text is drawn**, so a stamp no longer lands away from "(인)" in table-based forms. Generated official documents center picture captions and keep list numbering after a picture | Statutory forms with the seal on its anchor, out of 300: 0 → **300** |
 | 4.26.40 | **Fixes a 4.26.39 defect that turned touching digits in low-resolution scans into circled numbers ("620,139" became "6⑳,139"), and reads small one-character fractions as "1/2"**. Edit sessions can now change paragraphs and cells with forced line breaks, and paragraphs with links | Small fractions read correctly out of 72: 4 → **47** |
 | 4.26.39 | **A number right after a circled number in a scan is read on its own ("① 11 weeks" no longer becomes "111"), and PDF pages whose text is fine are no longer replaced with OCR text**. Neighbouring amounts in financial tables, DOCX button and symbol fields, and old WordArt text are read correctly too | Correct lines out of 600 with a number after a circled number: 188 → **490** |
 | 4.26.38 | **Edits now reach paragraphs and table cells that mix links, footnotes, text boxes or line breaks when a changed Markdown file is written back to the original**. Photo locations left in a document can be found and removed | Lines not written back after changing dates, times and amounts: HWP 51 of 3,339 → **9**, HWPX 29 of 7,622 → **11** |
 | 4.26.37 | **PDFs made from Hangul documents and Markdown now keep date lines, footnotes and alignment as written**. Lines starting with a date such as "2026. 7. 31." no longer turn into numbered lists, and HTML tags and Google Docs images in a draft are now converted properly in HWPX and PDF | Documents whose date lines became numbered lists, 117 of 4,044 → **2** |
 | 4.26.36 | **`patch` now accepts edits made to the default output and puts them back in place**. Fixed a bug that removed invisible layout tables and still reported success, and documents with tracked changes can now be filled and patched. Bold and underline are kept in paragraphs with line breaks | Documents whose table count changed after `patch`, 85 of 1,188 → **0** |
-| 4.26.35 | **PDFs made from documents (`blocksToPdf`) now include pictures and formulas, and wide tables are no longer cut off at the right edge** (contributed). Paper size, orientation and margin options take effect, and headings become bookmarks. Pictures in merged DOCX tables also show as pictures in Markdown | Source text printed in PDFs of 251 documents, 99.83% → **100%** |
 
 See the [changelog](CHANGELOG.md) for earlier releases and details.
 
