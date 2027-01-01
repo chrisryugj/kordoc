@@ -43,7 +43,7 @@ function withAmp<T>(mode: typeof amp, fn: () => T): T {
 
 /** 원문 글자 → LaTeX 글자. `#`·`%` 는 매개변수·주석(#106), `{`·`}` 는 묶음, `\` 는 명령 시작, `&` 는 칸 나눔이라 이스케이프.
  *  그대로 두면 "A\B" 가 없는 명령 \B, 짝 없는 "{" 가 수식 전체를 깨뜨렸다 */
-function literalLatex(s: string): string {
+export function literalLatex(s: string): string {
   return s.replace(/[#%{}&\\]/g, c => c === "\\" ? "\\backslash " : c === "&" ? (amp === "keep" ? "&" : amp === "drop" ? "" : "\\&") : "\\" + c)
 }
 
@@ -128,7 +128,7 @@ function onOffVal(v: string | null): boolean {
 }
 
 /** 괄호 문자 → LaTeX (좌/우) */
-function mapDelim(ch: string, isLeft: boolean): string {
+export function mapDelim(ch: string, isLeft: boolean): string {
   const l: Record<string, string> = {
     "(": "(", "[": "[", "{": "\\{", "⟨": "\\langle",
     "|": "|", "‖": "\\|", "⌊": "\\lfloor", "⌈": "\\lceil",

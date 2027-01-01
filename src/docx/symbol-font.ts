@@ -47,5 +47,26 @@ export function symbolText(text: string, ascii = false): string {
   return text.replace(ascii ? /[\u0021-\u007e\uf020-\uf0ff]/g : /[\uf020-\uf0ff]/g, c => symbolChar("Symbol", c.charCodeAt(0).toString(16)) || c)
 }
 
+const ANSI = new TextDecoder("windows-1252")
+
+/**
+ * SYMBOL 필드(ECMA-376 1부 §17.16.5.61)의 글자. 글자 번호는 10진수나 0x 16진수, 글꼴은 \f(없으면 그 실행의 글꼴 runFont)이고 표시부는
+ * 저장하지 않는다. \u 가 없는 0x80~0x9F 는 ANSI 자리다(150 = –). SYMBOL 이 아니거나 모르는 글자면 ""
+ */
+export function symbolFieldChar(instr: string, runFont: string | null): string {
+  const m = /^\s*SYMBOL\s+"?(0x[0-9a-f]{1,6}|\d{1,7})(?![0-9a-z])/i.exec(instr)
+  if (!m) return ""
+  const code = Number(m[1]), rest = instr.slice(m[0].length)
+  const named = /\\f\s*(?:"([^"]*)"|([^\s"\\]+))/i.exec(rest)
+  const font = named ? named[1] ?? named[2] : runFont
+  if (/\\j(?![a-z])/i.test(rest)) { // Windows-31J 부호
+    const bytes = code > 0xff ? [code >> 8 & 0xff, code & 0xff] : [code]
+    const text = code > 0xffff ? "" : new TextDecoder("shift_jis").decode(Uint8Array.from(bytes))
+    return text.includes("\ufffd") ? "" : text
+  }
+  const ansi = code >= 0x80 && code <= 0x9f && !/\\u(?![a-z])/i.test(rest) && !isSymbolFont(font) && !DINGBAT_FONT_RE.test(font ?? "")
+  return ansi ? ANSI.decode(Uint8Array.of(code)) : symbolChar(font, code.toString(16))
+}
+
 /** 글꼴 이름이 Symbol 인지 */
 export const isSymbolFont = (name: string | null | undefined): boolean => /^\s*symbol\s*$/i.test(name ?? "")

@@ -1,7 +1,8 @@
 /** DOCX 문단 인라인: 각주·미주, OMML 수식, 실행(w:r) 글, 하이퍼링크·필드 코드 (parser.ts 에서 나눔) */
 
 import { escapeLiteralTags, wrapScript, tidyScriptTags, type ScriptKind } from "../script-tags.js"
-import { symbolChar } from "./symbol-font.js"
+import { symbolChar, symbolFieldChar } from "./symbol-font.js"
+import { eqFieldValue } from "./eq-field.js"
 import type { ParseWarning } from "../types.js"
 import { sanitizeHref, escapeLinkLabel } from "../utils.js"
 import { escapeLiteralDollar } from "../table/builder.js"
@@ -273,6 +274,18 @@ export function formFieldValue(fldChar: Element): string {
   return entry ? getAttr(entry, "val") ?? "" : ""
 }
 
+const escapeText = (text: string): string => escapeLiteralTags(escapeLiteralDollar(text))
+
+/** 결과를 저장하지 않고 화면에서 셈하는 필드(EQ·SYMBOL)의 값: out 은 본문에 낼 글, raw 는 이스케이프 전 글(수식이면 없음) */
+function computedField(instr: string, el: Element | undefined): { out: string; raw?: string } | undefined {
+  const eq = eqFieldValue(instr)
+  if (eq) return "latex" in eq ? { out: mathSpan(eq.latex) } : { out: wrapScript(escapeText(eq.text), eq.script), raw: eq.text }
+  const run = el?.parentNode as Element | undefined
+  const fonts = run && getChildElements(run, "rPr").flatMap(pr => getChildElements(pr, "rFonts"))[0]
+  const raw = symbolFieldChar(instr, fonts ? getAttr(fonts, "ascii") : null)
+  return raw ? { out: escapeText(raw), raw } : undefined
+}
+
 /** 양식 필드의 시작 표지와 그 값(이스케이프 전 글) */
 type FormValue = [mark: Element, value: string]
 
@@ -290,7 +303,7 @@ interface InlineResult {
  * - `w:fldSimple`(instr="HYPERLINK ...") → `[text](url)`
  * - 일반 `w:r` → 텍스트(+ bold/italic/각주)
  * 하나의 문단에 링크가 여러 개 있어도 각각 보존한다(문단당 1개 href 붕괴 수정).
- * shownForms 를 주면 글에 나온 체크 상자·목록 상자 값은 필드 시작 표지별로, 단추 필드의 글은 w:instrText 별로 담는다(메모 자리 세기, comments.ts).
+ * shownForms 를 주면 글에 나온 체크 상자·목록 상자 값은 필드 시작 표지별로, 단추 필드·EQ·SYMBOL 의 글은 w:instrText 별로 담는다(메모 자리 세기, comments.ts).
  */
 export function collectInline(
   p: Element,
@@ -330,7 +343,7 @@ export function collectInline(
   let pieces: FieldPiece[] = []
   let fieldHidden = false
   const addNested = (text: string) => { nestedText = (nestedText ?? "") + text; if (text) pieces.push({ text }) }
-  const formText = (value: string): string => escapeLiteralTags(escapeLiteralDollar(value))
+  const formText = escapeText
   const flushField = () => {
     if (!fieldActive) return
     const button = fieldStage === "instr" && !fieldHidden ? buttonPieces(pieces) : undefined
@@ -346,7 +359,11 @@ export function collectInline(
       parts.push(nestedText)
       for (const form of nestedForms) shownForms?.set(...form)
     }
-    if (fieldDisplay && !PAGE_FIELD_RE.test(fieldInstr)) {
+    const computed = !button && !fieldDisplay && !fieldHidden && nestedText === null ? computedField(fieldInstr, pieces[0]?.el) : undefined
+    if (computed) {
+      parts.push(computed.out)
+      if (computed.raw && pieces[0]?.el) shownForms?.set(pieces[0].el, computed.raw)
+    } else if (fieldDisplay && !PAGE_FIELD_RE.test(fieldInstr)) {
       const url = fieldUrlFromInstr(fieldInstr)
       parts.push(url ? makeLink(fieldDisplay, url) : fieldDisplay)
     } else if (fieldForm) {
@@ -405,8 +422,10 @@ export function collectInline(
       const runs = inlineRuns(el)
       runs.forEach(addNotes)
       const t = runs.map(r => extractRun(r).text).join("")
-      const shown = t || runs.length ? undefined : buttonPieces([{ text: getAttr(el, "instr") ?? "", el }])?.[0]
-      if (shown && !fieldActive) { parts.push(formText(shown)); continue }
+      const code = getAttr(el, "instr") ?? ""
+      const button = t || runs.length || fieldActive ? undefined : buttonPieces([{ text: code, el }])?.[0]
+      const shown = button ? formText(button) : t || runs.length || fieldActive ? undefined : computedField(code, undefined)?.out
+      if (shown) { parts.push(shown); continue }
       if (!t || PAGE_FIELD_RE.test(getAttr(el, "instr") ?? "")) continue
       if (fieldActive && fieldStage === "instr") { addNested(t); continue }
       const url = fieldUrlFromInstr(getAttr(el, "instr") ?? "")
