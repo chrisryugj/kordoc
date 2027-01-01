@@ -51,6 +51,49 @@ test("나. 법령 코드·행정 코드·문장부호 앞 공백 정리는 그�
   assert.equal(stripLawCodes("값은 0 .5 이다"), "값은 0 .5 이다")
 })
 
+test("나. 문장에 쓴 이름·날짜는 내부 식별자로 지우지 않는다", () => {
+  for (const s of [
+    "모델 DT_ABC 를 함께 발주함", "장비 DT_1234 를 함께 발주함", "장비 DT_1234, DT_5678 을 발주함", "통계표 DT_1YL21161을 내려받아 정리", "DT_12 는 시제품",
+    "개인정보 보호법(20260315) 개정", "주요 기능은 문서 검색, MCP 호출, 보고서 작성", "통계표 `DT_1YL21161`, 법 이름 `○○법(282791)`",
+  ]) {
+    const removed: string[] = []
+    assert.equal(stripLawCodes(s, removed), s)
+    assert.deepEqual(removed, [], s)
+  }
+})
+
+test("나. 출처에 적은 통계표 번호를 지울 때 괄호 짝과 함께 든 글은 남기고, 지운 글을 알려 준다", () => {
+  for (const [md, want, gone] of [
+    ["출처: KOSIS 1인가구비율 DT_1YL21161", "출처: KOSIS 1인가구비율", ["DT_1YL21161"]],
+    ["통계청(인구총조사, DT_1IN1502)", "통계청(인구총조사)", ["DT_1IN1502"]],
+    ["인구총조사(DT_1IN1502, 2024년)", "인구총조사(2024년)", ["DT_1IN1502"]],
+    ["주민등록인구(DT_1B04005) 기준", "주민등록인구 기준", ["(DT_1B04005)"]],
+    ["인구 통계(DT_1B04005, DT_BA102) 기준", "인구 통계 기준", ["(DT_1B04005, DT_BA102)"]],
+    ["출처: 통계청 DT_106N_03_0200045 (2025년), 통계 MCP 조회", "출처: 통계청 (2025년)", ["DT_106N_03_0200045", "통계 MCP 조회"]],
+    ["민법(123456)과 화양동(법정동코드 11215-10700)", "민법과 화양동", ["(123456)", "(법정동코드 11215-10700)"]],
+  ] as [string, string, string[]][]) {
+    const removed: string[] = []
+    assert.equal(stripLawCodes(md, removed), want)
+    assert.deepEqual(removed, gone, md)
+  }
+})
+
+test("나. 지운 식별자는 생성 경고 한 줄로 알린다. 붙임 줄은 지우지 않으므로 세지 않는다", async () => {
+  const warningsOf = async (md: string, options: Parameters<typeof markdownToHwpx>[1]) => {
+    const warnings: string[] = []
+    await markdownToHwpx(md, { ...options, warnings })
+    return warnings.filter((w) => w.includes("내부 식별자"))
+  }
+  const md = "# 제목\n\n- 도로교통법(282791) 개정\n- 출처: KOSIS DT_1YL21161\n\n붙임  민법(123456) 개정안 1부.\n"
+  const template = new Uint8Array(await markdownToHwpx("# 견본\n\n□ 견본 항목\n\nㅇ 견본 세부\n", { gongmun: { preset: "서울방침" } }))
+  for (const options of [{ gongmun: { preset: "report" } }, { gongmun: { preset: "official" } }, { template }] as Parameters<typeof markdownToHwpx>[1][]) {
+    const found = await warningsOf(md, options)
+    assert.equal(found.length, 1, JSON.stringify(found))
+    assert.match(found[0], /2곳을 뺐습니다: "\(282791\)", "DT_1YL21161"\./)
+    assert.deepEqual(await warningsOf("# 제목\n\n- 모델 DT_ABC 를 함께 발주함\n", options), [])
+  }
+})
+
 test("라. 마지막 줄의 굵은 끝 표시(**끝.**)도 끝 표시로 보고 더 붙이지 않는다", async () => {
   for (const md of ["# 제목\n\n- 항목 하나\n- 마지막 항목입니다.  **끝.**\n", "# 제목\n\n- 항목 하나\n- **마지막 항목입니다. 끝.**\n", "# 제목\n\n- 항목 하나\n- 마지막 항목입니다. __끝.__\n"]) {
     const out = await paras(md)

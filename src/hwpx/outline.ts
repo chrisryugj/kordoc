@@ -67,27 +67,45 @@ const LAW_CODE_RE = /(?<!\s)\s*\((\d{5,8})\)/g
  */
 const LAW_NAME_END = /(?:[」』]|(?<![가-힣])(?:민법|형법|상법|헌법|법률)|[가-힣]{2}(?:법률|법|령|규칙|조례|규정|고시|훈령|예규|지침)[」』]?)$/
 
+/** "개인정보 보호법(20260315)" 의 여덟 자리 날짜. 법령 코드가 아니라 본문이다 */
+const DATE8_RE = /^(?:19|20)\d\d(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])$/
+
+/** KOSIS 통계표 번호("DT_1YL21161"·"DT_106N_03_0200045"·"DT_BA102")와 그 나열. 숫자가 든 네 글자 이상만이다: "DT_ABC" 는 본문이다 */
+const STAT_ID = "DT_(?=[A-Z_]*\\d)[A-Z0-9_]{4,}\\b"
+const STAT_IDS = `${STAT_ID}(?:\\s*[,，·/]\\s*${STAT_ID})*(?!\\s*[,，·/]\\s*DT_)`
+/**
+ * 괄호 안이나 구절 끝에 적은 통계표 번호: "장비 DT_1234 를 발주함"·"DT_1YL21161을 내려받아" 처럼 문장에 쓴 이름은 본문이다.
+ * 차례로 번호만 든 괄호, 괄호 첫머리의 번호(뒤 쉼표까지), 구절 끝의 번호(앞 쉼표까지). 다른 글이 함께 든 괄호("(인구총조사, DT_1IN1502)")는 남긴다
+ */
+const STAT_ID_RE = new RegExp([
+  `(?<!\\s)\\s*\\(\\s*${STAT_IDS}\\s*\\)`,
+  `(?<=\\()\\s*${STAT_IDS}\\s*[,，]\\s*`,
+  `(?<!\\s)[,，]?\\s*\\b${STAT_IDS}(?=\\s*(?:[(),，.;·/」』\\]]|$))`,
+].join("|"), "gm")
+
 /** 인라인 코드·링크(그림): stripLawCodes 가 손대지 않는 구간 */
 const CODE_OR_LINK_RE = new RegExp("`[^`]+`|!?\\[[^[\\]]*\\]\\(" + LINK_DEST + "\\)", "g")
 
 /**
  * 공문에 남으면 안 되는 내부 식별자·도구 흔적: 법령 코드 "(282791)", KOSIS 표 ID "DT_1YL21161",
- * "(법정동코드 11215-10700)", "…, 통계 MCP 조회"류 도구 언급. 출처는 기관·자료명만 남긴다.
+ * "(법정동코드 11215-10700)", "…, 통계 MCP 조회"류 도구 언급. 출처는 기관·자료명만 남긴다. 지운 글은 removed 에 담아 경고로 알린다
  */
-export function stripLawCodes(text: string): string {
+export function stripLawCodes(text: string, removed: string[] = []): string {
+  const drop = (m: string): string => { removed.push(m.trim().replace(/^[,，]\s*|\s*[,，]$/g, "")); return "" }
   // 인라인 코드·링크 안 글은 그대로 둔다: 쉼표·마침표 앞 공백 지우기가 `cp a .` 를 `cp a.` 로 바꿨다
   const kept: string[] = []
   const masked = text.replace(/\x01/g, "").replace(CODE_OR_LINK_RE, (m) => `\x01${kept.push(m) - 1}\x01`)
   return masked
-    .replace(LAW_CODE_RE, (m: string, _code: string, at: number, s: string) => (LAW_NAME_END.test(s.slice(Math.max(0, at - 40), at)) ? "" : m))
+    .replace(LAW_CODE_RE, (m: string, code: string, at: number, s: string) => (LAW_NAME_END.test(s.slice(Math.max(0, at - 40), at)) && !DATE8_RE.test(code) ? drop(m) : m))
     // 공백으로 시작하는 꼴은 공백 묶음 첫 자리에서만 잰다(?<!\s): 묶음 가운데 자리마다 끝까지 다시 훑어 공백 2만 칸에 0.8초였다
-    .replace(/(?<!\s)[,，]?\s*\(?\bDT_[A-Z0-9_]+\)?/g, "")
+    .replace(STAT_ID_RE, drop)
     // 행정 구역 코드만: "업종(코드 56211)" 같은 본문 코드는 둔다
-    .replace(/(?<!\s)\s*\((?:법정동|행정동|시군구|지역)\s*코드\s*[\d-]+\)/g, "")
-    // 도구 흔적은 쉼표 뒤 "○○ MCP 조회"로 끝나는 꼴과 괄호 "(○○ MCP 조회)"만 — 본문의 "공개 MCP 서버" 같은 낱말은 남긴다
+    .replace(/(?<!\s)\s*\((?:법정동|행정동|시군구|지역)\s*코드\s*[\d-]+\)/g, drop)
+    // 도구 흔적은 쉼표 뒤 "○○ MCP 조회"로 끝나는 꼴과 괄호 "(○○ MCP 조회)"만 — 본문의 "공개 MCP 서버" 같은 낱말은 남긴다.
+    // 도구 이름 없이 쉼표로 늘어놓은 "문서 검색, MCP 호출, 보고서 작성" 은 본문이다
     // 낱말 앞뒤 공백은 낱말이 있을 때만(\s*[…]*\s* 는 긴 공백을 두 몫으로 나누는 길이 제곱이었다)
-    .replace(/[,，]\s*(?:[가-힣A-Za-z·]+\s*)?MCP\s*(?:조회|호출|응답)(?=\s*(?:[),，.;]|$))/gm, "")
-    .replace(/(?<!\s)\s*\(\s*(?:[가-힣A-Za-z·]+\s*)?MCP\s*(?:조회|호출|응답)\s*\)/g, "")
+    .replace(/[,，]\s*[가-힣A-Za-z·]+\s*MCP\s*(?:조회|호출|응답)(?=\s*(?:[),，.;]|$))/gm, drop)
+    .replace(/(?<!\s)\s*\(\s*(?:[가-힣A-Za-z·]+\s*)?MCP\s*(?:조회|호출|응답)\s*\)/g, drop)
     // 쉼표·문장 끝 마침표 앞 공백만 지운다. 소수 ".5"·확장자 ".hwpx"·도메인 ".go.kr" 앞 띄어쓰기는 본문이다
     .replace(/(?<!\s)\s+(?=[,，]|\.(?=\s|$|[)\]」』’”'"]))/g, "")
     .replace(/[,，]\s*$/g, "")
@@ -95,6 +113,13 @@ export function stripLawCodes(text: string): string {
     .replace(/ {2,}(?![*_~]*끝\s*\.)/g, " ")
     .trim()
     .replace(/\x01(\d+)\x01/g, (_, k: string) => kept[+k])
+}
+
+/** 지운 식별자 경고(없으면 빈 목록). 백틱 안 글은 지우지 않는다 */
+export function removedCodesWarning(removed: string[]): string[] {
+  const shown = [...new Set(removed)]
+  if (!shown.length) return []
+  return [`공문에 쓰지 않는 내부 식별자로 보고 ${removed.length}곳을 뺐습니다: ${shown.slice(0, 5).map((s) => `"${s.slice(0, 40)}"`).join(", ")}${shown.length > 5 ? ` 외 ${shown.length - 5}가지` : ""}. 필요한 글이면 원고에서 백틱(\`)으로 감싸세요`]
 }
 
 export function legalMarkerDepth(marker: string): number {
@@ -184,6 +209,8 @@ export interface Outline {
   chapters: number
   /** 8단계보다 깊어 8단계로 맞춘 목록 항목 수 */
   overDepth: number
+  /** stripLawCodes 가 지운 글 */
+  removed: string[]
 }
 
 export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
@@ -195,6 +222,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
   let seenBody = false    // 제목·요약 이후 본문(항목·장) 시작 여부
   let hasBoxMarkers = false
   let overDepth = 0
+  const removed: string[] = []
 
   /**
    * 업무보고(headingFrames): 부호 없는 마크다운 리스트는 직전 명시 부호 항목의 한 단계 아래에서 시작한다
@@ -227,7 +255,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
     switch (b.type) {
       case "heading": {
         const lvl = b.level ?? 1
-        const raw = stripLawCodes((b.text ?? "").trim())
+        const raw = stripLawCodes((b.text ?? "").trim(), removed)
         if (lvl === 1 && title === null && opts.consumeTitle) { title = stripTitleBullet(raw) || raw; break }
         if (lvl <= 2) {
           const label = leadsWithDate(raw) ? undefined : CHAPTER_LABEL_RE.exec(raw)?.[1]
@@ -253,7 +281,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         break
       }
       case "list_item": {
-        const text = stripLawCodes((b.text ?? "").trim())
+        const text = stripLawCodes((b.text ?? "").trim(), removed)
         const lm = parseLeadingMarker(text, keep, hangul)
         if (opts.callouts && /^⇒/.test(text)) { nodes.push({ kind: "callout", box: "conclusion", text }); seenBody = true; break }
         if (SOURCE_RE.test(lm.kind === "box" || lm.kind === "legal" ? lm.rest : text)) { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text: lm.kind ? lm.rest : text }); break }
@@ -289,10 +317,12 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
       }
       case "paragraph": {
         // 줄 전체를 굵게로 감싼 붙임("**붙임 운영기준 1부.  끝.**") — 붙임 서식이 굵기를 정한다
-        const text = stripLawCodes((b.text ?? "").trim()).replace(/^\*\*(붙\s*임[^*]*)\*\*$/, "$1")
+        const before = removed.length
+        const text = stripLawCodes((b.text ?? "").trim(), removed).replace(/^\*\*(붙\s*임[^*]*)\*\*$/, "$1")
         if (!text) break
         // 붙임 블록 둘째 줄부터: 들여 쓰지 않은 "2. 예산서 1부." 도 붙임 줄이다(선행 공백만 보면 본문 2. 항목으로 다시 읽혔다)
         if (BUNIM_RE.test(text) || (nodes.length && nodes[nodes.length - 1].kind === "attach" && (b.bunim || /^\s/.test(b.text ?? "")))) {
+          removed.length = before // 붙임 줄은 원고 글 그대로 쓴다
           nodes.push({ kind: "attach", text: b.text ?? "" }); break
         }
         const ctr = /^<center>([\s\S]*)<\/center>$/i.exec(text)
@@ -320,7 +350,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         break
       }
       case "blockquote": {
-        const lines = stripLawCodes(b.text ?? "").split("\n").map((l) => l.trim()).filter(Boolean)
+        const lines = stripLawCodes(b.text ?? "", removed).split("\n").map((l) => l.trim()).filter(Boolean)
         if (!lines.length) break
         // 요약박스는 줄 경계 보존(3줄 개조식 요약), 참고는 한 문단. quoteBox(업무보고)는 위치 무관 전부 박스
         if (opts.quoteBox || (opts.summaryFromQuote && !seenBody)) nodes.push({ kind: "summary", text: lines.join("\n") })
@@ -333,5 +363,5 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         seenBody = true
     }
   }
-  return { title, nodes, hasBoxMarkers, numbered: !!ranks, chapters, overDepth }
+  return { title, nodes, hasBoxMarkers, numbered: !!ranks, chapters, overDepth, removed }
 }
