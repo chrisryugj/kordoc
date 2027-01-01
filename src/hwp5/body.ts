@@ -297,7 +297,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
     : null
   if (ps && ps.headType > 0) {
     if (ps.headType === 1) {
-      // 개요 — paraLevel 0-6 → heading 1-6 (개요 7수준은 H6로 클램프). 목차 항목은 개요 문단 모양을 빌려도 제목이 아니다
+      // 개요 — paraLevel 0-9 → heading 1-6 (개요 7수준 아래는 H6로 클램프). 목차 항목은 개요 문단 모양을 빌려도 제목이 아니다
       if (!toc.tocEntry) headingLevel = Math.min(ps.paraLevel + 1, 6)
     }
     if (ps.headType === 1 || ps.headType === 2) {
@@ -306,7 +306,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
       const numbering = nid >= 1 ? ctx.docInfo?.numberings[nid - 1] : undefined
       if (numbering) {
         const counters = ctx.doc.numbering.advance(nid, ps.paraLevel)
-        const fmt = numbering.levelFormats[Math.min(ps.paraLevel, 6)]
+        const fmt = numbering.levelFormats[ps.paraLevel]
         if (fmt) {
           const headText = expandNumberingFormat(fmt, counters, numbering)
           if (headText) headMarker = headText

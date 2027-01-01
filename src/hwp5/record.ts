@@ -238,9 +238,9 @@ export interface HwpBinDataItem {
   extension: string
 }
 
-/** DocInfo NUMBERING — 문단 번호 정의 (7수준) */
+/** DocInfo NUMBERING — 문단 번호 정의 (7수준, 한/글 5.1 꼴은 10수준) */
 export interface HwpNumbering {
-  /** 수준별(0-6) 번호 형식 문자열 (예: "^1.") — ^N은 N수준 번호로 치환 */
+  /** 수준별(0부터) 번호 형식 문자열 (예: "^1.") — ^N은 N수준 번호로 치환 */
   levelFormats: string[]
   /** 수준별 번호 모양 코드 (HWP 표 43: 0=숫자, 1=원숫자, 8=가나다, 12=일이삼, 13=一二三 등) */
   numberFormats: number[]
@@ -347,12 +347,12 @@ export function parseDocInfo(records: HwpRecord[]): HwpDocInfo {
     }
 
     // PARA_SHAPE — 문단 모양 (rhwp doc_info.rs parse_para_shape)
-    // attr1(u32@0) 비트 팩: bits 23-24 = 머리 종류, bits 25-27 = 문단 수준
+    // attr1(u32@0) 비트 팩: bits 23-24 = 머리 종류, bits 25-27 = 문단 수준(3비트라 8~10수준도 6 으로 적힌다. 진짜 수준은 u32@54)
     // numberingId: u16@30 (attr1 4 + 여백/간격 i32*6 = 24 + tabDefId 2 → offset 30)
     if (rec.tagId === TAG_DOC_PARA_SHAPE && rec.data.length >= 4) {
       const attr1 = rec.data.readUInt32LE(0)
       const headType = (attr1 >>> 23) & 0x03
-      const paraLevel = (attr1 >>> 25) & 0x07
+      const paraLevel = Math.max((attr1 >>> 25) & 0x07, rec.data.length >= 58 ? Math.min(rec.data.readUInt32LE(54), 9) : 0)
       const numberingId = rec.data.length >= 32 ? rec.data.readUInt16LE(30) : 0
       const spaceBefore = rec.data.length >= 20 ? rec.data.readInt32LE(16) : 0
       const checked = rec.data.length >= 46 && (rec.data.readUInt32LE(42) & 0x80) !== 0
@@ -380,21 +380,22 @@ export function parseDocInfo(records: HwpRecord[]): HwpDocInfo {
       const numberFormats: number[] = []
       const startNumbers: number[] = [1, 1, 1, 1, 1, 1, 1]
       let offset = 0
-      for (let level = 0; level < 7; level++) {
+      const readLevel = (): void => {
         if (offset + 12 > rec.data.length) {
           levelFormats.push("")
           numberFormats.push(0)
-          continue
+          return
         }
-        // 문단 머리 정보(12B): attr(u32) + widthAdjust(i16) + textDistance(i16) + charShapeId(u32)
+        // 문단 머리 정보(12B): attr(u32) + widthAdjust(i16) + textDistance(i16) + charShapeId(u32). 번호 모양(표 43)은 0~16 이라 5비트
         const attr = rec.data.readUInt32LE(offset)
-        numberFormats.push((attr >>> 5) & 0x0f)
+        numberFormats.push((attr >>> 5) & 0x1f)
         offset += 12
         // 번호 형식 문자열 (가변)
         const { value, next } = readHwpString(rec.data, offset)
         levelFormats.push(value)
         offset = next
       }
+      for (let level = 0; level < 7; level++) readLevel()
       // 시작 번호 (u16) + 수준별 시작 번호 (5.0.2.5+, u32×7). 5.0.2.5 미만 레코드는 시작 번호에서 끝나고,
       // 한/글은 그 값을 1수준 시작 번호로만 쓰고 2수준 아래는 1부터 센다 (rhwp #10073, 한컴 2020 인쇄로 확인)
       let baseStart = 1
@@ -409,6 +410,11 @@ export function parseDocInfo(records: HwpRecord[]): HwpDocInfo {
         } else {
           startNumbers[level] = level === 0 ? baseStart : 1
         }
+      }
+      // 8~10수준: 머리 정보·형식 문자열 셋 뒤에 시작 번호 셋 (to-hwpx/header.ts numbering 과 같은 해독). 없는 판은 형식 없는 수준
+      if (rec.data.length - offset >= 3 * 14 + 12) {
+        for (let level = 7; level < 10; level++) readLevel()
+        for (let level = 7; level < 10; level++, offset += 4) startNumbers[level] = offset + 4 <= rec.data.length ? rec.data.readUInt32LE(offset) || 1 : 1
       }
       numberings.push({ levelFormats, numberFormats, startNumbers })
     }

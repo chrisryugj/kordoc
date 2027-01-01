@@ -225,7 +225,7 @@ function tabPr(r: Rec, id: number): string {
 function paraHeadAttrs(c: Cur): Array<[string, string | number]> {
   const a = c.u32(), widthAdjust = c.i16(), textOffset = c.i16(), charShape = c.u32()
   return [["align", pick(HEAD_ALIGNS, bits(a, 0, 2))], ["useInstWidth", bit(a, 2)], ["autoIndent", bit(a, 3)], ["widthAdjust", widthAdjust],
-    ["textOffsetType", bit(a, 4) ? "HWPUNIT" : "PERCENT"], ["textOffset", textOffset], ["numFormat", pick(NUM_FORMATS, bits(a, 5, 4))],
+    ["textOffsetType", bit(a, 4) ? "HWPUNIT" : "PERCENT"], ["textOffset", textOffset], ["numFormat", pick(NUM_FORMATS, bits(a, 5, 5))],
     ["charPrIDRef", charShape], ["checkable", bit(a, 5)]]
 }
 
@@ -278,7 +278,8 @@ function paraPr(r: Rec, id: number): string {
   const spacing = hasNew ? c.u32() : oldSpacing
   const spType = hasNew ? bits(a3, 0, 5) : bits(a1, 0, 2)
   // 제목 수준 전체 값(0~9) — 3비트 칸(bits 25-27)은 7 이상을 못 담는다. 8수준 이상은 한글 2016 문단 이름공간 갈래에만 적는다
-  const level = r.data.length >= 58 ? c.u32() : bits(a1, 25, 3)
+  // 끝 값이 0 인데 3비트 칸에 수준이 든 파일(한글이 아닌 도구)이 있어 큰 쪽을 쓴다 (파서 record.ts 와 같다)
+  const level = Math.max(bits(a1, 25, 3), r.data.length >= 58 ? Math.min(c.u32(), 9) : 0)
   const headType = pick(HEADING_TYPES, bits(a1, 23, 2))
   const heading = level >= 7
     ? `<hp:switch><hp:case hp:required-namespace="http://www.hancom.co.kr/hwpml/2016/paragraph">${el("hh:heading", [["type", headType], ["idRef", headId], ["level", level]])}</hp:case>`

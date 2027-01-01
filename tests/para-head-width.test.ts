@@ -57,6 +57,10 @@ describe("문단 머리 폭", () => {
     assert.equal(paraHeadWidth(numberHead("0^1"), char(1200)).w, 1800)
     assert.equal(paraHeadWidth(numberHead("^1.", {}, 25), char(1000, { ratio: 98 })).w, 1500)
   })
+  it("10수준 번호(^10)는 1수준 번호와 0 으로 읽지 않는다", () => {
+    const heads = new Map([[1, { text: "^1", format: "DIGIT", start: 1, ...LOOK }], [10, { text: "(^10)", format: "DIGIT", start: 3, ...LOOK }]])
+    assert.equal(nextParaHead(new Map(), { ...DEFAULT_PARA_GEOM, number: { id: "1", level: 10, heads } }, para)!.ch, "(3)")
+  })
   it("실제 폭은 장평·자간을 따르고 마지막 글자 뒤에는 자간을 두지 않는다", () => {
     const w = (text: string, st: RenderCharStyle) => paraHeadWidth(numberHead(text, { useInstWidth: true, offset: 0 }), st).w
     // 한컴 PDF: 함초롬돋움 진하게 95%·−5% "1." 이 0.753em, 돋움 자간 −10% "2." 이 0.894em

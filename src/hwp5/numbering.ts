@@ -10,10 +10,13 @@ import {
   hangulOrdinal, circledNumber, circledHangul, romanNumeral, cycleTable, tableOrDigits, CIRCLED_HANJA_DIGITS, GAPEUL_HANGUL, GAPEUL_HANJA,
 } from "../shared/numbering.js"
 
-// ─── 7수준 카운터 상태기계 ───────────────────────────
+// ─── 수준별 카운터 상태기계 ───────────────────────────
+
+/** 문단 수준 수 (개요·번호 1~10수준) */
+const LEVELS = 10
 
 /**
- * 문단 번호 카운터 (수준별 1-7).
+ * 문단 번호 카운터 (1~10수준).
  * HWP 동작:
  *  - 같은 numberingId 연속 = "앞 번호 이어" (카운터 유지)
  *  - 다른 id (히스토리 있음) = "이전 번호 이어" (히스토리 복원)
@@ -21,12 +24,12 @@ import {
  */
 export class NumberingState {
   private currentId = 0
-  private counters: number[] = [0, 0, 0, 0, 0, 0, 0]
+  private counters: number[] = Array(LEVELS).fill(0)
   private history = new Map<number, number[]>()
 
   /** 번호 문단 처리: 카운터 갱신 후 수준별 카운터 스냅샷 반환 */
   advance(numberingId: number, level: number): number[] {
-    const lv = Math.min(Math.max(level, 0), 6)
+    const lv = Math.min(Math.max(level, 0), LEVELS - 1)
 
     if (this.currentId !== numberingId) {
       if (this.currentId !== 0) this.history.set(this.currentId, [...this.counters])
@@ -35,14 +38,14 @@ export class NumberingState {
         this.counters = [...saved]
       } else {
         const prev = this.counters
-        this.counters = [0, 0, 0, 0, 0, 0, 0]
+        this.counters = Array(LEVELS).fill(0)
         for (let i = 0; i < lv; i++) this.counters[i] = prev[i]
       }
       this.currentId = numberingId
     }
 
     this.counters[lv]++
-    for (let i = lv + 1; i < 7; i++) this.counters[i] = 0
+    for (let i = lv + 1; i < LEVELS; i++) this.counters[i] = 0
     return [...this.counters]
   }
 }
@@ -209,7 +212,7 @@ export function expandLevelPath(format: string, level: number): string {
 }
 
 /**
- * 번호 형식 문자열의 `^1`~`^7` 제어코드를 실제 번호로 치환.
+ * 번호 형식 문자열의 `^1`~`^10` 제어코드를 실제 번호로 치환.
  * (rhwp expand_numbering_format 포팅 — 시작번호 보정: counter>0이면 (start-1)+counter)
  */
 export function expandNumberingFormat(formatStr: string, counters: number[], numbering: HwpNumbering): string {
@@ -219,14 +222,14 @@ export function expandNumberingFormat(formatStr: string, counters: number[], num
   let i = 0
   while (i < formatStr.length) {
     const ch = formatStr[i]
-    if (ch === "^" && i + 1 < formatStr.length && formatStr[i + 1] >= "1" && formatStr[i + 1] <= "7") {
-      const levelRef = formatStr.charCodeAt(i + 1) - 48 // '1'..'7' → 1..7
-      const idx = levelRef - 1
+    const ref = ch === "^" ? /^(10|[1-9])/.exec(formatStr.slice(i + 1, i + 3))?.[0] : undefined
+    if (ref) {
+      const idx = Number(ref) - 1
       const counterVal = counters[idx] ?? 0
       const start = numbering.startNumbers[idx] ?? 1
       const num = counterVal > 0 ? start - 1 + counterVal : start
       result += formatHwpNumber(num, headFormatToNumFmt(numbering.numberFormats[idx] ?? 0))
-      i += 2
+      i += 1 + ref.length
       continue
     }
     // 레벨 숫자가 아닌 글자(공백·기호) 앞의 ^ 는 한컴이 그리지 않는다 — HWPX para-heading 과 같은 규칙

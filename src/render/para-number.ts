@@ -89,10 +89,10 @@ export function nextParaHead(counters: NumberCounters, geom: RenderParaGeom | un
   cur.length = num.level + 1 // 더 깊은 수준은 처음부터
   let cells = 0
   // 수준 숫자가 없는 ^ 는 찍지 않는다(한컴 PDF: 머리 "^  □" 문단이 "  □" 로 시작)
-  const ch = expandLevelPath(head.text, num.level).split(/(\^\d?)/).map((t, i) => {
+  const ch = expandLevelPath(head.text, num.level).split(/(\^(?:10|\d)?)/).map((t, i) => {
     if (i % 2 === 0) { cells += cellsOf(t); return t }
     if (t === "^") return ""
-    const lv = Number(t[1]), h: NumberHead | undefined = num.heads.get(lv)
+    const lv = Number(t.slice(1)), h: NumberHead | undefined = num.heads.get(lv)
     const n = formatHeadNumber((h?.start ?? 1) + Math.max((cur[lv] ?? 0) - 1, 0), h?.format ?? "DIGIT")
     cells += cellsOf(n.slice(0, 1)) // 번호는 자릿수와 상관없이 한 글자 몫
     return n
