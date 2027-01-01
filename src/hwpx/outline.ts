@@ -55,7 +55,8 @@ const BOX_TIGHT_RE = /^([□■ㅇ○])(?=[「『‘“(（[【])/u
 /** ※·＊ 선두, 또는 '* ' (별표 뒤 공백). `**굵게**:` 로 시작하는 항목의 `**` 는 참고 부호가 아니다 */
 const REF_RE = /^(※|＊|\*(?=\s))\s*/u
 const BUNIM_RE = /^붙\s*임(?:\s|[:：]|$)/
-/** 출처·자료·근거 표기 항목 — 본문 항목이 아니라 ※ 참고(작은 글씨)로 */
+/** 출처·자료·근거 표기 항목 — 본문 항목이 아니라 ※ 참고(작은 글씨)로. 번호를 붙여 쓴 것("1. 근거: 「지방자치법」 제28조")은 항목이다:
+ *  바꾸면 기안문이 "2." 부터 시작한다. 실문서 3,989건에서 출처를 적은 줄 83개는 기호를 붙였거나(74) 부호가 없었다(9) */
 const SOURCE_RE = /^(출처|자료|근거|참고)\s*[:：]/
 /** 장 제목 선두 번호 "Ⅰ. " "1. " "가. " — 서울 방침서 장 상자 번호는 작성자마다 다르다(상자 있는 15건: 로마 숫자 8·아라비아 숫자 6·가나다 1) */
 export const CHAPTER_LABEL_RE = /^([ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ]+|\d{1,2}|[가나다라마바사아자차카타파하])[.)]\s+/u
@@ -241,6 +242,12 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
     seenBody = true
     if (explicit) { lastExplicitDepth = depth; listBase = -1 }
   }
+  /** 법정 스킴에서 장(h2)·소제목이 윗단계를 차지해 "1." 목록이 내려간 만큼: 그 아래 적은 "가."·"1)" 도 같이 내려간다
+   *  (안 내리면 "1." 과 그 아래 "가." 가 한 단계에 나란히 놓인다). 동그라미 번호는 법 조문의 항("②")을 옮긴 것이 많아 부호를 바꾸지 않는다 */
+  const legalDepth = (marker: string) => {
+    const depth = legalMarkerDepth(marker)
+    return depth >= 6 ? depth : depth + Math.min(orderedDepth.get(`${numberClass("1.")}|0`) ?? 0, 7 - depth)
+  }
   const keep = !!opts.keepMarkers
   const hangul = legalHangulMarkers(blocks.map((b) => b.text ?? ""))
   const ranks = opts.numbered ? numberRanks(blocks, hangul) : null
@@ -284,13 +291,13 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         const text = stripLawCodes((b.text ?? "").trim(), removed)
         const lm = parseLeadingMarker(text, keep, hangul)
         if (opts.callouts && /^⇒/.test(text)) { nodes.push({ kind: "callout", box: "conclusion", text }); seenBody = true; break }
-        if (SOURCE_RE.test(lm.kind === "box" || lm.kind === "legal" ? lm.rest : text)) { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text: lm.kind ? lm.rest : text }); break }
+        if (!b.ordered && lm.kind !== "legal" && SOURCE_RE.test(lm.kind === "box" ? lm.rest : text)) { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text: lm.kind ? lm.rest : text }); break }
         if (b.marker === "*" && !/^\*/.test(text) && opts.gaejosik) { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text, star: true }); break }
         if (lm.kind === "ref") { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text: lm.rest, ...(lm.marker !== "※" ? { star: true } : {}) }); break }
         if (ranks && b.ordered && b.marker) { pushItem(Math.min(ranks.get(numberClass(b.marker)) ?? 0, 7), text, undefined, false, b.marker); break }
         // 법정 스킴: 마크다운 번호 목록 꼴 "1) 세부" 는 셋째 단계 명시 부호다(문단 "가. 목적" 과 같다). 들여쓰기로 단계를 정하면
         // 첫째 단계 "2." 나 넷째 단계 "가)" 가 되었다. "1." 목록은 마크다운 목록 그대로 들여쓰기·헤딩이 단계를 정한다
-        if (!opts.gaejosik && b.ordered && b.marker && /^\d{1,2}\)$/.test(b.marker) && !lm.kind) { pushItem(legalMarkerDepth(b.marker), text, undefined, false, undefined, true, b.marker); break }
+        if (!opts.gaejosik && b.ordered && b.marker && /^\d{1,2}\)$/.test(b.marker) && !lm.kind) { pushItem(legalDepth(b.marker), text, undefined, false, undefined, true, b.marker); break }
         if (lm.kind === "box") { hasBoxMarkers = true; pushItem(lm.depth, lm.rest); break }
         if (lm.kind === "keep") { pushItem(lm.depth, lm.rest, undefined, false, lm.marker); break }
         if (lm.kind === "legal" && opts.gaejosik) { pushItem(Math.max(lastItemDepth, 0), lm.rest, lm.marker); break }
@@ -332,13 +339,13 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         const lm = parseLeadingMarker(text, keep, hangul)
         if (opts.callouts && /^⇒/.test(text)) { nodes.push({ kind: "callout", box: "conclusion", text }); seenBody = true; break }
         if (lm.kind === "ref") { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text: lm.rest, ...(lm.marker !== "※" ? { star: true } : {}) }); break }
-        if (SOURCE_RE.test(lm.kind ? lm.rest : text)) { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text: lm.kind ? lm.rest : text }); break }
+        if (lm.kind !== "legal" && SOURCE_RE.test(lm.kind ? lm.rest : text)) { nodes.push({ kind: "ref", depth: lastItemDepth + 1, text: lm.kind ? lm.rest : text }); break }
         if (lm.kind === "box") { hasBoxMarkers = true; pushItem(lm.depth, lm.rest); break }
         if (lm.kind === "keep") { pushItem(lm.depth, lm.rest, undefined, false, lm.marker); break }
         if (lm.kind === "legal") {
           if (ranks) pushItem(Math.min(ranks.get(numberClass(lm.marker)) ?? 0, 7), lm.rest, undefined, false, lm.marker)
           else if (opts.gaejosik) pushItem(Math.max(lastItemDepth, 0), lm.rest, lm.marker)
-          else pushItem(lm.depth, lm.rest, undefined, false, undefined, true, lm.marker)
+          else pushItem(legalDepth(lm.marker), lm.rest, undefined, false, undefined, true, lm.marker)
           break
         }
         const prev = nodes[nodes.length - 1]

@@ -49,8 +49,13 @@ test("붙임 뒤 빈 줄 다음의 2. 는 본문 번호에 이어지지 않는�
 })
 
 test("한 단계에 1. 과 가. 가 섞이면 번호가 겹치지 않게 차례대로", async () => {
+  const t = await lines("# 제목\n\n## 장\n\n가. 먼저\n\n1. 하나\n\n2. 둘\n", { preset: "official" })
+  assert.deepEqual(t, ["1. 장", "가. 먼저", "나. 하나", "다. 둘"])
+})
+
+test("장 아래 1. 에 딸린 가. 는 한 단계 아래에서 따로 센다", async () => {
   const t = await lines("# 제목\n\n## 장\n\n1. 하나\n\n가. 세부 하나\n\n나. 세부 둘\n\n2. 둘\n", { preset: "official" })
-  assert.deepEqual(t, ["1. 장", "가. 하나", "나. 세부 하나", "다. 세부 둘", "라. 둘"])
+  assert.deepEqual(t, ["1. 장", "가. 하나", "1) 세부 하나", "2) 세부 둘", "나. 둘"])
 })
 
 test("세 자리 번호도 건너뛴 자리까지 원고대로", async () => {
