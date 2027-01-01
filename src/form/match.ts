@@ -566,14 +566,20 @@ export function namedCells(records: Iterable<{ label: string; target?: FormField
  *  네 칸 이상이다. 읽은 글(IR)은 한 칸으로 줄어 있어 마크다운 채우기만 됐다 */
 const SPACED_INLINE_LABEL_RE = /(?<![가-힣A-Za-z]\s?)([가-힣]( {1,8})[가-힣](?:\2[가-힣]){0,6})\s*[:：]/g
 
-/** 같은 줄에서 pos 앞에 열린 채 남은 가장 안쪽 괄호. 여는 짝이 없는 닫는 괄호("1)"·"가)")는 번호라 건너뛴다 */
-function openBracket(text: string, pos: number): string | undefined {
+/** 자리(오름차순)마다 같은 줄에서 그 앞에 열린 채 남은 가장 안쪽 괄호. 여는 짝이 없는 닫는 괄호("1)"·"가)")는 번호라 건너뛴다.
+ *  글을 한 번만 훑는다: 이름표마다 줄 처음부터 다시 훑어 이름표 16,000개를 한 문단에 넣은 6KB HWPX 의 채우기가 18초였다 */
+function openBrackets(text: string, positions: number[]): Array<string | undefined> {
   const stack: string[] = []
-  for (const c of text.slice(text.lastIndexOf("\n", pos - 1) + 1, pos)) {
-    if (BRACKET_PAIR[c]) stack.push(c)
-    else if (stack.length && c === BRACKET_PAIR[stack[stack.length - 1]]) stack.pop()
-  }
-  return stack.at(-1)
+  let at = 0
+  return positions.map(pos => {
+    for (; at < pos; at++) {
+      const c = text[at]
+      if (c === "\n") stack.length = 0
+      else if (BRACKET_PAIR[c]) stack.push(c)
+      else if (stack.length && c === BRACKET_PAIR[stack[stack.length - 1]]) stack.pop()
+    }
+    return stack.at(-1)
+  })
 }
 
 /**
@@ -600,16 +606,21 @@ export function scanInlineSegments(text: string): InlineSegment[] {
       end: INLINE_LABEL_RE.lastIndex,
     })
   }
+  // 앞에서 찾은 이름표와 겹치면 뺀다. 둘 다 나온 차례라 같이 앞으로만 간다
+  const found = labels.length
+  let near = 0
   SPACED_INLINE_LABEL_RE.lastIndex = 0
   while ((m = SPACED_INLINE_LABEL_RE.exec(text)) !== null) {
     const start = m.index, end = SPACED_INLINE_LABEL_RE.lastIndex
-    if (labels.some(l => l.start < end && start < l.end)) continue
+    while (near < found && labels[near].end <= start) near++
+    if (near < found && labels[near].start < end) continue
     labels.push({ label: m[1], start, end })
   }
   labels.sort((a, b) => a.start - b.start)
 
   // 천 단위 쉼표는 값의 끝이 아니다. 종전엔 "계약금액: 1,000,000원" 을 채우면 "2,500,000원,000,000원" 이 됐다. 자리는 그대로 두고 쉼표만 가린다
   const masked = text.replace(THOUSANDS_RE, n => n.replaceAll(",", "0"))
+  const opened = openBrackets(text, labels.map(l => l.start))
   const segments: InlineSegment[] = []
   for (let i = 0; i < labels.length; i++) {
     const cur = labels[i]
@@ -629,7 +640,7 @@ export function scanInlineSegments(text: string): InlineSegment[] {
     if (ve - vs > 100) ve = vs + 100
     // 라벨 앞에 열린 채 남은 괄호("[부서명: 스마트정보과]"·"(단위 : 개, 기준 : 2015. 3. 31.)")의 짝 닫는 괄호에서 값이 끝난다. 종전엔 라벨 바로 앞의
     // 괄호만 보아 뒤 라벨을 채우면 ")" 가 지워졌다. 값 안에 같은 괄호가 또 열리면 짝을 센다("(출처: S. Nadalin et al. (2016))" → "S. Nadalin et al. (2016)")
-    const open = openBracket(text, cur.start)
+    const open = opened[i]
     if (open) {
       const close = BRACKET_PAIR[open]
       for (let i = vs, depth = 0; i < ve; i++) {

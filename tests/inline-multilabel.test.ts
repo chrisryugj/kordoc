@@ -12,6 +12,7 @@ import { fillHwpx } from "../src/form/filler-hwpx.js"
 import { fillFormFields } from "../src/form/filler.js"
 import { fillForm, markdownToHwpx, parse } from "../src/index.js"
 import type { IRBlock } from "../src/types.js"
+import { budget } from "./time-budget.js"
 
 // ─── scanInlineSegments ──────────────────────────────
 
@@ -23,6 +24,15 @@ describe("scanInlineSegments", () => {
     assert.equal(segs[0].value, "홍길동")
     assert.equal(segs[1].label, "전화")
     assert.equal(segs[1].value, "010-1234-5678")
+  })
+
+  it("이름표가 수만 개인 줄도 길이에 비례하는 시간에 읽는다 (6KB HWPX 채우기가 18초였다)", () => {
+    for (const label of ["성명: ", "성 명: ", "(성명: "]) {
+      const started = performance.now()
+      assert.equal(scanInlineSegments(label.repeat(20_000)).length, 20_000)
+      const ms = performance.now() - started
+      assert.ok(ms < budget(1000), `${label}${Math.round(ms)}ms`)
+    }
   })
 
   it("값이 빈 라벨도 세그먼트로 반환 (valueStart === valueEnd)", () => {
@@ -119,6 +129,15 @@ async function makeInlineFixture(text: string): Promise<ArrayBuffer> {
   return zip.generateAsync({ type: "arraybuffer" })
 }
 
+/** 한 줄 문서를 만들어 그 문단의 run 을 빈칸 run 으로 나눠 n 번 되풀이한 것 */
+async function repeatRuns(line: string, n: number): Promise<ArrayBuffer> {
+  const zip = await JSZip.loadAsync(await markdownToHwpx(`제목\n\n${line}`))
+  const xml = await zip.file("Contents/section0.xml")!.async("text")
+  const a = xml.indexOf("<hp:run", xml.lastIndexOf("<hp:p ")), b = xml.lastIndexOf("</hp:run>") + "</hp:run>".length
+  zip.file("Contents/section0.xml", xml.slice(0, a) + `${xml.slice(a, b)}<hp:run charPrIDRef="0"><hp:t> </hp:t></hp:run>`.repeat(n) + xml.slice(b))
+  return zip.generateAsync({ type: "arraybuffer" })
+}
+
 describe("fillHwpx: 인라인 다중 라벨", () => {
   it("한 문단의 라벨 두 개를 모두 채우고 라벨 텍스트를 보존", async () => {
     const buffer = await makeInlineFixture("자문위원 성명: 작성일자:")
@@ -141,6 +160,26 @@ describe("fillHwpx: 인라인 다중 라벨", () => {
     const zip = await JSZip.loadAsync(result.buffer)
     const xml = await zip.file("Contents/section0.xml")!.async("text")
     assert.ok(xml.includes("성명: 김민수 전화: 010-9999-8888"), xml)
+  })
+
+  it("한 문단의 이름표 수만 곳에 값을 적어도 길이에 비례하는 시간이다 (16,000곳이 29초였다)", async () => {
+    const buffer = await makeInlineFixture("성명: ".repeat(64_000))
+    const started = performance.now()
+    const result = await fillHwpx(buffer, { 성명: "홍길동" })
+    const ms = performance.now() - started
+    assert.equal(result.filled.length, 64_000)
+    assert.ok(ms < budget(3000), `${Math.round(ms)}ms`)
+  })
+
+  it("이름표마다 run 이 따로여도 길이에 비례하는 시간이다 (8KB 파일의 16,000곳이 23초였다)", async () => {
+    for (const line of ["성명:", "성명: <u>      </u> (인)", "성명<sup>1)</sup>: 가나"]) {
+      const buffer = await repeatRuns(line, 8_000)
+      const started = performance.now()
+      const result = await fillHwpx(buffer, { 성명: "홍길동" })
+      const ms = performance.now() - started
+      assert.equal(result.filled.length, 8_000, line)
+      assert.ok(ms < budget(2000), `${line} ${Math.round(ms)}ms`)
+    }
   })
 })
 

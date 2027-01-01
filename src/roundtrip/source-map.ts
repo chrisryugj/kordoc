@@ -13,7 +13,8 @@ import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { MATH_MARK } from "../math-span.js"
 import { DOMParser } from "../xml/dom.js"
 import { formButtonText, formFieldText } from "../hwpx/section-nodes.js"
-import { findChildByLocalName } from "../shared/xml.js"
+import { findChildByLocalName, MAX_XML_DEPTH } from "../shared/xml.js"
+import { firstIndex } from "../shared/first-index.js"
 
 // ─── 타입 ───────────────────────────────────────────
 
@@ -288,7 +289,8 @@ const TRACK_MARK = new Set(["deleteBegin", "deleteEnd", "insertBegin", "insertEn
  * 토크나이저는 xmldom과 무관하게 동작하며, 위치(오프셋) 정보가 핵심이다.
  *
  * final 이면 변경 추적을 반영한 최종본만 담는다(파서가 읽는 글과 같다): 지운 구간의 표·문단·글은 빼고, hp:t 는 추적 표지에서 끊어
- * 그 표지를 건드리지 않고 살아 있는 글만 고칠 수 있게 한다. 채우기·도장·메모·patch 가 쓴다. 가림은 지운 글도 보아야 하므로 쓰지 않는다
+ * 그 표지를 건드리지 않고 살아 있는 글만 고칠 수 있게 한다. 채우기·도장·메모·patch 가 쓴다. 가림은 지운 글도 보아야 하므로 쓰지 않는다.
+ * 파서가 읽지 않는 깊이(MAX_XML_DEPTH 넘게 겹친 글상자·각주)의 문단도 담지 않는다: 문단마다 제 안쪽을 훑어 겹 수의 제곱이었다
  */
 export function scanSectionXml(xml: string, sectionIndex: number, final = false): SectionScan {
   const live = final && /<(?:[\w-]+:)?(?:delete|insert)Begin\b/.test(xml)
@@ -553,6 +555,7 @@ export function scanSectionXml(xml: string, sectionIndex: number, final = false)
         tRanges: [],
         text: "",
       }
+      if (final && stack.length > MAX_XML_DEPTH) { paraStack.push(para); continue }
       // 자기 자신(p)을 제외하고 분류
       stack.pop()
       const cls = classifyPara()
@@ -883,39 +886,53 @@ export function paraTextPureT(para: ScanParagraph, xml: string): boolean {
 export function buildRangeSplices(
   para: ScanParagraph, xml: string, start: number, end: number, replacement: string,
 ): SpliceEdit[] | null {
-  if (start < 0 || end < start) return null
+  const segs = plainSegments(para, xml)
+  return segs && segmentSplices(segs, start, end, replacement)
+}
 
-  // t 세그먼트 ↔ t-도메인 오프셋 정렬 — 디코딩 불변 검증
-  interface Seg { contentStart: number; from: number; to: number }
-  const segs: Seg[] = []
+/** 원문 [start, end] 를 모두 담은 hp:t. tRanges 는 문서 순서라 이분 탐색으로 찾는다 */
+export function tRangeAt(para: ScanParagraph, start: number, end: number): TRange | undefined {
+  for (let i = firstIndex(para.tRanges, r => r.contentEnd >= end); i < para.tRanges.length && para.tRanges[i].contentStart <= start; i++) {
+    if (!para.tRanges[i].selfClosing) return para.tRanges[i]
+  }
+  return undefined
+}
+
+/** hp:t 하나의 글: 원문 자리와 문단 글 좌표 [from, to) */
+interface PlainSegment { contentStart: number; from: number; to: number }
+
+/** 문단 글을 hp:t 마다 나눈 것. 엔티티나 안쪽 태그가 있으면 글 좌표가 원문과 어긋날 수 있어 null */
+export function plainSegments(para: ScanParagraph, xml: string): PlainSegment[] | null {
+  const segs: PlainSegment[] = []
   let offset = 0
   for (const t of para.tRanges) {
     if (t.selfClosing) continue // 텍스트 기여 없음
     const raw = xml.slice(t.contentStart, t.contentEnd)
-    if (/[<&]/.test(raw)) return null // 엔티티/내부 태그 — 오프셋 불일치 가능
+    if (/[<&]/.test(raw)) return null
     segs.push({ contentStart: t.contentStart, from: offset, to: offset + raw.length })
     offset += raw.length
   }
-  if (segs.length === 0 || end > offset) return null
+  return segs
+}
+
+/** buildRangeSplices 와 같다. 한 문단의 여러 곳을 고칠 때 plainSegments 를 한 번만 구해 쓴다: 곳마다 문단 글 전체를 다시 훑어
+ *  이름표 64,000개인 문단에 값을 적는 데 7초(글이 길면 27초)가 걸렸다 */
+export function segmentSplices(segs: PlainSegment[], start: number, end: number, replacement: string): SpliceEdit[] | null {
+  if (start < 0 || end < start || !segs.length || end > segs[segs.length - 1].to) return null
 
   const escaped = escapeXmlText(replacement)
 
   // 삽입 (start === end) — 위치를 포함하는 첫 세그먼트에 삽입
   if (start === end) {
-    for (const seg of segs) {
-      if (start >= seg.from && start <= seg.to) {
-        const at = seg.contentStart + (start - seg.from)
-        return [{ start: at, end: at, replacement: escaped }]
-      }
-    }
-    return null
+    const seg = segs[firstIndex(segs, s => s.to >= start)], at = seg.contentStart + (start - seg.from)
+    return [{ start: at, end: at, replacement: escaped }]
   }
 
   // 치환 — 첫 겹침 세그먼트에 새 텍스트, 나머지 겹침 구간은 제거
   const splices: SpliceEdit[] = []
   let placed = false
-  for (const seg of segs) {
-    if (seg.to <= start || seg.from >= end) continue
+  for (let i = firstIndex(segs, s => s.to > start); i < segs.length && segs[i].from < end; i++) {
+    const seg = segs[i]
     const localStart = Math.max(seg.from, start) - seg.from
     const localEnd = Math.min(seg.to, end) - seg.from
     splices.push({

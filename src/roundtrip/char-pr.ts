@@ -6,6 +6,7 @@
 import { isRealStrikeShape } from "../hwpx/styles.js"
 import { EMPH_BOLD, EMPH_ITALIC, EMPH_STRIKE, EMPH_UNDERLINE, EMPH_SUP, EMPH_SUB, runOpenAt } from "./inline-edit.js"
 import type { ScanCell, ScanParagraph, ScanTable, SectionScan, SpliceEdit } from "./source-map.js"
+import { safeMax } from "../utils.js"
 
 const CHAR_PR_RE = /<hh:charPr\b[^>]{0,4096}?(?:\/>|>[\s\S]{0,16384}?<\/hh:charPr>)/g
 const ELEM = (tag: string): RegExp => new RegExp(`<hh:${tag}\\b[^>]{0,512}?(?:\\/>|>\\s*<\\/hh:${tag}>)`, "g")
@@ -110,7 +111,7 @@ export function charPrBook(headerXml: string): CharPrBook {
     const id = /\bid="(\d{1,10})"/.exec(m[0])?.[1]
     if (id !== undefined && !entries.has(id)) register(id, m[0])
   }
-  let next = 1 + Math.max(-1, ...[...entries.keys()].map(Number))
+  let next = 1 + Math.max(-1, safeMax([...entries.keys()].map(Number)))
   const added: string[] = []
   const recolorOnce = (id: string, color: string): string | undefined => {
     const e = entries.get(id)
@@ -165,7 +166,7 @@ export function shownCharPr(cell: ScanCell, xml: string): string | undefined {
   for (const p of cell.paragraphs) {
     if (p.inTextbox) continue
     const t = p.tRanges.find(r => !r.selfClosing && xml.slice(r.contentStart, r.contentEnd).trim())
-    if (t) return /\bcharPrIDRef="(\d{1,10})"/.exec(runOpenAt(xml, p.start, t.contentStart)?.tag ?? "")?.[1]
+    if (t) return /\bcharPrIDRef="(\d{1,10})"/.exec(runOpenAt(xml, p, t.contentStart)?.tag ?? "")?.[1]
   }
   return undefined
 }
@@ -175,7 +176,7 @@ function blankRun(para: ScanParagraph, xml: string): { start: number; tag: strin
   const selfClosed = para.tRanges.length === 0 && para.runInsertPos === undefined ? para.selfCloseRun : undefined
   if (selfClosed) return { start: selfClosed.start, tag: xml.slice(selfClosed.start, selfClosed.end), selfClosed: true }
   const pos = para.tRanges[0]?.contentStart ?? para.runInsertPos
-  const run = pos !== undefined ? runOpenAt(xml, para.start, pos) : undefined
+  const run = pos !== undefined ? runOpenAt(xml, para, pos) : undefined
   return run && { start: run.start, tag: run.tag, selfClosed: false }
 }
 

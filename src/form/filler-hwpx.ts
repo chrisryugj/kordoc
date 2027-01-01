@@ -31,15 +31,16 @@ import { normalizeLabel, labelBase, notePattern, findMatchingKey, normalizeValue
 import type { FormField } from "../types.js"
 
 import {
-  scanSectionXml, buildParagraphSplices, buildRangeSplices, applySplices, paraTText, paraTextPureT, shownText,
+  scanSectionXml, buildParagraphSplices, plainSegments, segmentSplices, applySplices, paraTText, paraTextPureT, shownText,
   changedLinesegRemovalSplices, findElementEnd, decodeXmlEntities, paraTCharMap, buildMappedRangeSplices,
   type ScanParagraph, type ScanCell, type ScanTable, type SectionScan, type SpliceEdit,
 } from "../roundtrip/source-map.js"
+import { firstIndex } from "../shared/first-index.js"
 import { patchZipEntries } from "../roundtrip/zip-patch.js"
 import { refreshHwpxPreview } from "../roundtrip/preview-text.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { charPrBook, recolorRun, shownCharPr, type CharPrBook } from "../roundtrip/char-pr.js"
-import { styleSplice, runsOpenAt, EMPH_SUP, EMPH_SUB, EMPH_SCRIPT, EMPH_UNDERLINE, type InsertStyle } from "../roundtrip/inline-edit.js"
+import { styleSplice, runOpenAt, EMPH_SUP, EMPH_SUB, EMPH_SCRIPT, EMPH_UNDERLINE, type InsertStyle } from "../roundtrip/inline-edit.js"
 
 /** 채우기 결과 */
 export interface HwpxFillResult {
@@ -211,6 +212,11 @@ export async function fillHwpx(
     /** 칸의 양식 선택 상자·라디오 단추 이름. 글이 개체에만 있어 칸 글로는 빈칸으로 보인다: 종전엔 상자 옆에 값을 덧붙였다("☐ 공개☐ 비공개공개") */
     const formBoxes = (cell: ScanCell): string[] => cell.tables.length ? [] : cell.paragraphs.filter(p => !p.inTextbox).flatMap(p =>
       [...xml.slice(p.start, findElementEnd(xml, p.start)).matchAll(/<(?:\w+:)?(?:checkBtn|radioBtn)\b((?:"[^"]*"|[^">])*)>/g)].map(m => decodeXmlEntities(/\bcaption="([^"]*)"/.exec(m[1])?.[1] ?? "").trim()))
+    /** 문단 안 hp:t 의 run 글자 모양이 가진 강조 비트 */
+    const flagsAt = (p: ScanParagraph, pos: number): number => {
+      const id = /\bcharPrIDRef="(\d{1,10})"/.exec(runOpenAt(xml, p, pos)?.tag ?? "")?.[1]
+      return (id !== undefined ? book?.flagsOf(id) : undefined) ?? 0
+    }
     /**
      * 첨자 run 글을 <sup>·<sub> 로 감싼 글(IR 글과 같은 표기)과 그 좌표 → t-도메인 좌표. 인셀 패턴·인라인 이름표가 "□<sup>주</sup>신규"·
      * "신청인<sup>1)</sup>:" 의 첨자 주석을 가린다(종전엔 "□주신규"·"신청인1):" 로 읽어 못 채웠다). 첨자 run 이 없거나 엔티티 문단이면 null
@@ -218,9 +224,8 @@ export async function fillHwpx(
     const scripted = (p: ScanParagraph): { text: string; raw: (i: number) => number } | null => {
       if (!book || paraTText(p, xml) === null) return null
       const live = p.tRanges.filter(t => !t.selfClosing && t.contentEnd > t.contentStart)
-      const kinds = runsOpenAt(xml, p.start, live.map(t => t.contentStart)).map(run => {
-        const id = /\bcharPrIDRef="(\d{1,10})"/.exec(run?.tag ?? "")?.[1]
-        const f = id !== undefined ? book.flagsOf(id) ?? 0 : 0
+      const kinds = live.map(t => {
+        const f = flagsAt(p, t.contentStart)
         return f & EMPH_SUP ? "sup" : f & EMPH_SUB ? "sub" : ""
       })
       if (!kinds.some(Boolean)) return null
@@ -235,21 +240,27 @@ export async function fillHwpx(
       return { text, raw: i => (i < at.length ? at[i] : n) }
     }
 
+    /** 문단 글을 run 글자 모양의 밑줄 여부와 함께 hp:t 마다 나눈 것(t-도메인 [a, b)). 엔티티 문단이면 빈 목록 */
+    const linesOf = (p: ScanParagraph): LinedSegment[] => {
+      if (!book || paraTText(p, xml) === null) return []
+      let n = 0
+      return p.tRanges.filter(t => !t.selfClosing && t.contentEnd > t.contentStart)
+        .map(t => ({ a: n, b: n += t.contentEnd - t.contentStart, lined: !!(flagsAt(p, t.contentStart) & EMPH_UNDERLINE) }))
+    }
+    const linedSegments = new Map<ScanParagraph, LinedSegment[]>()
+
     /**
      * 이름표와 값 자리 사이 [from, to)(t-도메인)의 빈칸 가운데 밑줄 그은 run 의 빈칸("성명: ______ (인)" 을 밑줄 글자 모양으로 그린 것).
      * 이름표까지 밑줄이면 줄 전체 밑줄이라 보지 않는다
      */
     const underlinedBlank = (p: ScanParagraph, from: number, to: number): [number, number] | null => {
-      if (!book || from < 1 || to - from < 2 || paraTText(p, xml) === null) return null
-      const live = p.tRanges.filter(t => !t.selfClosing && t.contentEnd > t.contentStart)
-      const lined = runsOpenAt(xml, p.start, live.map(t => t.contentStart)).map(run => {
-        const id = /\bcharPrIDRef="(\d{1,10})"/.exec(run?.tag ?? "")?.[1]
-        return ((id !== undefined ? book.flagsOf(id) : undefined) ?? 0) & EMPH_UNDERLINE
-      })
-      let n = 0, blank: [number, number] | null = null
-      for (const [k, t] of live.entries()) {
-        const a = n, b = n += t.contentEnd - t.contentStart
-        if (!lined[k]) { if (blank && blank[1] - blank[0] >= 2) break; blank = null; continue }
+      if (from < 1 || to - from < 2) return null
+      let segs = linedSegments.get(p)
+      if (!segs) linedSegments.set(p, (segs = linesOf(p)))
+      let blank: [number, number] | null = null
+      for (let k = firstIndex(segs, s => s.b >= from); k < segs.length && segs[k].a < to; k++) {
+        const { a, b, lined } = segs[k]
+        if (!lined) { if (blank && blank[1] - blank[0] >= 2) break; blank = null; continue }
         if (a < from && b >= from) return null
         const s = Math.max(a, from), e = Math.min(b, to)
         if (s < e) blank = blank && blank[1] === s ? [blank[0], e] : [s, e]
@@ -792,10 +803,10 @@ export async function fillHwpx(
         }
         if (paraTText(para, xml) !== null) {
           // t-도메인 정밀 치환 — tab/br 요소를 건드리지 않고 run 서식 보존
-          const precise: SpliceEdit[] = []
+          const precise: SpliceEdit[] = [], segs = plainSegments(para, xml)
           let ok = true
           for (const r of merged) {
-            const sp = buildRangeSplices(para, xml, r.start, r.end, r.replacement)
+            const sp = segs && segmentSplices(segs, r.start, r.end, r.replacement)
             if (!sp) { ok = false; break }
             // 값 자리가 첨자 run(각주 표시 "1)" 등)이면 값이 위첨자로 들어갔다: 첨자 비트만 끈 글자 모양 run 으로
             const style = r.replacement ? plainValue(r.replacement.length) : undefined
@@ -825,7 +836,7 @@ export async function fillHwpx(
         continue
       }
       for (const k of l.matchKeys) succeededKeys.add(k)
-      splices.push(...paraSplices)
+      for (const s of paraSplices) splices.push(s) // 한 문단에 수만 곳이면 펼침 인자는 스택 넘침
     }
 
     const fieldAt = fieldModified.get(sectionPaths[si])
@@ -861,6 +872,9 @@ export async function fillHwpx(
     ...(warnings.length > 0 ? { warnings } : {}),
   }
 }
+
+/** 문단 글 조각과 밑줄 여부 (underlinedBlank) */
+interface LinedSegment { a: number; b: number; lined: boolean }
 
 /** 글 폭(빈칸 한 칸 = 1, 한글 = 2) */
 const textWidth = (s: string): number => [...s].reduce((w, c) => w + (c.codePointAt(0)! > 0x10ff ? 2 : 1), 0)

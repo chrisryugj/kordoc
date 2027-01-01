@@ -151,11 +151,13 @@ export interface CharStyles {
 export function charStyles(headerXml: string, sectionXmls: string[]): CharStyles {
   const marked = new Set<string>(), emphasis = new Set<string>()
   const keyOf = new Map<string, string>(), heightOf = new Map<string, string>(), byKey = new Map<string, string>()
-  for (const m of headerXml.matchAll(/<hh:charPr\b[^>]{0,4096}>/g)) {
+  const opens = [...headerXml.matchAll(/<hh:charPr\b[^>]{0,4096}>/g)]
+  for (const [i, m] of opens.entries()) {
     const id = /\bid="(\d{1,10})"/.exec(m[0])?.[1]
     if (!id) continue
-    const close = headerXml.indexOf("</hh:charPr>", m.index!)
-    const body = m[0].endsWith("/>") || close < 0 ? m[0] : headerXml.slice(m.index!, close)
+    // 닫는 태그가 빠졌으면 다음 정의 앞까지다: 뒤 정의를 모두 품은 글을 정의마다 만들어 4,000개(수 KB HWPX)에서 메모리 3GB 를 넘겼다
+    const part = headerXml.slice(m.index, opens[i + 1]?.index), close = part.indexOf("</hh:charPr>")
+    const body = m[0].endsWith("/>") ? m[0] : close < 0 ? part : part.slice(0, close)
     const strike = /<hh:strikeout\b[^>]{0,512}\bshape="(\w{1,20})"/.exec(body)?.[1]
     if (/<hh:(?:bold|italic)\b|\s(?:bold|italic)="(?:1|true)"/.test(body) || /<hh:underline\b[^>]{0,512}\btype="BOTTOM"/.test(body)
       || (strike !== undefined && isRealStrikeShape(strike))) marked.add(id)

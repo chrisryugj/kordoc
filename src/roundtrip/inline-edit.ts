@@ -11,7 +11,8 @@
 import { unescapeItemHead } from "./markdown-units.js"
 import { GFM_ESCAPED } from "../table/md-escape.js"
 import { isMaskStars, opensEmphasis } from "../hwpx/md-emphasis.js"
-import { paraTText, buildRangeSplices, paraTCharMap, buildMappedRangeSplices, hasPua, puaShownMap, escapeXmlText, applySplices, findElementEnd, tOpenTag, type ScanParagraph, type SpliceEdit } from "./source-map.js"
+import { paraTText, plainSegments, segmentSplices, tRangeAt, paraTCharMap, buildMappedRangeSplices, hasPua, puaShownMap, escapeXmlText, applySplices, findElementEnd, tOpenTag, type ScanParagraph, type SpliceEdit } from "./source-map.js"
+import { firstIndex } from "../shared/first-index.js"
 
 interface Tok {
   kind: "text" | "u-open" | "u-close" | "strike" | "star"
@@ -368,23 +369,34 @@ export function flagsPerChar(segs: string[], flags: number[]): number[] {
 /** run 여는 태그 */
 interface RunOpen { start: number; tag: string; prefix: string }
 
-/** 원문 위치 pos 를 감싸는 run 여는 태그 — 문단 시작부터 run 여닫음을 세어 가장 안쪽 (못 찾으면 undefined) */
-export function runOpenAt(xml: string, from: number, pos: number): RunOpen | undefined {
-  return runsOpenAt(xml, from, [pos])[0]
+/** 문단마다 run 여닫음을 세어 둔 것 (runOpenAt) */
+const runFinders = new WeakMap<ScanParagraph, { xml: string; find: (pos: number) => RunOpen | undefined }>()
+
+/** 원문 위치 pos 를 감싸는 run 여는 태그 — 문단 시작부터 run 여닫음을 세어 가장 안쪽 (못 찾으면 undefined). 센 것은 문단마다 기억한다:
+ *  자리마다 문단 시작부터 다시 세면 한 문단에 run 이 많을 때 run 수의 제곱이다(이름표마다 run 인 16KB HWPX 의 채우기가 5분을 넘었다) */
+export function runOpenAt(xml: string, para: ScanParagraph, pos: number): RunOpen | undefined {
+  let f = runFinders.get(para)
+  if (!f || f.xml !== xml) runFinders.set(para, (f = { xml, find: runFinder(xml, para.start) }))
+  return f.find(pos)
 }
 
-/** 자리 여럿(오름차순)의 runOpenAt 을 한 번에: 자리마다 문단 시작부터 다시 세면 한 문단에 run 이 많을 때 run 수의 제곱이다 */
-export function runsOpenAt(xml: string, from: number, at: number[]): Array<RunOpen | undefined> {
-  const out: Array<RunOpen | undefined> = [], stack: RunOpen[] = []
-  if (at.length === 0) return out
-  for (const m of xml.slice(from, at[at.length - 1]).matchAll(/<(\/?)(?:(\w+):)?run\b[^>]*?(\/?)>/g)) {
-    while (at[out.length] <= from + m.index!) out.push(stack[stack.length - 1])
-    if (m[3]) continue
-    if (m[1]) stack.pop()
-    else stack.push({ start: from + m.index!, tag: m[0], prefix: m[2] ?? "" })
+/** 물어본 자리까지만 세고, 다음에 더 뒤를 물으면 이어서 센다 */
+function runFinder(xml: string, from: number): (pos: number) => RunOpen | undefined {
+  const re = /<(\/?)(?:(\w+):)?run\b[^>]*?(\/?)>/g, stack: RunOpen[] = []
+  // at[k] 다음 자리부터 at[k + 1] 자리까지는 open[k] 안이다
+  const at = [-1], open: Array<RunOpen | undefined> = [undefined]
+  re.lastIndex = from
+  let next = re.exec(xml)
+  return pos => {
+    for (; next && next.index < pos; next = re.exec(xml)) {
+      if (next[3]) continue
+      if (next[1]) stack.pop()
+      else stack.push({ start: next.index, tag: next[0], prefix: next[2] ?? "" })
+      at.push(next.index)
+      open.push(stack[stack.length - 1])
+    }
+    return open[firstIndex(at, a => a >= pos) - 1]
   }
-  while (out.length < at.length) out.push(stack[stack.length - 1])
-  return out
 }
 
 /**
@@ -392,7 +404,7 @@ export function runsOpenAt(xml: string, from: number, at: number[]): Array<RunOp
  * 그 비트의 글자 모양 run 으로. 새 글의 "\n" 은 br(줄바꿈 요소)로 쓴다. 다를 게 없으면 null (원래 splice 그대로)
  */
 export function styleSplice(sp: SpliceEdit, text: string, at: number, para: ScanParagraph, xml: string, style: InsertStyle, br = "\n"): SpliceEdit[] | null {
-  const run = runOpenAt(xml, para.start, sp.start)
+  const run = runOpenAt(xml, para, sp.start)
   const charPr: string | undefined = run ? /\bcharPrIDRef="(\d{1,10})"/.exec(run.tag)?.[1] : undefined
   const runFlags: number | undefined = charPr !== undefined ? style.flagsOf(charPr) : undefined
   if (!run || charPr === undefined || runFlags === undefined) return null
@@ -417,7 +429,7 @@ export function styleSplice(sp: SpliceEdit, text: string, at: number, para: Scan
   const runWith = (id: string, body: string): string =>
     `${run.tag.replace(/\bcharPrIDRef="\d{1,10}"/, `charPrIDRef="${id}"`)}<${P}t>${written(body)}</${P}t></${P}run>`
   if (/^<(?:\w+:)?t>/.test(sp.replacement)) return outsideText()
-  const t = para.tRanges.find(r => !r.selfClosing && r.contentStart <= sp.start && sp.start <= r.contentEnd)
+  const t = tRangeAt(para, sp.start, sp.start)
   if (!t) return null
   const tOpen = tOpenTag(xml, t)
   // 새 글 끝이 run 끝(hp:t 끝 바로 뒤 run 닫힘)이면 다른 서식 꼬리 조각은 run 뒤에 새 run 으로 — 빈 run 을 남기지 않게
@@ -447,7 +459,7 @@ export function styleSplice(sp: SpliceEdit, text: string, at: number, para: Scan
 /** 문단에서 글이 있는 run 의 글자 모양 id (차례대로, 되풀이 없이) */
 export function textCharPrs(para: ScanParagraph, xml: string): string[] {
   const ids = para.tRanges.filter(t => !t.selfClosing && t.contentEnd > t.contentStart)
-    .flatMap(t => /\bcharPrIDRef="(\d{1,10})"/.exec(runOpenAt(xml, para.start, t.contentStart)?.tag ?? "")?.[1] ?? [])
+    .flatMap(t => /\bcharPrIDRef="(\d{1,10})"/.exec(runOpenAt(xml, para, t.contentStart)?.tag ?? "")?.[1] ?? [])
   return [...new Set(ids)]
 }
 
@@ -479,7 +491,7 @@ export function styleParagraphRuns(
       while (j + 1 < end && map.seg[pos[j + 1]] === map.seg[pos[i]]) j++
       const start = map.from[pos[i]], stop = map.to[pos[j]]
       i = j + 1
-      const run = runOpenAt(xml, para.start, start)
+      const run = runOpenAt(xml, para, start)
       const charPr = run ? /\bcharPrIDRef="(\d{1,10})"/.exec(run.tag)?.[1] : undefined
       const runFlags = charPr !== undefined ? book.flagsOf(charPr) : undefined
       if (!run || charPr === undefined || runFlags === undefined) { if (flags[k]) missed++; continue }
@@ -487,7 +499,7 @@ export function styleParagraphRuns(
       if (want === runFlags) continue
       const id = own.find(o => book.flagsOf(o) === want) ?? book.variant(charPr, want)
       if (id === undefined) { missed++; continue }
-      const t = para.tRanges.find(r => !r.selfClosing && r.contentStart <= start && stop <= r.contentEnd)
+      const t = tRangeAt(para, start, stop)
       if (!t) { missed++; continue }
       const P = run.prefix ? `${run.prefix}:` : ""
       const tOpen = tOpenTag(xml, t)
@@ -516,9 +528,9 @@ export function minimalTextSplices(
   const map = raw === null || hasPua(raw) ? paraTCharMap(para, xml) : null
   const edits = alignedTextEdits(map ? map.text : raw!, origPlain, newPlain, origSegs, newSegs)
   if (!edits || edits.length === 0) return null
-  const out: SpliceEdit[] = []
+  const out: SpliceEdit[] = [], plain = map ? null : plainSegments(para, xml)
   for (const e of edits) {
-    const sp = map ? buildMappedRangeSplices(map, e.start, e.end, e.text) : buildRangeSplices(para, xml, e.start, e.end, e.text)
+    const sp = map ? buildMappedRangeSplices(map, e.start, e.end, e.text) : plain && segmentSplices(plain, e.start, e.end, e.text)
     if (!sp) return null
     // 글을 싣는 첫 splice 만 서식대로 가른다 (나머지는 지우기)
     const styled = style && e.text && e.at !== undefined ? styleSplice(sp[0], e.text, e.at, para, xml, style) : null

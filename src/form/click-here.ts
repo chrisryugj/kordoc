@@ -23,6 +23,7 @@ import type { FormField } from "../types.js"
 import { precheckZipSize } from "../utils.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { clickHereCommandGuide } from "../shared/field-command.js"
+import { firstIndex } from "../shared/first-index.js"
 
 /** 문서에서 발견한 누름틀 필드 */
 export interface ClickHereField {
@@ -78,6 +79,25 @@ function regionText(inner: string): string {
   )
 }
 
+/** 접두사가 prefix 인 누름틀의 짝 자리를 한 번 모아 두고 찾는다(없으면 -1). closeAt: from 뒤 첫 </fieldBegin>, endAt: from 뒤에서 id 와 짝이 되는
+ *  첫 fieldEnd(beginIDRef 가 없으면 누구와도 짝). 누름틀마다 뒤를 끝까지 훑으면 서로를 품은 누름틀 1만 6천 개에서 19초였다 */
+function fieldPairs(xml: string, prefix: string): { closeAt(from: number): number; endAt(from: number, id: string | undefined): number } {
+  const closes = [...xml.matchAll(new RegExp(`</${prefix}fieldBegin>`, "g"))].map(m => m.index)
+  const all: number[] = [], byRef = new Map<string | undefined, number[]>()
+  for (const m of xml.matchAll(new RegExp(`<${prefix}fieldEnd\\b[^>]*>`, "g"))) {
+    const ref = attrOf(m[0], "beginIDRef"), list = byRef.get(ref) ?? []
+    byRef.set(ref, list)
+    all.push(m.index)
+    list.push(m.index)
+  }
+  const next = (list: number[] = [], from: number): number => list[firstIndex(list, at => at >= from)] ?? Infinity
+  const found = (at: number): number => at < Infinity ? at : -1
+  return {
+    closeAt: from => found(next(closes, from)),
+    endAt: (from, id) => found(id === undefined ? next(all, from) : Math.min(next(byRef.get(id), from), next(byRef.get(undefined), from))),
+  }
+}
+
 /**
  * 섹션 XML에서 CLICK_HERE 누름틀 영역을 문서 순서로 스캔. 변경 추적으로 지운 누름틀은 뺀다.
  * 겹치는(중첩된) 영역은 뒤엣것을 버려 splice 충돌을 막는다.
@@ -85,6 +105,7 @@ function regionText(inner: string): string {
 export function scanClickHereRegions(xml: string): ClickHereRegion[] {
   const regions: ClickHereRegion[] = []
   const deleted = deletedAt(xml)
+  const pairsOf = new Map<string, ReturnType<typeof fieldPairs>>()
   FIELD_BEGIN_RE.lastIndex = 0
   let m: RegExpExecArray | null
   let lastEnd = -1
@@ -97,16 +118,17 @@ export function scanClickHereRegions(xml: string): ClickHereRegion[] {
     if (name === undefined) continue
     if (deleted(m.index)) continue
     const id = attrOf(attrs, "id")
+    let pairs = pairsOf.get(prefix)
+    if (!pairs) pairsOf.set(prefix, pairs = fieldPairs(xml, prefix))
 
     // fieldBegin 요소 끝 찾기 (파라미터 자식 포함)
     let beginElemEnd: number
     if (selfClosed) {
       beginElemEnd = FIELD_BEGIN_RE.lastIndex
     } else {
-      const closeTag = `</${prefix}fieldBegin>`
-      const ci = xml.indexOf(closeTag, FIELD_BEGIN_RE.lastIndex)
+      const ci = pairs.closeAt(FIELD_BEGIN_RE.lastIndex)
       if (ci < 0) continue
-      beginElemEnd = ci + closeTag.length
+      beginElemEnd = ci + `</${prefix}fieldBegin>`.length
     }
     const fieldBeginXml = xml.slice(m.index, beginElemEnd)
 
@@ -120,16 +142,7 @@ export function scanClickHereRegions(xml: string): ClickHereRegion[] {
     }
 
     // 짝 fieldEnd 찾기 — id가 있으면 beginIDRef 일치 우선, 없으면 다음 fieldEnd
-    const feRe = new RegExp(`<${prefix}fieldEnd\\b[^>]*>`, "g")
-    feRe.lastIndex = start
-    let end = -1
-    let fe: RegExpExecArray | null
-    while ((fe = feRe.exec(xml)) !== null) {
-      const ref = attrOf(fe[0], "beginIDRef")
-      if (id !== undefined && ref !== undefined && ref !== id) continue
-      end = fe.index
-      break
-    }
+    let end = pairs.endAt(start, id)
     if (end < 0) continue
 
     // fieldEnd를 감싼 ctrl 열림까지 영역에 포함 (fieldBegin과 대칭)
