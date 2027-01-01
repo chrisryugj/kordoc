@@ -17,7 +17,7 @@ import { inlineMatches, isMaskStars, stripInline } from "./md-emphasis.js"
 import { plainScripts } from "../script-tags.js"
 import { isDateLine } from "../shared/numbering.js"
 import { CODE_SPAN_SRC, imageRefUrl, MD_IMAGE_REF_RE, replaceImageRefs } from "../shared/image-ref.js"
-import { FENCE_RE, frontMatterEnd, isParenNote, NOT_TITLE_RE, splitAlign, taskItemText, type LineAlign } from "../shared/md-marks.js"
+import { FENCE_RE, frontMatterEnd, isParenNote, NOT_TITLE_RE, RULE_RE, splitAlign, taskItemText, type LineAlign } from "../shared/md-marks.js"
 import { charPrBook } from "../roundtrip/char-pr.js"
 import { EMPH_BOLD, EMPH_ITALIC, EMPH_SCRIPT, EMPH_STRIKE, EMPH_SUP, EMPH_SUB, EMPH_UNDERLINE } from "../roundtrip/inline-edit.js"
 
@@ -338,8 +338,8 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
       continue
     }
 
-    // 수평선
-    if (/^(\*{3,}|-{3,}|_{3,})\s*$/.test(line.trim())) {
+    // 수평선. 띄어 쓴 "* * *"·"- - -" 도 같다: HTML 을 마크다운으로 바꾸는 도구들이 이 꼴로 쓰는데 종전엔 별표가 글자로 찍히거나 빈 목록 항목이 됐다
+    if (RULE_RE.test(line)) {
       blocks.push({ type: "hr" })
       i++; continue
     }
