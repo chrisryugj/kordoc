@@ -28,6 +28,7 @@ SHA-256 fingerprints), `kinds/<kind>.hwpx` (the representative sample with its o
    numbers left in approval-line cells become ○, and department prefixes before job titles are removed.
 3. **Self-check** — the stripped template is re-read; if roles or styles differ from the original, the next candidate is used, otherwise a warning is kept.
 4. **Loading** treats a pack as untrusted: zip size and entry limits, only `pack.json`, `guide.md`, `kinds/*.hwpx`, and a format version check.
+   The writing guide shown by `pack info --guide` is rebuilt from `pack.json`; the bundled `guide.md` is a copy for people and is never read.
 
 ## Verification
 

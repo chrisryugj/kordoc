@@ -20,7 +20,7 @@ import { mapPuaText } from "../shared/pua.js"
 import { MAX_DECOMPRESS_SIZE, readZipEntry, ZipBombError } from "./parser-shared.js"
 import { checkPackManifest } from "./pack-manifest.js"
 import { parseHwpxDocument } from "./parser.js"
-import { KordocError, precheckZipSize, VERSION } from "../utils.js"
+import { KordocError, precheckZipSize, safeMax, VERSION } from "../utils.js"
 import { buildWritingProfile, writingGuide, type WritingProfile } from "./writing-profile.js"
 
 /** 역할 하나의 서식 — 비교용 요약 */
@@ -268,7 +268,7 @@ const KIND_RE = /^[a-z0-9\-가-힣]{1,20}$/u
 const MAX_PACK_BYTES = 64 * 1024 * 1024
 /** 견본 크기 합 상한(CLI pack build·MCP build_agency_pack): 견본은 모두 메모리에 두고 다수결·교차 재현을 한다 */
 export const MAX_PACK_SAMPLE_BYTES = 256 * 1024 * 1024
-/** pack.json·guide.md 한 개 상한: 종류 16개의 목록·작성 요령이면 수백 KB */
+/** pack.json 상한: 종류 16개의 목록이면 수백 KB */
 const MAX_PACK_TEXT_BYTES = 4 * 1024 * 1024
 const MAX_KINDS = 16
 
@@ -551,7 +551,7 @@ export function roleConsensus(samples: TemplateRoles[]): Map<RoleKey, ConsensusS
 function cloneHeaderItem(header: string, tag: "charPr" | "paraPr", id: string, edit: (xml: string) => string): { header: string; id: string } | null {
   const m = new RegExp(`<hh:${tag}\\b[^>]{0,4096}?\\bid="${id}"[\\s\\S]{0,16384}?</hh:${tag}>`).exec(header)
   if (!m) return null
-  const next = 1 + Math.max(...[...header.matchAll(new RegExp(`<hh:${tag}\\b[^>]{0,4096}?\\bid="(\\d{1,10})"`, "g"))].map((x) => Number(x[1])))
+  const next = 1 + safeMax([...header.matchAll(new RegExp(`<hh:${tag}\\b[^>]{0,4096}?\\bid="(\\d{1,10})"`, "g"))].map((x) => Number(x[1])))
   const xml = edit(m[0]).replace(/\bid="\d+"/, `id="${next}"`)
   if (xml.replace(/\bid="\d+"/, "") === m[0].replace(/\bid="\d+"/, "")) return null
   const list = tag === "charPr" ? "charProperties" : "paraProperties"
@@ -745,7 +745,13 @@ export async function buildAgencyPack(name: string, samples: PackSample[], into?
   return { pack: await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }), manifest, guide }
 }
 
-/** 기관팩 읽기 — 신뢰할 수 없는 파일로 다룬다(zip 크기·경로·형식 판 검사). 견본은 생성 때 견본 방어를 한 번 더 거친다 */
+/** pack.json 글에 든 줄바꿈·제어 문자(JSON 이스케이프로 적힌다)를 빈칸으로. 기관 이름·견본 낱말은 요약과 작성 요령에 그대로 나가므로,
+ *  팩을 만든 쪽이 안내에 없는 줄을 더하거나 터미널을 조작하는 글을 넣을 수 있었다 */
+const plainJson = (json: string): string =>
+  json.replace(/\\(?:\\|[bfnrt]|u(?:00[01][\da-f]|007f|00[89][\da-f]|202[89]))|[\x7f-\x9f\u2028\u2029]/gi, (m) => (m === "\\\\" ? m : " "))
+
+/** 기관팩 읽기 — 신뢰할 수 없는 파일로 다룬다(zip 크기·경로·형식 판 검사). 견본은 생성 때 견본 방어를 한 번 더 거친다.
+ *  작성 요령은 팩 안의 guide.md 를 쓰지 않고 pack.json 에서 다시 만든다: 에이전트가 읽고 따르는 글이라 팩을 만든 쪽의 문장이 들어가면 안 된다 */
 export async function loadAgencyPack(data: Uint8Array | ArrayBuffer): Promise<AgencyPack> {
   const buf = data instanceof Uint8Array ? data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer : data
   if (buf.byteLength > MAX_PACK_BYTES) throw new KordocError("pack: 팩 파일이 너무 큽니다")
@@ -755,22 +761,18 @@ export async function loadAgencyPack(data: Uint8Array | ArrayBuffer): Promise<Ag
   const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir)
   const allowed = (n: string) => n === "pack.json" || n === "guide.md" || /^kinds\/[a-z0-9\-가-힣]{1,20}\.hwpx$/u.test(n)
   const bad = names.find((n) => !allowed(n))
-  if (bad) throw new KordocError(`pack: 팩에 허용하지 않는 파일이 있습니다: ${bad.slice(0, 80)} (pack.json·guide.md·kinds/*.hwpx 만)`)
+  if (bad) throw new KordocError(`pack: 팩에 허용하지 않는 파일이 있습니다: ${JSON.stringify(bad.slice(0, 80))} (pack.json·guide.md·kinds/*.hwpx 만)`)
   if (!zip.file("pack.json")) throw new KordocError("pack: pack.json 이 없습니다")
   let used = 0
-  // pack.json·guide.md 는 풀기 전에 작은 상한: 245KB 팩이 풀면 240MB 인 pack.json 을 JSON.parse 해 RSS 2.8GB 를 썼다
-  const text = async (n: string) => {
-    let s: string
-    try { s = await readZipEntry(zip.file(n)!, "text", used, MAX_PACK_TEXT_BYTES) } catch (e) {
-      if (e instanceof ZipBombError) throw new KordocError(`pack: ${n} 이 너무 큽니다 (${MAX_PACK_TEXT_BYTES / 1048576}MB 까지)`)
-      throw e
-    }
-    used += s.length
-    return s
+  // pack.json 은 풀기 전에 작은 상한: 245KB 팩이 풀면 240MB 인 pack.json 을 JSON.parse 해 RSS 2.8GB 를 썼다
+  let json: string
+  try { json = await readZipEntry(zip.file("pack.json")!, "text", used, MAX_PACK_TEXT_BYTES) } catch (e) {
+    if (e instanceof ZipBombError) throw new KordocError(`pack: pack.json 이 너무 큽니다 (${MAX_PACK_TEXT_BYTES / 1048576}MB 까지)`)
+    throw e
   }
-  const json = await text("pack.json")
+  used += json.length
   let manifest: PackManifest
-  try { manifest = JSON.parse(json) } catch { throw new KordocError("pack: pack.json 이 올바른 JSON 이 아닙니다") }
+  try { manifest = JSON.parse(plainJson(json)) } catch { throw new KordocError("pack: pack.json 이 올바른 JSON 이 아닙니다") }
   if (manifest?.kordocPack !== PACK_FORMAT) throw new KordocError(`pack: 지원하지 않는 팩 형식 판 ${String(manifest?.kordocPack)}. 이 kordoc 은 ${PACK_FORMAT}판을 읽습니다`)
   if (typeof manifest.name !== "string" || !manifest.kinds || typeof manifest.kinds !== "object") throw new KordocError("pack: pack.json 에 name·kinds 가 없습니다")
   // 값 종류·배열 길이: 글쓰기 프로필 낱말 목록 길이가 검수 시간(낱말 수 × 원고 줄 수)을 정했다
@@ -783,7 +785,7 @@ export async function loadAgencyPack(data: Uint8Array | ArrayBuffer): Promise<Ag
     templates.set(kind, bytes)
   }
   if (!templates.size) throw new KordocError("pack: 문서 종류가 하나도 없습니다")
-  return { manifest, templates, guide: zip.file("guide.md") ? await text("guide.md") : "" }
+  return { manifest, templates, guide: guideFor(manifest.name, manifest) }
 }
 
 /** 팩 문서 종류 정하기 — 종류를 안 주면 종류가 하나일 때 그것, 여럿이면 report */

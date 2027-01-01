@@ -67,7 +67,7 @@ export function registerPackCommands(program: Command): void {
   pack
     .command("info <kpack>")
     .description("기관팩 요약과 작성 요령 보기 — kordoc pack info 광양시.kpack --guide")
-    .option("--guide", "작성 요령(guide.md) 전체를 출력")
+    .option("--guide", "작성 요령 전체를 출력 (pack.json 으로 다시 만든 글)")
     .option("--json", "pack.json 을 그대로")
     .action(async (file: string, opts: { guide?: boolean; json?: boolean }) => {
       try {
