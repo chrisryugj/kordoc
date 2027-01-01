@@ -128,6 +128,51 @@ describe("patchHwp — 안전 게이트", () => {
     assert.deepEqual(Buffer.from(r.data!), Buffer.from(hwp))
   })
 
+  /** 배포 일시 칸처럼 낱말 사이에 고정폭 빈칸·비분리 빈칸·탭이 낀 문단 */
+  const ctrlPara = (parts: Array<string | number>, mask: number): Buffer => {
+    const textData = Buffer.concat([...parts.map(p => {
+      if (typeof p === "string") return utf16(p)
+      const b = Buffer.alloc(p === 0x09 ? 16 : 2); b.writeUInt16LE(p, 0)
+      return b
+    }), Buffer.from([0x0d, 0x00])])
+    const header = Buffer.alloc(24)
+    header.writeUInt32LE(textData.length / 2, 0)
+    header.writeUInt32LE(mask, 4)
+    header.writeUInt16LE(1, 12)
+    header.writeUInt16LE(1, 16)
+    return Buffer.concat([rec(0x42, 0, header), rec(0x43, 1, textData), rec(0x44, 1, Buffer.alloc(8)), rec(0x45, 1, Buffer.alloc(36))])
+  }
+  const textOf = (hwp: Uint8Array): Buffer => readRecords(Buffer.from(CFB.find(CFB.parse(Buffer.from(hwp)), "/BodyText/Section0")!.content)).find(x => x.tagId === 0x43)!.data
+
+  it("잇단 낱말을 바꿀 때 그 사이 특수 공백은 바이트째 남긴다", async () => {
+    for (const sep of [0x1f, 0x1e]) {
+      const hwp = buildHwp([ctrlPara(["2026.", sep, "8.", sep, "27.(목)", sep, "10:00 배포"], (1 << sep) >>> 0)])
+      const md = parseHwp5Document(Buffer.from(hwp)).markdown
+      const to = md.replace(/8\.(\s)27\.\(목\)(\s)10:00/, "9.$13.(금)$211:30")
+      assert.notEqual(to, md)
+      const r = await patchHwp(hwp, to)
+      assert.equal(r.applied, 1, JSON.stringify(r.skipped))
+      const text = textOf(r.data!), gap = String.fromCharCode(sep)
+      assert.equal(text.toString("utf16le"), `2026.${gap}9.${gap}3.(금)${gap}11:30 배포\r`)
+    }
+  })
+
+  it("강제 줄바꿈과 특수 공백이 같이 든 문단도 고친다", async () => {
+    const hwp = buildHwp([ctrlPara(["2026.", 0x1f, "8. 30.(일) 12:00\n< 8. 31.(월) 조간 >"], (1 << 31) >>> 0)])
+    const md = parseHwp5Document(Buffer.from(hwp)).markdown
+    const r = await patchHwp(hwp, md.replace("30.(일)", "29.(토)").replace("31.(월)", "30.(일)"))
+    assert.equal(r.applied, 1, JSON.stringify(r.skipped))
+    assert.equal(textOf(r.data!).toString("utf16le"), "2026.\u001f8. 29.(토) 12:00\n< 8. 30.(일) 조간 >\r")
+  })
+
+  it("낱말 수가 달라져 특수 공백 자리를 못 정하면 건너뛴다", async () => {
+    const hwp = buildHwp([ctrlPara(["가을", 0x1f, "행사", 0x1f, "안내"], (1 << 31) >>> 0)])
+    const md = parseHwp5Document(Buffer.from(hwp)).markdown
+    const r = await patchHwp(hwp, md.replace(/가을\s행사\s안내/, "봄맞이대청소"))
+    assert.equal(r.applied, 0)
+    assert.deepEqual(Buffer.from(r.data!), Buffer.from(hwp))
+  })
+
   it("암호화 문서는 전체 거부", async () => {
     const hwp = buildHwp([paragraph("본문")], FLAG_ENCRYPTED)
     const r = await patchHwp(hwp, "아무 마크다운")

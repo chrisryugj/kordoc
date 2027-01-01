@@ -4,7 +4,7 @@
  */
 
 import { createParaTextState, appendParaText, isExtendedOnlyCtrlChar, TAG_PARA_TEXT } from "../hwp5/record.js"
-import { alignedTextEdits } from "./inline-edit.js"
+import { alignedTextEdits, type RawEdit } from "./inline-edit.js"
 import { segsAround } from "./line-break-edit.js"
 import { restyleInserted, type HwpInsertStyle } from "./hwp5-char-shape.js"
 import { mathCodesIn } from "./hwp5-math.js"
@@ -328,12 +328,26 @@ export function stageParaPatch(
   return 1
 }
 
+/** 편집을 공백 줄마다 나눈다 — 양쪽 공백 줄 수가 같을 때만. 그대로인 낱말은 빠진다 */
+function splitAtSpaces(text: string, e: RawEdit): RawEdit[] {
+  const words = (s: string) => {
+    const out: Array<{ at: number; word: string }> = []
+    let at = 0
+    for (const m of s.matchAll(/\s+/g)) { out.push({ at, word: s.slice(at, m.index) }); at = m.index + m[0].length }
+    return [...out, { at, word: s.slice(at) }]
+  }
+  const was = words(text.slice(e.start, e.end)), now = words(e.text)
+  if (was.length !== now.length) return [e]
+  return was.flatMap((w, k) => w.word === now[k].word ? [] : [{ start: e.start + w.at, end: e.start + w.at + w.word.length, text: now[k].word, at: (e.at ?? 0) + now[k].at }])
+}
+
 /**
  * 글 가운데 탭·필드·특수 공백 같은 제어 문자가 든 문단 — 바뀐 자리가 일반 글자만 덮으면 그 바이트만 바꾼다. 제어 문자는 바이트째
  * 그대로 두고, CHAR_SHAPE run 은 위치만 민다. 편집이 제어 문자에 걸치거나 원문과 못 맞대면 false
  */
 function stageInlineEdit(scan: SectionScan5, para: ScanPara5, newPlain: string, origPlain: string, keepLineseg: boolean, style?: HwpInsertStyle): boolean {
-  if (!para.ctrlTexts && (origPlain.includes("\n") || newPlain.includes("\n"))) return false
+  // 줄바꿈이 든 문단의 줄 정보 합성(keepLineseg)은 보이는 글자 수로 자리를 세어, 8칸짜리 제어 문자가 끼면 어긋난다
+  if (keepLineseg && !para.ctrlTexts && (origPlain.includes("\n") || newPlain.includes("\n"))) return false
   const data = scan.records[para.textIdx].data
   const toks = tokenizeParaText(data)
   if (!toks) return false
@@ -364,7 +378,10 @@ function stageInlineEdit(scan: SectionScan5, para: ScanPara5, newPlain: string, 
   // 컨트롤이 그린 글은 그대로이니 그 사이 글끼리만 맞댄다("⑫견고" → "⑫튼튼" 의 낱말 덩어리에 ⑫ 가 들지 않게)
   const drawn = para.ctrlTexts && [...para.ctrlTexts].sort((a, b) => a[0] - b[0]).map(x => x[1])
   const segs = drawn && [segsAround(origPlain, drawn), segsAround(newPlain, drawn)]
-  const found = !origPlain && !text.trim() ? [{ start: 0, end: 0, text: newPlain, at: 0 }] : alignedTextEdits(text, origPlain, newPlain, segs?.[0], segs?.[1])
+  const aligned = !origPlain && !text.trim() ? [{ start: 0, end: 0, text: newPlain, at: 0 }] : alignedTextEdits(text, origPlain, newPlain, segs?.[0], segs?.[1])
+  // 특수 공백(고정폭·비분리 빈칸·탭)을 사이에 둔 낱말들을 한 덩어리로 바꾸는 편집은 낱말마다 나눈다: 공백은 바이트째 남는다
+  const gaps = spans.filter(x => !x.tok.plain && !x.hidden && x.to > x.from && !text.slice(x.from, x.to).trim())
+  const found = aligned?.flatMap(e => gaps.some(g => g.from >= e.start && g.to <= e.end) ? splitAtSpaces(text, e) : [e])
   if (!found?.length || found.some(e => ctrlsIn(e.text))) return false
   /** 보이는 글 편집 → PARA_TEXT 바이트 범위. 넣기는 이웃 글자 경계, 바꾸기는 일반 글자만 덮을 때(사이에 제어 문자·안내문 없음) */
   const byteRange = (e: { start: number; end: number }): { byteStart: number; byteEnd: number; landing?: number } | null => {
