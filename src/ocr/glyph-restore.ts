@@ -330,11 +330,11 @@ function circled(line: Line) {
     if (!/^(?:[1-9]|1\d|20)$/.test(n) || own.some((i, k) => i !== own[0] + k)) continue
     own.forEach((i, k) => { chars[i] = k ? "" : String.fromCharCode(0x245f + Number(n)) })
   }
-  // 고리가 숫자와 맞닿아 한 덩어리가 된 ⑩~⑳. 모델이 두 숫자를 따로 원문자로 읽기도 한다("⑭" → "①④"). "1①" 은 ⑩ 일 수도 있어 둔다
+  // 고리가 숫자와 맞닿아 한 덩어리가 된 ⑩~⑳. 모델이 두 숫자를 따로 원문자로 읽기도 한다("⑭" → "①④"). "1①" 은 ⑩ 일 수도 있어 둔다. 앞에 숫자가 더 있으면 수다
   const plain = (i: number) => at(i).replace(/[①-⑨]/, c => String(c.charCodeAt(0) - 0x245f))
   for (const i of live()) {
     const n = plain(i) + plain(i + 1)
-    if (/^(?:1\d|20)$/.test(n) && at(i + 1) !== "①" && touching(...ink, [(cx(i) + cx(i + 1)) / 2], 4)[0]) { chars[i] = String.fromCharCode(0x245f + Number(n)); chars[i + 1] = "" }
+    if (/^(?:1\d|20)$/.test(n) && at(i + 1) !== "①" && !/\d$/.test(at(i - 1)) && touching(...ink, [(cx(i) + cx(i + 1)) / 2], 4)[0]) { chars[i] = String.fromCharCode(0x245f + Number(n)); chars[i + 1] = "" }
   }
   const lone = live().filter(i => /^[1-9ㄱ-ㅎa-zCSUVWXZ]$/.test(chars[i]) && ![/^\d$/, /^[ㄱ-ㅎ]$/, /^[A-Za-z]$/].some(kin => kin.test(chars[i]) && (kin.test(at(i - 1)) || kin.test(at(i + 1)))))
   if (!lone.length) return

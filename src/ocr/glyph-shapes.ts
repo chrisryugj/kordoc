@@ -190,6 +190,9 @@ export const touching = onLine(({ pieces, charH }, xs: number[], bars: number = 
   const c = bars > 3 && whole.cw > whole.ch * 1.18 ? whole.left(whole.ch) : whole
   if (off(c, x) > c.cw * 0.2 || c.ch < charH * 0.7 || !between(c.cw / c.ch, 0.85, 1.18)) return false
   if ([c.rows[0], c.rows[c.ch - 1]].some(s => s.hi - s.lo + 1 > c.cw * 0.8 || Math.abs((s.lo + s.hi) / 2 - midX(c)) > c.cw * 0.15)) return false
+  // 고리의 위·아래 끝은 호 하나나 그 두 가닥이다. 맞닿은 수("620,139")는 숫자마다 획이 따로 있다
+  const rim = (part: number, most: number) => { const n = Math.max(1, Math.round(c.ch * part)); return [...c.rows.slice(0, n), ...c.rows.slice(-n)].some(s => s.runs.length > most) }
+  if (bars > 3 && (rim(0.08, 2) || rim(0.12, 3))) return false
   const core = c.rows.slice(Math.floor(c.ch * 0.3), Math.ceil(c.ch * 0.7)), edge = c.cw * 0.15
   return core.filter(s => s.runs.length >= bars && s.lo <= c.x0 + edge && s.hi >= c.x1 - 1 - edge).length >= core.length * 0.7
 })))

@@ -105,6 +105,15 @@ describe("원문자 바로 뒤가 숫자 — \"④ 8세\" 를 \"48세\" 로 읽�
     const hollow = (set: (x: number, y: number) => void) => { for (const x of [8, 14, 20]) rect(set, x, 8, x + 2, 32) }
     assert.equal(read(set => { ring(set); hollow(set); rect(set, 28, 18, 40, 21); digit(set, 36); word(set) }, "103교대", [9, 18, 36, 80, 106]), "⑩3교대")
   })
+  it("맞닿아 한 덩어리가 된 수는 고리가 아니다 — 620 을 6⑳ 으로 바꿨다", () => {
+    const joined = (set: (x: number, y: number) => void) => {
+      for (const x of [2, 10, 18, 26]) rect(set, x, 9, x + 2, 31)
+      for (const y of [7, 31]) for (const x of [6, 13, 21]) rect(set, x, y, x + 3, y + 2)
+      for (const y of [9, 29]) rect(set, 2, y, 28, y + 2)
+    }
+    assert.equal(read(set => { joined(set); word(set) }, "620건당", [7, 15, 23, 80, 106]), "620건당")
+    assert.equal(read(set => { joined(set); word(set) }, "200건당", [7, 15, 23, 80, 106]), "200건당")
+  })
   it("고리 없는 수와 네모 칸 속 수는 그대로", () => {
     assert.equal(read(set => { digit(set, 15); digit(set, 36); word(set) }, "48세이", [15, 36, 80, 106]), "48세이")
     const frame = (set: (x: number, y: number) => void) => { rect(set, 2, 7, 28, 9); rect(set, 2, 31, 28, 33); rect(set, 2, 7, 4, 33); rect(set, 26, 7, 28, 33) }
