@@ -130,7 +130,7 @@ export const splitOcrNameValueColumns = eachTable(t => {
   })
 })
 
-/** 직급(한글 5자 안) · 이름(한글 2~4자) · 전화나 메일. OCR 이 메일("ckpar k0916@korea.kr")과 이름("홍길 동") 안에 넣은 공백은 지운다 */
+/** 직급(한글 5자 안) · 이름(한글 2~4자) · 전화나 메일. OCR 이 메일("gil dong@example.go.kr")과 이름("홍길 동") 안에 넣은 공백은 지운다 */
 function contactParts(text: string): Parts {
   const m = /^([가-힣](?:\s*[가-힣]){0,4})\s+([가-힣]{2,4})\s*([^가-힣\s][^가-힣]{5,48})$/.exec(text.trim()) ??
     /^([가-힣]{2,5})\s+([가-힣](?:\s?[가-힣]){1,3})\s*([^가-힣\s][^가-힣]{5,48})$/.exec(text.trim())

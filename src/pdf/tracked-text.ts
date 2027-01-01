@@ -1,6 +1,6 @@
 /**
- * 자간 벌린 글 — 글자 간격(Tc)을 넓힌 줄은 pdfjs 가 글자마다 공백을 넣어 "E M A I L R E B E C C A" 가 되고 진짜 낱말 사이 공백과
- * 구별되지 않는다(ODL 103 "EMAIL REBECCA.ALLEN@MSJ.EDU FOR MORE INFORMATION"). 연산자 목록의 글리프 흐름에는 진짜 공백 글리프만
+ * 자간 벌린 글 — 글자 간격(Tc)을 넓힌 줄은 pdfjs 가 글자마다 공백을 넣어 "E M A I L N A M E" 이 되고 진짜 낱말 사이 공백과
+ * 구별되지 않는다(ODL 103 "EMAIL NAME@EXAMPLE.EDU FOR MORE INFORMATION" 꼴). 연산자 목록의 글리프 흐름에는 진짜 공백 글리프만
  * 있으니, 한 글자·공백이 번갈아 나오는 아이템을 같은 글꼴의 글리프 흐름으로 다시 짠다. 흐름이 어긋나는 글꼴은 손대지 않는다.
  */
 

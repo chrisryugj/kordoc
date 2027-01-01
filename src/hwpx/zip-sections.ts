@@ -1,6 +1,6 @@
 /**
  * HWPX 손상 ZIP 복구 + Manifest 섹션 경로 해석 (parser.ts에서 분리).
- * Central Directory 손상 시 Local File Header(PK\x03\x04) 직접 스캔 (edu-facility-ai에서 포팅).
+ * Central Directory 손상 시 Local File Header(PK\x03\x04) 직접 스캔 (같은 저자의 다른 프로젝트에서 옮긴 코드).
  */
 
 import JSZip from "jszip"
@@ -12,7 +12,7 @@ import { applyPageText, createSectionShared, createXmlParser, MAX_DECOMPRESS_SIZ
 import { parseSectionXml } from "./section-walker.js"
 import { elementChildren, findChildByLocalName, localName } from "../shared/xml.js"
 
-// ─── 손상 ZIP 복구 (edu-facility-ai에서 포팅) ──────────
+// ─── 손상 ZIP 복구 ──────────
 
 export function extractFromBrokenZip(buffer: ArrayBuffer, options?: ParseOptions): InternalParseResult {
   const data = new Uint8Array(buffer)

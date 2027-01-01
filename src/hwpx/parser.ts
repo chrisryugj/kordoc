@@ -1,7 +1,7 @@
 /**
  * HWPX 파서 — manifest 멀티섹션, colSpan/rowSpan, 중첩테이블
  *
- * lexdiff 기반 + edu-facility-ai 손상ZIP 복구
+ * 같은 저자의 lexdiff 에서 옮긴 코드 + 손상 ZIP 복구
  *
  * 엔트리(parseHwpxDocument)와 재수출만 남김 — 구현은 목적별 모듈로 분리:
  *   parser-shared.ts  — 공유 상수(ZIP 한도)·타입(SectionShared/WalkCtx)·XML 유틸
