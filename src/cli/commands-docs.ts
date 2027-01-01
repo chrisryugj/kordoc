@@ -150,8 +150,10 @@ export function registerDocCommands(program: Command): void {
           const { readRoster, fillRoster } = await import("../form/batch.js")
           const rowsPath = resolve(String(opts.rows))
           const roster = await readRoster(toArrayBuffer(await readInputFile(rowsPath)), extname(rowsPath))
-          let form = arrayBuffer
-          if (detectFormat(form) === "hwp") {
+          let form = arrayBuffer, format: string = detectFormat(form)
+          if (format === "hwpx") { const z = await detectZipFormat(form); if (z !== "unknown") format = z }
+          if (format !== "hwp" && format !== "hwpx") throw new KordocError(`--rows 는 HWPX·HWP 5.x 서식만 지원합니다 (감지된 포맷: ${format})`)
+          if (format === "hwp") {
             const { hwpToHwpxWithWarnings } = await import("../hwp5/to-hwpx/index.js")
             const conv = (await hwpToHwpxWithWarnings(new Uint8Array(form))).data
             form = conv.buffer.slice(conv.byteOffset, conv.byteOffset + conv.byteLength) as ArrayBuffer

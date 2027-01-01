@@ -12,6 +12,7 @@
 
 import JSZip from "jszip"
 import { createXmlParser, findChildByLocalName, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES, parseHeaderXml } from "./parser-shared.js"
+import { assertNotLockedHwpx } from "./crypto.js"
 import { KordocError, precheckZipSize, toArrayBuffer } from "../utils.js"
 import { detectFormat, detectZipFormat } from "../detect.js"
 import { MAX_COLS } from "../table/builder.js"
@@ -277,6 +278,7 @@ export async function hwpxToProfile(input: ArrayBuffer | Buffer): Promise<Format
   if (format === "hwpx") { const z = await detectZipFormat(buf); if (z !== "unknown") format = z }
   if (format !== "hwpx") throw new KordocError(`서식 프로필은 HWPX 견본에서만 뽑습니다 (감지된 포맷: ${format}). 한글에서 HWPX 로 저장해 넘기세요`)
   precheckZipSize(buf, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES) // 파싱 경로와 같은 ZIP bomb 가드
+  await assertNotLockedHwpx(buf)
   const zip = await JSZip.loadAsync(buf)
   const parser = createXmlParser()
 

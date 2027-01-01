@@ -15,6 +15,7 @@ import { extractHwpxStyles } from "./styles.js"
 import { resolveSectionPaths } from "./zip-sections.js"
 import { parseLeadingMarker } from "./outline.js"
 import { parseHeaderXml, readZipEntry } from "./parser-shared.js"
+import { assertNotLockedHwpx } from "./crypto.js"
 import { MAX_XML_DEPTH, pruneDeepElements } from "../shared/xml.js"
 import { readSectionSource, sectionSourceDocument } from "./section-source.js"
 import { KordocError, stripDtd, precheckZipSize } from "../utils.js"
@@ -118,6 +119,7 @@ export async function extractLevelStyles(buffer: ArrayBuffer): Promise<LevelStyl
   const format = detectFormat(buffer)
   if (format !== "hwpx") throw new KordocError(`단계별 서식은 HWPX 견본에서만 잽니다 (감지된 포맷: ${format}) — 한글에서 HWPX 로 저장해 넘기세요`)
   precheckZipSize(buffer)
+  await assertNotLockedHwpx(buffer) // 잠근 견본은 구역이 암호문이라 "루트 요소가 없음"이나 "대표 서식을 정하지 못함"으로 끝났다
   const zip = await JSZip.loadAsync(buffer)
   const decompressed = { total: 0 }
   const styles = await extractHwpxStyles(zip, decompressed)
