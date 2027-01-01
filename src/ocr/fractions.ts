@@ -5,9 +5,9 @@
 import { type Comp, type InkStats, components } from "./ink.js"
 import type { Box } from "./crop.js"
 
-/** 분수로 보이는 자리(박스 로컬) — 가로 구간과 분자·분모의 상자. slim: 한글 한 자보다 좁다 */
-export interface FractionSpot { x0: number; x1: number; parts: [Box, Box]; charH: number; spaceLeft: boolean; spaceRight: boolean; slash: boolean; slim: boolean }
-/** 물어볼 자리 — strict: 인식기가 한글로 읽은 자리라 두 수가 또렷할 때만 분수로 본다 */
+/** 분수로 보이는 자리(박스 로컬) — 가로 구간과 분자·분모의 상자. slim: 한글 한 자보다 좁다. joined: 두 수가 가로줄에 맞닿아 한 덩이다 */
+export interface FractionSpot { x0: number; x1: number; parts: [Box, Box]; charH: number; spaceLeft: boolean; spaceRight: boolean; slash: boolean; slim: boolean; joined: boolean }
+/** 물어볼 자리 — strict: 인식기가 한글로 읽었거나 한 덩이로 맞닿은 자리라 두 수가 또렷할 때만 분수로 본다 */
 export type FractionAsk = FractionSpot & { strict: boolean }
 /** 다시 읽은 분수 — text 는 "1/2". 겹친 이웃 상자가 적은 분수는 빈 글 */
 export type FractionRead = Pick<FractionSpot, "x0" | "x1" | "charH" | "spaceLeft" | "spaceRight"> & { text: string }
@@ -18,7 +18,7 @@ const MISREAD = /^[\dxX\u00d7+=\u00f7*~\-\u2010-\u2015.,:;\u00b7'"|/\\%]$/
 /** 빗금 분수를 읽은 글 — ¼ 은 "14", ½ 은 "V2"·"½2", ⅔ 은 "%" */
 const SLASH_READ = /^[\dVvYy/|%.,'\u00bc-\u00be\u2150-\u215e]$/
 const HANGUL = /^[\uac00-\ud7a3]$/
-/** 한글로 읽은 자리를 분수로 바꿀 때 조각 수의 신뢰도 */
+/** strict 인 자리를 분수로 바꿀 때 조각 수의 신뢰도 */
 const SURE = 0.9
 
 /** 다시 읽을 분수 자리 — 그 자리를 다른 글자로 읽지 않은 것만. 한글은 "½" 을 "늘" 로 읽은 좁은 자리만 본다. parts 는 쪽 좌표 */
@@ -26,7 +26,7 @@ export function fractionAsks(gray: Uint8Array, box: Box, ink: InkStats, text: st
   const chars = [...text]
   if (chars.length !== steps.length) return []
   return fractionSpots(gray, box.w, box.h, ink).flatMap(f => {
-    const own = ownChars(f, chars, i => (steps[i] + 0.5) * stepPx).map(i => chars[i]), strict = own.some(c => HANGUL.test(c))
+    const own = ownChars(f, chars, i => (steps[i] + 0.5) * stepPx).map(i => chars[i]), strict = f.joined || own.some(c => HANGUL.test(c))
     if (!own.every(c => (f.slash ? SLASH_READ : MISREAD).test(c) || (!f.slash && f.slim && HANGUL.test(c)))) return []
     return [{ ...f, strict, parts: f.parts.map(p => ({ ...p, x: box.x + p.x, y: box.y + p.y })) as [Box, Box] }]
   })
@@ -72,13 +72,15 @@ export function fractionSpots(gray: Uint8Array, w: number, h: number, ink: InkSt
   }
   return cells.flatMap((c, k): FractionSpot[] => {
     const cw = c.x1 - c.x0, ch = c.y1 - c.y0
-    // 한 획으로 이어진 글자(8·e·ㅣ)도 가운데에 가로줄이 있다 — 분수는 줄과 두 수가 떨어진 조각이다
-    if (c.own.length < 2 || ch < Math.max(16, charH * 0.5) || cw > ch * 1.3 || cw < ch * 0.25) return []
+    if (ch < Math.max(16, charH * 0.5) || cw > ch * 1.3 || cw < ch * 0.25) return []
     const stacked = stackedParts(label, w, c), parts = stacked ?? slashedParts(label, w, c)
+    // 한 획으로 이어진 글자(8·e·ㅣ)도 가운데에 가로줄이 있다 — 번진 스캔에서 맞닿은 분수는 가로줄이 두 수보다 넓다
+    const joined = c.own.length < 2
+    if (joined && parts?.some(p => p.w > cw * 0.8)) return []
     if (!parts || Math.max(parts[0].h, parts[1].h) > Math.min(parts[0].h, parts[1].h) * 1.5) return []
     const wide = (gap: number | undefined) => gap !== undefined && gap > charH * 0.2
     return [{
-      x0: c.x0, x1: c.x1, parts, charH, slash: !stacked, slim: cw <= ch * 0.6,
+      x0: c.x0, x1: c.x1, parts, charH, slash: !stacked, slim: cw <= ch * 0.6, joined,
       spaceLeft: wide(cells[k - 1] && c.x0 - cells[k - 1].x1), spaceRight: wide(cells[k + 1] && cells[k + 1].x0 - c.x1),
     }]
   })

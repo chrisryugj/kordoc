@@ -82,6 +82,18 @@ describe("위아래로 쌓은 분수 (#538)", () => {
     assert.equal((await read(rgba, line, ["ㄱ", "2"])).text, "월급2개월수")
     assert.equal((await read(rgba, line, ["1", "2"], 0.3)).text, "월급2개월수")
   })
+  it("잉크가 번져 두 수와 가로줄이 맞닿은 분수는 가로줄이 두 수보다 넓고 두 수가 또렷할 때만 바꾼다", async () => {
+    const line = { text: "월급2개월수", steps: at(0, 1, 3, 5, 6, 7) }
+    const joined = (wide: number) => page(put => {
+      hangul(put, 0, 1, 5, 6, 7)
+      put(102 - wide, 15, 106 + wide, 29); put(98, 29, 112, 31); put(102 - wide, 31, 106 + wide, 45)
+    })
+    assert.equal((await read(joined(1), line, ["1", "4"])).text, "월급 1/4 개월수")
+    assert.equal((await read(joined(1), line, ["1", "4"], 0.8)).text, "월급2개월수")
+    assert.equal((await read(joined(1), line, ["3", "2"])).text, "월급2개월수")
+    // 8·e 처럼 위아래가 가로줄만큼 넓은 글자
+    assert.equal((await read(joined(4), line, ["1", "4"])).asked.length, 0)
+  })
   it("가로줄이 없거나 위아래 한쪽뿐인 모양은 분수가 아니다", async () => {
     const line = { text: "월급2개월수", steps: at(0, 1, 3, 5, 6, 7) }
     const two = page(put => { hangul(put, 0, 1, 5, 6, 7); put(103, 15, 106, 27); put(100, 33, 110, 45) })
