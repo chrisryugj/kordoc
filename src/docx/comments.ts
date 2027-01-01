@@ -27,7 +27,7 @@ function pieceText(el: Element, name: string, p: Element | null, { forms, hidden
   if (name === "t") return el.textContent ?? ""
   if (name === "Fallback") return getChildElements(el, "t").map(t => t.textContent ?? "").join("")
   if (name === "tab") return " "
-  // 지시부 글은 단추 필드(MACROBUTTON·GOTOBUTTON)의 것만 화면에 보인다
+  // 지시부 글은 단추 필드(MACROBUTTON·GOTOBUTTON)와 EQ·SYMBOL 의 것만 화면에 보인다
   if (!p || (name === "fldChar" && !formFieldValue(el))) return ""
   let shown = forms.get(p)
   if (!shown) {
