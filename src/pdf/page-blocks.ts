@@ -13,7 +13,7 @@
 import { GRID_GUTTERS, ocrGutterVerticals, splitItemsAcrossColumns, splitItemsAtGutters } from "./ocr-gutter-columns.js"
 import type { IRBlock, BoundingBox } from "../types.js"
 import { buildClipCellGrids, dropGridsInside, type ClipPage } from "./clip-cells.js"
-import { dropShadingClipGrids, dropInsetClipGrids, dropHeadBandClipGrids, dropRuledFragmentClipGrids } from "./table-grid.js"
+import { dropShadingClipGrids, dropInsetClipGrids, dropHeadBandClipGrids, dropRowStripClipGrids, dropRuledFragmentClipGrids } from "./table-grid.js"
 import { chainShortSegments, type ClipRect } from "./line-extract.js"
 import { isTextRunClipStrip } from "./grid-classify.js"
 import { extractLines, preprocessLines, filterPageBorderLines, closeOpenTableEdges, bridgeSplitColumnVerticals, buildTableGrids, type TableGrid, type LineSegment } from "./line-detector.js"
@@ -212,10 +212,14 @@ export function extractPageBlocksWithLines(
   // Word 칸 여백 클립(칸 테두리 안쪽 글 영역)의 행 조각 격자도 선 표에 맡긴다 (dropInsetClipGrids)
   // 쪽 넘김 되풀이 머리 행 클립 띠도 선 표에 맡긴다 (dropHeadBandClipGrids)
   // 선 표 몇 칸에만 걸린 클립 조각 격자도 선 표에 맡긴다 (dropRuledFragmentClipGrids)
-  const tableClipGrids = dropRuledFragmentClipGrids(dropHeadBandClipGrids(dropInsetClipGrids(dropShadingClipGrids(clipGrids, lineGrids, extracted.fillRects, verticals, horizontals), lineGrids), lineGrids), lineGrids, verticals, pageWidth, pageHeight, items.map(it => ({ x: it.x + it.w / 2, y: it.y + it.h / 2 })))
+  // 행 전체 폭 클립 띠도 선 표에 맡기고, 그 띠를 품은 인쇄 영역 클립은 표를 담는 틀로 보지 않는다 (dropRowStripClipGrids)
+  const cellClipGrids = dropRowStripClipGrids(clipGrids, lineGrids, verticals)
+  const strips = clipGrids.filter(g => !cellClipGrids.includes(g))
+  const containers = strips.length ? clipResult.containers.filter(c => !strips.some(({ bbox: s }) => c.x1 <= s.x1 + 1 && c.x2 >= s.x2 - 1 && c.y1 <= s.y1 + 1 && c.y2 >= s.y2 - 1)) : clipResult.containers
+  const tableClipGrids = dropRuledFragmentClipGrids(dropHeadBandClipGrids(dropInsetClipGrids(dropShadingClipGrids(cellClipGrids, lineGrids, extracted.fillRects, verticals, horizontals), lineGrids), lineGrids), lineGrids, verticals, pageWidth, pageHeight, items.map(it => ({ x: it.x + it.w / 2, y: it.y + it.h / 2 })))
   recordClipCellEdges(extendNestedShadedHeaders(tableClipGrids, lineGrids, horizontals, verticals, extracted.fillRects),
     extracted.horizontals.concat(extracted.shortH), extracted.verticals.concat(extracted.shortV), extracted.nonRules)
-  const grids = [...tableClipGrids, ...dropGridsInside(lineGrids, tableClipGrids, clipResult.containers, verticals)]
+  const grids = [...tableClipGrids, ...dropGridsInside(lineGrids, tableClipGrids, containers, verticals)]
   const figures = () => extractImageRegions(opList.fnArray, opList.argsArray, true).filter(r => r.x2 - r.x1 >= 40 && r.y2 - r.y1 >= 40)
     .map(r => ({ x: r.x1, y: r.y1, w: r.x2 - r.x1, h: r.y2 - r.y1 }))
 

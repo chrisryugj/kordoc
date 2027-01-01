@@ -168,7 +168,7 @@ export function collapseEvenSpacing(text: string, whole = true, typed?: (pair: s
     // 띄운 줄("· 샘씨엔에스 , 후 성 ,")은 접는다
     const wordy = visible.reduce((n, t) => n + (t.match(/[가-힣]{3,}/g) ?? []).reduce((m, w) => m + w.length, 0), 0) >= singleCharCount &&
       visible.every(t => t.length !== 1 || /[가-힣]/.test(t))
-    if (tokens.length >= 3 && singleCharCount / tokens.length >= 0.7 && !wordy && !isDateUnitBlank(visible) && !typedSingles(visible, typed)) return tokens.join("").replace(/[\u2065\u1fff]/g, "") // 공백 글리프 자리표시(quality.ts)도 뗀다
+    if (tokens.length >= 3 && singleCharCount / tokens.length >= 0.7 && !wordy && !isDateUnitBlank(visible) && !typedSingles(visible, typed)) return joinSpread(tokens).replace(/[\u2065\u1fff]/g, "") // 공백 글리프 자리표시(quality.ts)도 뗀다
   }
 
   // 2. 부분 균등배분: 한글 1자가 3개+ 연속 (2자 단어는 건드리지 않음)
@@ -213,6 +213,17 @@ export function collapseEvenSpacing(text: string, whole = true, typed?: (pair: s
       return parts.length > 1 ? parts.map(p => p.replace(/ /g, "")).join(" 및 ") : match.replace(/ /g, "")
     },
   )
+}
+
+/**
+ * 균등배분 줄의 토큰을 붙인다. 세 자리 쉼표 금액과 그 옆에 늘어선 "-"(값 없음)는 이름표가 아니라 옆 칸 값이라 띄운 채 둔다.
+ * 다 붙이면 "국 고 보 조 금 9,638,664,714 3,519,632,620 -" 이 "국고보조금9,638,664,7143,519,632,620-" 이 되어 금액을 가를 수 없다(#532)
+ */
+function joinSpread(tokens: string[]): string {
+  const value = tokens.map(t => /^[-△▲(]?\d{1,3}(?:,\d{3})+\)?$/.test(t))
+  for (let i = 1; i < tokens.length; i++) if (value[i - 1] && tokens[i] === "-") value[i] = true
+  for (let i = tokens.length - 1; i > 0; i--) if (value[i] && tokens[i - 1] === "-") value[i - 1] = true
+  return tokens.map((t, i) => (i && (value[i] || value[i - 1]) ? " " : "") + t).join("")
 }
 
 /** 줄의 이웃한 한 글자 토큰 짝 가운데 원문이 공백 글리프로 띄어 친 것이 있는가 — 있으면 줄 전체를 붙이지 않고 무리 규칙 (2)로 본다 */

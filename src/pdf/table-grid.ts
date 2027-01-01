@@ -494,6 +494,26 @@ export function dropHeadBandClipGrids(clipGrids: TableGrid[], lineGrids: TableGr
 }
 
 /**
+ * 행 폭 클립 띠 버리기: 엑셀 인쇄 PDF 는 칸 글마다 그 행 전체 폭(인쇄 영역 폭)의 클립을 건다. 행들이 맞대어 선 N행 1열 클립 격자가 되어
+ * 괘선으로 그린 12×9 표를 밀어냈고, 칸 금액이 한 줄 글로 붙어 나왔다(병원 유·무형자산명세서, #532). 1열 클립 격자의 행 경계가 모두 선 격자의
+ * 행 괘선 자리이고 폭이 같은데 선 격자는 세 열 이상이며, 열에 아홉 넘는 행을 안쪽 세로 괘선 둘 이상이 위에서 아래까지 지나면 그 클립은 칸이 아니라
+ * 행이다. 안에 표가 든 바깥 틀(동의서 서식: 제목 행 + 글·표 행)은 제목 행에 세로 괘선이 없고 안쪽 표가 제 클립을 가진다
+ */
+export function dropRowStripClipGrids(clipGrids: TableGrid[], lineGrids: TableGrid[], verticals: LineSegment[]): TableGrid[] {
+  const near = (a: number, b: number) => Math.abs(a - b) <= SHADE_CLIP_TOL
+  const holds = (a: TableGrid["bbox"], b: TableGrid["bbox"]) => b.x1 >= a.x1 - SHADE_CLIP_TOL && b.x2 <= a.x2 + SHADE_CLIP_TOL && b.y1 >= a.y1 - SHADE_CLIP_TOL && b.y2 <= a.y2 + SHADE_CLIP_TOL
+  const strips = (c: TableGrid, l: TableGrid) => {
+    if (l.colXs.length < 4 || !near(c.bbox.x1, l.bbox.x1) || !near(c.bbox.x2, l.bbox.x2) || !c.rowYs.every(y => l.rowYs.some(ly => near(ly, y)))) return false
+    const inner = verticals.filter(v => v.x1 > l.bbox.x1 + SHADE_CLIP_TOL && v.x1 < l.bbox.x2 - SHADE_CLIP_TOL)
+    const ruled = c.rowYs.slice(1).filter((bottom, r) => inner.filter(v =>
+      Math.max(v.y1, v.y2) >= c.rowYs[r] - SHADE_CLIP_TOL * 2 && Math.min(v.y1, v.y2) <= bottom + SHADE_CLIP_TOL * 2).length >= 2)
+    return ruled.length >= (c.rowYs.length - 1) * 0.9
+  }
+  return clipGrids.filter(c => c.clipParent || c.colXs.length !== 2 || c.rowYs.length < 3
+    || clipGrids.some(o => o !== c && holds(c.bbox, o.bbox)) || !lineGrids.some(l => strips(c, l)))
+}
+
+/**
  * 머리 띠를 클립 격자 여럿이 나눠 덮은 선 표 — 한컴이 머리 칸에만 클립을 걸고 가로로 이어 붙인 머리를 칸 무리마다 따로 클립했다
  * (벼·고추 재배면적 통계표 "연도|벼|증감|증감률|고추…" = 1x2·2x5·2x3 클립 셋, 본문 21행은 선만). 선 격자 윗변에 붙고 아랫변이
  * 선 격자 행 경계에 놓인 클립 격자들이 왼끝부터 오른끝까지 이어 덮고, 그 아래 선 격자를 덮는 다른 클립이 없으면 그 클립들을 돌려준다
