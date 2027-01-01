@@ -12,7 +12,9 @@
 
 import JSZip from "jszip"
 import { DOMParser } from "./xml/dom.js"
+import { isEncryptedManifest, lockedHwpxError } from "./hwpx/crypto.js"
 import { readZipEntry, ZipBombError } from "./hwpx/parser-shared.js"
+import { PASSWORD_OPTION_HINT } from "./utils.js"
 
 /** 검증에서 발견된 문제 하나 */
 export interface ValidateIssue {
@@ -90,6 +92,14 @@ export async function validateHwpx(buffer: ArrayBuffer | Uint8Array): Promise<Va
 
   for (const req of REQUIRED_FILES) {
     if (!nameset.has(req)) issues.push({ message: `필수 파일 누락: ${req}` })
+  }
+
+  // 암호 문서·배포용 문서는 header·section 이 암호문이다. XML 이 깨졌다고 하지 않고 검사하지 못한 이유를 알린다
+  const manifest = nameset.has("META-INF/manifest.xml") ? await readText("META-INF/manifest.xml") : null
+  if (manifest !== null && isEncryptedManifest(manifest)) {
+    const { message } = await lockedHwpxError(zip)
+    issues.push({ message: message.replace(PASSWORD_OPTION_HINT, "안의 XML 은 검사하지 못했습니다. 한글에서 암호를 해제해 저장한 사본으로 검사하세요.") })
+    return { ok: false, issues, entryCount: names.length }
   }
 
   // XML 웰폼드 — warn 수준은 무시, error/fatalError만 문제로 취급

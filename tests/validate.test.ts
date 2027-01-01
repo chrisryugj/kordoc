@@ -2,6 +2,7 @@
 
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
 import JSZip from "jszip"
 import { markdownToHwpx } from "../src/hwpx/generator.js"
 import { validateHwpx } from "../src/validate.js"
@@ -64,6 +65,21 @@ describe("validateHwpx", () => {
     const result = await validateHwpx(broken)
     assert.equal(result.ok, false)
     assert.ok(result.issues.some(i => i.path === "Contents/section0.xml" && i.message.includes("웰폼드")))
+  })
+
+  it("암호 문서와 배포용 문서는 XML 이 깨졌다고 하지 않고 검사하지 못한 이유 하나만 알린다", async () => {
+    const locked = await validateHwpx(readFileSync(new URL("./fixtures/password/HWP5-password-123456.hwpx", import.meta.url)))
+    assert.equal(locked.ok, false)
+    assert.deepEqual(locked.issues, [{ message: "암호로 보호된 HWPX 파일입니다. 안의 XML 은 검사하지 못했습니다. 한글에서 암호를 해제해 저장한 사본으로 검사하세요." }])
+
+    const view = await validateHwpx(await tamper(await markdownToHwpx("본문"), async zip => {
+      zip.file("META-INF/manifest.xml", `<odf:manifest xmlns:odf="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><odf:file-entry odf:full-path="Contents/section0.xml"><odf:encryption-data/></odf:file-entry></odf:manifest>`)
+      zip.file("Contents/content.hpf", (await zip.file("Contents/content.hpf")!.async("string")).replace("<opf:package ", `<opf:package hpf:distribution="1" `))
+      zip.file("Contents/section0.xml", Buffer.alloc(96, 0x3c))
+    }))
+    assert.equal(view.ok, false)
+    assert.equal(view.issues.length, 1)
+    assert.match(view.issues[0].message, /^배포용으로 암호화된 HWPX 파일입니다/)
   })
 
   it("secCnt와 실제 섹션 수 불일치를 잡는다", async () => {
