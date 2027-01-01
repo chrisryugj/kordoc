@@ -184,6 +184,11 @@ export function textLayerUsable(pq: PageQuality): boolean {
     pq.controlCharRatio < HIGH_CONTROL_THRESHOLD && pq.replacementCharRatio < HIGH_REPLACEMENT_THRESHOLD
 }
 
+/** 텍스트층에 글이 있는데 깨진 신호(PUA·제어·대체 문자·한글 자소 분포) 때문에 OCR 로 읽는 쪽인가 */
+export function isBrokenLayer(pq: PageQuality | undefined): boolean {
+  return !!pq?.needsOcr && pq.ocrReason !== "low_text" && pq.ocrReason !== "vector_text"
+}
+
 /**
  * 비표시 제어문자를 제거한다. C0(NUL 등, tab/lf/cr 제외) + DEL + C1.
  * PUA는 사용자가 글꼴 매핑 실패를 시각적으로 확인할 수 있도록 보존.

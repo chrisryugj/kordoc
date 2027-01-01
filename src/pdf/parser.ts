@@ -16,6 +16,7 @@ import { assignTableIds, blocksToMarkdown, escapeLiteralDollar } from "../table/
 import { unframeLayoutTables, CONTENT_CELLS, CELL_BASELINES } from "../table/layout-frames.js"
 import { CELL_LINES, CLIP_TABLES, IMAGE_CELLS } from "./table-meta.js"
 import { extractImageRegions, extractLines } from "./line-detector.js"
+import { layerHolds } from "./layer-check.js"
 import { mergeOcrImageRegions, type ImageRegion } from "./ocr-region-merge.js"
 import { HayroLimitError, guardedCopy } from "./hayro.js"
 import { MAX_NESTING, MAX_CONTENT_BYTES } from "./input-guard.js"
@@ -26,7 +27,7 @@ import { OPS } from "./ops.js"
 import { createPdfImageState, extractPageImages, flushPdfImages, injectPageImageBlocks, moveImagesInFlow } from "./image-extract.js"
 import { loadWebpEncoder, WEBP_UNAVAILABLE } from "../image/webp.js"
 import { loadQrReader, QR_UNAVAILABLE } from "../qr.js"
-import { computePageQuality, summarizeDocumentQuality, textLayerUsable, type PageQuality } from "./quality.js"
+import { computePageQuality, isBrokenLayer, summarizeDocumentQuality, textLayerUsable, type PageQuality } from "./quality.js"
 import { scanVectorGlyphs, ocrVectorOps } from "./vector-glyphs.js"
 import { type NormItem, type PdfTextItem, normalizeItems, filterHiddenText } from "./text-line.js"
 import { extractPageBlocksWithLines, type PageCarry } from "./page-blocks.js"
@@ -675,7 +676,7 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
     const ocrDone = new Set<number>()
     /** 쪽 전체를 OCR 글로 바꾼 쪽. ocrDone 에는 그림 영역만 읽은 쪽도 있다 */
     const replacePages = new Set<number>()
-    /** OCR 을 돌렸지만 텍스트층 글이 더 많아 텍스트층을 둔 쪽 */
+    /** OCR 을 돌렸지만 텍스트층 글이 더 많거나, 깨졌다고 본 텍스트층이 OCR 글과 같아 텍스트층을 둔 쪽 */
     const textKept = new Set<number>()
     // OCR 을 켠 호출(ocr: true·"force"·함수)은 아래 경고에 "ocr: true 로 다시 파싱" 대신 못 읽은 사유를 싣는다
     const ocrRequested = !!options?.ocr
@@ -727,9 +728,24 @@ export async function parsePdfDocument(buffer: ArrayBuffer, options?: ParseOptio
           // OCR 글은 첨자를 가르지 않는다 — 검출 박스 높이·위치로는 기준선을 믿을 수 없다(scriptTags 를 켜도)
           for (const obs of ocrPageBlocks.values()) stripScriptTags({ blocks: obs })
           if (ocrPageBlocks.size > 0) {
+            // 깨졌다고 본 텍스트층이 OCR 글과 같으면 텍스트층을 두고 그림 영역만 다시 읽어 합친다. 스캔에 얹힌 글자층은 원본이 아니라 뺀다
+            const held = new Map<number, ImageRegion[]>()
+            if (options?.ocr !== "force" && !isImageBased) for (const [p, obs] of ocrPageBlocks) {
+              if (scanLayerPages.has(p) || !isBrokenLayer(pageQuality.find(q => q.page === p)) || !layerHolds(blocks.filter(b => b.pageNumber === p), obs)) continue
+              textKept.add(p)
+              ocrPageBlocks.delete(p)
+              const regions = ocrRegions.get(p)
+              if (regions) held.set(p, regions)
+            }
+            // 쓰지 않은 OCR 글의 경고는 뺀다
+            for (let i = warnings.length - 1; i >= 0; i--) if (warnings[i].code === "OCR_LOW_CONF" && textKept.has(warnings[i].page!)) warnings.splice(i, 1)
+            if (held.size) {
+              const read = await runPdfOcr(pdfiumBuffer(), new Set(held.keys()), mode, warnings, undefined, options?.tables !== false, vectorPageOps, held, ocrConfig, ocrLinesOut)
+              for (const [p, obs] of read) { stripScriptTags({ blocks: obs }); ocrPageBlocks.set(p, obs) }
+            }
             for (const [p, obs] of ocrPageBlocks) {
               const pq = pageQuality.find(q => q.page === p)
-              const needsOcr = pq?.needsOcr
+              const needsOcr = pq?.needsOcr && !held.has(p)
               // 스캔에 얹힌 글자층보다 글자·숫자를 절반도 못 읽었으면 글자층을 둔다(목차 점선 "●●●"은 세지 않는다)
               if (options?.ocr !== "force" && !isImageBased && !needsOcr && scanLayerPages.has(p)) {
                 const marks = /[^\p{L}\p{N}]/gu
