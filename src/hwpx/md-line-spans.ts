@@ -11,7 +11,7 @@ import { LINK_DEST } from "./md-runs.js"
 import { isParenNote } from "../shared/md-marks.js"
 
 /** 앞 줄에 이어지지 않는 줄: 제목·목록·표·HTML 표·수식·구분선(제목 밑줄)·각주 정의 */
-const BLOCK_START = /^\s*(?:#{1,6}\s|[-*+] |\d+[.)] |\||<(?:table|center|right)[\s>]|\$\$|(?:-{2,}|={2,}|\*{3,}|_{3,})\s*$|\[\^[^\]\s]+\]:)/i
+const BLOCK_START = /^\s*(?:#{1,6}\s|[-*+] |\d+[.)] |\||<(?:table|center|right)[\s>]|\$\$|(?:-{2,}|={2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})\s*$|\[\^[^\]\s]+\]:)/i
 /** 뒤 줄이 이어질 수 있는 것은 이 가운데 목록 항목뿐이다. 글은 부호 뒤부터다 */
 const LIST_HEAD = /^\s*(?:[-*+]|\d+[.)]) +/
 const QUOTE_HEAD = /^(?:\s*>(?!=))+/
