@@ -53,3 +53,26 @@ test("XLSX 공유 문자열 빠른 길: 서식 글(r)·후리가나(rPh)·자기
   assert.ok(md.includes("a & b 가"), md)
   assert.ok(md.includes("\\$10") && md.includes("\\$20"), md)
 })
+
+test("XLSX 에서 이름이 같은 요소가 서로를 품어도(닫는 태그가 빠진 파일) 겹 수의 제곱으로 늘지 않는다 (si 16,000겹이 메모리 3GB 를 넘겼다)", async () => {
+  const n = 16_000, [shared, cell] = [SST("<si><t>가</t></si>"), '<c r="A1" t="s"><v>0</v>']
+  const sheet = (rows: string) => SHEET_S(1).replace(/<sheetData>.*<\/sheetData>/s, `<sheetData>${rows}</sheetData>`)
+  const files: Array<[string, string, string]> = [
+    ["si", SST("<si><t>가</t>".repeat(n) + "</si>".repeat(n)), sheet(`<row r="1">${cell}</c></row>`)],
+    ["row", shared, sheet(Array.from({ length: n }, (_, i) => `<row r="${i + 1}">${cell.replace("A1", `A${i + 1}`)}</c>`).join("") + "</row>".repeat(n))],
+    ["c", shared, sheet(`<row r="1">${cell.repeat(n)}${"</c>".repeat(n)}</row>`)],
+  ]
+  for (const [name, sst, xml] of files) {
+    const [r, ms] = await timed(async () => parse(await xlsx("", { "xl/sharedStrings.xml": sst, "xl/worksheets/sheet1.xml": xml })))
+    assert.equal(r.success, true, `${name}: ${String(r.error)}`)
+    assert.equal((r.markdown ?? "").match(/가/g)?.length, name === "row" ? n : 1, name)
+    assert.ok(ms < budget(1500), `${name} ${Math.round(ms)}ms`)
+  }
+})
+
+test("XLSX 에서 닫는 태그가 빠져 이름이 같은 요소가 서로를 품어도 문자열 번호와 칸 글은 제자리다", async () => {
+  const sst = SST("<si><t>가</t><si><t>나</t><si><t>다</t></si></si></si>")
+  const rows = '<row r="1"><c r="A1" t="s"><v>0</v><c r="B1" t="s"><v>1</v></c></c><row r="2"><c r="A2" t="s"><v>2</v></c></row></row>'
+  const r = await parse(await xlsx("", { "xl/sharedStrings.xml": sst, "xl/worksheets/sheet1.xml": SHEET_S(1).replace(/<sheetData>.*<\/sheetData>/s, `<sheetData>${rows}</sheetData>`) }))
+  assert.match(r.markdown ?? "", /\| 가 \| 나 \|[\s\S]*\| 다 \|/)
+})

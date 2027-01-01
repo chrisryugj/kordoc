@@ -78,15 +78,24 @@ function parseMergeRef(ref: string): { startCol: number; startRow: number; endCo
 
 // ─── XML 헬퍼 ──────────────────────────────────────────
 
+/** parent 아래의 tagName 요소. 닫는 태그가 빠져 같은 이름의 요소가 parent 안에 있으면 그 안쪽은 그 요소의 것이라 들어가지 않는다:
+ *  행·칸마다 안쪽을 끝까지 훑으면 겹 수의 제곱이었다 */
 function getElements(parent: Element, tagName: string): Element[] {
-  const nodes = parent.getElementsByTagName(tagName)
-  const result: Element[] = []
-  for (let i = 0; i < nodes.length; i++) result.push(nodes[i] as Element)
-  if (result.length > 0) return result
+  const named = descendants(parent, el => el.tagName === tagName)
   // 한셀(HCell) 등은 spreadsheetml을 접두사로 선언(<x:sheet>) — localName 폴백 매칭
-  const nsNodes = parent.getElementsByTagNameNS?.("*", tagName)
-  if (nsNodes) for (let i = 0; i < nsNodes.length; i++) result.push(nsNodes[i] as Element)
-  return result
+  return named.length > 0 ? named : descendants(parent, el => el.localName === tagName)
+}
+
+function descendants(parent: Element, match: (el: Element) => boolean): Element[] {
+  const out: Element[] = []
+  let node: Node | null = parent.firstChild
+  while (node) {
+    if (node.nodeType === 1 && match(node as Element)) out.push(node as Element)
+    if (node.firstChild && node.nodeName !== parent.nodeName) { node = node.firstChild; continue }
+    while (node && node !== parent && !node.nextSibling) node = node.parentNode
+    node = node && node !== parent ? node.nextSibling : null
+  }
+  return out
 }
 
 function getTextContent(el: Element): string {
@@ -208,7 +217,8 @@ function runScriptKindOf(r: Element): ScriptKind | null {
   return null
 }
 
-/** si/is 하위 t 텍스트 수집 — rPh(후리가나) 하위 t는 본문이 아니므로 제외 */
+/** si/is 하위 t 텍스트 수집 — rPh(후리가나) 하위 t는 본문이 아니므로 제외. si 안의 si(닫는 태그가 빠진 파일)는 다음 문자열이라 뺀다:
+ *  안쪽 글까지 문자열마다 모으면 1만 6천 겹(1KB XLSX)이 메모리 3GB 를 넘겼다 */
 function collectRichText(root: Element): string {
   let out = ""
   let scripted = false
@@ -222,7 +232,7 @@ function collectRichText(root: Element): string {
     if (child.nodeType !== 1) continue
     const el = child as Element
     const local = el.localName || el.tagName?.replace(/^[^:]+:/, "") || ""
-    if (local === "rPh") continue
+    if (local === "rPh" || local === "si") continue
     if (local === "t") out += cellText(el.textContent ?? "")
     else if (local === "r" && (kind = runScriptKindOf(el))) {
       // 첨자 run 은 그 run 이 바로 품은 t 글만 감싼다(§18.4.4 run = rPr + t). 첨자가 아닌 run 은 종전처럼 안으로 내려간다
