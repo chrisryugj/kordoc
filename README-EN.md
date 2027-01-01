@@ -164,16 +164,16 @@ Table structure, cell content and visual fidelity are separate metrics. The nest
 
 ## Recent updates
 
-Latest release: **[4.26.37](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.37)** · 2027-01-01
+Latest release: **[4.26.38](https://github.com/chrisryugj/kordoc/releases/tag/v4.26.38)** · 2027-01-01
 
 | Version | What changed | Measured change |
 | --- | --- | --- |
+| 4.26.38 | **Edits now reach paragraphs and table cells that mix links, footnotes, text boxes or line breaks when a changed Markdown file is written back to the original**. Photo locations left in a document can be found and removed | Lines not written back after changing dates, times and amounts: HWP 51 of 3,339 → **9**, HWPX 29 of 7,622 → **11** |
 | 4.26.37 | **PDFs made from Hangul documents and Markdown now keep date lines, footnotes and alignment as written**. Lines starting with a date such as "2026. 7. 31." no longer turn into numbered lists, and HTML tags and Google Docs images in a draft are now converted properly in HWPX and PDF | Documents whose date lines became numbered lists, 117 of 4,044 → **2** |
 | 4.26.36 | **`patch` now accepts edits made to the default output and puts them back in place**. Fixed a bug that removed invisible layout tables and still reported success, and documents with tracked changes can now be filled and patched. Bold and underline are kept in paragraphs with line breaks | Documents whose table count changed after `patch`, 85 of 1,188 → **0** |
 | 4.26.35 | **PDFs made from documents (`blocksToPdf`) now include pictures and formulas, and wide tables are no longer cut off at the right edge** (contributed). Paper size, orientation and margin options take effect, and headings become bookmarks. Pictures in merged DOCX tables also show as pictures in Markdown | Source text printed in PDFs of 251 documents, 99.83% → **100%** |
 | 4.26.34 | **Form filling writes each value to the same cell for HWPX and for HWP or Markdown output, and no longer overwrites neighboring labels or body text below.** Redaction no longer skips numbers on lines that contain an image data URI (contributed) | Same cell chosen by both paths across 483 forms, 93.6% → **99.7%** |
 | 4.26.33 | **Form filling no longer overwrites printed labels, signature lines or choice boxes.** Labels inside a cell such as "성 명 : (인)" are filled by their own name. Punch holes on scans are no longer read as letters | Printed form cells overwritten across 2,536 forms, 230 → **0** |
-| 4.26.32 | **Form filling writes the name on signature lines such as "신청인      (서명 또는 인)" at the end of statutory forms.** With `ocr: true`, PDF lines where only a few characters are broken get just those characters from OCR (contributed) | Signature lines filled in the right place across 3,904 forms, 0 → **95 of 95** |
 
 See the [changelog](CHANGELOG.md) for earlier releases and details.
 
