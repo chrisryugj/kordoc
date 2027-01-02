@@ -41,11 +41,11 @@ export function cellTextBlocks(cell: IRCell): IRBlock[] | undefined {
 }
 
 /** 칸 블록에 값을 쓴다 (칸 글 cell.text 는 호출자가 바꾼다). edit 는 글 있는 문단이 하나일 때 그 글을 바꾸는 함수: 여럿이면 첫 문단에 값만 남긴다.
- *  "(전화번호:    )" 문단은 제 이름의 값 자리라 세지 않고 둔다. 그런 문단뿐이면 첫 문단이 값 자리다 */
-export function writeCellBlocks(cell: IRCell, value: string, prepend: boolean, edit: (text: string) => string): void {
+ *  "(전화번호:    )" 문단은 제 이름의 값 자리라 세지 않고 둔다. 그런 문단뿐이면 첫 문단이 값 자리다. inside(이름표 칸 안에 적기)면 첫 문단만 바꾸고 나머지는 둔다 */
+export function writeCellBlocks(cell: IRCell, value: string, prepend: boolean, edit: (text: string) => string, inside = false): void {
   const paras = cellTextBlocks(cell)
   if (!paras || !cell.blocks) return
-  const all = paras.filter(b => b.text?.trim()), own = all.filter(b => !isBlankOnly(b.text!)), live = own.length ? own : all.slice(0, 1)
+  const all = paras.filter(b => b.text?.trim()), own = all.filter(b => !isBlankOnly(b.text!)), live = own.length && !inside ? own : (own.length ? own : all).slice(0, 1)
   const target = live[0] ?? paras[0]
   if (!target) { cell.blocks.unshift({ type: "paragraph", text: value }); return }
   if (prepend) { setBlockText(target, value + " " + (target.text ?? "")); return }

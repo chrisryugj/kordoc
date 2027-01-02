@@ -1,9 +1,10 @@
 /** 양식 필드 매칭 공용 유틸 — filler.ts, filler-hwpx.ts에서 공유 */
 
-import { LABEL_KEYWORDS, VALUE_PLACE_RE, readableLabel, isBlankValue, isDatePlaceholder, isLabelCell, isItemHead, isNameSubLabel, endsWithLabelKeyword } from "./recognize.js"
+import { isLabelVariant, LABEL_KEYWORDS, VALUE_PLACE_RE, readableLabel, isBlankValue, isChoiceText, isDatePlaceholder, isLabelCell, isItemHead, isNameSubLabel, endsWithLabelKeyword, withoutItemNo } from "./recognize.js"
 import type { FormField } from "../types.js"
 import { KordocError } from "../utils.js"
 import { parenBlanks, withoutParenBlanks, isBlankOnly, beforeBlank, textWidth } from "./paren-blank.js"
+import { NAME_SURNAMES, notPersonName } from "../redact-name-address.js"
 
 /**
  * 채울 값 — 문자열이면 같은 라벨 모든 등장에 동일값(단일 양식),
@@ -252,10 +253,7 @@ export class ValueCursor {
 
   /** 문서의 칸 글·인라인 이름표(정규화 전)를 알린다 */
   addDocLabels(labels: Iterable<string>): void {
-    for (const l of labels) {
-      const n = normalizeLabel(l)
-      if (n && this.values.has(n)) this.docLabels.add(n)
-    }
+    for (const l of labels) for (const n of [normalizeLabel(l), normalizeLabel(withoutItemNo(l))]) if (n && this.values.has(n)) this.docLabels.add(n)
   }
 
   /** 앞부분 맞춤 허용: 이 키와 꼭 같은 이름의 칸이 문서에 없을 때만 */
@@ -272,6 +270,8 @@ export const ANNOTATION_BLANK_RE = /[(（][^)）]*[:：]\s*[)）]/
 export function isForeignLabel(text: string, values: ValueCursor): boolean {
   // 날짜 자리표시는 값 자리 — 문단을 이어 붙인 "년 월 입학" + "년 월 졸업" 은 키워드 "학년" 을 품는다 (#146)
   if (isDatePlaceholder(text)) return false
+  // 고르기 칸도 값 자리다. 종전엔 "[ ] 보험 [ ] 일반" 의 "반" 을 이름 낱말로 보아 "견적 구분" 값을 이름표 옆에 적었다
+  if (isChoiceText(text)) return false
   const t = text.trim()
   // 어노테이션 빈칸 하나뿐인 칸("(전화번호: )")은 키워드를 품어도 값 자리다. 종전엔 빈칸이 짧으면 남의 라벨로 보아 "주소" 값을 이름표 칸에 적었다
   if (ANNOTATION_ONLY_RE.test(t) || isBlankOnly(t)) return false
@@ -280,7 +280,10 @@ export function isForeignLabel(text: string, values: ValueCursor): boolean {
   const slot = SEAL_TAIL_RE.test(t) ? cellValueSlot(t) : null
   if (slot && slot.start > 0) return values.unused(normalizeLabel(t.slice(0, slot.start)))
   if (isKeywordLabel(text)) return true
-  if (/^[①-⑳]/.test(t) && t.length <= 20) return true
+  // 끝 괄호 설명은 길이에 넣지 않는다: 종전엔 "사업자등록번호" 배열 값이 옆 머리 "⑩지분율 또는 분담내용 (공동도급인 경우)" 를 덮었다
+  if (/^[①-⑳]/.test(t) && t.replace(/(?<!\s)\s*[(（][^()（）]*[)）]$/, "").length <= 20) return true
+  // 이름을 글자별로 나눠 적는 칸("성명(한글) | (한자)"). 종전엔 "성명" 값이 인쇄된 "(한자)" 를 지웠다
+  if (/^[(（]\s*(?:한\s*글|국\s*문|한\s*자|영\s*문)\s*[)）]$/.test(t)) return true
   // 이름표에 괄호 빈칸이 딸린 칸("공사현장 대리인 소재지 (전화번호: )")은 그 이름의 칸이다. 종전엔 "공사 현장" 값이 그 이름 앞에 적혔다
   const own = withoutParenBlanks(t)
   if (own !== t && (isKeywordLabel(own) || ADDRESS_NAME_RE.test(own) || labelNames(own).some(k => values.has(k)))) return true
@@ -290,7 +293,7 @@ export function isForeignLabel(text: string, values: ValueCursor): boolean {
 }
 
 /** 주소를 묻는 이름으로 끝나는 글("사무소 소재지", 끝 괄호 설명 허용) */
-const ADDRESS_NAME_RE = /(?:주\s*소|소재지|거주지)\s*(?:[(（][^()（）]*[)）])?$/
+export const ADDRESS_NAME_RE = /(?:주\s*소|소재지|거주지)\s*(?:[(（][^()（）]*[)）])?$/
 
 /** 이름이 맞은 칸의 옆 칸이 괄호 설명이 있는 다른 이름인가("생년월일(사업자 또는 법인등록번호)"). 길어서 isForeignLabel 에 들지 않아 "성명(법인명)" 값이 옆 칸의
  *  이름을 덮었다. 첫 괄호 앞이 이름 낱말로 끝나거나 설명을 뗀 이름이 다른 입력 키일 때다("상장번호 알림(제안부문)" 같은 값은 이름 낱말로 끝나지 않는다) */
@@ -298,6 +301,36 @@ export function isExplainedLabel(text: string, values: ValueCursor): boolean {
   const t = text.trim(), base = labelBase(t)
   return base !== undefined && !isDatePlaceholder(t) && !SEAL_TAIL_RE.test(t) && ( // "성 명 (인)" 의 괄호는 설명이 아니라 도장 자리다
     endsWithLabelKeyword(t.split(/[(（]/)[0]) || (values.has(base) && isLabelCell(t)))
+}
+
+/** 이름 낱말(LABEL_KEYWORDS)은 아니지만 서식에 이름으로만 인쇄되는 말("직업"·"상호(명칭)"·"발급일ㆍ열람일"·"시설 면적 (㎡)"). 법령 서식 838건의 빈칸 이름에서 골랐다 */
+const PRINTED_NAME_RE = new RegExp("^(?:" + [
+  "상호|명칭|차명|차종|품명|업종|지목|지번|직업|국적|성별|직책|예금주|전자우편|소재지",
+  "(?:기관|업체|회사|법인|단체|사업장|업소|시설|사업|공사|제품|모델|은행|금융기관)명",
+  "(?:등록|허가|신고|접수|발급|발행|열람|제출|승인|개설|협의|변경)일|[가-힣]{2,4}연월일",
+  "[가-힣·ㆍ()]{0,14}면적",
+].join("|") + ")(?:[·ㆍ,/][가-힣]{2,5})?(?:[(（][^()（）]*[)）])?$")
+/** 이름 낱말이 없어도 칸 이름으로 보는 끝말("시설의 종류"·"개업 일자"·"변경 전"). 법령 서식 838건에서 옆이 빈 칸인 글의 끝말을 모으고, 다른 문서 3,030건에서 값으로
+ *  적힌 말은 뺐다(머리 줄에만 나오는 말은 남겼다). 세 글자 "…일" 은 사람 이름일 수도 있어 날짜 낱말만 본다 */
+const NAME_TAIL_RE = new RegExp("(?:" + [
+  "일자|(?:처리|결정|확정|양도|취득|수료|입사|퇴사|퇴직|채용|임명|임용|보직|기준|설립|계약|체결|해제|개시|시작|재개|종료|만료|만기|마감|전입|전역|교부|의결|신청|요청|의뢰|희망|예정)일",
+  "(?:조정|투자|창업|착공|준공|착수|완료|점검|검사|판정|확인|귀가|연행|폐쇄|인증|인가|수리|회신|통지|통보|공고|공개|작성|발송|수령|구입|입고|반입|지급|지출|납부|납입|상환|시행|실시|발생|조회|처분|합격|이전|말소)일",
+  "종류|방법|위치|용도|이유|내용|사항|관계|결과|범위|유형|형식|형태|규격|크기|규모|횟수|중량|용량|높이|길이|너비|연도|년도|시기|기한|여부|상태|특성|특징|개요|요지|업종|업태|인원|코드",
+  "제목|[항종과]목|거주지|[주본수]거지|[가-힣]{2}액|(?:사용|생산|출하|배출|발생|적재|반입|반출|거래|취급|판매|공급)량|[가-힣]{2}[원자대구]수|(?:제출|수신|수요|사용|출하|공급|거래|구입|판매)처|변경[전후]|^지역|^구역",
+].join("|") + ")$")
+/** 그 끝말이 이름과 같은 세 글자 사람 이름(성 + "형식"·"상태"). "주용도"·"전년도" 는 이름표다 */
+const PERSON_LIKE_RE = new RegExp(`^(?!주용도|전년도)[${NAME_SURNAMES}](?:형식|형태|상태|유형|연도|인원|규모|용도|기한|시기|일자)$`)
+const hasNameTail = (name: string): boolean => {
+  const t = name.replace(/\s/g, "")
+  return NAME_TAIL_RE.test(t) && !PERSON_LIKE_RE.test(t)
+}
+/** 옆 칸이 그런 이름인가. 종전엔 "성명 | 상호" 행의 "성명" 값이 인쇄된 "상호" 를, "주민등록번호 | 조회 기준일" 행의 값이 인쇄된 "조회 기준일" 을 지웠다. 이름을 고르는
+ *  칸("변경 항목 | 상호")과 제목 칸("안건 | 심의 결과")의 글은 값이고, 낱말이 모두 이름표에 든 칸("상병명 및 상병코드 | 상병명     상병코드")은 그 이름표의 값 자리다 */
+export const isPrintedName = (label: string, text: string): boolean => {
+  const t = withoutParenBlanks(text).trim(), asked = normalizeLabel(label), words = t.split(/\s+/)
+  if (words.length > 1 && asked !== normalizeLabel(t) && words.every(w => asked.includes(w))) return false
+  return (PRINTED_NAME_RE.test(text.replace(/\s/g, "")) || (isLabelCell(t) && !isChoiceText(t) && hasNameTail(labelBase(t) ?? t)))
+    && !/(?:구분|항목|내용|종류|사항|대상|제목|안건|건명|지표명?|(?:부록|참고)\d*)$/.test(asked)
 }
 
 /** 사람이 아니라 직위·주소 같은 것을 묻는 이름 */
@@ -314,7 +347,7 @@ export function normalizeLabel(label: string): string {
   // 첨자 태그(<sup>·<sub>, 파서가 칸 글에 넣음)는 걷는다 — 이름표 "면적(m<sup>2</sup>)" 가 입력 키 "면적(m2)" 와 맞게
   // 원문 글자 태그 꼴(IR 표기 "m\<sup>2\</sup>")도 같게 걷는다. 첨자 문자와 단위 글자(²·㎡·㎏)도 풀어 적은 것과 같게 본다:
   // 엑셀 열 이름 "면적(㎡)" 이 서식의 "면적(m²)" 칸을 채우지 못했다
-  return readableLabel(label).trim().replace(/\\?<\/?su[bp]>/g, "").replace(/[²³¹⁰⁴-⁹₀-₉㍱-㏟]/g, c => c.normalize("NFKC")).replace(/[:：\s()（）·]/g, "")
+  return readableLabel(label).trim().replace(/\\?<\/?su[bp]>/g, "").replace(/[²³¹⁰⁴-⁹₀-₉㍱-㏟]/g, c => c.normalize("NFKC")).replace(/[:：\s()（）·ㆍ・･]/g, "")
 }
 
 /** 칸 이름 끝의 괄호 설명을 뗀 정규화 이름 (「성명(법인명 또는 사업자명)」 → 「성명」). 괄호 설명이 없거나 떼면 비면 undefined */
@@ -326,10 +359,11 @@ export function labelBase(raw: string): string | undefined {
   return base && base !== normalizeLabel(stripped) ? base : undefined
 }
 
-/** 칸 글이 꼭 가리키는 이름들(정규화): 칸 글 전체, 끝 괄호 설명을 뗀 이름, 괄호 빈칸을 뗀 이름("주소⏎(전화번호 :    )" → "주소") */
+/** 칸 글이 꼭 가리키는 이름들(정규화): 칸 글 전체, 끝 괄호 설명을 하나나 둘 뗀 이름("성명(한글)⏎(한자)" → "성명"), 괄호 빈칸을 뗀 이름("주소⏎(전화번호 :    )" → "주소"), 그리고 저마다 앞의 항목 번호를
+ *  뺀 이름("③ 주 소" → "주소"). 종전엔 번호가 인쇄된 서식에 "주소" 로 준 값을 넣지 못했다 */
 export function labelNames(raw: string): string[] {
   const own = withoutParenBlanks(raw)
-  return [normalizeLabel(raw), labelBase(raw), ...(own === raw ? [] : [normalizeLabel(own), labelBase(own)])].filter((n): n is string => !!n)
+  return (own === raw ? [raw] : [raw, own]).flatMap(t => [t, withoutItemNo(t)]).flatMap(t => [normalizeLabel(t), labelBase(t), labelBase(t.trim().replace(/[(（][^()（）]*[)）]$/, ""))]).filter((n): n is string => !!n)
 }
 
 /** 칸마다 칸 안 빈칸(전략 0 "팩스번호(    )")에 값을 쓴 키. 그 칸의 이름으로 옆 칸까지 채우지 않는다: 종전엔 "팩스번호(    ) | /" 의 "/" 도 덮었다 */
@@ -508,7 +542,7 @@ const INLINE_LABEL_RE = /((?:[가-힣A-Za-z]{1,10} {1,8})?)([가-힣A-Za-z]{2,10
 const SEAL = String.raw`[(（]\s*(?:인|직\s*인|서\s*명|날\s*인)(?:\s*(?:또는|및|[/,ㆍ·・])\s*(?:인|직\s*인|서\s*명|날\s*인))?\s*[)）]`
 /** 값 끝의 날인 표시("(인)"·"(직인)"·"(서명 또는 인)"·"(인/서명)"): 값이 아니라 도장 자리(place_seal 앵커)라 값 범위에서 뺀다. 종전엔 "대표자 : (인)" 을
  *  채우면 "(인)" 이 값으로 덮여 사라졌다 (#146) */
-const SEAL_TAIL_RE = new RegExp(`${SEAL}\\s*$`)
+export const SEAL_TAIL_RE = new RegExp(`${SEAL}\\s*$`)
 /** 값 가운데에 홀로 선 날인 표시("성명 :      (서명)     위 원  성명 :"): 값은 그 앞에서 끝난다. 종전엔 다음 이름표 앞까지를 값으로 보아
  *  "(서명)     위 원" 이 이름으로 덮여 앞사람의 서명 자리가 사라졌다 */
 const SEAL_MID_RE = new RegExp(`(?<=^|\\s)${SEAL}(?=\\s)`)
@@ -828,22 +862,29 @@ export function numberSlot(text: string): ValueSlot | null {
   return { start, end: start + m[2].length, fill: v => ` ${v} ` }
 }
 
+/** 이름 칸 옆에 적힌 사람 이름인가("이름 | 홍길동"). 세 글자 이름은 글자 모양이 이름표와 같다 */
+const isFilledName = (label: string, beside: string): boolean => {
+  const name = beside.replace(/\s/g, "")
+  return /^[가-힣]{3}$/.test(name) && /(?:성명|이름)$/.test(labelBase(label) ?? normalizeLabel(label)) && NAME_SURNAMES.includes(name[0]) && !notPersonName(name)
+}
+
 /** 칸이 모두 이름표인 행("구 분 | 위원장 | 위 원 | 간 사"): 옆 칸은 다음 머리라 값 자리가 아니다. 종전엔 "위 원" 값이 "간 사" 머리 칸을
  *  덮었다. 칸 셋 이상만 본다(두 칸 행 "성명 | 미기재" 는 라벨-값 서식). 날짜 자리표시·날인·단위·칸 안 이름표 칸은 값 자리라 이름표로 세지 않는다.
- *  짧은 한글 값도 이름표 꼴이라 "이름표 | 값" 짝으로 읽히는 행(isLabelValuePairs)은 뺀다. rowHead: 첫 칸이 여러 행에 걸친 행 머리 */
+ *  짧은 한글 값도 이름표 꼴이라 "이름표 | 값" 짝으로 읽히는 행(isLabelValuePairs)과 이름이나 전화번호가 적힌 행("소관부처 | 환경부 | 작성자 | 이름 | 홍길동")은 뺀다.
+ *  rowHead: 첫 칸이 여러 행에 걸친 행 머리 */
 export function isAllLabelRow(raws: string[], rowHead: boolean): boolean {
   const texts = raws.map(withoutParenBlanks)
   return texts.length >= 3 && texts.every(raw => {
     const t = raw.trim()
-    return t.length > 0 && t.length <= 20 && isLabelCell(t) && !isDatePlaceholder(t) && !cellValueSlot(t)
-  }) && !isLabelValuePairs(texts, rowHead)
+    return t.length > 0 && t.length <= 20 && (isLabelCell(t) || isLabelVariant(t)) && !isDatePlaceholder(t) && !cellValueSlot(t)
+  }) && !isLabelValuePairs(texts, rowHead) && !texts.some((t, i) => /\d{2,4}-\d{3,}/.test(t) || (i > 0 && isFilledName(texts[i - 1], t)))
 }
 
 /** 서식 머리 줄의 날짜 이름("접수번호 | 접수일 | 처리기간 30일"): 값으로 적힐 일이 없다. 종전엔 "접수번호" 값이 "접수일" 이름을 덮었다 */
 const DATE_NAME_RE = /^(?:접\s*수|처\s*리|발\s*급|신\s*청|작\s*성)\s*(?:연\s*월\s*)?일\s*[자시]?$/
 
 /** 키워드 라벨("성 명"·"직위"·"비고")을 품은 짧은 칸. 한 글자 키워드("반"·"계")는 다른 낱말에도 들어 세지 않는다 */
-function hasLabelKeyword(text: string): boolean {
+export function hasLabelKeyword(text: string): boolean {
   const c = text.replace(/\s/g, "")
   return DATE_NAME_RE.test(c) || (c.length <= 15 && [...LABEL_KEYWORDS].some(kw => kw.length > 1 && c.includes(kw)))
 }

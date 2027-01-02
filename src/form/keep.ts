@@ -1,8 +1,8 @@
 /** 값 칸을 덮지 않을 자리 판정 (52차): 이름이 앞부분만 같은 칸·다른 칸의 이름인 칸. filler.ts·filler-hwpx.ts 공용 */
 
-import { isBlankValue, isChoiceText, isDatePlaceholder, isItemHead, isLabelCell, readableText } from "./recognize.js"
-import { cellValueSlot, isKeywordLabel, labelNames, normalizeLabel, signSlot, type FillInput, type ValueCursor } from "./match.js"
-import { isBlankOnly, parenBlanks, type BlankItem } from "./paren-blank.js"
+import { endsWithLabelKeyword, isBlankValue, isChoiceText, isDatePlaceholder, isItemHead, isLabelCell, isNameSubLabel, readableText, SIGN_ONLY_RE, withoutItemNo, labelForm } from "./recognize.js"
+import { ADDRESS_NAME_RE, cellValueSlot, hasLabelKeyword, isKeywordLabel, isPrintedName, labelBase, labelNames, normalizeLabel, SEAL_TAIL_RE, signSlot, type FillInput, type ValueCursor } from "./match.js"
+import { isBlankOnly, parenBlanks, withoutParenBlanks, type BlankItem } from "./paren-blank.js"
 import type { FormField } from "../types.js"
 
 /** 값 칸이 빈 자리인가: 빈칸·밑줄·괄호 빈칸·날짜 자리표시, 또는 칸 끝 날인·단위·칸 안 이름표 앞 값 자리가 빈 칸. lines: 칸 문단 글.
@@ -101,7 +101,7 @@ export function keepReason(valueLines: string[], fuzzy: boolean, belowBlank = fa
   if (UNIT_HEAD_RE.test(live.join(" ").trim())) return "head"
   if (hasFormLine(live)) return "form"
   if (fuzzy) return "fuzzy"
-  return groupHead || (belowBlank && isLabelCell(valueLines.join(" "))) ? "head" : undefined
+  return groupHead || (belowBlank && isLabelCell(labelForm(valueLines.join(" ")))) ? "head" : undefined
 }
 
 /** 이름표 바로 아래 칸이 빈 값 칸인가. "결재일시 :" 처럼 쌍점으로 끝나는 칸은 빈 값 칸이 아니라 다음 이름표다: 종전엔 "문서번호 : | 인사과-34438" 의
@@ -166,15 +166,156 @@ type Span = { rowSpan: number; colSpan: number }
  *  아래가 이름표 둘 이상으로 갈리면 묶음 머리("구매 현황" 아래 "총 가구수 | 소화기 수")라 적지 않는다. rowHead: 왼쪽에 여러 행에 걸친 행 머리가 있는 행이면
  *  "신청인 | 소재지" 아래 "전화 | 팩스" 처럼 이름표 칸을 쌓은 서식이라 적는다. 괄호 빈칸이 딸린 이름("사업장 소재지⏎(전화번호: )")도 적는 칸이다.
  *  top: 표 첫 행이 모두 이름표인 행. 바로 아래도 이름표이고 그 아래로 같은 폭의 자료 칸(next)이 이어지지 않을 때만 열 머리가 아니라 이름표 칸을 쌓은
- *  서식("성명 | 생년월일" 아래 "주소 | 전화번호")이다 */
-export const canFillInLabel = (label: Span, below: string[], rowHead: boolean, top: boolean, next: { colSpan: number; text: string } | undefined): boolean =>
-  (below.filter(isLabelCell).length < 2 || rowHead) && (!top || (below.every(isLabelCell) && (!next || next.colSpan !== label.colSpan || isKeywordLabel(next.text))))
+ *  서식("성명 | 생년월일" 아래 "주소 | 전화번호")이다. row: 그 행의 칸들. 첫 칸 말고도 이 칸보다 아래까지 내려가는 칸이 있으면 여러 단 머리라, 아래가 갈리는
+ *  칸("과태료 금액" 아래 "1차 | 2차 | 3차")은 묶음 머리다 */
+export const canFillInLabel = (label: Span, below: string[], rowHead: boolean, top: boolean, next: { colSpan: number; text: string } | undefined, row: Span[]): boolean =>
+  (below.filter(t => isLabelCell(t) && !SIGN_ONLY_RE.test(t.trim())).length < 2 || rowHead) && !(below.length > 1 && row.some((c, i) => i > 0 && c.rowSpan > label.rowSpan)) && (!top || (below.every(isLabelCell) && (!next || next.colSpan !== label.colSpan || isKeywordLabel(next.text))))
+
+/** 이름 아래의 괄호 설명 한 줄("(외국인은 국적)") */
+const isNameNote = (line: string): boolean => /^\s*[(（]\s*[^()（）\s][^()（）]*[)）]\s*$/.test(line)
+
+/** 이름표 칸 안에 적을 때 값이 뒤에 놓일 줄: 이름 한 줄이거나, 아래가 괄호 설명 한 줄뿐인 이름("생년월일⏎(외국인은 국적)")의 첫 줄. 서명란 줄은 날인 표시 앞이
+ *  값 자리라 아니고, 단위 한 글자("동⏎(무허가  동)")는 이름이 아니다. lines: 빈 줄과 괄호 빈칸 줄을 뺀 칸 줄 */
+export const nameLine = (lines: string[]): string | undefined =>
+  (lines.length === 1 || (lines.length === 2 && lines[0].replace(/\s/g, "").length > 1 && isNameNote(lines[1]))) && !signSlot(lines[0]) ? lines[0] : undefined
+
+/** 이름으로 인쇄된 글인가: 이름 낱말이 들었거나 그 낱말로 끝나는 글, 서식에 이름으로만 인쇄되는 말("직업"·"사업장명"), 주소를 묻는 이름, 글자별로 나눠 적는
+ *  "한글"·"영문". 이름표 꼴(isLabelCell)이어도 짧은 한글 값("국립농업과학원"·"연구사")은 아니다 */
+export const isNameText = (text: string): boolean => {
+  const t = withoutParenBlanks(text).trim(), base = labelBase(t) ?? t
+  return isLabelCell(t) && !/학교/.test(t) && (hasLabelKeyword(base) || /[가-힣]{3}(?<!공휴|요)일$/.test(base.replace(/\s/g, "")) || endsWithLabelKeyword(base.replace(/\s/g, "").slice(-15)) || isPrintedName("", t) || isNameSubLabel(2, t) ||
+    ADDRESS_NAME_RE.test(t) || /^[(（]?\s*(?:한\s*글|국\s*문|한\s*자|영\s*문)\s*[)）]?$/.test(t))
+}
+
+/** 이름 칸 묶음에 든 칸 글의 갈래. label: 이름표 꼴, named: 이름표 꼴은 아니어도 제 이름이 있거나("기관ㆍ단체 또는 법인명"·"성별 [ ] 남 [ ] 여") 적는 칸이 아닌 것
+ *  ("처리기간 15일"), slot: 왼쪽 이름의 값 자리("년 월 일부터"·"[ ] 계좌입금"·"성명 : (서명 또는 인)"), value: 비었거나 값이 적힌 칸 */
+function blockText(text: string): "label" | "named" | "slot" | "value" {
+  const t = withoutParenBlanks(text).trim(), digit = /\d/.test(withoutItemNo(t).replace(/[(（][^()（）]*[)）]$/, ""))
+  if (SEAL_TAIL_RE.test(t) || SIGN_ONLY_RE.test(t) || (t.includes("년") && isDatePlaceholder(t))) return "slot"
+  if (!text.trim() || /^\d/.test(withoutItemNo(t))) return "value"
+  if (isLabelCell(t)) return digit || /^처리\s*기간\s*\S/.test(t) ? "named" : "label"
+  const choice = /[□☐]|[[［]\s*[\]］]/.test(t)
+  if (!t || /^※/.test(t) || isDatePlaceholder(t) || (/^[[［(（□☐]/.test(t) && (choice || !digit))) return "slot"
+  return choice || (t.length <= 40 && !digit && /^[\p{L}\p{N}]/u.test(t)) ? "named" : "value"
+}
+
+/** 값 칸이 따로 없는 묶음의 이름 칸: "신청인"(4행) 오른쪽이 "조합명 | 납세고유번호" / "출자금 총액 | 존속기간" / "주소" 처럼 이름뿐이면 저마다 이름 뒤가 값 자리다.
+ *  빈 칸이나 값이 없고 절반 넘게 이름 글이어야 한다: 채운 표("소속 | 성명" / "총무과 | 홍길동")는 절반까지다. 마지막 줄 두 칸 이상의 바로 아래가 같은 폭의 빈 칸이나
+ *  값이면 여러 단 열 머리다. 이름 글이 아니고 아래가 둘 이상으로 갈리는 칸("수익사업 승인서" 아래 "발급일 | 발급번호")은 묶음 머리라 뺀다. 마흔 행 넘는 묶음은 보지 않는다.
+ *  행 머리가 없어도 같은 자리에서 갈린 줄이 둘 이상이면("사업장명 | 사업의 종류" / "대표자 성명 | 생년월일") 그 줄들을 한 묶음으로 본다. 아래에 같은 폭의 값 칸이
+ *  둘 이상 있는 줄이 끼면 머리 줄과 자료다.
+ *  종전엔 표 첫 행의 묶음을 열 머리로 읽어 "성명" 값이 아래의 "죄 명" 을 덮었고, "설계자" 값이 옆 이름 "제작자" 를 덮었다 */
+export function nameBlockCells<T extends Span>(cells: Array<{ row: number; col: number; cell: T }>, textOf: (cell: T) => string): Set<T> {
+  const out = new Set<T>(), rows = new Map<number, typeof cells>()
+  for (const c of cells) {
+    const row = rows.get(c.row)
+    if (row) row.push(c)
+    else rows.set(c.row, [c])
+  }
+  for (const row of rows.values()) row.sort((a, b) => a.col - b.col)
+  const once = <R>(test: (text: string) => R) => {
+    const seen = new Map<T, R>()
+    return (cell: T): R => seen.get(cell) ?? (seen.set(cell, test(labelForm(textOf(cell)))), seen.get(cell)!)
+  }
+  const kind = once(blockText), isName = once(isNameText)
+  /** 이름 글이 절반을 넘는 묶음의 이름표를 담는다. 옆이 제 값 자리인 이름은 셀 때만 넣는다 */
+  const settle = (lines: T[][], block = new Set(lines.flat())): void => {
+    if ([...block].filter(isName).length * 2 <= block.size) return
+    for (const line of lines) for (const [k, cell] of line.entries()) {
+      if (block.has(cell) && kind(cell) === "label" && !(line[k + 1] && kind(line[k + 1]) === "slot")) out.add(cell)
+    }
+  }
+  /** 줄의 칸 둘 이상이 바로 아래(at 행)에 같은 폭의 값 칸을 두었는가: 쌓은 이름이 아니라 대장의 열 머리다 */
+  const headsOver = (line: typeof cells, at: number, isValue: (cell: T) => boolean): boolean => {
+    const under = new Map((rows.get(at) ?? []).map(c => [c.col, c.cell]))
+    return line.filter(c => { const b = under.get(c.col); return b?.colSpan === c.cell.colSpan && isValue(b) }).length > 1
+  }
+  for (const [top, row] of rows) for (const [i, head] of row.entries()) {
+    const end = top + head.cell.rowSpan
+    if (head.cell.rowSpan < 2 || head.cell.rowSpan > 40) continue
+    const block = new Set<T>(), lines: T[][] = [], lowest: typeof cells = []
+    let r = top, last: typeof cells = []
+    for (; r < end; r++) {
+      const line = r === top ? row.slice(i + 1) : rows.get(r) ?? [], over = last
+      if (!line.every(c => c.col > head.col && c.cell.rowSpan <= end - r && kind(c.cell) !== "value")) break
+      for (const g of over) if (!isName(g.cell) && line.filter(c => c.col >= g.col && c.col + c.cell.colSpan <= g.col + g.cell.colSpan).length > 1) block.delete(g.cell)
+      for (const c of line) {
+        if (c.cell.rowSpan === 1) block.add(c.cell)
+        if (r + c.cell.rowSpan === end) lowest.push(c)
+      }
+      lines.push(line.map(c => c.cell))
+      last = line
+    }
+    if (r === end && !headsOver(lowest, end, cell => !isName(cell))) settle(lines, block)
+  }
+  const splits = new Map<string, Array<typeof cells>>()
+  for (const row of rows.values()) {
+    let from = row.length
+    while (from > 0 && row[from - 1].cell.rowSpan === 1) from--
+    const line = row.slice(from), key = line.map(c => `${c.col}x${c.cell.colSpan}`).join(), same = splits.get(key)
+    if (same) same.push(line)
+    else if (line.length > 1) splits.set(key, [line])
+  }
+  for (const lines of splits.values()) {
+    if (lines.length < 2 || !lines.every(line => line.every(c => kind(c.cell) === "label" || kind(c.cell) === "named") && !headsOver(line, line[0].row + 1, cell => kind(cell) === "value"))) continue
+    // "이름 | 값" 이 이어진 줄이면 오른쪽 칸은 이름 글이 절반까지다("제목 | 상장번호 알림" / "대표자 | 홍길동")
+    if (lines[0].length % 2 === 0 && lines[0].some((_, k) => k % 2 === 1 && lines.filter(line => isName(line[k].cell)).length * 2 <= lines.length)) continue
+    settle(lines.map(line => line.map(c => c.cell)))
+  }
+  return out
+}
+
+/** 줄에 놓인 칸. col: 시작 열, lines: 칸 문단 글 */
+export interface Placed { col: number; colSpan: number; lines: string[] }
+
+/** 바로 아래 빈 칸이 값 자리인 열 머리인가(대장·명단의 "소재지 | 면적 | 비고" 아래 빈 줄). heads: 이 이름표 칸과 같은 행에서 끝나는 칸, below: 그 다음 행에서 시작하는 칸(열 차례).
+ *  글이 든 머리 둘 이상의 아래가 같은 열·같은 폭의 빈 칸일 때다. 아래 줄이 모두 비었거나(줄 사이 띄움일 수 있다) 빈 칸 왼쪽이 다른 이름이면("주소 | (빈칸)") 셋 이상이라야
+ *  한다. 종전엔 머리 칸 안에 "비고 값" 으로 적었다 */
+export function isHeadOverSlot(col: number, heads: Placed[], below: Placed[]): boolean {
+  const at = new Map(below.map((b, i) => [b.col, i])), text = (p: Placed | undefined): string => p?.lines.join(" ").trim() ?? ""
+  const open = (h: Placed): boolean => {
+    const b = below[at.get(h.col) ?? -1]
+    return b?.colSpan === h.colSpan && isBlankBelow(b.lines) && !b.lines.some(l => parenBlanks(l).length)
+  }
+  const opened = heads.filter(h => text(h) && open(h))
+  if (!opened.some(h => h.col === col)) return false
+  return opened.length > 2 || (opened.length === 2 && below.some(b => text(b)) && !isNameText(text(below[at.get(col)! - 1])))
+}
+
+/** 이름을 글자별로 나눠 적는 서식에서 윗이름의 값이 들어갈 칸인가: "성 명"(2행) 옆 "한글"(아래 "한자"), "성 명 | 한글 | 영문", "명칭 | (한글)", 한 칸 두 줄
+ *  "(한글)⏎(한자)". 괄호 없는 "한글"은 값일 때도 있어("언어 | 한글") 둘레로 가른다. 종전엔 "성명" 값을 넣지 못하거나 두 줄을 지웠다 */
+export const isHangulSlot = (label: Span, beside: Span, lines: string[], after: string | undefined): boolean => {
+  const [text = "", ...rest] = lines.filter(l => l.trim())
+  return /^[(（]?\s*(?:한\s*글|국\s*문)\s*[)）]?$/.test(text.trim()) && rest.length < 2 && rest.every(l => /^[(（]\s*한\s*자\s*[)）]$/.test(l.trim()))
+    && (/[(（]/.test(text) || label.rowSpan > beside.rowSpan || /^(?:한\s*자|영\s*문)$/.test(after?.trim() ?? ""))
+}
+
+/** 두 이름 사이의 빗금 칸인가("도로명주소 | / | 홈페이지 주소"). 줄 끝의 "/" 는 값 자리다("부서/직위 | /"). 종전엔 "도로명주소" 값이 빗금을 지우고 들어갔다 */
+export const isDivider = (text: string, after: string | undefined): boolean => text.trim() === "/" && after !== undefined
+
+/** 줄의 오른쪽 끝 이름 칸이 한 칸 폭이어도 이름 뒤에 적는 칸임을 보여 주는 왼쪽 칸: 여러 행이나 칸에 걸친 이름표(행 머리)이거나 두 이름 사이의 빗금 */
+export const isEndLead = (cell: Span, text: string): boolean => text.trim() === "/" || ((cell.rowSpan > 1 || cell.colSpan > 1) && isLabelCell(text))
+
+/** "한글" 칸 옆이 윗이름의 값 칸인가: 비었거나 이미 적은 값("홍길동")이면 그 칸에 쓴다. 다른 이름·고르기·사진 칸이면 아니다: 값은 "한글" 뒤에 적는다 */
+export const isHangulValue = (lines: string[]): boolean =>
+  isBlankSlot(lines) || !(isNameText(lines.join(" ")) || lines.some(l => /[□☐]|[[［]\s*[\]］]|^\s*(?:[(（]\s*)?사\s*진/.test(l)))
+
+/** 이름표 꼴이 아니어도 입력 이름과 꼭 같고 옆이 빈 값 칸이면 이름표인 칸: 숫자 번호가 앞에 인쇄된 이름("1. 사 업 명")과 서른 자 넘는 이름 */
+export function isGivenName(raw: string, values: ValueCursor, beside: string[] | undefined): boolean {
+  if (!beside) return false
+  const whole = normalizeLabel(raw), names = whole.length > 30 ? [whole] : isLabelCell(withoutItemNo(raw)) ? labelNames(raw) : []
+  return names.some(n => values.has(n)) && isBlankSlot(beside)
+}
 
 /** 여러 행에 걸친 이름표 옆이 그보다 적은 행의 이름표면 묶음 이름이다("신청인" 3행 | "성명" · "주소"). 인식은 이 칸을 입력란으로 내지 않는다. 종전엔
  *  채우기만 묶음 칸 안에 "신청인 홍길동" 으로 적어, 서명란 "신청인      (서명 또는 인)" 이 비었다. 행의 첫 칸이 아니면 옆보다 훨씬 좁을 때만이다:
  *  "신고인 | 주소(소재지) | 전화번호" 의 넓은 가운데 칸은 이름 뒤가 값 자리다 */
-export const isGroupName = (label: Span, first: boolean, beside: Span, text: string): boolean =>
-  label.rowSpan > beside.rowSpan && (first || label.colSpan * 2 <= beside.colSpan) && isLabelCell(text)
+export const isGroupName = (label: Span, first: boolean, beside: Span): boolean =>
+  label.rowSpan > beside.rowSpan && (first || label.colSpan * 2 <= beside.colSpan)
+
+/** 그런 칸이 묶음 이름이 아니라 여러 단 열 머리("번호" 2행 | "입사 관련" 아래 "입사일 | 신고일")인가: 같은 행에서 끝나는 칸(heads)마다 글이 있다. 그 아래 빈 칸이
+ *  값 자리다(isHeadOverSlot). 결재란("주무관 | 홍길동 | (빈칸)")이나 빈 입력란이 섞인 묶음("신고인" 아래 "사무소 소재지 | (전화번호:   )")은 아니다 */
+export const isTallHead = (heads: Placed[]): boolean => heads.every(h => h.lines.some(l => l.trim() && !isBlankOnly(l)))
 
 /** 열 머리보다 좁은 아래 칸에 글이 있으면 그 칸은 묶음 머리("공동구매 현황" 3칸)의 하위 머리("총 가구수" · "소화기(개)")다. 값 자리가 아니다.
  *  종전엔 묶음 머리 값이 첫 하위 머리를 덮었다. 빈 칸이나 시각·날짜("일시" 아래 "10:00~10:05"·"8.27(목)")면 쓴다 */
@@ -185,7 +326,29 @@ const isUnderGroupHead = (headSpan: number, cellSpan: number, lines: string[]): 
 export const notUnderHead = (headSpan: number, cellSpan: number, lines: string[]): Kept["reason"] | undefined =>
   isUnderGroupHead(headSpan, cellSpan, lines) ? "head" : cellSpan > headSpan && !isBlankSlot(lines) ? "wide" : undefined
 
-/** 두 칸짜리 첫 행 아래가 표 폭 전체의 글 한 칸이면 열 머리가 아니라 "이름표 | 값" 행이다("카테고리 | 구정소식" 아래 소식지 원고). 옆 칸이 이름 낱말을 품은
- *  이름표("신청인 | 대표자")면 아니다. first: 첫 행 칸, below: 둘째 행 칸 (글과 열 병합) */
+/** 열 머리 아래 줄의 칸이 왼쪽 이름의 값 자리인가: 머리보다 넓고 바로 왼쪽이 이름표다(대장 아래 "사망 경위 | (빈칸)"). 종전엔 대장 줄보다 많은 배열
+ *  값이 그 칸에 들어갔다 */
+export const isBesideName = (headSpan: number, cellSpan: number, left: () => string): boolean => cellSpan > headSpan && isLabelCell(left())
+
+/** 행마다 칸이 시작하는 열들 (bodyEnd 입력). 한 칸이 다 차지한 줄은 "" */
+export function rowShapes(rows: number, cells: Array<{ row: number; col: number; rowSpan: number }>): string[] {
+  const starts = Array.from({ length: rows }, () => [] as number[])
+  for (const c of cells) for (let y = c.row; y < Math.min(c.row + c.rowSpan, rows); y++) starts[y].push(c.col)
+  return starts.map(s => s.length > 1 ? s.sort((a, b) => a - b).join() : "")
+}
+
+/** 열 머리 행 head 의 자료 줄이 끝나는 행. 한 칸이 다 차지한 줄 바로 뒤에서 칸 나눔이 처음 보는 꼴이면 다음 구역이다("보고자 | (서명 또는 인)" · "법인명 | 소재지").
+ *  첫 자료 칸이 빈 열은 여기서 멈춘다: 종전엔 줄 수보다 많은 배열 값이 그 구역의 이름과 서명란에 들어갔다. 이미 적힌 시간표("2부" 줄 뒤의 "세션 1")는 자료가 이어진다 */
+export function bodyEnd(shapes: string[], head: number, isHead: (row: number) => boolean): number {
+  const seen = new Set<string>()
+  let r = head + 1
+  for (let wide = false; r < shapes.length && !isHead(r) && (!wide || !shapes[r] || seen.has(shapes[r])); wide = !shapes[r++]) seen.add(shapes[r])
+  return r
+}
+
+/** 둘째 행이 표 폭 전체의 한 칸이라 첫 행이 열 머리가 아닌가. 빈 칸이면 줄 사이 띄움이다("접수번호 | 접수일시" 아래. 종전엔 "접수번호" 값을 그 띄움 줄에 적었다).
+ *  글이면 두 칸짜리 첫 행이 "이름표 | 값" 이다("카테고리 | 구정소식" 아래 소식지 원고). 옆 칸이 이름 낱말을 품은 이름표("신청인 | 대표자")면 아니다.
+ *  first: 첫 행 칸, below: 둘째 행 칸 (글과 열 병합) */
 export const isPairOverBody = (first: Array<{ text: string; colSpan: number }>, below: Array<{ text: string; colSpan: number }>): boolean =>
-  first.length === 2 && below.length === 1 && below[0].colSpan >= first[0].colSpan + first[1].colSpan && !isBlankSlot([below[0].text]) && !isKeywordLabel(first[1].text)
+  first.length > 1 && below.length === 1 && below[0].colSpan >= first.reduce((n, c) => n + c.colSpan, 0)
+    && (!below[0].text.trim() || (first.length === 2 && !isBlankSlot([below[0].text]) && !isKeywordLabel(first[1].text)))

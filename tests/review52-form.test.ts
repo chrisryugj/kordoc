@@ -106,8 +106,10 @@ describe("52차 리뷰: 양식 칸 맞추기", () => {
   })
 
   it("G3 이름표 바로 아래가 빈 값 칸이면 옆 머리 칸을 덮지 않는다. 다시 채우는 값은 그대로 덮는다 (두 경로)", async () => {
-    // 앞 칸이 빈 행은 열 머리 행으로 잡히지 않는다: 옆 칸 채우기에서 지켜야 한다
-    const md = "|  | 계 | 부가가치세 | 총액 |\n| --- | --- | --- | --- |\n|  |  |  |  |\n\n| 성명 | 홍길동 |\n| --- | --- |\n| 주소 |  |\n"
+    // 앞 칸이 빈 행은 열 머리 행으로 잡히지 않는다: 옆 칸 채우기에서 지켜야 한다. 머리가 셋이면 아래 빈 칸에 적는다 (isHeadOverSlot)
+    const wide = await fillBoth("|  | 계 | 부가가치세 | 총액 |\n| --- | --- | --- | --- |\n|  |  |  |  |\n", { 계: "1,000" })
+    for (const [table] of [wide.hxTables, wide.irTables]) assert.deepEqual(table.cells.map(row => row.map(c => c.text)), [["", "계", "부가가치세", "총액"], ["", "1,000", "", ""]])
+    const md = "|  | 계 | 부가가치세 |\n| --- | --- | --- |\n|  |  |  |\n\n| 성명 | 홍길동 |\n| --- | --- |\n| 주소 |  |\n"
     const { hx, ir, hxTables, irTables } = await fillBoth(md, { 계: "1,000", 성명: "김철수" })
     for (const [r, tables] of [[hx, hxTables], [ir, irTables]] as const) {
       assert.equal(tables[0].cells[0][2].text, "부가가치세")
