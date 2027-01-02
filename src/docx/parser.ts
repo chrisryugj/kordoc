@@ -23,7 +23,7 @@ import { depthCutWarning } from "../shared/xml.js"
 import { excelObjects } from "../shared/excel-object.js"
 import { applyCoreProperties } from "../shared/core-props.js"
 import { openOoxml } from "../shared/ooxml-package.js"
-import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, joinDeletedParagraphs, MARKER_RE, matchesLocal, parseXml } from "./xml.js"
+import { blipEmbedId, dropPlaceholderContent, effectiveChildElements, findElements, getAttr, getChildElements, glossaryPlaceholderText, joinDeletedParagraphs, joinDropCaps, MARKER_RE, matchesLocal, parseXml } from "./xml.js"
 import { parseNumbering, parseRels, parseStyles, type NumberingInfo, type StyleInfo } from "./parts.js"
 import { formFieldValue, hasPageNumberField, HIDDEN_RUN_RE, markStyleHidden, parseFootnotes } from "./inline.js"
 import { wordArtToTextboxes } from "./word-art.js"
@@ -266,6 +266,7 @@ export async function parseDocxDocument(
   const prepare = async (part: Document, xml: string): Promise<void> => {
     if (part !== doc) markStyleHidden(part, xml, styles) // 문단을 잇기 전에: 이은 문단의 글은 저마다 제 문단 스타일로 숨는다
     if (/[<:](?:del|moveFrom)\s/.test(xml)) joinDeletedParagraphs(part)
+    if (/[<:]framePr\s[^>]*dropCap/.test(xml)) joinDropCaps(part)
     if (/[<:]textpath\s/.test(xml)) wordArtToTextboxes(part)
     if (dropPlaceholders) await dropPlaceholders(part, xml)
     if (INVISIBLE_RUN_HINT.test(xml)) await noteInvisibleRuns(part)

@@ -11,7 +11,7 @@ export function matchesLocal(el: Element, localName: string): boolean {
   return el.localName === localName || (el.tagName?.endsWith(`:${localName}`) ?? false)
 }
 
-/** 지운 문단 표지 때문에 앞 문단으로 글을 옮겼거나 통째로 지운 문단(joinDeletedParagraphs) */
+/** 지운 문단 표지 때문에 앞 문단으로 글을 옮겼거나 통째로 지운 문단(joinDeletedParagraphs), 뒤 문단으로 글을 옮긴 장식 첫 글자 문단(joinDropCaps) */
 const GONE_PARAGRAPHS = new WeakSet<Element>()
 
 /** 변경 추적에서 지운 글·이동 전 자리. 행 삭제 표지는 trPr 안에 있고 칸 글은 그대로 남는다. */
@@ -34,22 +34,25 @@ export function isRemoved(el: Element): boolean {
 /** 문단 사이에 끼는 표지 요소(책갈피·메모 범위·맞춤법): 문단을 잇거나 쪽 표지에서 가를 때 건너뛴다 */
 export const MARKER_RE = /^(?:bookmark|commentRange|perm|proofErr|moveFromRange|moveToRange|customXml\w+Range)/
 
+/** from 부터(from 포함) 표지 요소를 건너뛴 첫 요소 */
+function nextElement(from: Node | null): Element | null {
+  let n = from
+  while (n && (n.nodeType !== 1 || MARKER_RE.test((n as Element).localName))) n = n.nextSibling
+  return n as Element | null
+}
+
+/** 문단 속성(스키마에서 문단의 첫 요소) */
+function propsOf(p: Element): Element | undefined {
+  const first = nextElement(p.firstChild)
+  return first && matchesLocal(first, "pPr") ? first : undefined
+}
+
 /**
  * 변경 추적으로 문단 표지를 지운(w:pPr > w:rPr > w:del, 옮긴 자리는 w:moveFrom) 문단을 다음 문단과 한 문단으로 잇는다(ECMA-376 17.13.5.15:
  * 그 문단의 글은 뒤 문단과 합쳐진다). 문단 속성은 표지가 남은 뒤 문단 것이다. 글까지 다 지웠으면 문단이 없어진다: 종전엔 빈 문단으로 남아
  * 번호를 하나 먹었고("2. 둘" 이 "3. 둘") 표지만 지운 두 문단은 나뉜 채였다. 구역 끝(sectPr)을 든 문단과 바로 뒤가 표인 문단은 그대로 둔다
  */
 export function joinDeletedParagraphs(doc: Document): void {
-  const nextElement = (from: Node | null): Element | null => {
-    let n = from
-    while (n && (n.nodeType !== 1 || MARKER_RE.test((n as Element).localName))) n = n.nextSibling
-    return n as Element | null
-  }
-  /** 문단 속성(스키마에서 문단의 첫 요소) */
-  const propsOf = (p: Element): Element | undefined => {
-    const first = nextElement(p.firstChild)
-    return first && matchesLocal(first, "pPr") ? first : undefined
-  }
   const markGone = (pPr: Element | undefined): boolean => {
     const rPr = pPr && findChildByLocalName(pPr, "rPr")
     return !!rPr && !!(findChildByLocalName(rPr, "del") ?? findChildByLocalName(rPr, "moveFrom")) && !findChildByLocalName(pPr, "sectPr")
@@ -67,6 +70,43 @@ export function joinDeletedParagraphs(doc: Document): void {
     }
     if (props) p.insertBefore(props, p.firstChild)
     if (markGone(props) && !effectiveChildElements(p).some(c => c !== props && !MARKER_RE.test(c.localName))) GONE_PARAGRAPHS.add(p)
+  }
+}
+
+/**
+ * 장식 첫 글자(w:framePr w:dropCap="drop"·"margin", ECMA-376 1부 §17.3.1.11)를 뒤 문단 첫머리에 잇는다. Word 는 크게 그릴 첫 글자를 제 문단에 떼어
+ * 두고 바로 뒤 문단이 그 글자를 둘러싸게 그리므로 화면에서는 한 문단이다: "대" 와 "한민국은 …" 이 두 문단으로 갈라졌다. 문단 속성은 뒤 문단 것.
+ * 글이 없거나(그림만) 구역 끝(sectPr)을 든 것, 바로 뒤가 문단이 아닌 것은 그대로 둔다
+ */
+export function joinDropCaps(doc: Document): void {
+  const isDropCap = (p: Element): boolean => {
+    const pPr = propsOf(p)
+    const frame = pPr && findChildByLocalName(pPr, "framePr")
+    return !!frame && /^(?:drop|margin)$/.test(getAttr(frame, "dropCap") ?? "") && !findChildByLocalName(pPr, "sectPr")
+      && findElements(p, "t", true).some(t => t.textContent)
+  }
+  const left = new Set<Element>() // 이을 문단이 없어 그대로 둔 것
+  for (const p of findElements(doc, "p")) {
+    if (GONE_PARAGRAPHS.has(p) || left.has(p) || !isDropCap(p)) continue
+    // 줄지어 온 것은 한꺼번에 옮긴다: 하나씩 다음 것에 넘기면 옮기는 횟수가 문단 수의 제곱이다
+    const caps = [p]
+    let body = nextElement(p.nextSibling)
+    for (; body && matchesLocal(body, "p") && (isRemoved(body) || isDropCap(body)); body = nextElement(body.nextSibling)) {
+      if (!isRemoved(body)) caps.push(body)
+    }
+    if (!body || !matchesLocal(body, "p")) {
+      for (const cap of caps) left.add(cap)
+      continue
+    }
+    const at = propsOf(body)?.nextSibling ?? (propsOf(body) ? null : body.firstChild)
+    for (const cap of caps) {
+      const props = propsOf(cap)
+      for (let node = cap.firstChild; node; node = cap.firstChild) {
+        if (node === props) cap.removeChild(node)
+        else body.insertBefore(node, at)
+      }
+      GONE_PARAGRAPHS.add(cap)
+    }
   }
 }
 
