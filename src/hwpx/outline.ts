@@ -117,11 +117,32 @@ export function stripLawCodes(text: string, removed: string[] = []): string {
     .replace(/\x01(\d+)\x01/g, (_, k: string) => kept[+k])
 }
 
+/** 아웃라인을 쓰지 않는 글(개조식·보도자료 본문, 미리보기 글)에서도 식별자를 지운다. 붙임 줄은 아웃라인과 같이 두고, 지울 것이 없는 글은 빈칸까지 그대로다 */
+export function stripBlockCodes(b: MdBlock, removed: string[] = []): MdBlock {
+  if (!b.text || !(b.type === "heading" || b.type === "list_item" || b.type === "blockquote" || b.type === "paragraph")) return b
+  if (b.type === "paragraph" && (b.bunim || BUNIM_RE.test(b.text.trim().replace(/^\*\*/, "")))) return b
+  const n = removed.length, text = stripLawCodes(b.text, removed)
+  return removed.length > n ? { ...b, text } : b
+}
+
+const quoteCodes = (found: string[]): string => {
+  const shown = [...new Set(found)]
+  return shown.slice(0, 5).map((s) => `"${s.slice(0, 40)}"`).join(", ") + (shown.length > 5 ? ` 외 ${shown.length - 5}가지` : "")
+}
+
 /** 지운 식별자 경고(없으면 빈 목록). 백틱 안 글은 지우지 않는다 */
 export function removedCodesWarning(removed: string[]): string[] {
-  const shown = [...new Set(removed)]
-  if (!shown.length) return []
-  return [`공문에 쓰지 않는 내부 식별자로 보고 ${removed.length}곳을 뺐습니다: ${shown.slice(0, 5).map((s) => `"${s.slice(0, 40)}"`).join(", ")}${shown.length > 5 ? ` 외 ${shown.length - 5}가지` : ""}. 필요한 글이면 원고에서 백틱(\`)으로 감싸세요`]
+  return removed.length ? [`공문에 쓰지 않는 내부 식별자로 보고 ${removed.length}곳을 뺐습니다: ${quoteCodes(removed)}. 필요한 글이면 원고에서 백틱(\`)으로 감싸세요`] : []
+}
+
+/** 표 칸에 든 식별자 경고. "통계표 번호" 열처럼 일부러 적은 표가 있어 칸의 글은 지우지 않는다 */
+export function tableCodesWarning(blocks: MdBlock[]): string[] {
+  const found: string[] = []
+  for (const b of blocks) {
+    const cells = b.type === "table" ? (b.rows ?? []).flat() : b.type === "html_table" ? [b.text ?? ""] : []
+    for (const c of cells) for (const t of c.split(/<[^<>]*>/)) stripLawCodes(t, found)
+  }
+  return found.length ? [`표 칸에 내부 식별자로 보이는 글 ${found.length}곳이 있습니다(표는 고치지 않습니다): ${quoteCodes(found)}. 공문에 쓰지 않을 번호면 원고에서 지우세요`] : []
 }
 
 export function legalMarkerDepth(marker: string): number {

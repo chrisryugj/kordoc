@@ -39,6 +39,7 @@ import { StyleRegistry } from "./style-registry.js"
 import { buildGongmunSectionV5, usesV5Engine } from "./gen-gongmun.js"
 import { fillTocPages } from "./toc-pages.js"
 import { polishGongmunBlock } from "./gongmun-typo.js"
+import { removedCodesWarning, stripBlockCodes, tableCodesWarning } from "./outline.js"
 import { inlineReferenceLinks } from "./md-link-refs.js"
 import { closeSpansPerLine } from "./md-line-spans.js"
 import { cleanPastedMarkdown } from "./paste-clean.js"
@@ -174,7 +175,7 @@ export async function markdownToHwpx(
       zip.file("Contents/header.xml", Buffer.from(scripted.headerXml, "utf8"))
       zip.file("Contents/section0.xml", Buffer.from(scripted.sectionXml, "utf8"))
       for (const part of chartParts) zip.file(part.name, Buffer.from(part.xml, "utf8"))
-      zip.file("Preview/PrvText.txt", Buffer.from(buildPrvText(blocks), "utf8"))
+      zip.file("Preview/PrvText.txt", Buffer.from(buildPrvText(blocks.map((b) => stripBlockCodes(b))), "utf8"))
       return zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" })
     }
     // 목차 쪽 칸 — 한 번 조판해 장 머리가 그려진 쪽을 넣는다
@@ -183,8 +184,10 @@ export async function markdownToHwpx(
   // 실측 폰트 프리셋(개조식·보고서·계획서) — 전용 charPr 블록(11~25)이 먼저 온다 (QA-1)
   const measured = !!gongmun && usesReportFonts(gongmun.preset)
   const richAssets = !!gongmun && needsGaejosikAssets(gongmun)
-  // 공문서(개조식·보도자료)는 날짜·금액 묶음 빈칸과 ‘’“” 로 다듬는다 — v5 는 gen-gongmun 이 아웃라인에서 같은 처리
-  const blocks = gongmun ? parseMarkdownToBlocks(md).map(polishGongmunBlock) : parseMarkdownToBlocks(md)
+  // 공문서(개조식·보도자료)는 내부 식별자를 빼고 날짜·금액 묶음 빈칸과 ‘’“” 로 다듬는다 — v5 는 gen-gongmun 이 아웃라인에서 같은 처리
+  const parsed = parseMarkdownToBlocks(md), removed: string[] = []
+  const blocks = gongmun ? parsed.map((b) => polishGongmunBlock(stripBlockCodes(b, removed))) : parsed
+  if (gongmun) options?.warnings?.push(...removedCodesWarning(removed), ...tableCodesWarning(parsed))
   // 개조식 장 제목 상자·목차·표지는 글자만 담는다: 제목 안 그림은 대체 글로(원문 "![로고](a.png)" 이 찍히던 것)
   if (gongmun?.preset === "gaejosik") for (const b of blocks) if (b.type === "heading") b.text = b.text && replaceImageRefs(b.text, alt => alt)
   const gongmunList = gongmun ? precomputeGongmunList(blocks, gongmun) : null

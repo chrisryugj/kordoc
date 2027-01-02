@@ -20,7 +20,7 @@
 import { appendBorderFills, createBorderVariants, type BorderVariants } from "../roundtrip/border-variants.js"
 import { parseMarkdownToBlocks, buildPrvText, beginInlineDoc, endInlineDoc, parseInlineMarkdown, CHAR_REF_RE, MD_IMAGE_SRC, type MdBlock } from "./md-runs.js"
 import { replaceImageRefs } from "../shared/image-ref.js"
-import { buildOutline, removedCodesWarning, type OutlineNode } from "./outline.js"
+import { buildOutline, removedCodesWarning, stripBlockCodes, tableCodesWarning, type OutlineNode } from "./outline.js"
 import { polishGongmunBlock } from "./gongmun-typo.js"
 import { inlineReferenceLinks } from "./md-link-refs.js"
 import { closeSpansPerLine } from "./md-line-spans.js"
@@ -591,7 +591,7 @@ function summaryXml(ctx: EmitCtx, text: string): string {
 /** 마크다운 블록 → 견본 원형 문단들 */
 function emitBody(ctx: EmitCtx, blocks: MdBlock[], head: { contact: string | null; sub: string | null; box?: HeadBoxLines | null; docHead?: DocHeadLines | null }): string[] {
   const outline = buildOutline(blocks, { gaejosik: true, consumeTitle: true, summaryFromQuote: true, listUnderMarker: true, keepMarkers: true })
-  for (const w of removedCodesWarning(outline.removed)) ctx.notes.add(w)
+  for (const w of [...removedCodesWarning(outline.removed), ...tableCodesWarning(blocks)]) ctx.notes.add(w)
   const out: string[] = []
   const { protos } = ctx.scan
   const title = outline.title
@@ -850,5 +850,5 @@ export async function markdownToHwpxFromTemplate(markdown: string, template: Uin
     newHeader = newHeader.replace(/(<(?:\w+:)?head\b[^>]{0,4096}?\bsecCnt=")\d+"/, (_, open: string) => `${open}1"`)
   }
   const title = blocks.find((b) => b.type === "heading" && (b.level ?? 1) === 1)?.text ?? null
-  return packTemplateZip(tz, { newSection, headerXml: newHeader, title: title && plainInline(title), prvText: buildPrvText(blocks) })
+  return packTemplateZip(tz, { newSection, headerXml: newHeader, title: title && plainInline(title), prvText: buildPrvText(blocks.map((b) => stripBlockCodes(b))) })
 }

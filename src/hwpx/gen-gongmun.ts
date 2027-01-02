@@ -15,7 +15,7 @@
 import { type MdBlock, generateParagraph, generateRuns, inlinePlain as plain } from "./md-runs.js"
 import { type ResolvedGongmun, GongmunNumberer, computeSuppression, mmToHwpunit } from "./gongmun.js"
 import { type Scheme, type LevelStyle, pickScheme, taHu } from "./gongmun-scheme.js"
-import { buildOutline, removedCodesWarning, CHAPTER_LABEL_RE, legalMarkerDepth, type Outline, type OutlineNode } from "./outline.js"
+import { buildOutline, removedCodesWarning, tableCodesWarning, CHAPTER_LABEL_RE, legalMarkerDepth, type Outline, type OutlineNode } from "./outline.js"
 import { buildSeoulChecklist, buildBangchimToc } from "./gen-frame-seoul-front.js"
 import { StyleRegistry, inlineMapper } from "./style-registry.js"
 import { TableBfRegistry } from "./gen-table-bf.js"
@@ -127,7 +127,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
   // 문자 다듬기(날짜·금액 묶음 빈칸, ‘’“”) — 폭 계산·방출이 같은 문자열을 보도록 조판 전에
   const outline: Outline = { ...raw, title: raw.title && polishGongmunText(raw.title), nodes: raw.nodes.map(polishNode) }
   if (outline.overDepth) warnings.push(`항목이 8단계보다 깊어 8단계로 맞췄습니다(${outline.overDepth}개). 항목 부호는 8단계(1. 가. 1) 가) (1) (가) ① ㉮)까지입니다(시행규칙 제2조): 단계를 줄이세요`)
-  warnings.push(...removedCodesWarning(outline.removed))
+  warnings.push(...removedCodesWarning(outline.removed), ...tableCodesWarning(blocks))
   // 끝 표시를 켠 문서: 원고가 직접 쓴 본문 끝 "끝." 도 앞 글과 2타(한 칸·세 칸·붙여 쓴 것). 마지막 글 노드는 아래 lastTextNode 와 같은 기준
   if (g.endMark) {
     let k = outline.nodes.length - 1
