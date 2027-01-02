@@ -47,7 +47,7 @@ describe("render-worker stdin 견고성 (eqrt-5/6)", () => {
       let out = ""
       child.stdout.on("data", (d) => { out += String(d) })
       const timer = setTimeout(() => { child.kill("SIGKILL"); resolve({ out, code: null }) }, timeoutMs)
-      child.on("exit", (code) => { clearTimeout(timer); resolve({ out, code }) })
+      child.on("close", (code) => { clearTimeout(timer); resolve({ out, code }) })
       child.stdin.write(input)
     })
 

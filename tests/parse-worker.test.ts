@@ -107,7 +107,7 @@ describe("parse-worker", () => {
       let out = ""
       child.stdout.on("data", (d) => { out += String(d) })
       const timer = setTimeout(() => { child.kill("SIGKILL"); resolve({ out: out.split("\n").filter(Boolean), code: null }) }, timeoutMs)
-      child.on("exit", (code) => { clearTimeout(timer); resolve({ out: out.split("\n").filter(Boolean), code }) })
+      child.on("close", (code) => { clearTimeout(timer); resolve({ out: out.split("\n").filter(Boolean), code }) })
       child.stdin.end(lines.map((l) => l + "\n").join(""))
     })
 

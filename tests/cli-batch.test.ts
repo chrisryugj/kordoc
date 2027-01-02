@@ -76,7 +76,7 @@ for (const scenario of ["worker crash", "parent interruption"]) {
     child.stdout.resume()
     const exited = new Promise<number | null>((resolve, reject) => {
       child.once("error", reject)
-      child.once("exit", resolve)
+      child.once("close", resolve)
     })
     let pids: number[] = []
     const delay = () => new Promise(resolve => setTimeout(resolve, 10))

@@ -62,7 +62,7 @@ function runWatch(webhook: string) {
   let logs = ""
   child.stderr.setEncoding("utf8").on("data", chunk => { logs += chunk })
   child.stdout.resume()
-  const exited = once(child, "exit")
+  const exited = once(child, "close")
   return { child, exited, dir, logs: () => logs }
 }
 

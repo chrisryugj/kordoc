@@ -16,7 +16,7 @@ async function talk(cmd: string, chunks: Array<string | Buffer>): Promise<Array<
   child.stdout.on("data", d => { out += d.toString() })
   for (const c of chunks) if (!child.stdin.write(c)) await new Promise(r => child.stdin.once("drain", r))
   child.stdin.end()
-  await new Promise(r => child.on("exit", r))
+  await new Promise(r => child.on("close", r))
   return out.trim().split("\n").filter(Boolean).map(l => JSON.parse(l) as Record<string, unknown>)
 }
 

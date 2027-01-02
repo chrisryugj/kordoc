@@ -75,7 +75,7 @@ if (process.env.REVIEW63K_PDF_CHILD) {
         if (kb > 1500 * 1024) child.kill("SIGKILL")
       } catch { /* 끝남 */ }
     }, 100)
-    const code = await new Promise<number | null>(res => child.on("exit", c => res(c)))
+    const code = await new Promise<number | null>(res => child.on("close", c => res(c)))
     clearInterval(timer)
     assert.equal(code, 0, `자식 종료 ${code} (최고 RSS ${Math.round(peak / 1024)}MB)`)
     const r = JSON.parse(out.trim().split("\n").pop()!) as { ok: boolean; calls: number; warnings: string[] }

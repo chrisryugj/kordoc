@@ -85,7 +85,7 @@ test("여러 프로세스가 같은 캐시 폴더에 한꺼번에 써도 모두 
     let out = ""
     child.stdout.on("data", d => { out += d })
     child.once("error", reject)
-    child.once("exit", status => status === 0 ? resolve(out) : reject(new Error(`exit ${status}`)))
+    child.once("close", status => status === 0 ? resolve(out) : reject(new Error(`exit ${status}`)))
   })
   const files = await Promise.all(Array.from({ length: 6 }, run))
   assert.equal(new Set(files).size, 1, files.join("\n"))

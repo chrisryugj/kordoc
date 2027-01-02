@@ -31,7 +31,7 @@ function runWorker(input: (string | Buffer)[], args: string[] = ["--protocol", "
     child.stderr.on("data", (d) => { err += String(d) })
     const done = (code: number | null) => resolve({ out: Buffer.concat(chunks).toString("utf8").split("\n").filter(Boolean), err, code })
     const timer = setTimeout(() => { child.kill("SIGKILL"); done(null) }, timeoutMs)
-    child.on("exit", (code) => { clearTimeout(timer); done(code) })
+    child.on("close", (code) => { clearTimeout(timer); done(code) })
     void (async () => {
       for (const part of input) {
         child.stdin.write(part)
@@ -319,7 +319,7 @@ describe("parse-worker protocol 2 — 호스트가 stdout 을 닫으면", () => 
         child.stdin.write(line(request))
       })
       const timer = setTimeout(() => child.kill("SIGKILL"), timeoutMs)
-      child.on("exit", (code, signal) => { clearTimeout(timer); resolve({ err, code, signal }) })
+      child.on("close", (code, signal) => { clearTimeout(timer); resolve({ err, code, signal }) })
     })
   }
 
