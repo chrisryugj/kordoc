@@ -245,6 +245,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/shared/symbol-fonts.ts` | Wingdings 코드표 SSOT: PDF 심볼 폰트 글리프와 HWP/HWPX 한컴 심볼 PUA(U+F021~F0FF) 공용 |
 | `src/shared/model-bundle.ts` | OCR·수식 모델 오프라인 사이드로드 (`kordoc models --export/--import`) — SHA 스펙이 SSOT, manifest 없음 |
 | `src/shared/chart-xml.ts` | DrawingML 차트(c:chartSpace) → 캡션 달린 표(항목 열 + 계열 열, 값 캐시 기준), SmartArt 데이터 → 중첩 목록. PPTX·DOCX·XLSX·HWPX(`Chart/chartN.xml`)·HWP(OLE 안 OOXML 차트, `hwp5/ole-chart.ts`) 공용. 재현율은 `bench/chart-recall.mjs` |
+| `src/shared/chartex-xml.ts` | 확장 차트(cx:chartSpace, [MS-ODRAWXML] 2.24: 폭포·트리맵·선버스트·깔때기·히스토그램·파레토·상자 수염·지도) 읽기: 계열이 `cx:dataId` 로 가리키는 `cx:data` 묶음의 항목·값. `chart-xml.ts` 의 `parseChartXml` 이 불러 c:chartSpace 와 같은 표로 낸다 |
 | `src/shared/mathml.ts` | 표현 MathML(W3C MathML 3.0 3장 요소) → LaTeX. ODT 수식 개체(`Object N/content.xml` 의 math)를 DOCX 수식과 같은 `$…$`·`$$…$$` 로. semantics 의 annotation 은 읽지 않고, 큰 연산자·함수 이름·악센트 표는 docx/equation.ts 와 같이 씀, 깊이 상한에서 안쪽을 버리고 PARTIAL_PARSE |
 | `src/shared/read-lines.ts` | NDJSON 한 줄씩 읽기 `readLines`: \n(0x0A) 바이트로만 자르고 상한을 넘은 줄은 `tooLarge`. parse-worker protocol 1·2 와 render-worker 의 요청, `kordoc serve` 가 받는 워커 응답 공용(node:readline 은 U+2028·U+2029 에서도 줄을 나눈다) |
 | `src/shared/name-table.ts` | 문서·사용자가 적은 이름(글꼴·번호 형식·엔티티·LaTeX 명령·확장자 등)으로 찾는 표 `nameTable`: 프로토타입 없는 객체라 "constructor"·"toString" 이 내장 함수로 읽히지 않는다. 이름으로 찾는 새 표는 이것이나 Map 으로 만든다 |

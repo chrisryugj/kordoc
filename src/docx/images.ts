@@ -210,7 +210,7 @@ export async function loadGraphicParts(zip: JSZip, rels: Map<string, string>, wa
   // 관계 40개)가 11.6초·해제 합계 3.6GB 였다. 뒤 관계는 처음 읽은 블록을 같이 쓴다(본문에 낼 때 블록마다 사본을 만든다)
   const read = new Map<string, IRBlock[] | undefined>()
   for (const [id, target] of rels) {
-    const isChart = /(^|\/)charts\/chart\d*\.xml$/i.test(target), isDiagram = /(^|\/)diagrams\/data\d*\.xml$/i.test(target)
+    const isChart = /(^|\/)charts\/chart(?:Ex)?\d*\.xml$/i.test(target), isDiagram = /(^|\/)diagrams\/data\d*\.xml$/i.test(target)
     if (!isChart && !isDiagram) continue
     const path = target.startsWith("/") ? target.slice(1) : `word/${target.replace(/^\.\//, "")}`
     const key = `${isDiagram ? "d" : "c"}:${normalizePartPath(zip.file(path)?.name ?? path)}`
