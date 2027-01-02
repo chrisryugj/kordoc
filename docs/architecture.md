@@ -50,6 +50,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/hwpx/gen-gongmun-extra.ts` | 공문서 부속 요소 — 결재란(2×N 서명 표)·"끝." 표시·1페이지형 제목박스(색상바+gradient) |
 | `src/hwpx/font-catalog.ts` | 폰트 카탈로그 — fonts 오버라이드 오타·미설치 경고(`unknownFontWarnings`), 생성은 진행 |
 | `src/hwpx/gen-gongmun-fit.ts` | 공문 자동장평 계획 + 리스트 항목부호 선계산 |
+| `src/hwpx/list-levels.ts` | 마크다운 목록 항목의 단계 `ListLevels`(`outline.ts`·`gen-gongmun-fit.ts` 공용): 더 들여 쓴 항목은 앞 항목 아래, 들여 쓰지 않은 원고는 부호와 번호 차례로 가른다. 사이에 문단이 끼어도 이어지는 번호("1." 다음 "2.")는 같은 단계다 |
 | `src/hwpx/md-runs.ts` | 마크다운 블록/인라인 파싱 + run/문단 XML |
 | `src/shared/md-html-tags.ts` | 원고에 섞인 HTML 태그를 마크다운으로 `foldHtmlTags`(HWPX·HTML·PDF 공용): 짝이 맞는 태그만. 정렬은 줄마다 `<center>글</center>`·`<right>글</right>`, 제목은 `# <center>제목</center>` 한 꼴로 낸다 |
 | `src/shared/md-footnotes.ts` | 마크다운 각주 정의 모으기 `extractFootnoteDefs`(들여 쓴 다음 줄까지 한 각주, 같은 이름은 처음 것)와 파서가 낸 "(주: 1) …)" 읽기 |
@@ -204,8 +205,10 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/diff/compare.ts` · `align.ts` · `text-diff.ts` · `excerpt.ts` | 문서 비교 (블록 단위 diff). `excerpt.ts` 는 CLI·MCP 가 바뀐 자리를 글로 보이는 도우미. 정규화 글(표는 차원과 칸마다 글)이 같은 블록을 Myers 로 기준점 삼고(편집 거리 2,000 초과면 양쪽에 한 번씩만 나오는 글의 LIS 로 나눠 다시), 기준점 사이 구간만 유사도로 짝짓는다(구간 쌍 25만 초과면 비례 대각선 둘레 창, 모든 구간의 대각선부터 한 겹씩 함께 넓힌다). 짝 고르기는 짝 수 다음 유사도 합 최대(펜윅 트리). 쌍 유사도는 길이 차·글자 구성 상한으로 거른 뒤 비트 병렬 Levenshtein, 비교 한 번에 거르기·유사도 계산 예산(약 1초)을 두고 넘으면 더 넓히지 않는다(남은 블록은 삭제+추가). unchanged 는 글이 같은 짝뿐. 표 칸 diff 는 같은 방식으로 행부터 맞춘다. 메모·숨은 설명은 본문과 따로 짝지어 본문 diffs 뒤에 `source` 를 달아 낸다 |
 | `src/form/recognize.ts` | 양식 서식 레이블-값 쌍 추출, 라벨 셀 판별 |
 | `src/form/process-chart.ts` | 처리 절차 그림 행 `processChartRows`("처리절차" 제목 행부터 표 끝, 제목이 없으면 상자 사이 화살표 행 구역): 칸 찾기·두 채우기 경로 모두 건너뛴다 |
-| `src/form/match.ts` | 양식 필드 매칭 공용 유틸 (정규화, 접두사 매칭, 인셀 패턴 채우기). 접두사 매칭은 이름이 꼭 같은 칸이 문서에 없는 키만 |
-| `src/form/keep.ts` | 값 칸을 덮지 않을 자리 `keepReason`(앞부분만 같은 칸의 글·다른 칸의 이름·묶음 머리·안내 글 ※·고르기 칸·빈 이름표나 서명란이 든 여러 줄 칸)과 경고 `settleKept` (두 채우기 경로 공용) |
+| `src/form/match.ts` | 양식 필드 매칭 공용 유틸 (정규화, 접두사 매칭). 접두사 매칭은 이름이 꼭 같은 칸이 문서에 없는 키만. 칸 이름 `labelNames` 는 끝 괄호 설명과 괄호 빈칸, 앞의 항목 번호("③ 주 소")를 뺀 이름도 같은 이름으로 본다 |
+| `src/form/cell-patterns.ts` | 칸 안 패턴 `fillInCellPatterns`(괄호 빈칸 "일반(  )통"과 고르기 표지)과 고르기 표지 `checkMarks`(표 밖 줄도 쓴다). 네모가 이름 앞에 있는지 뒤에 있는지는 줄이나 괄호 묶음마다 정한다 |
+| `src/form/paren-blank.ts` | 괄호 빈칸("주소⏎(전화번호 :    )") 읽기 `parenBlanks`: 괄호 안 이름마다 값 자리. 이름표 판정에는 괄호 빈칸을 뺀 글(`withoutParenBlanks`)을 쓴다 (인식·두 채우기 경로 공용) |
+| `src/form/keep.ts` | 값 칸을 덮지 않을 자리 `keepReason`(앞부분만 같은 칸의 글·다른 칸의 이름·묶음 머리·안내 글 ※·고르기 칸·빈 이름표나 서명란이 든 여러 줄 칸)과 경고 `settleKept`. 옆에 값 칸이 없는 이름표는 칸 안 이름 뒤가 값 자리인지(`canFillInLabel`·`nameLine`·`isStackedName`), 괄호 빈칸에 어느 키를 적을지(`BlankPicker`)도 여기서 정한다 (두 채우기 경로 공용) |
 | `src/form/filler.ts` · `ir-text.ts` | IRBlock[] 기반 양식 필드 값 채우기. 렌더는 강조 조각이 든 문단에 `spans`, 그림·강조·중첩 표가 든 칸에 `cell.blocks` 를 쓰므로 글을 바꿀 때 셋을 함께 맞춘다 |
 | `src/form/seal.ts` · `seal-spot.ts` · `memo.ts` | 도장(글 앞 부유 그림)·메모(MEMO 필드). 앵커는 둘 다 `paraTCharMap` 표시값(한컴 PUA 기호 "(인)" 을 편 글)에서 문서 순서로 찾아 등장 순번이 파싱 출력과 같다. 도장 자리는 `seal-spot.ts` 가 잰다: 도장을 오프셋 0 으로 넣은 문서를 미리보기로 조판해 앵커가 그려진 자리와 도장 기준점(그림이 든 줄 위, 칸 안이면 표가 든 본문 줄 위와 본문 왼쪽)의 차이를 오프셋으로 적는다(음수는 부호 없는 32비트). 표가 쪽을 넘어 앵커가 표 시작과 다른 쪽이면 `flowWithText="1"` 로 칸 안에 두고 다시 잰다. 조판하지 못하면(15초·구역 XML 5천만 자 상한) 어림하고 경고: 본문 폭은 렌더(`readSectionGeom`)와 같은 규칙(landscape NARROWLY 면 폭·높이 바꿈, 제본 여백), 줄이 넘어가는 문단은 글자 폭으로 줄 나눔을 흉내 내 앵커 줄 안 자리(한글 줄 배치 캐시가 한 줄이면 한 줄, 세로는 캐시 vertpos 또는 줄 간격), 용지 오른쪽 끝 밖이면 안으로 당기고 경고. 크기 300mm·dx·dy ±1000mm 상한 |
 | `src/hwpx/crypto.ts` · `lock.ts` | 암호 HWPX 읽기(제자리 복호)·열기 암호를 건 사본과 푼 사본(`lockHwpx`·`unlockHwpx`, CLI `lock`·`unlock`). 방식은 OpenDocument v1.2 암호화, 잠그는 파트는 한/글 저장본과 같다 |
