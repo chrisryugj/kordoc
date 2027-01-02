@@ -29,7 +29,11 @@ describe("DOCX 링크·단순 필드 안 인라인", () => {
   })
 
   it("링크 안 display 수식은 인라인 표기로 (링크 글은 한 줄)", async () => {
-    assert.equal(await line(link(R("식 ") + `<m:oMathPara xmlns:m="${M}"><m:oMath>${mr("z")}</m:oMath></m:oMathPara>`)), "[식 $z$](#a)")
+    const shown = R("식 ") + `<m:oMathPara xmlns:m="${M}"><m:oMath>${mr("z")}</m:oMath></m:oMathPara>`
+    assert.equal(await line(link(shown)), "[식 $z$](#a)")
+    assert.equal(await line(field('HYPERLINK \\l "a"', shown)), "[식 $z$](#a)")
+    assert.equal(await line(`<w:fldSimple w:instr=' HYPERLINK \\l "a" '>${shown}</w:fldSimple>`), "[식 $z$](#a)")
+    assert.equal(await line(field("REF a", shown)), "식 $$z$$")
   })
 
   it("링크 글의 대괄호는 문자 참조로, 수식 안 대괄호는 같은 모양의 LaTeX 명령으로", async () => {

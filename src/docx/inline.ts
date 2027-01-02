@@ -437,8 +437,9 @@ function collectItems(
   for (const el of items) {
     if (matchesLocal(el, "oMath") || matchesLocal(el, "oMathPara")) {
       placedMath.add(el)
-      const m = mathText(el, inner === "link")
-      if (fieldActive && fieldStage === "display") fieldDisplay += m
+      const shown = fieldActive && fieldStage === "display"
+      const m = mathText(el, inner === "link" || (shown && fieldUrlFromInstr(fieldInstr) !== null))
+      if (shown) fieldDisplay += m
       else parts.push(m)
       continue
     }
