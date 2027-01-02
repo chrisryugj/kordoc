@@ -614,10 +614,14 @@ npx kordoc watch ./docs --webhook https://api/hook  # webhook notification
   ("이수아는 …"), masked names (`홍○동`, `김영*`), spaced names (`정 하 늘`) and addresses with only a 동 or lot number — and masks
   them the same way (surname and 시·군·구 kept). The int8 model (151MB; `--model q4` is 81MB) is downloaded once into
   `~/.cache/kordoc/models/schift-pii/` with SHA-256 verification and needs `onnxruntime-node` (optional dependency). It adds
-  tens to ~200ms of CPU time per 512-token chunk. On a closed network, copy the same cache files from an online PC. The model is
-  under the Schift License v2.0 (Apache 2.0 plus a revenue threshold: entities above USD 10M annual revenue need a commercial
-  license for revenue-generating use; research, evaluation and non-profit use are always allowed), so it is not in the npm
-  package and is downloaded only when turned on.
+  tens to ~200ms of CPU time per 512-token chunk. On a closed network, copy the same cache files from an online PC.
+  The model is not in the npm package and is downloaded only when turned on. kordoc pins the 2026-11-23 revision, which carries the
+  Schift License v2.0 (Apache 2.0 plus a revenue threshold: entities above USD 10M annual revenue need a commercial license for
+  revenue-generating use; research, evaluation and non-profit use are always allowed). From the 2026-12-24 revision the model
+  repository carries v2.1: commercial use by entities above USD 1M annual revenue or 50 employees needs a contract, and use by a
+  government body or public institution in its operations counts as commercial use (the model files are identical). Check the
+  terms with Schift before using the model in an institution's work. The rules used without `--model` are kordoc's own code and
+  are not affected.
 - `watch -d` keeps the subfolder structure. When two documents share a name and differ only in extension (`report.hwpx`, `report.pdf`), the first one converted is saved as `report.md`, the next as `report.pdf.md`, and the log says so. Images of Markdown results go to `images/<result name>/`, as with `kordoc -d` (`--format json` keeps them as base64 in the JSON). `--format` takes the same values as a conversion (`markdown`, `md`, `json`, `chunks`).
 - `check-ocr-models` and `check-formula-models` download missing models — pass `--status-only` to inspect only.
 - Windows Command Prompt and PowerShell pass `*` through unexpanded, so commands that take several files (conversion, `to-hwpx`, `redact`, `pack build`) expand names such as `*.pdf` themselves. PowerShell 5.1 garbles Korean text sent through `>`; use `-o` to write a file.

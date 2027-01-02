@@ -64,7 +64,8 @@ The name and address model for personal-data redaction (`redact --model`, MCP `u
 `models` / `--with-models` bundle either. To use it inside the network, turn it on once on a PC with internet, then bring
 `schift-pii/tokenizer.json` and `schift-pii/pii_int8.onnx` (151 MB; with `--model q4`, `schift-pii/pii_q4b128.onnx`, 81 MB) into the
 same place in the internal PC's model cache (their SHA-256 is verified). Without them, `--model` fails with a missing-model error;
-redaction without `--model` is not affected.
+redaction without `--model` is not affected. The model has its own terms of use (Schift License): read the `redact --model` notes in
+the [usage guide](usage-en.md) before using it in an institution's work.
 
 ## 4. Restricted mode in operation
 

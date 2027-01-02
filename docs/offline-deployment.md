@@ -58,7 +58,8 @@ node node_modules/kordoc/dist/cli.js models --status
 개인정보 마스킹의 인명·주소 학습 모델(`redact --model`·MCP `use_model`, schift-ko-pii-ax-v1)도 `models`·`--with-models` 묶음에 들지 않는다.
 내부망에서 쓰려면 인터넷 되는 PC 에서 한 번 켜서 받은 `schift-pii/tokenizer.json`·`schift-pii/pii_int8.onnx`(151MB, `--model q4` 는
 `schift-pii/pii_q4b128.onnx` 81MB)를 내부망 PC 모델 캐시의 같은 자리로 반입한다(SHA-256 을 검증한다). 받지 못하면 `--model` 은 모델이 없다는
-실패로 끝나고, `--model` 없이 쓰는 마스킹은 영향이 없다.
+실패로 끝나고, `--model` 없이 쓰는 마스킹은 영향이 없다. 모델에는 사용 조건(Schift License)이 따로 있으니 기관 업무에 쓰기 전에
+[사용 안내](usage.md)의 `redact --model` 설명을 확인한다.
 
 ## 4. 운영 시 제한 모드
 

@@ -669,7 +669,7 @@ export function registerGenerateCommands(program: Command): void {
     .command("redact <files...>")
     .description("개인정보 서식 보존 마스킹 — 주민·외국인등록번호·전화·이메일·카드·계좌·사업자등록번호·여권·운전면허(--rules 로 인명·주소 opt-in)를 탐지해 HWPX/HWP는 원본 서식 그대로 같은 길이로 가린 파일(본문·표·머리말/꼬리말·각주·글상자·미리보기·메타데이터 포함), 그 외 포맷(PDF 등)은 원본을 건드리지 않고 마스킹된 마크다운만 출력. 자동 검출 보조 도구이므로 결과는 반드시 사람이 최종 확인하세요 (이미지 속 글자는 탐지 불가)")
     .option("--rules <csv>", "적용 룰 (기본: rrn,phone,email,card,account,brn,passport,driver — crn(법인등록번호),ip,name(인명),address(주소)는 opt-in)")
-    .option("--model [variant]", "인명·주소를 학습 모델(schift-ko-pii-ax-v1)로도 탐지 — name·address 룰을 함께 켬. variant: int8(기본, 처음 151MB 받음)·q4(81MB). onnxruntime-node 필요, 모델은 Schift License v2.0")
+    .option("--model [variant]", "인명·주소를 학습 모델(schift-ko-pii-ax-v1)로도 탐지: name·address 룰을 함께 켬. variant: int8(기본, 처음 151MB 받음)·q4(81MB). onnxruntime-node 필요, 모델은 Schift License(기관 업무에 쓰기 전에 사용 조건 확인)")
     .option("--mask-char <ch>", "마스크 문자 1글자 (기본: ●)")
     .option("--keep <text>", "가리지 않고 남길 글 (기관 대표번호·담당자 이름 등, 여러 번 줄 수 있음). 걸린 글이 이 글과 같거나(띄어쓰기·하이픈 무시) 이 글 안에 낱말째 들어 있으면 남긴다",
       (v: string, prev: string[]) => [...prev, v], [] as string[])
