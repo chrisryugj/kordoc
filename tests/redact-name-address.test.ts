@@ -226,8 +226,9 @@ describe("name — 이름 뒤 기관 붙은 직함 (보도자료)", () => {
     for (const s of [
       "시상식 및 전시회 초청장", "주요국 재무장관 양자 면담", "운영의 주체인 행정안전부장관의 지원", "고위직 기관장의 결재",
       "오늘날 상공부장관이 나와서", "우리가 상공부장관의 조건을", "안보리 이사국 외교장관들과", "IMF 조사국 부국장",
-      "▴한도윤(홍익대 조교수) ▴서지안",
     ]) assert.deepEqual(found(s, ["name"]), [], s)
+    // 괄호 앞의 사람은 이름이고, 괄호 안의 "홍익대" 는 아니다
+    assert.deepEqual(found("▴한도윤(홍익대 조교수) ▴서지안", ["name"]), ["name:한도윤"])
   })
 })
 
@@ -407,6 +408,13 @@ describe("redactDocument — 인명·주소 (파일 단위)", () => {
     assert.deepEqual(res.residual, [])
     const xml = await (await JSZip.loadAsync(res.data!)).file("Contents/section0.xml")!.async("text")
     assert.ok(xml.includes("代한●●") && !xml.includes("도윤"), "대결 표지 칸의 이름이 가려져야 함")
+  })
+
+  it("HWPX — 다른 곳에서 찾은 이름은 바로 뒤에 직함을 붙여 적은 글에서도 가린다", async () => {
+    const res = await redactDocument(await markdownToHwpx("성명: 김솔\n\n(가온협회, 김솔과장)\n\n발표는 김솔과장님이 맡는다. 김솔길 산책로"), { rules: ["name"] })
+    assert.deepEqual(res.residual, [])
+    const xml = await (await JSZip.loadAsync(res.data!)).file("Contents/section0.xml")!.async("text")
+    assert.ok(xml.includes("김●과장)") && xml.includes("김●과장님이") && xml.includes("김솔길"), xml.replace(/<[^>]*>/g, " ").slice(-200))
   })
 
   it("원본 형식 수술 대상이 아닌 포맷(DOCX) — 마크다운에서도 리터럴을 전파해 잔존 0", async () => {

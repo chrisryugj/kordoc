@@ -6,7 +6,7 @@
  * 머리가 두 줄이거나 칸 안 표인 명단은 열 머리로만 걸리는 값(붙여 쓴 주민등록번호·계좌·여권·이름)이 하나도 가려지지 않았다
  * (코퍼스에서 이름·번호 열 머리가 있는 병합 표 541개 중 462개가 이 꼴).
  */
-import { NAME_HEADER_RE, SIGNER_HEAD_RE, SIGNER_TITLE_RE, SIGNOFF_HEADER, SIGNOFF_NEAR } from "./redact-name-address.js"
+import { NAME_HEADER_RE, SIGN_TITLE, SIGNER_HEAD_RE, SIGNER_TITLE_RE, SIGNOFF_HEADER, SIGNOFF_LINE, SIGNOFF_NEAR } from "./redact-name-address.js"
 import { labelsIn } from "./redact-rules.js"
 
 /** 격자 위의 칸 하나 (down: 세로로 덮는 행 수) */
@@ -207,16 +207,25 @@ function signoffRows(markdown: string, rows: ReadonlyArray<readonly MdCell[]>): 
   })
 }
 
-/** 마크다운 자리 → 그 칸의 열 머리 글 (표 밖·머리 행은 undefined). 결재란의 이름 행은 머리 글 대신 SIGNOFF_HEADER·SIGNOFF_NEAR (이름 열인 "담당" 은 그대로) */
+const SIGN_END_RE = new RegExp(`${SIGN_TITLE}\\s+(?:[전대후]\\s?결\\s?)?\\d{1,2}[/.]\\s?\\d{1,2}\\.?$`)
+/** 결재 날짜로 끝나는 결재선("… 예방팀장 이서준 예방과장 12/31") 다음의 짧은 줄. 이름은 redact-name-address 가 본다 */
+export const SIGN_NEXT_RE = new RegExp(`(?=\\d)(?<=${SIGN_TITLE}[ \\t]+(?:[전대후]\\s?결\\s?)?)\\d{1,2}[/.]\\s?\\d{1,2}\\.?[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n){0,3}(?<line>[^\\n|<]{2,16})(?=\\n|$)`, "dg")
+
+/** 마크다운 자리 → 그 칸의 열 머리 글 (표 밖·머리 행은 undefined. 결재선 다음 줄은 SIGNOFF_LINE). 결재란의 이름 행은 머리 글 대신 SIGNOFF_HEADER·SIGNOFF_NEAR (이름 열인 "담당" 은 그대로) */
 export function headerLookup(markdown: string): (at: number) => string | undefined {
   const segs: Array<[number, number, string]> = []
   if (markdown.includes("|") || markdown.includes("<table")) {
     const rows = markdownTableRows(markdown)
     const signoff = signoffRows(markdown, rows)
+    const cellText = (c: MdCell | undefined): string => c ? c.parts.map(([a, b]) => markdown.slice(a, b)).join(" ").trim() : ""
     rows.forEach((row, i) => {
+      // 결재선이 표로 온 결문의 마지막 결재자: "예방과장 | 12/31" 행 다음 행에 이름 칸 하나만 있다
+      const filled = row.filter((c) => cellText(c) !== ""), last = rows[i - 1]?.filter((c) => cellText(c) !== "").slice(-2).map(cellText).join(" ") ?? ""
+      if (filled.length === 1 && SIGN_END_RE.test(last)) { for (const [a, b] of filled[0].parts) segs.push([a, b, SIGNOFF_LINE]); return }
       for (const c of row) if (c.header !== undefined) for (const [a, b] of c.parts) segs.push([a, b, signoff[i] && c.header.trim() && !NAME_HEADER_RE.test(c.header) ? signoff[i]! : c.header])
     })
   }
+  for (const m of markdown.matchAll(SIGN_NEXT_RE)) { const [a, b] = m.indices!.groups!.line; segs.push([a, b, SIGNOFF_LINE]) }
   segs.sort((x, y) => x[0] - y[0])
   return (at) => {
     let lo = 0, hi = segs.length - 1, k = -1

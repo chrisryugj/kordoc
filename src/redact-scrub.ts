@@ -6,7 +6,7 @@
 import cfb from "cfb"
 import JSZip from "jszip"
 import { detectPlain, normalizeForDetect, mdMarkerRanges, dropKeptHits, type RedactRule, type RedactHit } from "./redact.js"
-import { nameParticleAt } from "./redact-name-address.js"
+import { nameParticleAt, nameTitleAt } from "./redact-name-address.js"
 import type { RedactKeep } from "./redact-keep.js"
 import { crossCellPii } from "./redact-cells.js"
 import { headingTracker } from "./redact-table.js"
@@ -105,12 +105,12 @@ const isHangul = (c: string | undefined): boolean => c !== undefined && c >= "�
 
 /**
  * 리터럴 경계 — 영숫자에 붙은 번호는 더 긴 코드의 일부, 한글로 시작·끝나는 값(인명·주소)은 낱말 한가운데가
- * 아니어야 한다: 앞 글자가 한글이 아니고, 뒤는 한글이 아니거나 조사·호칭("홍길동은", "홍길동 씨"). 숫자 뒤 한 글자로 끝난 값("… 1004호")은
+ * 아니어야 한다: 앞 글자가 한글이 아니고, 뒤는 한글이 아니거나 조사·호칭·직함("홍길동은", "홍길동씨", "홍길동과장"). 숫자 뒤 한 글자로 끝난 값("… 1004호")은
  * 뒤에 무엇이 붙어도 그 값이다("1004호소재")
  */
 const opensWord = (norm: string, i: number): boolean => !(isAlnum(norm[i]) && isAlnum(norm[i - 1])) && !(isHangul(norm[i]) && isHangul(norm[i - 1]))
 const closesWord = (norm: string, end: number): boolean => !(isAlnum(norm[end - 1]) && isAlnum(norm[end]))
-  && (!isHangul(norm[end - 1]) || !isHangul(norm[end]) || nameParticleAt(norm, end) || /\d[가-힣]$/.test(norm.slice(end - 2, end)))
+  && (!isHangul(norm[end - 1]) || !isHangul(norm[end]) || nameParticleAt(norm, end) || nameTitleAt(norm, end) || /\d[가-힣]$/.test(norm.slice(end - 2, end)))
 
 /**
  * 텍스트 안 리터럴 위치 (영숫자·한글 낱말 경계, 앞에서부터). 앞의 값 안에 다 드는 것은 빼고, 앞의 값보다 뒤로 더 나간 것은 겹쳐도 준다.

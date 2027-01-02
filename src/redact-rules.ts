@@ -135,7 +135,7 @@ export interface Match {
   ctx: () => ReadonlySet<Ctx>
   /** 이 자리가 표 칸이면 그 열 머리글 원문 — 인명 룰의 "성명" 열 */
   header: () => string | undefined
-  /** 이 매치 앞에서 가장 가까이 끝난 탐지 — 인명 나열("A, B, C 등") 잇기 */
+  /** 이 매치 앞 여덟 글자 안에서 끝난 가장 가까운 탐지 — 인명 나열("A, B, C 등") 잇기 */
   prev: () => { rule: RedactRule; start: number; end: number } | undefined
   /** 이 자리에서 끝난 탐지의 룰 — 앞 번호에 이은 나열("02-353-1234, 352-1234")을 걸린 곳 수와 무관하게 찾는다 */
   endedAt: (pos: number) => RedactRule | undefined
@@ -143,6 +143,8 @@ export interface Match {
 
 export interface Variant {
   re: RegExp
+  /** 이것이 없는 글은 훑지 않는다. 매치에 꼭 들어가는 글자를 적는다 (줄마다 도는 큰 정규식의 시간을 줄인다) */
+  gate?: RegExp
   /** 이 유형 라벨이 문맥에 있을 때만 인정 (모호한 모양) */
   needs?: Ctx
   /** 추가 검증 — false면 스킵 */

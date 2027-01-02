@@ -166,7 +166,18 @@ function detect(
   const occupied: Array<{ start: number; end: number; ctx: () => ReadonlySet<Ctx>; rule: RedactRule; model?: RedactHit }> = []
   // 끝 자리 → 걸린 곳. 바로 앞에서 끝난 값을 찾을 때 걸린 곳을 다 훑지 않는다(걸린 곳이 2만 개인 글에서 값마다 훑어 제곱이었다)
   const endsAt = new Map<number, (typeof occupied)[number]>()
-  const occupy = (o: (typeof occupied)[number]): void => { occupied.push(o); endsAt.set(o.end, o) }
+  // 글자마다 이미 걸린 곳인지. 겹침도 걸린 곳을 다 훑어 보면 제곱이다 (이름이 1만 6천 개인 글 1.8초). 걸린 곳이 생길 때 만든다
+  let used: Uint8Array | undefined
+  const occupy = (o: (typeof occupied)[number]): void => {
+    occupied.push(o)
+    endsAt.set(o.end, o)
+    used ??= new Uint8Array(norm.length)
+    used.fill(1, o.start, o.end)
+  }
+  const isUsed = (start: number, end: number): boolean => {
+    if (used) for (let i = start; i < end; i++) if (used[i]) return true
+    return false
+  }
   for (const [rule, variants] of DETECT_STEPS) {
     if (!rules.includes(rule)) continue
     // 학습 모델 스팬 — 이 룰 자리에서 사전 룰보다 먼저 (번호형이 먼저 차지한 곳은 버린다)
@@ -174,7 +185,7 @@ function detect(
       if (s.rule !== rule) continue
       const start = Math.max(0, s.index)
       const end = Math.min(text.length, s.index + s.length)
-      if (end <= start || occupied.some((o) => start < o.end && end > o.start)) continue
+      if (end <= start || isUsed(start, end)) continue
       if (rule === "address" && !modelAddressOk(norm.slice(start, end))) continue
       // 가릴 글자가 없는 스팬("이○○" — 이미 가린 이름)은 PII 가 남아 있지 않다 (이미 가린 번호와 같은 취급)
       const masked = maskModelSpan(text.slice(start, end), norm.slice(start, end), s.rule, maskChar)
@@ -184,6 +195,7 @@ function detect(
       hits.push(hit)
     }
     for (const v of variants) {
+      if (v.gate && !v.gate.test(norm)) continue
       // 모듈 정규식을 그대로 lastIndex 0 부터 exec — 복제(matchAll 내부 복제 포함)는 큰 정규식에서 한 번에 수~15µs 라
       // 24만 줄 문서(hwp5/big_file)에서 변형 하나에 0.2~3.8초였다. detect 는 재진입하지 않아 공유해도 안전.
       // 문맥어를 매치에 넣는 변형(span)은 버린 매치가 뒤 문맥을 삼키지 않게 값 자리부터 다시 찾는다
@@ -196,9 +208,10 @@ function detect(
         const end = sg ? sg[1] : start + m[0].length
         const retry = (): void => { if (sg) re.lastIndex = Math.max(m!.index + 1, start) }
         // 같은 룰의 모델 스팬과만 겹치면 버리지 않고 합친다 (모델이 "자양로 117"까지만 잡아도 룰이 잡은 동·호수까지 가린다)
-        const over = occupied.filter((o) => start < o.end && end > o.start)
+        const clash = isUsed(start, end)
+        const over = clash && modelSpans?.length ? occupied.filter((o) => start < o.end && end > o.start) : []
         const withModel = over.length > 0 && over.every((o) => o.model && o.rule === rule)
-        if (over.length && !withModel) { retry(); continue }
+        if (clash && !withModel) { retry(); continue }
         let cached: ReadonlySet<Ctx> | undefined
         const ctx = (): ReadonlySet<Ctx> => {
           if (!cached) {
@@ -228,9 +241,8 @@ function detect(
           header: () => headerAt?.(start),
           endedAt: (pos) => endsAt.get(pos)?.rule,
           prev: () => {
-            let best: (typeof occupied)[number] | undefined
-            for (const o of occupied) if (o.end <= start && (!best || o.end > best.end)) best = o
-            return best
+            for (let p = start; p >= start - 8; p--) { const o = endsAt.get(p); if (o) return o }
+            return undefined
           },
         }
         if ((v.needs && !ctx().has(v.needs)) || (v.ok && !v.ok(x)) || (codeJoined(norm, start, end) && !ctx().has(rule as Ctx))) { retry(); continue }
