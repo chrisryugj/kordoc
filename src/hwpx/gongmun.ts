@@ -460,7 +460,7 @@ export function incompatibleGongmunWarnings(opts: GongmunOptions): string[] {
 }
 
 /** 서울 보고서형 골격(제목표·간이기안 표지·사전 검토 점검표)을 쓰는 프리셋 */
-const SEOUL_REPORT_PRESETS = new Set<GongmunPreset>(["report", "plan", "bangchim", "gwangjin"])
+export const SEOUL_REPORT_PRESETS = new Set<GongmunPreset>(["report", "plan", "bangchim", "gwangjin"])
 
 function resolveChecklist(c: GongmunOptions["checklist"], preset: GongmunPreset): ResolvedGongmun["checklist"] {
   if (!c || !SEOUL_REPORT_PRESETS.has(preset)) return null

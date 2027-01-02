@@ -40,6 +40,7 @@ import { buildGongmunSectionV5, usesV5Engine } from "./gen-gongmun.js"
 import { fillTocPages } from "./toc-pages.js"
 import { polishGongmunBlock } from "./gongmun-typo.js"
 import { removedCodesWarning, stripBlockCodes, tableCodesWarning } from "./outline.js"
+import { dropRedrawn } from "./gen-redrawn.js"
 import { inlineReferenceLinks } from "./md-link-refs.js"
 import { closeSpansPerLine } from "./md-line-spans.js"
 import { cleanPastedMarkdown } from "./paste-clean.js"
@@ -133,7 +134,7 @@ export async function markdownToHwpx(
   try {
   // ─── v5 엔진 (기안문·보고서·계획서·통지·회의록) — outline + scheme + StyleRegistry ───
   if (gongmun && usesV5Engine(gongmun.preset)) {
-    const blocks = parseMarkdownToBlocks(md)
+    const blocks = dropRedrawn(parseMarkdownToBlocks(md), gongmun)
     const staticBfEnd = staticBorderFillNext(gongmun, true)
     const charBase = charVariantBase(false, true)
     const fontBase = staticFontNext(gongmun, true)
@@ -185,7 +186,7 @@ export async function markdownToHwpx(
   const measured = !!gongmun && usesReportFonts(gongmun.preset)
   const richAssets = !!gongmun && needsGaejosikAssets(gongmun)
   // 공문서(개조식·보도자료)는 내부 식별자를 빼고 날짜·금액 묶음 빈칸과 ‘’“” 로 다듬는다 — v5 는 gen-gongmun 이 아웃라인에서 같은 처리
-  const parsed = parseMarkdownToBlocks(md), removed: string[] = []
+  const parsed = gongmun ? dropRedrawn(parseMarkdownToBlocks(md), gongmun) : parseMarkdownToBlocks(md), removed: string[] = []
   const blocks = gongmun ? parsed.map((b) => polishGongmunBlock(stripBlockCodes(b, removed))) : parsed
   if (gongmun) options?.warnings?.push(...removedCodesWarning(removed), ...tableCodesWarning(parsed))
   // 개조식 장 제목 상자·목차·표지는 글자만 담는다: 제목 안 그림은 대체 글로(원문 "![로고](a.png)" 이 찍히던 것)

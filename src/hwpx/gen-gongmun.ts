@@ -35,8 +35,8 @@ import { PARA_CODE, CHAR_CODE, NS_SECTION, NS_PARA, escapeXml, newPageNumCtrl, p
 import { hasEndMark, normalizeEndMark } from "./gen-gongmun-extra.js"
 import { buildNoticeHead, buildNoticeFoot, isInternalApproval, type NoticeFrameIds } from "./gen-docframe.js"
 import {
-  type FrameCtx, buildDocHeadTable, buildDocFootTable, buildReportTitleTable, buildSummaryBox, summaryWarnings,
-  buildApprovalSeoul, buildReportCover, splitTitleName, resetFrameTableIds, buildChapterBand, CHAPTER_BAND_DEFAULT,
+  type FrameCtx, buildDocHeadTable, buildDocFootTable, docFootInput, buildReportTitleTable, buildSummaryBox, summaryWarnings,
+  buildApprovalSeoul, buildReportCover, resetFrameTableIds, buildChapterBand, CHAPTER_BAND_DEFAULT,
   buildBangchimTitleTable, buildBangchimSummary, buildSquareChapter, buildBangchimSectionBand, buildBangchimSubhead,
   buildGwangjinTitleTable, buildCalloutBox,
 } from "./gen-frame-seoul.js"
@@ -633,14 +633,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
   }
   if (g.noticeHead) paras.push(...buildNoticeFoot(g, noticeIds()))
   if (preset === "official" && g.docFoot) {
-    const f = g.docFoot
-    const approvers = (f.approvers ?? [f.drafter, f.reviewer, f.approver].filter((x): x is string => !!x)).map(splitTitleName)
-    const cooperators = (f.cooperator ? f.cooperator.split(/[,、·]/).map((s) => s.trim()).filter(Boolean) : []).map(splitTitleName)
-    paras.push(buildDocFootTable({
-      sender: f.sender, approvers, cooperators, recipients: f.recipients,
-      docNum: f.docNum, receive: f.receive, zip: f.zip, address: f.address, site: f.site,
-      phone: f.phone, fax: f.fax, email: f.email, disclosure: f.disclosure,
-    }, frame, isInternalApproval(g.docHead?.to)))
+    paras.push(buildDocFootTable(docFootInput(g.docFoot, isInternalApproval(g.docHead?.to)), frame))
   }
 
   if (paras.length === 0) paras.push(`<hp:p paraPrIDRef="0" styleIDRef="0"><hp:run charPrIDRef="0"><hp:t></hp:t></hp:run></hp:p>`)

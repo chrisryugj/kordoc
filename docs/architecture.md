@@ -31,6 +31,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/hwpx/run-spans.ts` | 왕복 채널 run-span 판독(인라인 강조·인용 paraPr·gongmun 들여쓰기 depth 역산), section-walker 에서 분리 |
 | `src/hwpx/zip-sections.ts` | 손상 ZIP 복구 + Manifest 섹션 경로 해석 |
 | `src/hwpx/parser-shared.ts` | 공유 상수(ZIP 한도)·타입(WalkCtx)·XML 유틸 |
+| `src/hwpx/kordoc-frames.ts` | kordoc 이 만든 제목 틀·요약 상자·목차(`__kordoc_…` 칸 이름)를 제목과 인용문으로 읽을지 정하는 판정. 칸 이름은 만든 쪽이 적는 글이라, 글이 하나도 빠지지 않을 때만 그렇게 읽는다. 파서와 편집이 같이 쓴다 |
 | `src/hwpx/generator.ts` | Markdown → HWPX 역변환 엔트리 (구현은 7모듈로 분리 — 재수출 허브) |
 | `src/hwpx/gen-section.ts` | secPr + 본문 section0.xml 조립 |
 | `src/hwpx/gen-header.ts` | container/manifest/head.xml 생성 |
@@ -73,6 +74,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/hwpx/agency.ts` · `agency-styles.ts` | 기관 서식 `agency` — 중앙행정기관 보도자료 2,670건 실측(UpstageAI/korean-report-hwpx, MIT)을 levels·bullet2·fonts·띠 색 기본값으로 깔고 명시 옵션이 이긴다. 데이터는 scripts/build-agency-styles.mjs 생성물 (gongmunseo-engine-spec.md (m)장) |
 | `src/hwpx/paste-clean.ts` | 생성형 AI 붙여넣기 흔적 정리(generate 입구, v4.20.0) — 보이지 않는 글자·† 인용 표시·양쪽 이스케이프 굵게(별표 런·태그 낀 짝 제외)만. 숫자 각주 [1]·NBSP·【붙임】·일부러 쓴 `\*`·코드 펜스는 그대로(실문서 마크다운 454줄에 [1] 이 정상 내용) |
 | `src/roundtrip/block-map.ts` | 패치의 짝 찾기(HWPX·HWP5·세션 공용): IR 블록 → 편집 유닛(`buildOrigUnits`), 편집본이 빈 줄로 띄운 한 칸 표·1열 표의 줄을 다시 한 유닛으로(`joinSplitBoxes`), IR 문단 → 원문 문단(`resolveParagraphMappings`, 본문 앞뒤로 옮겨 낸 머리말·꼬리말 블록과 각주 부호 포함) |
+| `src/roundtrip/frame-tables.ts` | kordoc 제목 틀의 편집: 제목·번호·담당자 줄 고치기와, 고친 제목을 목차와 표지의 사본에도 적기(`syncFrameCopies`) |
 | `src/roundtrip/integrity.ts` | HWPX 패치 무결성 검사(v4.20.0) — 교체 안 한 엔트리 압축 바이트 그대로·교체 XML 엄격 파싱(원본부터 오류인 엔트리 제외)·글만 고친 섹션 태그 보존. 깨지면 patchHwpx 가 실패를 돌려준다 |
 | `src/roundtrip/check-box.ts` | 체크형 글머리표 상자만 있는 칸·문단의 패치 규칙(HWPX·HWP5 공용). 파서는 글이 없는 문단의 상자(`☐`·`☑`)를 글로 내지만 문서에는 그 글자가 없다. 칸은 빈칸처럼 채우고(상자를 뗀 글만 씀), 켜거나 끄는 편집은 `HEAD_MARKER` 로 건너뛰고, 칸 밖 문단(`IRBlock.headOnly`)은 글로 찾지 않는다 |
 | `src/roundtrip/cell-heads.ts` | 문단 모양이 찍는 머리 기호(글머리표·자동 번호)가 든 표 칸의 패치 규칙(HWPX·HWP5·세션 공용). 기호는 칸 글(IR)에만 있고 문단 글에는 없다. 줄마다 기호를 떼어 문단과 맞대고, 기호를 쓴 새 줄은 같은 기호를 찍는 문단을, 안 쓴 줄은 기호 없는 문단을 본뜬다. 지우거나 바꾼 기호는 `HEAD_MARKER` 로 알린다. 표에 더한 행의 칸 줄도 본뜬 칸을 보고 같은 규칙으로 쓴다(`newRowHeads`) |
@@ -84,6 +86,7 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/hwpx/slop-lint.ts` · `logic-lint.ts` · `gongmun-gate.ts` | 윤문(생성형 AI 문체 `SLOP_*` 11룰)·구성(보고서·계획서 논리 구조 `LOGIC_*` 9룰 — 왜→무엇→어떻게, 문제점↔방안 짝, 배경 사실·기대효과 목표치) 검수와 공문서 게이트(표기법·문체 error + 윤문·구성 경고까지 막음). generate 경고 채널 + `kordoc lint --slop/--logic/--gate` + `generate --gate`·MCP `gate`. 등급은 사람 글 838건·AI 초안 24건 실측(`bench/gongmun-gate/calib.mjs`), 근거는 docs/gongmun-logic.md (v4.22.17) |
 | `src/hwpx/munche-lint.ts` | 개조식 **문체** 검수 12룰(서술형 종결·당위·수사·대구·항목/결론 길이·리드문). 보고서·계획서·개조식·업무보고·광진구 보고서 프리셋 generate 경고 + `kordoc lint --munche`. 표기법(gongmun-lint)과 축이 다름, 실측 근거는 docs/gaejosik-munche.md (v4.9.1) |
 | `src/hwpx/gen-docframe.ts` | 공문서 골격(v4.0.2) — 기안문 두문·결문(별지 제1호서식), 보고정보 행, 공고문 공고번호·발신명의, 보도자료 머리박스·담당 표. charPr는 variant·프로필 뒤 동적 id, 미사용 시 미방출 (spec (h)장) |
+| `src/hwpx/gen-redrawn.ts` | 만든 공문서를 읽은 글로 다시 만들 때, 옵션이 찍을 표지 값·결재란·두문과 결문·목차를 원고에서 뺀다(`dropRedrawn`, 두 생성 경로의 첫 단계) |
 | `src/hwpx/gen-levels.ts` | 항목부호 단계별 위계 타이포 `levels`(v4.12.3) — 지정 depth 마다 charPr 쌍(보통·굵게)을 docframe 뒤 id 에, 글꼴은 정적 fontface 뒤 append(한글·라틴만 참조). 실측 근거 docs/gongmunseo-reference.md 2.7(법정 8단계는 본문 동일 90% → 기본값 무변경, □/ㅇ/- 계열은 □ HY견고딕 +2~3pt bold·ㅇ 한컴돋움 bold). 내어쓰기는 `levelIndent` `markerHeight` |
 | `src/hwpx/gen-gaejosik.ts` | 개조식 XML 조립 — 표지(파랑 바)·목차(1×7 스트라이프 배너+테두리 박스)·로마숫자 장 헤더 표·본문 첫 페이지 제목 반복 박스·그 아래 요약 상자(`planGaejosikSummary` — 생성기가 charPr 발급 전에 줄 수·장평을 정한다) (기하는 sizes 비례 스케일) |
 | `src/hwp5/parser.ts` | HWP 5.x(OLE2) 컨테이너·문서 조립·메타데이터, 배포용·암호 복호화 |

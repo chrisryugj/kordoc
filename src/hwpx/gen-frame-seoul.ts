@@ -127,13 +127,24 @@ export interface DocFootInput {
 }
 
 /** "주무관 홍길동" → {title, name} (마지막 어절이 성명) */
-export function splitTitleName(s: string): Approver {
+function splitTitleName(s: string): Approver {
   const t = s.trim()
   const i = t.lastIndexOf(" ")
   return i > 0 ? { title: t.slice(0, i).trim(), name: t.slice(i + 1).trim() } : { title: "", name: t }
 }
 
-export function buildDocFootTable(f: DocFootInput, ctx: FrameCtx, internal: boolean): string {
+/** 결문표에 찍히는 값. 내부결재 문서에는 발신명의를 찍지 않는다 */
+export function docFootInput(f: NonNullable<ResolvedGongmun["docFoot"]>, internal: boolean): DocFootInput {
+  const approvers = (f.approvers ?? [f.drafter, f.reviewer, f.approver].filter((x): x is string => !!x)).map(splitTitleName)
+  const cooperators = (f.cooperator ? f.cooperator.split(/[,、·]/).map((s) => s.trim()).filter(Boolean) : []).map(splitTitleName)
+  return {
+    sender: internal ? undefined : f.sender, approvers, cooperators, recipients: f.recipients,
+    docNum: f.docNum, receive: f.receive, zip: f.zip, address: f.address, site: f.site,
+    phone: f.phone, fax: f.fax, email: f.email, disclosure: f.disclosure,
+  }
+}
+
+export function buildDocFootTable(f: DocFootInput, ctx: FrameCtx): string {
   const { reg, bf, frame } = ctx
   const w = ctx.W - 86
   // 공통 격자 — 실결재 결문표는 41열 미세 격자 위에 colSpan으로 행마다 다른 칸을 얹는다.
@@ -178,7 +189,7 @@ export function buildDocFootTable(f: DocFootInput, ctx: FrameCtx, internal: bool
   // 발신명의 (대외) — 내부결재는 빈 행 유지(실측 기하)
   {
     const [a, b, c] = spans([7981, 32099, 9440])
-    row(4042, [{ span: a, text: "" }, { span: b, text: internal ? "" : (f.sender ?? ""), cp: c18b, pp: center }, { span: c, text: "" }])
+    row(4042, [{ span: a, text: "" }, { span: b, text: f.sender ?? "", cp: c18b, pp: center }, { span: c, text: "" }])
   }
   if (f.recipients) {
     const [a] = spans([4843, 44677])

@@ -86,6 +86,10 @@ const OR01 = LINE("0.1 mm", "#FFA500"), OR07 = LINE("0.7 mm", "#FFA500"), OR10 =
 const WH01 = LINE("0.1 mm", "#FFFFFF"), WH02 = LINE("0.2 mm", "#FFFFFF"), GOLD01 = LINE("0.1 mm", "#DE9E17")
 const GRAY = "#E5E5E5", WHITE = "#FFFFFF"
 
+/** 점검표에 찍히는 글 모두 */
+export const checklistTexts = (inp: ChecklistInput): unknown[] => [GROUPS, [...inp.notes.values()], "사전 검토항목", "점검 사항", "검토완료", "해당없음", "구 분", "비 고",
+  "해당사항이 있는 부분에", "표시하시기 바랍니다", "비고 : 필요시 검토내용 기재"]
+
 export function buildSeoulChecklist(inp: ChecklistInput, ctx: FrameCtx): string {
   const { reg, bf } = ctx
   const runXml = (r: Run, bold = false) =>

@@ -72,10 +72,10 @@ export function splitLabel(cell: string, title: string, edited: string): [string
     const m = /^(\d{1,2}|[가나다라마바사아자차카타파하])[.)]\s+(?=\S)/.exec(edited)
     return m ? [m[1] + (own.endsWith(".") ? "." : ""), edited.slice(m[0].length)] : /^[Ⅰ-Ⅻ]/.test(edited) ? null : ["", edited]
   }
-  if (edited.startsWith(own + " ")) return [cell, edited.slice(own.length + 1)]
+  if (edited.startsWith(own) && /^\s/.test(edited.slice(own.length))) return [cell, edited.slice(own.length + 1)]
   // 낱말 표시("별 첨")는 표시로 쓰는 말이거나 제목이 그대로일 때만 가를 수 있다
-  const word = /^(?:별첨|붙임|첨부|참고|부록|별지|별표) (?=\S)/.exec(edited)?.[0] ?? (edited.endsWith(title) ? edited.slice(0, -title.length) : null)
-  if (word === null || (word && !/^\S{1,10} $/.test(word)) || NUMBER_CELL.test(word.trim())) return null
+  const word = /^(?:별첨|붙임|첨부|참고|부록|별지|별표)\s(?=\S)/.exec(edited)?.[0] ?? (edited.endsWith(title) ? edited.slice(0, -title.length) : null)
+  if (word === null || (word && !/^\S{1,10}\s$/.test(word)) || NUMBER_CELL.test(word.trim())) return null
   return [/\S\s/.test(cell.trim()) ? [...word.trim()].join(" ") : word.trim(), edited.slice(word.length)]
 }
 
