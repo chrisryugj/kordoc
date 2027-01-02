@@ -486,6 +486,7 @@ export interface ParseOptions {
   /** XLSX·XLS 백분율 서식(내장 9·10, % 든 사용자 서식) 칸을 엑셀 화면처럼 "25%"·"12.34%" 로 낸다. 기본 false: 끄면 원래 값(0.25) 그대로 */
   xlsxPercent?: boolean
   /** XLSX·XLS 시트 그림(XLSX 그리기 파트의 xdr:pic, XLS 시트 MsoDrawing 의 그림 도형)을 시트 표 뒤 그림 블록과 결과 `images` 로 낸다.
+   *  XLSX 칸 안에 넣은 그림(「셀에 배치」·IMAGE 함수)은 그 칸 글로: 저장된 "#VALUE!" 대신 `![image](이름)`.
    *  기본 false: 끄면 출력 불변(그림 파트를 읽지 않는다). 시트 그림은 본문 칸 밖 자료라 켤 때만 낸다 */
   xlsxImages?: boolean
   /** PPTX·PPT 슬라이드 안 도형을 읽는 순서 (#316). PPT 는 OfficeArtClientAnchor·OfficeArtChildAnchor 자리로 같은 규칙. 기본 `"xml"`: 슬라이드 XML 에 저장된 순서(만든 순서) 그대로.

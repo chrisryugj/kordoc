@@ -16,6 +16,7 @@ import { blocksToMarkdown, escapeLiteralDollar, MAX_TABLE_CELLS, newTableCellBud
 import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "../script-tags.js"
 import { MAX_SHEET_COLS, MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetMerge, type SheetTextBudget } from "./sheet-blocks.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
+import { cellPictures, type CellPicture, type RichCell } from "./cell-pictures.js"
 import { readRels, resolvePart, sheetChartBlocks, sheetDrawingItems, sheetPartReads } from "./sheet-charts.js"
 import { XlsxImages } from "./sheet-pictures.js"
 import { sheetComments } from "./sheet-comments.js"
@@ -688,10 +689,11 @@ function parseWorksheet(
   percentXfs: Map<number, PercentDigits> | undefined,
   hiding: HidingStyles,
   hides: SheetHides,
-): { rows: Map<number, string[]>; merges: SheetMerge[]; maxCol: number; links: SheetLink[]; lost: number } {
+): { rows: Map<number, string[]>; merges: SheetMerge[]; maxCol: number; links: SheetLink[]; lost: number; rich: RichCell[] } {
   const rows = new Map<number, string[]>()
   let lost = 0 // 공유 문자열에 없는 번호를 가리켜 글을 잃은 칸
   const links: SheetLink[] = [] // HYPERLINK 수식 칸의 주소
+  const rich: RichCell[] = [] // 리치 값(칸 안 그림 등)을 가리키는 칸
   let maxCol = -1
   let prevRow = -1 // 직전 행 번호 — r 부재 행의 순차 유도용 (ECMA-376: r은 optional)
   let doc: Document | undefined // 마지막 묶음 — sheetData 뒤(병합 목록)가 담긴 문서
@@ -779,6 +781,8 @@ function parseWorksheet(
         let row = rows.get(pos.row)
         if (!row) rows.set(pos.row, (row = []))
         row[pos.col] = value
+        const vm = cellEl.getAttribute("vm")
+        if (vm && type === "e") rich.push({ row: pos.row, col: pos.col, vm: parseInt(vm, 10) })
         const look = hiding.xfs.get(+(cellEl.getAttribute("s") ?? 0))
         if (value && (look || runs)) markCell(hides, pos.row, pos.col, look, type === "b" || type === "e" ? "other" : type === null || type === "n" || type === "d" ? "number" : "text", runs)
 
@@ -807,7 +811,18 @@ function parseWorksheet(
     }
   }
 
-  return { rows, merges, maxCol, links, lost }
+  return { rows, merges, maxCol, links, lost, rich }
+}
+
+/** 시트 표의 칸에 블록을 단다(설명 있는 칸 그림). 표로 세우지 않은 시트와 병합에 덮인 칸은 글만 남는다 */
+function attachCellBlocks(sheetBlocks: IRBlock[], found: Array<{ row: number; col: number; block: IRBlock }>): void {
+  const table = sheetBlocks.find(b => b.type === "table")?.table
+  if (!table?.sourceRows || !table.sourceCols) return
+  const rowAt = new Map(table.sourceRows.map((r, i) => [r, i])), colAt = new Map(table.sourceCols.map((c, i) => [c, i]))
+  for (const { row, col, block } of found) {
+    const cell = table.cells[rowAt.get(row) ?? -1]?.[colAt.get(col) ?? -1]
+    if (cell?.text === `![image](${block.text})`) cell.blocks = [block]
+  }
 }
 
 /** 시트의 표 서식(xl/tables/tableN.xml)이 칠하는 범위들 */
@@ -900,6 +915,7 @@ export async function parseXlsxDocument(
   const pictures = new XlsxImages(zip, warnings, options?.images !== false || !!options?.qrCodes)
   // 읽은 시트 파트 → 처음 읽은 시트 이름. 시트 여럿이 같은 파트를 가리키면(관계 Target 이 같다) 같은 표를 시트 수만큼 다시 만들었다(658KB 별칭 30개 31초·1.9GB)
   const readParts = new Map<string, string>()
+  let richPictures: ((vm: number) => CellPicture | undefined) | undefined // 칸 안 그림 표, 리치 값이 든 시트를 처음 만날 때 읽는다
   const invisible = invisibleLog()
   for (let i = 0; i < processedSheets; i++) {
     if (pageFilter && !pageFilter.has(i + 1)) continue
@@ -945,12 +961,34 @@ export async function parseXlsxDocument(
     try {
       const sheetXml = await readZipEntry(sheetFile, "xml")
       const hides = sheetHides(sheet.hidden)
-      const { rows, merges, maxCol, links, lost } = parseWorksheet(sheetXml, sharedStrings, dateXfs, date1904, warnings, sheetPath, digitXfs, percentXfs, hiding, hides)
+      const { rows, merges, maxCol, links, lost, rich } = parseWorksheet(sheetXml, sharedStrings, dateXfs, date1904, warnings, sheetPath, digitXfs, percentXfs, hiding, hides)
       if (lost) warnings.push({ page: i + 1, message: `시트 "${sheet.name}": 공유 문자열에 없는 번호를 가리키는 칸 ${lost}개의 글을 읽지 못했습니다`, code: "PARTIAL_PARSE" })
       if (hides.cells.size) hides.painted.push(...await tablePaints(zip, sheetPath))
       const unseen = invisibleCells(rows, merges, hides)
       await applySheetLinks(zip, sheetPath, sheetXml, rows, links)  // 칸 하이퍼링크·HYPERLINK 수식 → "[글](주소)"
+      // 칸 안 그림(xlsxImages): 저장된 글은 옛 엑셀용 #VALUE! 라 그림 자리로 바꾼다(DOCX 표 칸 그림과 같은 꼴). 설명이 있으면 칸 블록에 단다
+      let altCut = 0
+      const described: Array<{ row: number; col: number; block: IRBlock }> = []
+      if (options?.xlsxImages && rich.length) {
+        richPictures ??= await cellPictures(zip, !!options.imageAlt).catch(err => {
+          warnings.push({ page: i + 1, code: "SKIPPED_IMAGE", message: `XLSX 칸 안 그림 정보를 읽지 못함: ${err instanceof Error ? err.message : String(err)}` })
+          return () => undefined
+        })
+        for (const { row, col, vm } of rich) {
+          const picture = richPictures(vm)
+          const filename = picture && await pictures.name(picture.part, i + 1)
+          if (!filename) continue
+          rows.get(row)![col] = `![image](${filename})`
+          if (!picture.alt) continue
+          // 설명 하나를 칸 여럿이 가리키면 칸 수만큼 글이 는다: 시트 표와 같은 글자 예산에 세고, 넘으면 그림만 낸다
+          if (picture.alt.length > textBudget.left) { altCut++; continue }
+          textBudget.left -= picture.alt.length
+          described.push({ row, col, block: { type: "image", text: filename, alt: picture.alt } })
+        }
+        if (altCut) warnings.push({ page: i + 1, code: "PARTIAL_PARSE", message: `시트 "${sheet.name}": 통합 문서 표 글자 예산(${MAX_SHEET_TEXT.toLocaleString("en-US")}자)을 넘어 칸 그림 설명 ${altCut}개를 뺐습니다` })
+      }
       const sheetBlocks = sheetToBlocks(sheet.name, rows, maxCol, merges, i, warnings, options?.keepTrailingEmptyCols, textBudget)
+      if (described.length) attachCellBlocks(sheetBlocks, described)
       for (const b of sheetBlocks) blocks.push(b) // 표 칸 예산에 걸린 시트는 칸 글 문단 수십만 개라 펼침 인자로 넘기지 않는다
       noteSheetInvisible(invisible, unseen, i + 1, sheetBlocks.find(b => b.type === "table"))
       // charts 옵션을 켰을 때만. 원본 표 구조 모드(layoutTables "keep")는 내지 않는다 — 표 서수가 시트 표와 어긋난다
