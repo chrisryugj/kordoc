@@ -1,7 +1,7 @@
 {
   "name": "kordoc",
   "displayName": "kordoc",
-  "description": "Parse, generate, fill, patch, compare, validate, and render Korean official documents (HWP 3.x/5.x, HWPX, HWPML, PDF, DOCX, XLS/XLSX) in Claude — 공문서 프리셋 생성, 서식 보존 빈칸 채우기, 라운드트립 패치, 조판 SVG 렌더. Powered by the kordoc npm CLI/MCP — no Hancom Office required.",
+  "description": "Read, fill in, edit, compare and check Korean Hangul documents (HWPX) and write Korean official documents in Claude. 한글 문서 읽기, 서식 채우기, 사본 수정, 문서 비교, 공문서 쓰기. Written guidance only: no program, no server, no account.",
   "author": {
     "name": "chrisryugj",
     "url": "https://github.com/chrisryugj"
@@ -9,7 +9,7 @@
   "homepage": "https://github.com/chrisryugj/kordoc",
   "repository": "https://github.com/chrisryugj/kordoc.git",
   "license": "MIT",
-  "version": "4.22.13",
+  "version": "4.26.42",
   "keywords": [
     "hwp",
     "hwpx",
@@ -19,6 +19,5 @@
     "markdown",
     "form-filling"
   ],
-  "documentationUrl": "https://github.com/chrisryugj/kordoc/blob/main/docs/usage-en.md",
   "supportUrl": "https://github.com/chrisryugj/kordoc/issues"
 }
