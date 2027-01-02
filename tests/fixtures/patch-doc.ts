@@ -35,14 +35,14 @@ export async function runsOf(format: Format, data: Uint8Array): Promise<string[]
   })
 }
 
-export interface Edited { applied: number; notes: string[]; back: string; want: string; runs: string[]; data: Uint8Array; verification?: { added: number; removed: number; modified: number; unchanged: number } }
+export interface Edited { applied: number; notes: string[]; codes: string[]; back: string; want: string; runs: string[]; data: Uint8Array; verification?: { added: number; removed: number; modified: number; unchanged: number } }
 export async function edit(format: Format, src: Uint8Array, change: (md: string) => string): Promise<Edited> {
   const md = await markdownOf(src), want = change(md)
   assert.notEqual(want, md, `편집할 글이 마크다운에 없음: ${md}`)
   const r = await (format === "hwp" ? patchHwp : patchHwpx)(src, want)
   assert.ok(r.success, JSON.stringify(r))
   const data = r.data ?? src
-  return { applied: r.applied, notes: r.skipped.map(s => s.reason), back: await markdownOf(data), want, runs: await runsOf(format, data), data, verification: r.verification?.stats }
+  return { applied: r.applied, notes: r.skipped.map(s => s.reason), codes: r.skipped.map(s => s.reasonCode), back: await markdownOf(data), want, runs: await runsOf(format, data), data, verification: r.verification?.stats }
 }
 
 export const table = (cell: string, label = "가나") => `| 구분 | 내용 |\n| --- | --- |\n| ${label} | ${cell} |`

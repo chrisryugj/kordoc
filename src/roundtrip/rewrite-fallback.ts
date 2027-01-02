@@ -13,7 +13,9 @@ import { parseHwpxDocument } from "../hwpx/parser.js"
 import { hwpToHwpxWithWarnings } from "../hwp5/to-hwpx/index.js"
 import { parseHwp5Document } from "../hwp5/parser.js"
 import { imageRefUrls } from "../shared/image-ref.js"
+import { QUOTE_RE } from "../shared/md-marks.js"
 import { patchHwpx } from "./patcher.js"
+import { MARK_NOTE, splitGluedBlocks, unwrapFence } from "./block-marks.js"
 import { alignUnits, editedFromVisual, editedFromWideCols, splitMarkdownUnits } from "./markdown-units.js"
 import { rebaseVisual } from "./visual-edits.js"
 import type { PatchResult } from "../types.js"
@@ -38,6 +40,7 @@ export function rewritePath(outPath: string): string {
 export async function rewriteEdited(
   original: Uint8Array, isHwpx: boolean, markdown: string, plainOk: boolean,
 ): Promise<{ data: Uint8Array; how: RewriteHow; warnings: string[] } | null> {
+  markdown = unwrapFence(markdown)
   const warnings: string[] = []
   let template: Uint8Array | null = isHwpx ? original : null
   if (!isHwpx) {
@@ -109,28 +112,33 @@ async function patchConverted(original: Uint8Array, hwpx: Uint8Array, markdown: 
     markdown = moved
   }
   const opts = { layoutTables: "keep" as const, keepTrailingEmptyCols: wide }
-  const rebased = rebaseEdits(base, markdown, (await parseHwpxDocument(arrayBufferOf(hwpx), opts)).markdown)
+  markdown = splitGluedBlocks(splitMarkdownUnits(markdown), splitMarkdownUnits(base), () => false).map(u => u.raw).join("\n\n")
+  const notes: string[] = []
+  const rebased = rebaseEdits(base, markdown, (await parseHwpxDocument(arrayBufferOf(hwpx), opts)).markdown, notes)
   if (rebased === null) return null
   const r = await patchHwpx(hwpx, rebased)
   if (!r.success || !r.data || needsRewrite(r)) return null
   if (!holdsEdits(base, markdown, (await parseHwpxDocument(arrayBufferOf(r.data), opts)).markdown)) return null
-  return { data: r.data, warnings: r.warnings ?? [] }
+  // 글은 들어갔으나 모양을 만들지 못한 편집(본뜰 제목이 없는 새 제목 등)도 대체본 안내에 적는다
+  return { data: r.data, warnings: [...new Set([...(r.warnings ?? []), ...notes, ...r.skipped.map(s => s.reason)])] }
 }
 
 const arrayBufferOf = (d: Uint8Array): ArrayBuffer => d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength) as ArrayBuffer
 const unitsOf = (md: string): string[] => splitMarkdownUnits(md).map(u => u.raw)
 
 /**
- * 단위 원문 → 표지를 걷은 글과 글자마다의 원문 구간. # 제목 머리·** 굵게·태그는 두 파서가 달리 달고, 띄어쓰기도 다르다(HWP 는
- * 균등 배분 글자 "재 무 상 태 표" 를 붙여 낸다) — 이것들은 글로 치지 않는다
+ * 단위 원문 → 표지를 걷은 글과 글자마다의 원문 구간. # 제목 머리·> 인용·** 굵게·태그는 두 파서가 달리 달고, 띄어쓰기도 다르다(HWP 는
+ * 균등 배분 글자 "재 무 상 태 표" 를 붙여 낸다). 이것들은 글로 치지 않는다
  */
 interface Plain { text: string; at: number[]; to: number[]; head: number }
 function plainOf(raw: string): Plain {
   let text = ""
   const at: number[] = [], to: number[] = []
-  const head = /^#{1,6} /.exec(raw)?.[0].length ?? 0
+  const head = (/^#{1,6} /.exec(raw) ?? QUOTE_RE.exec(raw))?.[0].length ?? 0
   let i = head
   while (i < raw.length) {
+    const quote = raw[i - 1] === "\n" ? QUOTE_RE.exec(raw.slice(i, i + 50)) : null
+    if (quote) { i += quote[0].length; continue }
     const tag = raw[i] === "<" ? /^<\/?[a-zA-Z][^<>]*>/.exec(raw.slice(i, i + 300)) : null
     if (tag) { i += tag[0].length; continue }
     if (raw.startsWith("**", i)) { i += 2; continue }
@@ -150,6 +158,8 @@ const STRUCT = /\n|(?<!\\)\||<br\s*\/?>/i
 /** 굵게·태그 표지 (역슬래시 이스케이프 글자는 건너뛴다 — plainOf 와 같은 읽기) */
 const MARK_RE = /\\[\s\S]|\*\*|<\/?[a-zA-Z][^<>]*>/g
 const marksOf = (x: string): string => (x.match(MARK_RE) ?? []).filter(m => m[0] !== "\\").join(" ")
+/** 표 뼈대를 뺀 표지: 굵게·밑줄·첨자 */
+const emphasisOf = (x: string): string => marksOf(x).replace(/<\/?(?:table|tr|t[dh]|br)\b[^>]*> ?/gi, "").trim()
 
 /**
  * 고친 단위의 글 차이만 바꾼 판 단위에 옮긴다 — 바뀐 자리(앞 공통부 끝 ~ 뒤 공통부 시작, 그 사이 띄어쓰기 포함)를 편집본의 같은
@@ -179,8 +189,23 @@ function transplant(b: string, e: string, t: string): string | null {
   return null
 }
 
+/**
+ * 고친 단위를 바꾼 판 단위(t) 위로 옮긴다. 제목 표지를 바꿨으면 머리 표지도 편집본 것으로(본뜰 제목이 있으면 patch 가 모양을 바꾼다).
+ * 바꾼 판에는 본뜰 인용 문단이 없어 인용 표지는 글만 옮기고 notes 로 알린다
+ */
+function moveUnit(b: string, e: string, t: string, notes: string[]): string | null {
+  // 두 판의 단위가 같으면 편집본 단위를 그대로 쓴다: 한 칸 상자의 줄이나 표의 행을 더한 편집은 줄을 넘어 글 차이로는 옮길 수 없다
+  const moved = b === t && emphasisOf(b) === emphasisOf(e) && !QUOTE_RE.test(e) ? e : transplant(b, e, t)
+  const pb = plainOf(b), pe = plainOf(e), head = e.slice(0, pe.head)
+  if (moved === e || head === b.slice(0, pb.head)) return moved
+  const body = moved ?? (pb.text === pe.text && marksOf(b) === marksOf(e) ? t : null)
+  if (body === null) return null
+  if (QUOTE_RE.test(head)) { notes.push(MARK_NOTE); return body }
+  return head + body.slice(plainOf(body).head)
+}
+
 /** 편집(base → edited)을 바꾼 판 parse(target) 위로 옮긴다. 편집된 단위를 바꾼 판에서 못 찾거나 못 옮기면 null */
-export function rebaseEdits(base: string, edited: string, target: string): string | null {
+export function rebaseEdits(base: string, edited: string, target: string, notes: string[] = []): string | null {
   const B = unitsOf(base), E = unitsOf(edited), T = unitsOf(target)
   const bText = B.map(u => plainOf(u).text), tText = T.map(u => plainOf(u).text)
   const tOf = new Map<number, number>()
@@ -196,7 +221,7 @@ export function rebaseEdits(base: string, edited: string, target: string): strin
       if (bText[i] !== tText[k]) return null
       put.set(k, null)
     } else if (E[j] !== B[i]) {
-      const moved = transplant(B[i], E[j], T[k])
+      const moved = moveUnit(B[i], E[j], T[k], notes)
       if (moved === null) return null
       put.set(k, moved)
     }

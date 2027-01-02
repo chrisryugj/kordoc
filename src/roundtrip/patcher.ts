@@ -42,6 +42,7 @@ import { appendBorderFills, createBorderVariants, type BorderVariants } from "./
 import { collectMaxNumericId, injectCellBorderFill, buildTableParagraphXml } from "./table-insert.js"
 import { resolveSectionEntryNames } from "./hwpx-entries.js"
 import { detectFormat } from "../detect.js"
+import { QUOTE_RE } from "../shared/md-marks.js"
 import { unescapeLinkLabel } from "../utils.js"
 import { type OrigUnit, buildOrigUnits, boxPictures, joinSplitBoxes, PAST_BOX, boxLinesChanged, buildTableOrdinals, type ParaMapping, resolveParagraphMappings } from "./block-map.js"
 import { patchHwp } from "./hwp5-patch.js"
@@ -51,7 +52,9 @@ import { clickHereEditSplices } from "../form/click-here.js"
 import { noteEditSplices } from "./note-edit.js"
 import { lineBreakTextSplices, putBreaks } from "./line-break-edit.js"
 import { skipBoxPara } from "./check-box.js"
-import { fallbackTextEdit, fallbackTableEdits, fallbackStyle, sectionParagraphs, styledText, type CellEdit, type StyledText } from "./text-fallback.js"
+import { applyMarked, splitGluedBlocks, unwrapFence } from "./block-marks.js"
+import { noteHeads } from "./cell-heads.js"
+import { fallbackTextEdit, fallbackTableEdits, fallbackStyle, sectionParagraphs, styledText, type CellEdit, type HeadEdit, type HeadNote, type StyledText } from "./text-fallback.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { refreshHwpxPreview } from "./preview-text.js"
 import { createStructureEditor, dropPlacementNotes, noteMovedParas, pairTablesInGaps, charStyles } from "./structure-edit.js"
@@ -111,7 +114,7 @@ export async function patchHwpx(
   try {
     const trimmed = await parseHwpxDocument(u8ToArrayBuffer(original), { layoutTables: "keep" })
     // parse() 가 바꾼 그림 확장자(BMP → PNG 등)는 원본 이름으로 — 그림 블록이 "바뀜"으로 건너뛰지 않게
-    editedMarkdown = readCharRefs(alignImageNames(editedMarkdown, trimmed.markdown), trimmed.markdown)
+    editedMarkdown = readCharRefs(alignImageNames(unwrapFence(editedMarkdown), trimmed.markdown), trimmed.markdown)
     // 편집본 표가 모두 끝 빈 열을 자른 추출의 표 모양이면 보존 추출과 견줄 것이 없다. 큰 표 문서를 한 번 더 파싱하지 않는다
     const wide = tableShapesKnown(trimmed.markdown, editedMarkdown) ? null
       : await parseHwpxDocument(u8ToArrayBuffer(original), { layoutTables: "keep", keepTrailingEmptyCols: true })
@@ -178,8 +181,8 @@ export async function patchHwpx(
 
   // 3) 유닛 구성 + 정렬 (마크다운 도메인 diff)
   const origUnits = buildOrigUnits(origBlocks), boxed = boxPictures(origUnits, origBlocks)
-  const editedUnits = joinSplitBoxes(joinBoxLines(splitMarkdownUnits(editedMarkdown), boxed), origUnits, origBlocks,
-    u => skipped.push({ reasonCode: "NEW_PARA_PLACEMENT", reason: PAST_BOX, after: summarize(u.raw), partial: true }))
+  const editedUnits = splitGluedBlocks(joinSplitBoxes(joinBoxLines(splitMarkdownUnits(editedMarkdown), boxed), origUnits, origBlocks,
+    u => skipped.push({ reasonCode: "NEW_PARA_PLACEMENT", reason: PAST_BOX, after: summarize(u.raw), partial: true })), origUnits, k => origBlocks[origUnits[k].blockIdx].type === "table")
   const { pairs, coarse } = alignUnitsEx(origUnits.map(u => looseRaw(u.raw)), editedUnits.map(u => looseRaw(u.raw)))
   // 3b) 그림 경로만 바뀐 곳(#271): 편집 유닛은 원본 경로로 되돌리고 그림 데이터는 6) 앞에서 바꾼다
   const swaps = takeImageSwaps(pairs, origUnits, editedUnits)
@@ -218,8 +221,7 @@ export async function patchHwpx(
         skipped.push({ reasonCode: "COARSE_ALIGN", reason: COARSE_PAIR_SKIP, before: summarize(orig.raw), after: summarize(edited.raw) })
         continue
       }
-      const restyled = struct?.restyle(oi, edited) ?? null
-      applied += restyled ?? modifyUnit(oi, orig, edited, ctx)
+      applied += applyMarked(orig, edited, skipped, u => modifyUnit(oi, orig, u, ctx), struct ? u => struct.restyle(oi, u) : undefined)
     } else if (oi !== null) {
       lastOi = oi
       // 상자를 내지 않던 추출의 편집본에는 상자가 없다. 지우라는 뜻인지 알 수 없어 입력 자리를 남긴다
@@ -493,14 +495,15 @@ function modifyUnit(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx): 
   const block = ctx.origBlocks[orig.blockIdx]
   let applied = 0
   let failed: CellEdit[] = [], unstyled: CellEdit[] = [], styleOnly: CellEdit[] = []
-  let hidden: CellEdit[] = []
+  let hidden: CellEdit[] = [], heads: HeadEdit[] = []
   // 글로 찾을 범위: 앞뒤로 자리를 아는 원문 블록 사이 (문서 전체에서 찾으면 같은 글의 다른 칸·머리말을 고친다)
   const range = unitScope(oi, ctx)
   if (orig.kind === "text") {
     const [o, e] = sameLinkPair(fallbackText(orig.raw, block), fallbackText(edited.raw, block))
-    const style = fallbackStyle(o, e, ctx.charBook)
-    if (sameMaths(o.maths ?? [], e.maths ?? []) && fallbackTextEdit(ctx, o.plain, e.plain, range.occ, Math.max(range.total, 1), range.scope, style)) applied = 1
+    const style = fallbackStyle(o, e, ctx.charBook), head: HeadNote = {}
+    if (sameMaths(o.maths ?? [], e.maths ?? []) && fallbackTextEdit(ctx, o.plain, e.plain, range.occ, Math.max(range.total, 1), range.scope, style, head)) applied = 1
     if (style.missed) unstyled = [{ before: orig.raw, after: edited.raw }]
+    if (head.note) heads = [{ before: orig.raw, after: edited.raw, note: head.note, applied }]
   } else {
     const literal = literalMarks(orig.raw)
     const o = tableUnitCells(orig, literal), e = tableUnitCells(edited, literal)
@@ -508,15 +511,17 @@ function modifyUnit(oi: number, orig: OrigUnit, edited: MdUnit, ctx: PatchCtx): 
       && o.every((r, i) => r.every((c, j) => !c.plain.startsWith("\u0000") || c.plain === e[i][j].plain))) {
       const ordinal = ctx.obTableOrdinals.size === ctx.scanTables.length ? ctx.obTableOrdinals.get(orig.blockIdx) : undefined
       const r = fallbackTableEdits(ctx, ordinal !== undefined ? ctx.scanTables[ordinal] : undefined, o, e, range.scope)
-      ;({ applied, failed, unstyled, styleOnly } = r)
+      ;({ applied, failed, unstyled, styleOnly, heads } = r)
       hidden = hiddenCellEdits(orig, edited)
     }
   }
   if (applied === 0) {
     removed.forEach((r, i) => ctx.sectionSplices[i].push(...r))
-    return n
+    // 머리 기호만 바꾼 편집은 글을 못 찾은 것이 아니라 고칠 글이 없는 것이다: 좌표 경로의 건너뜀 대신 그 기호를 알린다
+    if (!heads.length) return n
   }
   ctx.skipped.length = skipSnap
+  for (const h of heads) noteHeads(ctx.skipped, h, h.applied, ctx.skipped.length, h.before, h.after)
   for (const f of failed) ctx.skipped.push({ reasonCode: f.reasonCode ?? "CELL_MAP_MISS", reason: f.reason ?? "표 칸 위치를 찾지 못함: 이 칸만 미적용", before: summarize(f.before), after: summarize(f.after) })
   for (const f of styleOnly) ctx.skipped.push({ reasonCode: "STYLE_ONLY", reason: STYLE_ONLY_SKIP, before: summarize(f.before), after: summarize(f.after) })
   for (const f of unstyled) ctx.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_NOTE, before: summarize(f.before), after: summarize(f.after), partial: true })
@@ -807,10 +812,10 @@ function eqInline(raw: string, block: IRBlock, eq: boolean, sep = " "): { text: 
   return eq ? maskMath(text) : { text, maths: [] }
 }
 
-/** 텍스트 유닛 마크다운 → 강조 표지가 남은 인라인 글 (헤딩 접두·링크·관련 이탤릭만 벗김) */
+/** 텍스트 유닛 마크다운 → 강조 표지가 남은 인라인 글 (헤딩·인용 접두, 링크, 관련 이탤릭만 벗김) */
 function textUnitInline(raw: string, block: IRBlock, sep = " "): string {
   // 여러 줄(soft-wrap)은 한 문단으로 — 강제 줄바꿈 문단은 줄을 "\n" 으로 잇는다
-  let text = raw.split("\n").map(l => l.trim()).filter(Boolean).join(sep)
+  let text = raw.split("\n").map(l => (block.quote ? l.replace(QUOTE_RE, "") : l).trim()).filter(Boolean).join(sep)
   // 헤딩 접두 — 헤딩/[별표] 블록만 (리터럴 '# '로 시작하는 일반 문단은 보존)
   if (block.type === "heading" || (block.text && /^\[별표\s*\d+/.test(sanitizeText(block.text)))) {
     text = text.replace(/^#{1,6}\s+/, "")

@@ -27,11 +27,11 @@ import { refreshHwpxPreview } from "./preview-text.js"
 import { resolveSectionEntryNames } from "./hwpx-entries.js"
 import { resolveHeaderEntryName, removeNoteMarks, diffUnitLists, fallbackText, unitKeysOf, unitScope, type FindCtx } from "./patcher.js"
 import { resolveParagraphMappings, buildTableOrdinals, buildOrigUnits, type OrigUnit, type ParaMapping } from "./block-map.js"
-import { fallbackTextEdit, findTextRun, prepareFallback, type StyledText } from "./text-fallback.js"
+import { fallbackTextEdit, findTextRun, prepareFallback, type HeadNote, type StyledText } from "./text-fallback.js"
 import { sameLinkPair } from "./link-fields.js"
 import { blocksToMarkdown } from "../table/builder.js"
 import { noteObjectMove } from "./cell-plan.js"
-import { cellHeads } from "./cell-heads.js"
+import { cellHeads, noteHeads } from "./cell-heads.js"
 import { cellBox } from "./check-box.js"
 import { applyCellEdit, cellTextMatchesScan, scanCellText, CELL_COMPLEX_SKIP, STYLE_ONLY_SKIP, stripCellTokens, extractCellTokens } from "./table-patch.js"
 import { splitMarkdownUnits, normForMatch, rereadsDifferent, REREAD_SKIP, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker, scriptSpans, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP } from "./markdown-units.js"
@@ -195,14 +195,14 @@ function looseText(st: SessionState, i: number): { raw: string; text: StyledText
 }
 
 /** 좌표 매핑이 없는 문단 블록을 글로 찾아 고친다 (patchHwpx 의 modifyUnit 과 같은 길). 링크 주소·첨자·수식을 바꾼 편집은 받지 않는다 */
-function looseEdit(st: SessionState, i: number, newText: string, sectionSplices: SpliceEdit[][]): boolean {
+function looseEdit(st: SessionState, i: number, newText: string, sectionSplices: SpliceEdit[][], head: HeadNote): boolean {
   const at = looseText(st, i), block = st.blocks[i]
   if (!at || at.text.maths?.length || scriptsChanged(block.text ?? "", newText)) return false
   const text = block.text?.includes("\n") ? newText : newText.split("\n").map(l => l.trim()).filter(Boolean).join(" ")
   const edited = splitMarkdownUnits(blocksToMarkdown([{ ...block, text }]))
   if (edited.length !== 1 || edited[0].kind !== "text") return false
   const [o, e] = sameLinkPair(at.text, fallbackText(edited[0].raw, block))
-  return fallbackTextEdit({ scans: st.scans, sectionSplices }, o.plain, e.plain, at.occ, Math.max(at.total, 1), at.scope)
+  return fallbackTextEdit({ scans: st.scans, sectionSplices }, o.plain, e.plain, at.occ, Math.max(at.total, 1), at.scope, undefined, head)
 }
 
 /** 좌표 매핑이 없는 문단 블록의 글을 원문에서 찾을 수 있는가 */
@@ -564,11 +564,15 @@ export class HwpxSession {
     }
     const mapping = st.paraMap.get(blockIndex)
     if (!mapping?.para) {
-      if (looseEdit(st, blockIndex, newTextRaw, sectionSplices)) {
-        blockChecks.push({ edit: editNo, block: blockIndex, before: block.text ?? "", after: newTextRaw })
+      const head: HeadNote = {}, done = looseEdit(st, blockIndex, newTextRaw, sectionSplices, head)
+      noteHeads(skipped, head, +done, skipped.length, block.text ?? "", newTextRaw)
+      if (done) {
+        // 바꾸거나 지운 머리 기호는 문서에 그대로 남는다
+        const after = head.note ? `${head.mark} ${stripHeadMarker(block.text ?? "", newTextRaw).text}` : newTextRaw
+        blockChecks.push({ edit: editNo, block: blockIndex, before: block.text ?? "", after })
         return 1
       }
-      return skip("SOURCE_MAP_MISS", "문단 소스맵 매핑 실패 (머리말/글상자/캡션 영역이거나 텍스트 불일치)")
+      return head.note ? 0 : skip("SOURCE_MAP_MISS", "문단 소스맵 매핑 실패 (머리말/글상자/캡션 영역이거나 텍스트 불일치)")
     }
     // 강제 줄바꿈이 든 문단은 줄바꿈을 "\n" 으로 맞대 바뀐 자리만 고친다(patchLineBreakParagraph 와 같다). 편집 글의 줄바꿈도 강제 줄바꿈이다
     const broken = !!block.text?.includes("\n")

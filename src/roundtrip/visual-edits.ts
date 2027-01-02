@@ -4,6 +4,7 @@
  */
 
 import { alignUnits, splitMarkdownUnits, type MdUnit } from "./markdown-units.js"
+import { splitGluedBlocks } from "./block-marks.js"
 import { unescapeHtml } from "../utils.js"
 
 /** 표지와 띄어쓰기를 뺀 글과 글자마다의 원문 구간 */
@@ -83,7 +84,7 @@ interface Spot { k: number; from: number; to: number }
  * 어느 칸인지 분명하지 않으면(칸 경계를 넘는 고침, 틀 안 문단의 추가·삭제) null
  */
 export function rebaseVisual(visual: string, edited: string, keep: string): string | null {
-  const V = splitMarkdownUnits(visual), E = splitMarkdownUnits(edited), K = splitMarkdownUnits(keep)
+  const V = splitMarkdownUnits(visual), E = splitGluedBlocks(splitMarkdownUnits(edited), V, () => false), K = splitMarkdownUnits(keep)
   const raws = (us: MdUnit[]): string[] => us.map(u => u.raw)
   const same = new Map<number, number>()
   for (const [i, k] of alignUnits(raws(V), raws(K))) if (i !== null && k !== null && V[i].raw === K[k].raw) same.set(i, k)
@@ -115,13 +116,13 @@ export function rebaseVisual(visual: string, edited: string, keep: string): stri
     i0 = i1 + 1; k0 = k1 + 1
   }
 
-  const put = new Map<number, string | null>(), after = new Map<number, string[]>(), splices = new Map<number, Array<[Spot, string]>>()
+  const put = new Map<number, string | null>(), after = new Map<number, MdUnit[]>(), splices = new Map<number, Array<[Spot, string]>>()
   let prev = -1
   for (const [i, j] of alignUnits(raws(V), raws(E))) {
     if (i === null) {
       const k = prev < 0 ? -1 : same.get(prev) ?? lastOf.get(prev)
       if (k === undefined) return null
-      after.set(k, [...(after.get(k) ?? []), E[j!].raw])
+      after.set(k, [...(after.get(k) ?? []), E[j!]])
       continue
     }
     prev = i
@@ -141,12 +142,16 @@ export function rebaseVisual(visual: string, edited: string, keep: string): stri
     }
   }
 
-  let out = (after.get(-1) ?? []).join("\n\n")
+  let out = "", last: MdUnit | undefined
+  const add = (raw: string, glued?: boolean): void => { out += (out && (glued ? "\n" : "\n\n")) + raw }
+  // 빈 줄 없이 이어 쓴 줄은 이어 쓴 채로 옮긴다. 한 칸 표의 글 아래에 적은 줄인지는 patch 가 원본 블록을 보고 정한다
+  const addNew = (k: number): void => (after.get(k) ?? []).forEach(u => { add(u.raw, u.glued && last?.kind === "text"); last = u })
+  addNew(-1)
   K.forEach((u, k) => {
     let raw = put.has(k) ? put.get(k)! : u.raw
     for (const [spot, moved] of (splices.get(k) ?? []).sort((a, b) => b[0].from - a[0].from)) raw = raw.slice(0, spot.from) + moved + raw.slice(spot.to)
-    if (raw !== null) out += (out && (u.glued ? "\n" : "\n\n")) + raw
-    for (const x of after.get(k) ?? []) out += (out && "\n\n") + x
+    if (raw !== null) { add(raw, u.glued); last = u }
+    addNew(k)
   })
   return out
 }

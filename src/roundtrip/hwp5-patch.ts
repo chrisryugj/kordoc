@@ -34,6 +34,7 @@ import type { ExtractedImage, IRBlock, PatchOptions, PatchResult, PatchSkip, Dif
 import { breaksShown, diffUnitLists, patchHwpx, patchInput, fallbackText } from "./patcher.js"
 import { mergedTablesAsRead } from "./table-form.js"
 import { boxPictures, buildOrigUnits, joinSplitBoxes, type OrigUnit } from "./block-map.js"
+import { applyMarked, splitGluedBlocks, unwrapFence } from "./block-marks.js"
 import { previewTextFromBlocks, PREVIEW_IMAGE_NOTE } from "./preview-text.js"
 import { fixTopLevelLastMark } from "./hwp5-cell-lines.js"
 import { dropPlacementNotes, newParaAfterObject, noteMovedParas } from "./structure-edit.js"
@@ -461,7 +462,7 @@ export async function patchHwp(
   try {
     const trimmed = parseHwp5Document(originalBuf, { layoutTables: "keep" })
     // parse() 가 바꾼 그림 확장자(BMP → PNG 등)는 원본 이름으로 — 그림 블록이 "바뀜"으로 건너뛰지 않게
-    editedMarkdown = readCharRefs(alignImageNames(editedMarkdown, trimmed.markdown), trimmed.markdown)
+    editedMarkdown = readCharRefs(alignImageNames(unwrapFence(editedMarkdown), trimmed.markdown), trimmed.markdown)
     // 편집본 표가 모두 끝 빈 열을 자른 추출의 표 모양이면 보존 추출을 따로 파싱하지 않는다 (HWPX patcher 와 같다)
     const wide = tableShapesKnown(trimmed.markdown, editedMarkdown) ? null
       : parseHwp5Document(originalBuf, { layoutTables: "keep", keepTrailingEmptyCols: true })
@@ -538,7 +539,7 @@ export async function patchHwp(
 
   // 4) 유닛 구성 + 정렬 (HWPX 패처와 동일한 마크다운 도메인 diff)
   const origUnits = buildOrigUnits(origBlocks), boxed = boxPictures(origUnits, origBlocks)
-  const editedUnits = joinSplitBoxes(joinBoxLines(splitMarkdownUnits(math ? math.mask(editedMarkdown) : editedMarkdown), boxed), origUnits, origBlocks)
+  const editedUnits = splitGluedBlocks(joinSplitBoxes(joinBoxLines(splitMarkdownUnits(math ? math.mask(editedMarkdown) : editedMarkdown), boxed), origUnits, origBlocks), origUnits, k => origBlocks[origUnits[k].blockIdx].type === "table")
   // 거친 정렬(대형 문서에서 편집이 너무 많음)의 추가·삭제는 실제 편집이 아닐 수 있다 — 본문 문단 더하기·빼기를 하지 않는다
   const { pairs, coarse } = alignUnitsEx(origUnits.map(u => looseRaw(u.raw)), editedUnits.map(u => looseRaw(u.raw)))
   // 그림 경로만 바뀐 곳(#271): 편집 유닛은 원본 경로로 되돌리고 그림 데이터는 아래에서 바꾼다
@@ -641,7 +642,7 @@ export async function patchHwp(
         skipped.push({ reasonCode: "COARSE_ALIGN", reason: COARSE_PAIR_SKIP, before: summarize(orig.raw), after: summarize(edited.raw) })
         continue
       }
-      applied += modifyUnit5(oi, orig, edited, ctx, unitKeys, origUnits)
+      applied += applyMarked(orig, edited, skipped, u => modifyUnit5(oi, orig, u, ctx, unitKeys, origUnits))
     } else if (oi !== null) {
       const u = origUnits[oi], p = u.kind === "text" && !u.fragment ? paraMap.get(u.blockIdx)?.para : undefined
       anchor = anchorOf(u); anchorBlock = u.blockIdx; anchorPast = pastObject(u)
@@ -649,7 +650,8 @@ export async function patchHwp(
       skipped.push({ reasonCode: "BLOCK_REMOVE_UNSUPPORTED", reason: "블록 삭제는 미지원 (v1), 원본 유지", before: summarize(u.raw) })
     } else if (ei !== null) {
       // 새 제목 "## 절" — 같은 수준 원문 제목 문단(글자 크기·문단 모양)을 본뜬다. 같은 수준 제목이 없으면 건너뜀
-      const hm = editedUnits[ei].kind === "text" ? /^(#{1,6})\s+(.+)$/.exec(editedUnits[ei].raw.trim()) : null
+      const plain = editedUnits[ei].kind === "text" && !editedUnits[ei].code
+      const hm = plain ? /^(#{1,6})\s+(.+)$/.exec(editedUnits[ei].raw.trim()) : null
       if (hm && anchor && anchor.scan.safe && !coarse) {
         const nt = newBlockText(hm[2]), tpl = headingTemplateNear(anchorBlock, hm[1].length)
         if (nt && tpl && tpl.sectionIndex === scans.indexOf(anchor.scan)) {
@@ -659,7 +661,7 @@ export async function patchHwp(
           applied++; added.push(ei); bodyEdited.add(anchor.scan); continue
         }
       }
-      const text = editedUnits[ei].kind === "text" && !hm ? newBlockText(editedUnits[ei].raw) : null
+      const text = plain && !hm ? newBlockText(editedUnits[ei].raw) : null
       // 새 문단이 앞 제목·굵은 문단 모양을 물려받으면 제목·굵은 글로 읽힌다. 가까운 평문 문단 모양으로. 강조 조각은 서식만 다른 글자 모양.
       // 문단 머리(번호·글머리표) 있는 모양만 남으면 넣지 않는다. 새 평문이 "2." 번호 문단이 되어 뒤 번호를 민다
       const tpl = text && anchor ? plainTemplateNear(anchorBlock, scans.indexOf(anchor.scan)) ?? anchor.tpl : undefined
@@ -669,7 +671,7 @@ export async function patchHwp(
         notePast(editedUnits[ei].raw)
         applied++; added.push(ei); bodyEdited.add(anchor.scan); continue
       }
-      skipped.push({ reasonCode: "BLOCK_ADD_UNSUPPORTED", reason: !text ? "블록 추가는 한 줄 글 문단만 지원 (제목·목록·표·코드·수식·링크는 미지원)" : tpl && headed(tpl) ? NEW_PARA_HEADED : "블록 추가: 앞 원문 블록을 못 찾아 미지원", after: summarize(editedUnits[ei].raw) })
+      skipped.push({ reasonCode: "BLOCK_ADD_UNSUPPORTED", reason: !text ? "블록 추가는 글 문단만 지원 (본뜰 제목이 없는 새 제목·인용·표·코드·수식·링크는 미지원)" : tpl && headed(tpl) ? NEW_PARA_HEADED : "블록 추가: 앞 원문 블록을 못 찾아 미지원", after: summarize(editedUnits[ei].raw) })
     }
   }
   for (const scan of bodyEdited) fixTopLevelLastMark(scan)

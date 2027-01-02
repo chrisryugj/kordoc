@@ -421,7 +421,10 @@ Each `<br>` in a new row's cell starts a new paragraph. If the neighbouring row'
 New text takes its Markdown formatting: `**bold**`, `*italic*`, `~~strikethrough~~`, `<u>underline</u>`, `<sup>` and `<sub>`. `<br>` in a paragraph or cell is a line break. Text that was already there keeps its original formatting; an edit that changes only the formatting of existing text is not applied and is reported as skipped.
 You can also edit text and add or remove lines in cells that hold pictures or nested tables. The pictures and nested tables stay where they were, and an edit that moves them is reported as skipped.
 
-HWPX patches also apply added and deleted paragraphs (`--no-structure` turns this off). HWP 5.x patches skip them in place and also write a rewrite (`<output>.rewrite.hwpx`): the original converted to HWPX with its format intact, with these edits applied. A new paragraph clones the nearest original paragraph with the same item marker (□·ㅇ·-·※·1.·가.) and replaces only its text, so indent, font and weight match the neighbouring lines; a line whose marker changed is re-dressed in that marker's paragraph format. Deleted paragraphs are removed whole (paragraphs holding section definitions, objects or page breaks are emptied instead). Reordering blocks is not supported.
+HWPX patches also apply added and deleted paragraphs (`--no-structure` turns this off). HWP 5.x patches add and remove only body text paragraphs in place; for any other added or removed block they also write a rewrite (`<output>.rewrite.hwpx`): the original converted to HWPX with its format intact, with these edits applied. A new paragraph clones the nearest original paragraph with the same item marker (□·ㅇ·-·※·1.·가.) and replaces only its text, so indent, font and weight match the neighbouring lines; a line whose marker changed is re-dressed in that marker's paragraph format. Deleted paragraphs are removed whole (paragraphs holding section definitions, objects or page breaks are emptied instead). A line whose heading level or quote mark changed is re-dressed the same way in HWPX when the original has a paragraph of that kind; otherwise, and always in HWP, only the text changes and `STYLE_NOT_APPLIED` is reported. Reordering blocks is not supported.
+
+Heading (`#`), quote (`>`) and item (`- `, `1. `, `□ `, `가. `) lines are read as separate paragraphs even without blank lines between them. A line break without a marker continues the paragraph above.
+New code blocks and horizontal rules are skipped and reported. A code fence around the whole edited Markdown (```` ```markdown ````) is removed before reading.
 
 To replace a picture, change only the path of its image line in the edited Markdown, including pictures inside table cells (`![image](new.png)`). The object's size, position and border stay and only the picture changes (HWPX and HWP 5.x; PNG, JPG, GIF, BMP).
 New pictures are read relative to the edited Markdown file's folder; pass `--image-dir` for another folder (MCP `patch_document`: `image_dir`). A picture used in several places in the document is skipped, since one use cannot be changed alone.
@@ -456,7 +459,7 @@ Entries with `partial: true` (marked "partial" below) were applied, but not exac
 | `CAPTION_EDIT` | table caption |
 | `BLOCK_KIND_CHANGE` | changing the kind of a block (paragraph to table and the like) |
 | `STYLE_ONLY` | the text is unchanged and only formatting or heading level was edited |
-| `STYLE_NOT_APPLIED` | the text went in, but its emphasis or sub/superscript could not be turned into a character shape (partial) |
+| `STYLE_NOT_APPLIED` | the text went in, but its emphasis, sub/superscript, or heading or quote style could not be made (partial) |
 | `MATH_EDIT` | editing, adding or removing an equation |
 | `INLINE_OBJECT` | an edit that overlaps an equation, overlapped characters, a form object or a click-here field |
 | `CONTROL_CHAR` | new text or a paragraph containing control characters (tab, field, ...) |

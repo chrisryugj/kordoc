@@ -28,6 +28,8 @@ export interface MdUnit {
   lines: string[]
   /** 바로 앞줄과 빈 줄 없이 이어진 유닛 */
   glued?: true
+  /** 코드 블록("```")의 줄이 든 편집본 유닛 */
+  code?: true
 }
 
 /** blocksToMarkdown 출력 호환 마크다운 블록 분할 */

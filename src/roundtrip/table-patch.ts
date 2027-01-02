@@ -33,7 +33,7 @@ import { clickHereEditSplices } from "../form/click-here.js"
 import { noteEditSplices } from "./note-edit.js"
 import { lineBreakTextSplices, paraLines } from "./line-break-edit.js"
 import { restructureCellLines, styledFill } from "./structure-edit.js"
-import { fallbackCellEdit, styledText } from "./text-fallback.js"
+import { fallbackCellEdit, styledText, type RunResult } from "./text-fallback.js"
 import { CELL_TOKEN_RE, PICTURE, noteObjectMove, planCellEdit, skipObjectMove, type CellPlan } from "./cell-plan.js"
 import { besideBox, cellBox } from "./check-box.js"
 import { headedCellEdit, noteHeads, type CellHeads } from "./cell-heads.js"
@@ -539,6 +539,13 @@ export function applyCellEdit(
   return n
 }
 
+/** 칸 글 전체를 맞대 고친 결과를 알린다. 고친 칸 수를 돌려준다 */
+export function noteCellRun(skipped: PatchSkip[], done: RunResult, before: string, after: string): number {
+  noteHeads(skipped, done, done.applied, skipped.length, before, after)
+  if (done.unstyled) skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
+  return done.applied
+}
+
 /** 칸 줄마다 그 글의 문단 (칸 안 그림·표의 캡션처럼 문단이 아닌 줄은 undefined). 앞에서 맞댄 짝과 뒤에서 맞댄 짝이 다르거나 남는 문단이 있으면 null */
 function lineOwners(lines: string[], paras: ScanParagraph[]): Array<ScanParagraph | undefined> | null {
   const keys = lines.map(normForMatch), pk = paras.map(p => normForMatch(shownText(p)))
@@ -560,9 +567,7 @@ function editDrawnCell(cell: ScanCell, ctx: TablePatchCtx, before: string, after
   if (!owners) {
     const md = (s: string) => styledText(stripCellTokens(s).replace(CELL_BR, "\n"))
     const whole = fallbackCellEdit(ctx, cell, md(b.text), md(a.text))
-    if (!whole) return skip("CELL_COMPLEX", CELL_COMPLEX_SKIP)
-    if (whole.unstyled) ctx.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
-    return 1
+    return whole ? noteCellRun(ctx.skipped, whole, before, after) : skip("CELL_COMPLEX", CELL_COMPLEX_SKIP)
   }
   const book = ctx.charBook, staged: Array<[number, SpliceEdit[]]> = []
   let missed = false
@@ -646,9 +651,7 @@ function editCell(
           if (!lone) {
             // 고친 줄에 링크가 든 칸: 칸 글 전체를 링크의 글로 맞댄다 (fallbackCellEdit 가 링크의 주소를 뗀다)
             const md = (s: string) => styledText(stripCellTokens(s).replace(CELL_BR, "\n")), whole = fallbackCellEdit(ctx, cell, md(before), md(after))
-            if (!whole) return skip("CELL_COMPLEX", CELL_COMPLEX_SKIP)
-            if (whole.unstyled) ctx.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
-            return 1
+            return whole ? noteCellRun(ctx.skipped, whole, before, after) : skip("CELL_COMPLEX", CELL_COMPLEX_SKIP)
           }
           const only = new Map([[`${gridR},${gridC}`, { ...cell, paragraphs: lone.at.map(i => cell.paragraphs[i]) }]])
           return editCell(undefined, { ...scanTable, cellByAnchor: only }, gridR, gridC, lone.newLines, ctx, lone.before, lone.after, lone.newLines.length, order) || (noteApplied ? 1 : 0)
@@ -696,10 +699,7 @@ function editCell(
     }
     const md = (s: string) => styledText(stripCellTokens(s).replace(CELL_BR, "\n"))
     const whole = fallbackCellEdit(ctx, cell, md(before), md(after))
-    if (whole) {
-      if (whole.unstyled) ctx.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: EMPHASIS_NOTE, before: summarize(before), after: summarize(after), partial: true })
-      return 1
-    }
+    if (whole) return noteCellRun(ctx.skipped, whole, before, after)
     return skip("FORCED_LINE_BREAK", "셀 줄 경계 매핑 모호 (리터럴 <br>/문단 내 줄바꿈) — 미지원")
   }
   const splices: SpliceEdit[] = []

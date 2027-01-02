@@ -902,7 +902,7 @@ export const PATCH_SKIP_CODES = [
   "CAPTION_EDIT", // 표 캡션
   "BLOCK_KIND_CHANGE", // 블록 종류 바꾸기(문단 ↔ 표 등)
   "STYLE_ONLY", // 글은 그대로 두고 서식·제목 수준만 바꾼 편집
-  "STYLE_NOT_APPLIED", // 글은 넣었으나 강조·첨자 서식을 글자 모양으로 만들지 못함(부분 적용)
+  "STYLE_NOT_APPLIED", // 글은 넣었으나 강조·첨자 서식이나 제목·인용 모양을 만들지 못함(부분 적용)
   "MATH_EDIT", // 수식 고치기·넣기·지우기
   "INLINE_OBJECT", // 수식·겹친 글자·양식 개체·누름틀 자리에 걸친 편집
   "CONTROL_CHAR", // 제어 문자(탭·필드 등)가 든 새 글이나 문단

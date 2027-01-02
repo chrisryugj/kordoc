@@ -2,7 +2,7 @@
  * HWP 5.x 본문 문단 더하기·빼기 — patch 의 블록 추가·삭제(HWPX 는 structure edit 가 한다).
  *
  * 더하기: 편집본에 새로 생긴 평문 문단을 바로 앞 원문 블록(문단 또는 표를 담은 문단) 뒤에, 그 문단의 문단 모양·첫 글자 모양으로
- * 끼운다(한글에서 Enter 와 같다). 제목·목록·표·강조·링크 같은 마크다운 서식이 든 새 블록은 건너뛴다(원문 서식을 고를 근거가 없다).
+ * 끼운다(한글에서 Enter 와 같다). 목록 부호는 글자로 들어간다. 인용·표·코드·수식·링크가 든 새 블록은 건너뛴다(원문 서식을 고를 근거가 없다).
  * 빼기: 원문의 맨 문단(컨트롤·누름틀·각주 없음, 섹션 맨 위 레벨)만 레코드를 지운다. 구역 정의가 든 첫 문단은 컨트롤이 있어 지우지 않는다.
  * 끝나면 섹션 마지막 문단 표시를 다시 맞춘다(fixTopLevelLastMark).
  */
@@ -69,14 +69,13 @@ export function anchorAfterHost(scan: SectionScan5, hostIdx: number, paras: Scan
 export interface NewText { text: string; segs: string[]; flags: number[] }
 
 /**
- * 새 블록 마크다운이 한 줄 글 문단인가 — 넣을 글과 서식 조각을 돌려준다. 줄 머리의 제목·목록·표·인용·코드·그림, 코드(`)·수식($)·
+ * 새 블록 마크다운이 글 문단인가: 넣을 글(이어 쓴 줄은 빈칸으로 잇는다)과 서식 조각을 돌려준다. 줄 머리의 제목·표·인용·코드·그림, 코드(`)·수식($)·
  * 링크([글](주소))·밑줄·첨자 밖 HTML 태그는 null. 굵게·기울임·취소선·밑줄·첨자는 조각 서식으로(새 글자 모양은 addBodyPara 가 고른다),
  * 그 밖 글자("[붙임 1]", "a_b", "1 | 2")는 그대로, 역슬래시 이스케이프는 푼다
  */
 export function newBlockText(raw: string): NewText | null {
-  const t = markBreaks(raw.trim())
-  if (!t || t.includes("\n")) return null
-  if (/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\||```|!\[)/.test(t)) return null
+  const t = markBreaks(raw.split("\n").map(l => l.trim()).filter(Boolean).join(" "))
+  if (!t || /^(#{1,6}\s|>(?!=)|\||```|!\[)/.test(t)) return null
   // 구분선(---·***·___)은 글 문단이 아니다 (글자 "---" 문단으로 들어갔다)
   if (/^([-*_])(\s*\1){2,}$/.test(t)) return null
   const bare = t.replace(/\\[\\`*_{}[\]()#+\-.!|<>$~]/g, "")  // 이스케이프된 글자는 서식 판정에서 뺀다

@@ -12,6 +12,7 @@ import { minimalTextSplices, styledInline, styleParagraphRuns, alignToRaw, flags
 import { isColorEmphasis, isRealStrikeShape } from "../hwpx/styles.js"
 import { summarize, alignUnits, type MdUnit } from "./markdown-units.js"
 import { markBreaks } from "../table/break-marks.js"
+import { QUOTE_RE } from "../shared/md-marks.js"
 import type { DiffResult, IRBlock, PatchSkip, PatchSkipCode } from "../types.js"
 import type { SkipWhy } from "./skip-why.js"
 import type { CellPlan } from "./cell-plan.js"
@@ -325,6 +326,9 @@ export const NEW_PARA_EARLY = "블록 추가: 앞 블록(링크 글·그림 등)
 /** 본뜰 제목 문단이 없어 가까운 본문 문단 모양으로 넣은 새 제목 */
 export const NEW_HEADING_PLAIN = "블록 추가: 원본에 본뜰 제목 문단이 없어 새 제목을 본문 모양으로 넣음"
 
+/** 본뜰 인용 문단이 없어 가까운 본문 문단 모양으로 넣은 새 인용 */
+export const NEW_QUOTE_PLAIN = "블록 추가: 원본에 본뜰 인용 문단이 없어 새 인용을 본문 모양으로 넣음"
+
 /** 강제 줄바꿈으로 여러 블록이 된 한 문단의 줄 사이에 넣은 새 문단 */
 export const NEW_PARA_IN_LINES = "블록 추가: 한 문단의 줄 사이에 넣은 문단은 그 문단 뒤에 들어갑니다"
 
@@ -382,13 +386,20 @@ function inlineStyled(text: string): { plain: string; segs: string[]; marks: boo
   return { ...st, marks: st.flags.map(f => (f & EMPH_MARKS) !== 0) }
 }
 
-/** 편집 유닛 → 평문·서식 조각·헤딩 수준 */
-function editedInline(raw: string): { plain: string; segs: string[]; marks: boolean[]; flags: number[]; level?: number } {
-  let text = markBreaks(raw).split("\n").map(l => l.trim()).filter(Boolean).join(" ")
+/** 편집 유닛 → 평문·서식 조각과 그 부류(제목 수준·인용 표지·항목 부호) */
+function editedInline(raw: string): { plain: string; segs: string[]; marks: boolean[]; flags: number[]; cls: string } {
+  const lines = markBreaks(raw).split("\n").map(l => l.trim()), quote = lines.some(l => QUOTE_RE.test(l))
+  let text = lines.map(l => l.replace(QUOTE_RE, "")).filter(Boolean).join(" ")
   const hm = /^(#{1,6})\s+/.exec(text)
   if (hm) text = text.slice(hm[0].length)
-  return { ...inlineStyled(text), level: hm ? hm[1].length : undefined }
+  const st = inlineStyled(text)
+  return { ...st, cls: styleClass(st.plain, hm?.[1].length, quote) }
 }
+
+/** 견본을 고르는 부류: 항목 부호 부류(markerClass) 앞에 인용은 "q:", 제목은 "h2:" */
+const styleClass = (plain: string, level: number | undefined, quote: boolean | undefined): string => `${quote && !level ? "q:" : ""}${markerClass(plain, level)}`
+/** 부류의 머리: "h2:"·"q:", 보통 글은 "" */
+const classHead = (cls: string): string => /^(?:h\d|q):/.exec(cls)?.[0] ?? ""
 
 /**
  * 구조 편집기 — 패치 루프가 쌍마다 부른다. restyle 은 부호가 바뀐 수정, remove 는 삭제, insert 는 추가(바로 앞 원본 유닛 뒤에).
@@ -458,16 +469,22 @@ export function createStructureEditor(env: StructureEnv) {
     if (!top || top.start !== m.para.start || !isRemovableParagraph(xml.slice(top.start, top.end).replace(/\b(?:pageBreak|columnBreak)="1"/, ""))) return
     const { plain, segs, marks, flags } = inlineStyled(env.inlineOf(oi))
     if (!plain.trim()) return
-    donors.push({ cls: markerClass(plain, block.type === "heading" ? block.level : undefined), unitIdx: oi, sectionIndex: m.para.sectionIndex, para: m.para, plain, segs, marks, flags })
+    donors.push({ cls: styleClass(plain, block.type === "heading" ? block.level : undefined, block.quote), unitIdx: oi, sectionIndex: m.para.sectionIndex, para: m.para, plain, segs, marks, flags })
   })
   const donorOf = new Map(donors.map(d => [d.unitIdx, d]))
 
-  /** 부호 부류가 같은 견본 → (헤딩이면 부호만 같은 견본) → 가까운 앞·뒤 견본 */
+  /** 같은 수준의 제목·인용 견본. 항목 부호가 다른 것까지 */
+  const headDonor = (cls: string, near: number): Donor | undefined => {
+    const head = classHead(cls), same = head ? donors.filter(d => classHead(d.cls) === head) : []
+    return same.sort((a, b) => Math.abs(a.unitIdx - near) - Math.abs(b.unitIdx - near))[0]
+  }
+  /** 부류가 같은 견본 → 같은 수준의 제목·인용 견본 → 부호만 같은 견본 → 가까운 앞·뒤 견본(제목·인용 모양은 다른 견본이 없을 때만) */
   const chooseDonor = (cls: string, near: number): Donor | undefined => {
-    const same = pickDonor(donors, cls, near) ?? (cls.startsWith("h") ? pickDonor(donors, cls.slice(cls.indexOf(":") + 1), near) : undefined)
+    const same = pickDonor(donors, cls, near) ?? headDonor(cls, near) ?? pickDonor(donors, cls.slice(classHead(cls).length), near)
     if (same) return same
+    const plain = donors.filter(d => !classHead(d.cls))
     let before: Donor | undefined
-    for (const d of donors) { if (d.unitIdx < near) before = d; else return before ?? d }
+    for (const d of plain.length ? plain : donors) { if (d.unitIdx < near) before = d; else return before ?? d }
     return before
   }
 
@@ -509,9 +526,9 @@ export function createStructureEditor(env: StructureEnv) {
       const own = donorOf.get(oi)
       if (!own || edited.kind !== "text") return null
       const ed = editedInline(edited.raw)
-      const cls = markerClass(ed.plain, ed.level)
-      if (cls === own.cls) return null
-      const donor = pickDonor(donors, cls, oi, oi)
+      if (ed.cls === own.cls) return null
+      // 제목 수준·인용 표지를 바꿨으면 항목 부호가 다른 제목·인용도 견본으로 쓴다. 표지가 그대로면 제 문단 모양이 이미 그것이다
+      const donor = pickDonor(donors, ed.cls, oi, oi) ?? (classHead(ed.cls) !== classHead(own.cls) ? headDonor(ed.cls, oi) : undefined)
       if (!donor) return null
       const top = topOf(oi)!
       if (touched(top.sectionIndex, top.start, top.end) || isTracked(env.scans[top.sectionIndex].xml.slice(top.start, top.end))) return null
@@ -564,6 +581,7 @@ export function createStructureEditor(env: StructureEnv) {
     insert(edited: MdUnit, lastOi: number | null): number {
       if (edited.kind === "image" || edited.kind === "separator") return skip("BLOCK_ADD_UNSUPPORTED", "이미지/구분선 추가는 미지원", undefined, edited.raw)
       if (edited.kind === "html-table") return skip("BLOCK_ADD_UNSUPPORTED", "병합표(HTML) 추가는 미지원 — GFM 표(| 헤더 | … |)로 쓰거나 원본 표를 고쳐 쓰세요", undefined, edited.raw)
+      if (edited.code) return skip("BLOCK_ADD_UNSUPPORTED", "코드 블록 추가는 미지원", undefined, edited.raw)
       // 자리: 바로 앞 원본 유닛(위치를 아는 것)이 든 최상위 문단 뒤. 앞이 없으면 첫 원본 문단 앞(구역 정의 문단이면 불가)
       let at: { sectionIndex: number; pos: number; near: number } | undefined
       let past: ReturnType<typeof lastUnitOf>, early = false
@@ -607,13 +625,14 @@ export function createStructureEditor(env: StructureEnv) {
       } else {
         const ed = editedInline(edited.raw)
         if (!ed.plain.trim()) return 0
-        const donor = chooseDonor(markerClass(ed.plain, ed.level), at.near)
+        const donor = chooseDonor(ed.cls, at.near)
         if (!donor) return skip("BLOCK_ADD_UNSUPPORTED", "서식을 빌릴 본문 문단이 없어 추가 미지원", undefined, edited.raw)
         const style = styleOf(ed.flags)
         fragment = cloneParagraphXml(env.scans[donor.sectionIndex].xml, donor, ed.plain, ed.segs, ed.marks, env.chars, style)
         if (fragment === null) return skip("BLOCK_ADD_UNSUPPORTED", "견본 문단 복제 실패 — 추가 미지원", undefined, edited.raw)
         fragment = putBreaks(fragment, donor.para)
-        if (ed.level && !donor.cls.startsWith("h")) env.skipped.push({ reasonCode: "NEW_HEADING_PLAIN", reason: NEW_HEADING_PLAIN, after: summarize(edited.raw), partial: true })
+        if (ed.cls.startsWith("h") && !donor.cls.startsWith("h")) env.skipped.push({ reasonCode: "NEW_HEADING_PLAIN", reason: NEW_HEADING_PLAIN, after: summarize(edited.raw), partial: true })
+        if (ed.cls.startsWith("q") && !donor.cls.startsWith("q")) env.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: NEW_QUOTE_PLAIN, after: summarize(edited.raw), partial: true })
         noteMissed(style, edited.raw)
       }
       env.sectionSplices[at.sectionIndex].push({ start: at.pos, end: at.pos, replacement: fragment })

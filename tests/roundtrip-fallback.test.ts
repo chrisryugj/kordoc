@@ -286,6 +286,19 @@ describe("새로쓰기 대체본 (rewrite-fallback)", () => {
     assert.equal(rebaseEdits("**가**\n\n본문", "**가** **새**\n\n본문", "**가**\n\n본문"), null)
   })
 
+  it("제목 표지를 바꾼 편집은 머리 표지도 옮기고, 인용 표지는 글만 옮기고 알린다", () => {
+    assert.equal(rebaseEdits("### 가\n\n나 글", "#### 가\n\n## 나 고친 글", "**가**\n\n나 글"), "#### **가**\n\n## 나 고친 글")
+    const notes: string[] = []
+    assert.equal(rebaseEdits("가 글\n\n나 글", "> 가 글\n\n> 나 고친 글", "**가** 글\n\n나 글", notes), "**가** 글\n\n나 고친 글")
+    assert.deepEqual(notes, Array(2).fill("제목·인용 표지를 바꾼 편집: 글만 적용, 문단 모양은 원본 그대로"))
+  })
+
+  it("두 판의 단위가 같으면 줄과 행을 더한 편집도 옮긴다", () => {
+    const table = "| 가 | 나 |\n| --- | --- |\n| 1 | 2 |", more = `${table}\n| 3 | 4 |`
+    assert.equal(rebaseEdits(`첫 줄\n끝 줄\n\n${table}`, `첫 줄\n끝 줄\n새 줄\n\n${more}`, `첫 줄\n끝 줄\n\n${table}`), `첫 줄\n끝 줄\n새 줄\n\n${more}`)
+    assert.equal(rebaseEdits("첫 줄\n끝 줄", "첫 줄\n끝 줄\n새 줄", "**첫 줄**\n끝 줄"), null, "표지가 다른 단위에는 옮기지 않는다")
+  })
+
   it("바뀐 자리가 굵게·칸 경계를 가로지르거나 바꾼 판에서 짝을 못 찾으면 옮기지 않는다", () => {
     assert.equal(rebaseEdits("가 나 다", "가 라 다", "**가 나** 다"), null)
     assert.equal(rebaseEdits("<table><tr><td>A</td><td>B</td></tr></table>", "<table><tr><td>A1</td><td>B1</td></tr></table>",

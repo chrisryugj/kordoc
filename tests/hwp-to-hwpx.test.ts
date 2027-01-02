@@ -458,13 +458,15 @@ describe("hwpToHwpx — 합성 문서", () => {
 describe("patch 대체본 — HWP 원본", () => {
   it("HWP 제자리 수정이 못 하는 문단 추가를 서식 그대로 바꾼 HWPX 에 그 자리에서 반영한다", async () => {
     const hwp = buildHwp(Buffer.concat([paragraph("첫 문단", [[0, 0]], 0, 11), paragraph("둘째 문단", [[0, 1]], 0, 12), paragraph("셋째 문단", [[0, 0]], 0, 13)]))
-    const edited = "첫 문단 고침\n\n둘째 문단\n\n- 늘린 항목\n\n셋째 문단"  // 목록 새 블록 — HWP 제자리는 서식 없는 평문 새 문단만
+    // HWP 제자리는 본뜰 제목이 없는 새 제목을 더하지 않는다
+    const edited = "첫 문단 고침\n\n둘째 문단\n\n## 늘린 제목\n\n셋째 문단"
     assert.ok(needsRewrite(await patchHwp(hwp, edited)))
     const r = await rewriteEdited(hwp, false, edited, true)
     assert.ok(r)
     assert.equal(r.how, "patch")
     const md = (await parse(r.data.buffer.slice(r.data.byteOffset, r.data.byteOffset + r.data.byteLength) as ArrayBuffer, { layoutTables: "keep" })).markdown
-    assert.equal(md.trim(), edited)
+    assert.equal(md.trim(), edited.replace("## ", ""))
+    assert.ok(r.warnings.some(w => w.includes("본뜰 제목 문단이 없어")), "모양을 만들지 못한 것은 알린다")
     const xml = await sectionOf(r.data)
     for (const id of [11, 12, 13]) assert.match(xml, new RegExp(`<hp:p id="${id}"`))
     assert.match(xml, /<hp:run charPrIDRef="1"><hp:t>둘째 문단<\/hp:t>/)

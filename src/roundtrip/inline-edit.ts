@@ -288,11 +288,17 @@ export interface RawEdit { start: number; end: number; text: string; at?: number
  * 않는다. raw 와 origNorm 을 못 맞추면 null (호출자가 문단 통째 쓰기로).
  */
 export function alignedTextEdits(raw: string, origNorm: string, newNorm: string, origSegs?: string[], newSegs?: string[]): RawEdit[] | null {
-  // 한컴 PUA 기호가 든 원문(HWP PARA_TEXT)은 IR 처럼 표시값으로 펴서 맞대고 좌표만 원문으로 되돌린다. 번호 조각 둘을 합친
-  // 표시 글자 가운데서 끊기는 편집은 못 옮긴다
+  return onShownText(raw, text => alignedShownEdits(text, origNorm, newNorm, origSegs, newSegs))
+}
+
+/**
+ * 한컴 PUA 기호가 든 원문(HWP PARA_TEXT)은 IR 처럼 표시값으로 펴서 맞대고(plan) 좌표만 원문으로 되돌린다. 번호 조각 둘을 합친 표시 글자
+ * 가운데서 끊기는 편집은 못 옮긴다(null). plan 의 rawAt 은 표시 글자 하나의 원문 글
+ */
+export function onShownText(raw: string, plan: (shown: string, rawAt: (i: number) => string) => RawEdit[] | null): RawEdit[] | null {
   const shown = hasPua(raw) ? puaShownMap(raw) : null
-  if (!shown || shown.text === raw) return alignedShownEdits(raw, origNorm, newNorm, origSegs, newSegs)
-  const edits = alignedShownEdits(shown.text, origNorm, newNorm, origSegs, newSegs)
+  if (!shown || shown.text === raw) return plan(raw, i => raw[i])
+  const edits = plan(shown.text, i => raw.slice(shown.from[i], shown.to[i]))
   if (!edits) return null
   const n = shown.text.length
   const inside = (s: number): boolean => s > 0 && s < n && shown.from[s] === shown.from[s - 1]
