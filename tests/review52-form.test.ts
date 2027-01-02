@@ -140,10 +140,13 @@ describe("52차 리뷰: 양식 칸 맞추기", () => {
   it("G4 위험물 신고서(실서식): 뒤쪽 처리 절차 상자 7칸이 빈칸 후보에서 빠지고 앞쪽 칸은 그대로다", async () => {
     const fields = extractFormSchema(await blocksOf(fixture("licbyl-18269889.hwpx"))).fields.map(f => sq(f.label))
     for (const box of ["신고", "접수", "현장확인", "수리사실표시", "안전조치명령", "통보"]) assert.ok(!fields.includes(box), box)
-    for (const real of ["신고인", "설치장소", "사용중지사유", "안전조치방법", "접수번호"]) assert.ok(fields.includes(real), real)
+    for (const real of ["설치장소", "사용중지사유", "안전조치방법", "접수번호"]) assert.ok(fields.includes(real), real)
     // 날짜 자리표시 칸 「년 월 일」은 이름표가 아니다: 옆 「사용중지기간 ∼」을 값으로 낸 짝이 빠져 19 → 18
     assert.ok(!fields.includes("년월일"))
-    assert.equal(fields.length, 18)
+    // 설치자·신고인 칸의 "주소⏎(전화번호 :      )" 를 주소와 전화번호로 따로 낸다. 종전엔 "신고인 = 주소 (전화번호 )" 한 짝이었다: 18 → 21
+    assert.ok(!fields.includes("신고인"))
+    assert.deepEqual(["주소", "전화번호"].map(l => fields.filter(f => f === l).length), [2, 2])
+    assert.equal(fields.length, 21)
   })
 
   it("G5 괄호 없는 날인 칸 \"인\" 은 두고 그 앞에 값을 쓴다 (두 경로)", async () => {

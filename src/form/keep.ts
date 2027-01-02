@@ -1,17 +1,61 @@
 /** 값 칸을 덮지 않을 자리 판정 (52차): 이름이 앞부분만 같은 칸·다른 칸의 이름인 칸. filler.ts·filler-hwpx.ts 공용 */
 
 import { isBlankValue, isChoiceText, isDatePlaceholder, isItemHead, isLabelCell, readableText } from "./recognize.js"
-import { cellValueSlot, isKeywordLabel, normalizeLabel, signSlot, type FillInput } from "./match.js"
+import { cellValueSlot, isKeywordLabel, labelNames, normalizeLabel, signSlot, type FillInput, type ValueCursor } from "./match.js"
+import { isBlankOnly, parenBlanks, type BlankItem } from "./paren-blank.js"
 import type { FormField } from "../types.js"
 
-/** 값 칸이 빈 자리인가: 빈칸·밑줄·괄호 빈칸·날짜 자리표시, 또는 칸 끝 날인·단위·칸 안 이름표 앞 값 자리가 빈 칸. lines: 칸 문단 글 */
+/** 값 칸이 빈 자리인가: 빈칸·밑줄·괄호 빈칸·날짜 자리표시, 또는 칸 끝 날인·단위·칸 안 이름표 앞 값 자리가 빈 칸. lines: 칸 문단 글.
+ *  "(전화번호:    )" 줄은 제 이름의 값 자리라 빼고 본다 */
 export function isBlankSlot(lines: string[]): boolean {
-  const live = lines.filter(l => l.trim())
+  const live = lines.filter(l => l.trim() && !isBlankOnly(l))
   const text = live.join(" ")
   if (isBlankValue(text) || isDatePlaceholder(text)) return true
   if (live.length !== 1) return false
   const slot = cellValueSlot(live[0])
   return !!slot && !live[0].slice(slot.start, slot.end).trim()
+}
+
+/** 괄호 빈칸이 든 칸. own: 괄호 빈칸을 뺀 칸 글, head: 열 머리 행의 칸인가, beside·below: 바로 옆·아래 칸의 줄 */
+export interface BlankPlace { own: string; head: boolean; beside?: string[]; below?: string[] }
+
+/** 이름표에 딸린 괄호 빈칸인가("주소⏎(전화번호 :    )") */
+const isNamedPlace = (own: string): boolean => !/[:：]/.test(own) && isLabelCell(own)
+
+/** 적는 자리가 아닌 괄호를 가르는 함수: 열 머리이거나 옆이 빈 값 칸인 이름표의 쌍점 없는 괄호("주소(전화번호 )")는 이름의 설명이고, 쌍점이 있어도
+ *  열 머리 아래가 빈 값 칸이면 거기가 값 자리다 */
+export function blankNote({ own, head, beside, below }: BlankPlace): (item: BlankItem) => boolean {
+  const named = isNamedPlace(own)
+  const note = named && (head || (!!beside && isBlankSlot(beside))), under = named && head && !!below && isBlankSlot(below)
+  return item => (item.colon ? under : note)
+}
+
+/**
+ * 칸의 괄호 빈칸마다 적을 키와 값을 고른다 (두 채우기 경로 공용). ownCells: 제 칸이 따로 있어 괄호 빈칸에는 적지 않을 키.
+ * 이름표에 딸린 빈칸의 값 하나는 한 곳에만 적는다: 나머지는 다른 사람의 칸이다. 그 이름표의 값도 주어진 첫 자리를 고르고("주소⏎(전화번호: )" 의 전화번호는
+ * 주소와 같은 칸에), 없으면 첫 자리다. 그래서 표를 다 본 뒤(finish)에 적는다
+ */
+export class BlankPicker {
+  private homes = new Map<string, { given: boolean; write: () => void }>()
+
+  constructor(private values: ValueCursor, private matched: Set<string>, private ownCells: Set<string>, private blocked?: Set<string>) {}
+
+  /** 괄호 빈칸이 든 칸 하나. write 는 items 의 i 번째 자리에 적는 함수 */
+  pick(place: BlankPlace, items: BlankItem[], write: (i: number, key: string, value: string) => void): void {
+    const named = isNamedPlace(place.own), isNote = blankNote(place)
+    const given = named && labelNames(place.own).some(k => this.values.has(k) && !this.blocked?.has(k))
+    for (const [i, item] of items.entries()) {
+      const key = normalizeLabel(item.name), value = isNote(item) || this.blocked?.has(key) || this.ownCells.has(key) ? undefined : this.values.consume(key)
+      if (value === undefined) continue
+      this.matched.add(key)
+      if (!named || this.values.isArray(key)) write(i, key, value)
+      else if (!this.homes.has(key) || (given && !this.homes.get(key)!.given)) this.homes.set(key, { given, write: () => write(i, key, value) })
+    }
+  }
+
+  finish(): void {
+    for (const home of this.homes.values()) home.write()
+  }
 }
 
 /** 덮지 않아 넣지 못한 자리 (52차): fuzzy 는 이름이 앞부분만 같은 칸, head 는 다른 칸의 이름인 칸, note 는 안내 글(※)만 든 칸,
@@ -21,13 +65,16 @@ export interface Kept { key: string; label: string; text: string; reason: "fuzzy
 /** 다른 칸의 머리글: "교육시간 (단위: 시간)"·"1일 과징금(단위: 원)" */
 const UNIT_HEAD_RE = /^[^()（）]{1,20}[(（]\s*단위\s*[:：][^()（）]*[)）]$/
 
+/** 세 글자 넘는 이름표 꼴 줄인가 */
+const isNameLine = (line: string): boolean => line.replace(/\s/g, "").length >= 3 && isLabelCell(line) && !isDatePlaceholder(line)
+
 /** 여러 줄 칸에 채울 자리가 따로 있는가: 날인 줄("군검사      (서명 또는 인)"·"(서명 또는 인)")·밑줄 빈칸 줄("총 ____ 천원")이나 빈 이름표 줄("주 소 :"). 쌍점 뒤가 비어도
  *  다음 줄에 글이 오면("비고 :" 아래 설명, "- 논의사항 :" 아래 항목) 소제목이라 세지 않는다 */
 function hasFormLine(live: string[]): boolean {
   // 이름 줄 아래가 빈자리 줄("허가연월일" 아래 "년  월  일"·"총신의 길이" 아래 "㎝")이면 제 이름이 있는 다른 칸이다
-  if (live.length === 2 && live[0].replace(/\s/g, "").length >= 3 && isLabelCell(live[0]) && !isDatePlaceholder(live[0]) && isBlankSlot([live[1]])) return true
+  if (live.length === 2 && isNameLine(live[0]) && isBlankSlot([live[1]])) return true
   const kind = live.map(l => {
-    if (/_{3,}/.test(l)) return "sign"
+    if (/_{3,}/.test(l) || parenBlanks(l).length) return "sign"
     const slot = signSlot(l) ? undefined : cellValueSlot(l)
     if (slot === undefined) return "sign"
     if (!slot || l.slice(slot.start, slot.end).trim()) return ""
@@ -43,11 +90,12 @@ function hasFormLine(live: string[]): boolean {
  * - 줄이 둘 이상이고 그 가운데 빈 이름표·날인 줄이 있으면 칸 전체가 작은 서식이다. 종전엔 "성 명 : (인)·주 소 :·주민등록번호 :" 세 줄이 값 하나로 덮였다
  * - 이름표 칸 바로 아래가 빈 값 칸(belowBlank)이거나 옆 칸이 아래 행에서 이름표 여럿으로 갈리는 묶음 머리(groupHead)면 옆 칸의 이름표 꼴 글은
  *   다른 칸의 이름이다("검침 시간대 | 항목 구분"·"계 | 부가가치세"·"분 야 | 토목분야")
+ * - 이름표 꼴이 아닌 한 줄과 "(전화번호:    )" 줄뿐이면 앞줄만 보고 정한다: 쓸 때도 그 줄만 바꾼다
  * 다시 채우는 값("성명 | 홍길동")은 그대로 덮는다
  */
 export function keepReason(valueLines: string[], fuzzy: boolean, belowBlank = false, groupHead = false): Kept["reason"] | undefined {
   if (isBlankSlot(valueLines)) return undefined
-  const live = valueLines.filter(l => l.trim()).map(readableText)
+  const all = valueLines.filter(l => l.trim()), own = all.filter(l => !isBlankOnly(l)), live = (own.length === 1 && !isNameLine(own[0]) ? own : all).map(readableText)
   if (live.every(l => /^\s*※/.test(l))) return "note"
   if (isChoiceText(live.join("\n"))) return "choice"
   if (UNIT_HEAD_RE.test(live.join(" ").trim())) return "head"
@@ -116,7 +164,7 @@ type Span = { rowSpan: number; colSpan: number }
 
 /** 이름표 칸 안, 이름 뒤에 적어도 되는가. below: 이름표 칸 바로 아래에서 그 폭 안에 드는 칸 글.
  *  아래가 이름표 둘 이상으로 갈리면 묶음 머리("구매 현황" 아래 "총 가구수 | 소화기 수")라 적지 않는다. rowHead: 왼쪽에 여러 행에 걸친 행 머리가 있는 행이면
- *  "신청인 | 소재지" 아래 "전화 | 팩스" 처럼 이름표 칸을 쌓은 서식이라 적는다.
+ *  "신청인 | 소재지" 아래 "전화 | 팩스" 처럼 이름표 칸을 쌓은 서식이라 적는다. 괄호 빈칸이 딸린 이름("사업장 소재지⏎(전화번호: )")도 적는 칸이다.
  *  top: 표 첫 행이 모두 이름표인 행. 바로 아래도 이름표이고 그 아래로 같은 폭의 자료 칸(next)이 이어지지 않을 때만 열 머리가 아니라 이름표 칸을 쌓은
  *  서식("성명 | 생년월일" 아래 "주소 | 전화번호")이다 */
 export const canFillInLabel = (label: Span, below: string[], rowHead: boolean, top: boolean, next: { colSpan: number; text: string } | undefined): boolean =>

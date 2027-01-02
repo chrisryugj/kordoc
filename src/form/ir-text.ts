@@ -1,6 +1,7 @@
 /** IR 글 바꾸기 (마크다운 채우기 공용): 강조 조각이 든 문단은 렌더가 text 대신 spans 를, 그림·강조·중첩 표가 든 칸은 text 대신 blocks 를 쓴다 */
 
 import type { IRBlock, IRCell } from "../types.js"
+import { isBlankOnly } from "./paren-blank.js"
 
 /**
  * 문단 글을 바꾸고 강조 조각을 맞춘다. 앞뒤 같은 글의 조각은 두고, 바뀐 글은 그 자리 첫 조각의 서식을 받는다(서식 보존 채우기가 첫 run 에 쓰는 것과
@@ -39,11 +40,12 @@ export function cellTextBlocks(cell: IRCell): IRBlock[] | undefined {
   return cell.blocks?.filter(b => b.type !== "table" && b.type !== "image" && b.type !== "separator")
 }
 
-/** 칸 블록에 값을 쓴다 (칸 글 cell.text 는 호출자가 바꾼다). edit 는 글 있는 문단이 하나일 때 그 글을 바꾸는 함수: 여럿이면 첫 문단에 값만 남긴다 */
+/** 칸 블록에 값을 쓴다 (칸 글 cell.text 는 호출자가 바꾼다). edit 는 글 있는 문단이 하나일 때 그 글을 바꾸는 함수: 여럿이면 첫 문단에 값만 남긴다.
+ *  "(전화번호:    )" 문단은 제 이름의 값 자리라 세지 않고 둔다. 그런 문단뿐이면 첫 문단이 값 자리다 */
 export function writeCellBlocks(cell: IRCell, value: string, prepend: boolean, edit: (text: string) => string): void {
   const paras = cellTextBlocks(cell)
   if (!paras || !cell.blocks) return
-  const live = paras.filter(b => b.text?.trim())
+  const all = paras.filter(b => b.text?.trim()), own = all.filter(b => !isBlankOnly(b.text!)), live = own.length ? own : all.slice(0, 1)
   const target = live[0] ?? paras[0]
   if (!target) { cell.blocks.unshift({ type: "paragraph", text: value }); return }
   if (prepend) { setBlockText(target, value + " " + (target.text ?? "")); return }

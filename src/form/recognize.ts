@@ -3,6 +3,8 @@
 import type { IRBlock, IRCell, IRTable, FormField, FormResult } from "../types.js"
 import { scanInlineSegments, signSlot, normalizeLabel, isAllLabelRow, isFilledPairs, isKeywordLabel, labelBase, pairValueCells, inCellSlot, isUnitOnly, CELL_COLON_RE } from "./match.js"
 import { processChartMap } from "./process-chart.js"
+import { blankNote } from "./keep.js"
+import { isBlankOnly, parenBlanks, withoutParenBlanks } from "./paren-blank.js"
 import { mapPuaText } from "../shared/pua.js"
 import { sanitizePua } from "../table/md-escape.js"
 
@@ -71,7 +73,7 @@ export function isLabelCell(text: string): boolean {
   // 서식 항목 번호("③ 국 적"·"①성명")도 걷는다
   const trimmed = text.trim().replace(/[¹²³⁴⁵⁶⁷⁸⁹⁰*※]+$/g, "").replace(LEADING_ITEM_NO_RE, "").trim()
   if (!trimmed || trimmed.length > 30) return false
-  if (VALUE_PLACE_RE.test(trimmed)) return false
+  if (VALUE_PLACE_RE.test(trimmed) || isBlankOnly(trimmed)) return false // "(전화번호:    )" 칸은 이름표가 아니라 그 이름의 값 자리다
   // 키워드 매칭
   if (LABEL_KEYWORD_RE.test(trimmed)) return true
   // 짧은 한글 텍스트 (2-12자, 공백/괄호/특수기호 허용) — 숫자는 낄 수 있으나
@@ -220,8 +222,8 @@ export function isNameSubLabel(labelRowSpan: number, text: string): boolean {
  * 바뀌지 않는다 (#145). 다시 채우는 "성명 | 김철수 | 빈칸" 은 행 머리(여러 행에 걸침)도 키워드 라벨도 아니라 값 자리로 둔다
  */
 export function isSubLabelBeside(labelRowSpan: number, raw: string, after: string | undefined): boolean {
-  // 다음 칸이 고르기 칸("협치 협업 | 주민 참여 | □ 토론회 □ 공청회")이면 빈 값 칸과 같다. 종전엔 행 머리 값이 "주민 참여" 를 덮었다
-  if (after !== undefined && isChoiceText(after)) after = ""
+  // 다음 칸이 고르기 칸("협치 협업 | 주민 참여 | □ 토론회 □ 공청회")이나 "(전화번호:    )" 칸이면 빈 값 칸과 같다. 종전엔 행 머리 값이 "주민 참여" 를 덮었다
+  if (after !== undefined && (isChoiceText(after) || isBlankOnly(after))) after = ""
   // 가운뎃점 꼴(반각 "･"·"・")은 "·" 로 보고 판정한다: "편입되는 지역 | 시･군･자치구 | (빈칸)" 의 하위 이름표가 이름표로 잡히지 않아 값으로 덮였다.
   // 이름표 글자 집합(isLabelCell)은 그대로 둔다 (52차)
   const text = raw.replace(/[･・]/g, "·")
@@ -245,7 +247,9 @@ export function isSubLabelBeside(labelRowSpan: number, raw: string, after: strin
  */
 export function isColumnHeaderRow(heads: string[], below: Array<string | undefined>): boolean {
   if (heads.length < 2 || below.some(b => b === undefined)) return false
-  const hs = heads.map(h => h.trim())
+  // 괄호 빈칸은 빼고 본다. 그것뿐인 칸은 머리가 아니라 값 자리다: 종전엔 "사무소 소재지 | (전화번호:     )" 아래가 빈 줄이면 값을 그 빈 줄에 적었다
+  const hs = heads.map(h => withoutParenBlanks(h).trim())
+  below = below.map(b => withoutParenBlanks(b!))
   // 번호 항목명("⑨ 한국채택국제회계기준을 최초로 …")은 줄마다 빈칸이 달라 빈칸을 빼고 잰다
   if (hs.some(h => !h || (LEADING_ITEM_NO_RE.test(h) ? h.replace(/\s/g, "") : h).length > 40 || isSentenceEnding(h))) return false
   const units = !hs.some(isUnitOnly) // 이 행에도 단위 칸이 있으면("매출액 | 백만원 | 백만원") 머리 행이 아니라 이름표 옆이 값인 행이다
@@ -277,7 +281,7 @@ export function extractFormFields(blocks: IRBlock[]): FormResult {
   for (const table of collectTables(blocks)) {
     totalTables++
 
-    const tableFields = extractFromTable(table, process.get(table))
+    const tableFields = extractWithBlanks(table, process.get(table))
     if (tableFields.length > 0) {
       formTables++
       fields.push(...tableFields)
@@ -418,8 +422,42 @@ function isTailLabel(text: string): boolean {
   return !(isDatePlaceholder(t) && t.includes("년"))
 }
 
-/** process: 처리 절차 그림 행(processChartRows). 상자·역할 이름은 칸이 아니다 */
-function extractFromTable(table: IRTable, process: Set<number> = new Set()): FormField[] {
+/** 괄호 빈칸 이름 가운데 적는 자리가 아닌 것("(단위:    )") */
+const BLANK_NOTE_RE = /^(?:예시|보기|참고|단위|비고|주)$/
+
+/**
+ * 표의 칸 목록: 괄호 빈칸("(전화번호 :       )")을 뺀 글로 이름표와 값을 읽고(extractFromTable), 괄호 안 이름은 그 칸 자리에 따로 끼운다. 종전엔
+ * "주소⏎(전화번호 :    )" 칸이 한 이름으로 나와 두 값을 나눠 줄 수 없었고, "주소 | (전화번호:    )" 의 주소는 이미 적힌 칸으로 나왔다
+ */
+function extractWithBlanks(table: IRTable, process: Set<number> = new Set()): FormField[] {
+  const covered = coveredGrid(table), names: FormField[] = [], blankCells = new Set<string>()
+  let headRows: Set<number> | undefined
+  for (const [r, row] of table.cells.entries()) for (const [c, cell] of row.entries()) {
+    const items = !cell || covered[r]?.[c] || process.has(r) ? [] : parenBlanks(cell.text).flatMap(b => b.items)
+    if (!items.length) continue
+    blankCells.add(`${r},${c}`)
+    if (!headRows) { const { heads, tops } = columnHeaderMap(table); headRows = new Set([...heads.keys(), ...tops]) }
+    let next = c + cell.colSpan
+    while (next < table.cols && covered[r][next]) next++
+    const below = covered[r + cell.rowSpan]?.[c] ? undefined : table.cells[r + cell.rowSpan]?.[c]
+    const isNote = blankNote({ own: withoutParenBlanks(joinedText(cell)), head: headRows.has(r), beside: row[next]?.text.split("\n"), below: below?.text.split("\n") })
+    for (const item of items) {
+      if (isNote(item) || BLANK_NOTE_RE.test(item.name) || !(item.colon ? isTailLabel(item.name) : isKeywordLabel(item.name))) continue
+      names.push({ label: item.name, value: "", row: r, col: c })
+    }
+  }
+  if (!names.length) return extractFromTable(table, process)
+  const fields: FormField[] = []
+  let k = 0
+  for (const f of extractFromTable({ ...table, cells: table.cells.map(row => row.map(cell => cell && { ...cell, text: withoutParenBlanks(cell.text) })) }, process, blankCells)) {
+    while (k < names.length && (names[k].row < f.row || (names[k].row === f.row && names[k].col < f.col))) fields.push(names[k++])
+    fields.push(f)
+  }
+  return [...fields, ...names.slice(k)]
+}
+
+/** process: 처리 절차 그림 행(processChartRows). 상자·역할 이름은 칸이 아니다. blankCells: 괄호 빈칸을 뗀 칸 */
+function extractFromTable(table: IRTable, process: Set<number> = new Set(), blankCells?: Set<string>): FormField[] {
   const fields: FormField[] = []
   /** 단위 괄호 이름표(isUnitLabelBeside)로만 찾은 칸 */
   const unitOnly = new Set<FormField>()
@@ -446,10 +484,10 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
     /** 행 r 의 열 c 부터 폭 w 안이 하위 머리 둘 이상으로 갈리는가("구매 현황" 아래 "총 가구수 | 소화기 수") */
     const labelsBelow = (r: number, c: number, w: number): boolean =>
       Array.from({ length: w }, (_, k) => c + k).filter(k => covered[r] && !covered[r][k] && isLabelCell(table.cells[r]?.[k]?.text ?? "")).length > 1
-    /** 열마다 지금 행이나 그 위에서 가장 가까운 앵커 행. 행마다 위로 거슬러 찾으면 수천 행에 걸친 칸 옆에서 행 수의 제곱이다 */
-    const anchorAbove: number[] = []
+    /** 열마다 지금 행의 그 자리를 덮은 칸. 행마다 위로 거슬러 찾으면 수천 행에 걸친 칸 옆에서 행 수의 제곱이다 */
+    const cellAt = new Array<IRCell | undefined>(table.cols)
     for (let r = 0; r < table.rows; r++) {
-      for (let c = 0; c < table.cols; c++) if (!covered[r][c]) anchorAbove[c] = r
+      for (let c = 0; c < table.cols; c++) if (!covered[r][c]) cellAt.fill(table.cells[r]?.[c], c, c + (table.cells[r]?.[c]?.colSpan ?? 1))
       if (process.has(r)) continue
       const head = heads.get(r)
       if (head) {
@@ -542,9 +580,13 @@ function extractFromTable(table: IRTable, process: Set<number> = new Set()): For
       if (lastC !== undefined && !listHead) {
         const cell = table.cells[r]![lastC]
         if (lastC + cell.colSpan === table.cols) {
-          const head: IRCell | undefined = table.cells[anchorAbove[lastC - 1]]?.[lastC - 1]
+          const head = cellAt[lastC - 1]
           const text = cell.text.trim()
-          if (head && (head.rowSpan > 1 || head.colSpan > 1) && isLabelCell(head.text) && isTailLabel(text)) {
+          // 왼쪽 글이 길어 이름표로 안 읽히면("방사성동위원소 등 구입(예정)처 | 전화번호") 여러 행에 걸친 첫 칸 옆에서, 이름 낱말이 든 병합 칸만
+          const besideHead = head && (head.rowSpan > 1 || head.colSpan > 1) && isLabelCell(labelBase(head.text) ?? head.text)
+          const underHead = lastC > 0 && cell.colSpan > 1 && (cellAt[0]?.rowSpan ?? 1) > 1 && isKeywordLabel(text)
+          // 괄호 빈칸이 딸린 이름("영업소 소재지⏎(전화번호: )" 한 칸 행)은 제목이 아니라 적는 칸이라 행 머리가 없어도 낸다
+          if ((besideHead || underHead || blankCells?.has(`${r},${lastC}`)) && isTailLabel(text)) {
             fields.push({ label: text, value: "", row: r, col: lastC })
           } else {
             for (const line of cell.text.split("\n")) {

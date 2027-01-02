@@ -3,6 +3,7 @@
 import { LABEL_KEYWORDS, VALUE_PLACE_RE, readableLabel, isBlankValue, isDatePlaceholder, isLabelCell, isItemHead, isNameSubLabel, endsWithLabelKeyword } from "./recognize.js"
 import type { FormField } from "../types.js"
 import { KordocError } from "../utils.js"
+import { parenBlanks, withoutParenBlanks, isBlankOnly, beforeBlank, textWidth } from "./paren-blank.js"
 
 /**
  * 채울 값 — 문자열이면 같은 라벨 모든 등장에 동일값(단일 양식),
@@ -273,17 +274,23 @@ export function isForeignLabel(text: string, values: ValueCursor): boolean {
   if (isDatePlaceholder(text)) return false
   const t = text.trim()
   // 어노테이션 빈칸 하나뿐인 칸("(전화번호: )")은 키워드를 품어도 값 자리다. 종전엔 빈칸이 짧으면 남의 라벨로 보아 "주소" 값을 이름표 칸에 적었다
-  if (ANNOTATION_ONLY_RE.test(t)) return false
+  if (ANNOTATION_ONLY_RE.test(t) || isBlankOnly(t)) return false
   // 칸 안 이름표 뒤가 서명란("성명 :      (서명 또는 인)")이면 값 자리다. 읽은 글은 빈칸이 줄어 짧은 이름표로 보였다. 그 이름이 아직 쓰지 않은
   // 다른 키면 그 키의 자리다: 옆 이름표 값을 적으면 "성명" 값이 다음 사람 서명란으로 밀린다
   const slot = SEAL_TAIL_RE.test(t) ? cellValueSlot(t) : null
   if (slot && slot.start > 0) return values.unused(normalizeLabel(t.slice(0, slot.start)))
   if (isKeywordLabel(text)) return true
   if (/^[①-⑳]/.test(t) && t.length <= 20) return true
+  // 이름표에 괄호 빈칸이 딸린 칸("공사현장 대리인 소재지 (전화번호: )")은 그 이름의 칸이다. 종전엔 "공사 현장" 값이 그 이름 앞에 적혔다
+  const own = withoutParenBlanks(t)
+  if (own !== t && (isKeywordLabel(own) || ADDRESS_NAME_RE.test(own) || labelNames(own).some(k => values.has(k)))) return true
   if (ANNOTATION_BLANK_RE.test(t)) return false // "(한자： )" 어노테이션 빈칸 칸은 값 자리
   const n = normalizeLabel(t)
   return !!n && values.has(n) // 정확 일치만: 접두 매칭이면 값 "수신자 참조" 가 키 "수신자" 의 라벨로 오인된다
 }
+
+/** 주소를 묻는 이름으로 끝나는 글("사무소 소재지", 끝 괄호 설명 허용) */
+const ADDRESS_NAME_RE = /(?:주\s*소|소재지|거주지)\s*(?:[(（][^()（）]*[)）])?$/
 
 /** 이름이 맞은 칸의 옆 칸이 괄호 설명이 있는 다른 이름인가("생년월일(사업자 또는 법인등록번호)"). 길어서 isForeignLabel 에 들지 않아 "성명(법인명)" 값이 옆 칸의
  *  이름을 덮었다. 첫 괄호 앞이 이름 낱말로 끝나거나 설명을 뗀 이름이 다른 입력 키일 때다("상장번호 알림(제안부문)" 같은 값은 이름 낱말로 끝나지 않는다) */
@@ -319,6 +326,12 @@ export function labelBase(raw: string): string | undefined {
   return base && base !== normalizeLabel(stripped) ? base : undefined
 }
 
+/** 칸 글이 꼭 가리키는 이름들(정규화): 칸 글 전체, 끝 괄호 설명을 뗀 이름, 괄호 빈칸을 뗀 이름("주소⏎(전화번호 :    )" → "주소") */
+export function labelNames(raw: string): string[] {
+  const own = withoutParenBlanks(raw)
+  return [normalizeLabel(raw), labelBase(raw), ...(own === raw ? [] : [normalizeLabel(own), labelBase(own)])].filter((n): n is string => !!n)
+}
+
 /** 칸마다 칸 안 빈칸(전략 0 "팩스번호(    )")에 값을 쓴 키. 그 칸의 이름으로 옆 칸까지 채우지 않는다: 종전엔 "팩스번호(    ) | /" 의 "/" 도 덮었다 */
 export type PatternFilled<C> = Map<C, Set<string>>
 export function notePattern<C>(filled: PatternFilled<C>, cell: C, keys: string[]): void {
@@ -342,9 +355,9 @@ export function findMatchingKey(
 ): string | undefined {
   // 1) 정확 매칭
   if (values.has(cellLabel)) return cellLabel
-  // 1-1) 끝 괄호 설명을 뗀 이름이 정확히 같으면: 칸 「성명(법인명 또는 사업자명)」 · 「주소(연락처)」 ← 키 「성명」 · 「주소」
-  const base = raw !== undefined ? labelBase(raw) : undefined
-  if (base !== undefined && values.has(base)) return base
+  // 1-1) 끝 괄호 설명이나 괄호 빈칸을 뗀 이름이 정확히 같으면: 칸 「성명(법인명 또는 사업자명)」 · 「주소(연락처)」 ← 키 「성명」 · 「주소」
+  const exact = raw === undefined ? undefined : labelNames(raw).find(n => values.has(n))
+  if (exact !== undefined) return exact
 
   // 2) 접두사 기반 매칭 — 가장 긴 매칭 우선 (= 가장 구체적)
   //    단, 길이 비율 60% 이상 겹쳐야 매칭 (오탐 방지)
@@ -378,7 +391,7 @@ export function findMatchingKey(
  */
 export function isKeywordLabel(text: string): boolean {
   const trimmed = text.trim().replace(/[¹²³⁴⁵⁶⁷⁸⁹⁰*※]+$/g, "").trim()
-  if (!trimmed || trimmed.length > 15 || VALUE_PLACE_RE.test(trimmed)) return false
+  if (!trimmed || trimmed.length > 15 || VALUE_PLACE_RE.test(trimmed) || isBlankOnly(trimmed)) return false
   if (DATE_NAME_RE.test(trimmed)) return true
   for (const kw of LABEL_KEYWORDS) {
     if (trimmed.includes(kw)) return true
@@ -393,7 +406,9 @@ export function isKeywordLabel(text: string): boolean {
  * 1. 괄호 빈칸: `일반(  )통` → 키 "일반통" 또는 "일반" 매칭 시 → `일반(값)통`
  * 2. 체크박스: `□부` → 키 "부" 매칭 시 → `☑부`, `[ ]부` → `[√]부` (값이 "☑","✓","√","v","V","true","1" 등)
  *
- * @returns 교체된 텍스트 + 매칭된 키 목록. null이면 교체 없음.
+ * 이름이 괄호 안에 있는 빈칸("(전화번호:    )")은 parenBlanks 로 따로 읽는다.
+ *
+ * @returns 교체된 텍스트 + 매칭된 키 목록 + 바꾼 자리(cellText 좌표, 차례대로). null이면 교체 없음.
  */
 export function fillInCellPatterns(
   cellText: string,
@@ -401,80 +416,60 @@ export function fillInCellPatterns(
   matchedLabels: Set<string>,
   /** require_unique 2차에서 거부된 라벨 셀 차단 (sfill-2 전략0) — 전략 1~3과 동일 계약 */
   blockedLabels?: Set<string>,
-  /** 어노테이션 빈칸 "(라벨: )" 으로는 채우지 않을 키: 문서에 그 라벨의 제 칸이 따로 있는 스칼라 키 (filler-hwpx directKeys) */
-  annotationSkip?: Set<string>,
   /** 칸 글에 넣을 때 값을 바꾸는 함수: IR 글은 리터럴 "<u>"·"$" 를 IR 규약으로 담는다(filler.ts). 보고하는 값(matches)은 그대로 */
   encode: (value: string) => string = v => v,
-): { text: string; matches: Array<{ key: string; label: string; value: string }> } | null {
-  let text = cellText
+): { text: string; matches: Array<{ key: string; label: string; value: string }>; edits: Array<{ start: number; end: number; replacement: string }> } | null {
   const matches: Array<{ key: string; label: string; value: string }> = []
+  const edits: Array<{ start: number; end: number; replacement: string }> = []
 
   // 1) 괄호 빈칸: keyword(\s+)suffix → keyword(value)suffix
-  text = text.replace(
-    /([가-힣A-Za-z]+)\(\s{1,}\)([가-힣A-Za-z]*)/g,
-    (match, prefix: string, suffix: string) => {
-      const label = prefix + suffix  // "일반" + "통" = "일반통"
-      const normalizedLabel = normalizeLabel(label)
-      // require_unique 2차: 이 라벨이 거부됐으면 접두사 폴백으로 남의 키에 재배정 금지 (sfill-2 전략0)
-      if (blockedLabels?.has(normalizedLabel)) return match
-      // 정확 매칭 → 접두사만 매칭 순
-      const matchKey = values.available(normalizedLabel)
-        ? normalizedLabel
-        : values.available(normalizeLabel(prefix))
-          ? normalizeLabel(prefix)
-          : undefined
-      if (matchKey === undefined) return match
+  for (const m of cellText.matchAll(/([가-힣A-Za-z]+)\(\s{1,}\)([가-힣A-Za-z]*)/g)) {
+    const [whole, prefix, suffix] = m
+    const label = prefix + suffix  // "일반" + "통" = "일반통"
+    const normalizedLabel = normalizeLabel(label)
+    // require_unique 2차: 이 라벨이 거부됐으면 접두사 폴백으로 남의 키에 재배정 금지 (sfill-2 전략0)
+    if (blockedLabels?.has(normalizedLabel)) continue
+    // 정확 매칭 → 접두사만 매칭 순
+    const matchKey = values.available(normalizedLabel)
+      ? normalizedLabel
+      : values.available(normalizeLabel(prefix))
+        ? normalizeLabel(prefix)
+        : undefined
+    if (matchKey === undefined) continue
 
-      const newValue = values.consume(matchKey)!
-      matchedLabels.add(matchKey)
-      matches.push({ key: matchKey, label, value: newValue })
-      return `${prefix}(${encode(newValue)})${suffix}`
-    },
-  )
+    const newValue = values.consume(matchKey)!
+    matchedLabels.add(matchKey)
+    matches.push({ key: matchKey, label, value: newValue })
+    edits.push({ start: m.index + prefix.length + 1, end: m.index + whole.length - suffix.length - 1, replacement: encode(newValue) })
+  }
 
   // 2) 체크박스: □keyword → ☑keyword, [ ]keyword → [√]keyword (값이 truthy. 법령 서식은 "[ ]에는 해당되는 곳에 √표를 합니다").
   //    □ 바로 뒤 첨자 주석("□<sup>주</sup>신규")은 두고 그 뒤 낱말로 맞춘다. □·첨자 주석 뒤 줄 안 빈칸("□ 신규"·"□<sup>주2)</sup> 신규")도
   //    두고 맞춘다: 종전엔 빈칸 든 꼴의 체크 칸을 못 채웠다
-  text = text.replace(
-    /([□☐]|\[[^\S\n]*\])([ \t ]*(?:<(su[bp])>[^<]{1,10}<\/\3>[ \t ]*)?)([가-힣A-Za-z]+)/g,
-    (match, box: string, script: string, _kind: string | undefined, keyword: string, at: number, whole: string) => {
-      // 항목 이름은 다음 표지·줄 끝·괄호 설명 앞까지("신규 등록"), 끝의 구분 부호("남 / "·"동의합니다.")는 뺀다. "[ ]" 는 첫 낱말만으로
-      // 맞추지 않는다: 종류가 갈리는 법령 서식의 "[ ] 변경 신고 [ ] 변경 허가" 에서 키 "변경" 이 둘 다 고르게 된다
-      const item = whole.slice(at + box.length + script.length).match(/^[^\n□☐☑■○◯●✓✔√<([（［:：,]+/)?.[0].replace(/[\s./ㆍ・･\-]+$/, "") ?? keyword
-      const matchKey = [item, ...(box[0] === "[" ? [] : [keyword])].map(normalizeLabel).find(k => values.available(k))
-      if (matchKey === undefined) return match
+  for (const m of cellText.matchAll(/([□☐]|\[[^\S\n]*\])([ \t ]*(?:<(su[bp])>[^<]{1,10}<\/\3>[ \t ]*)?)([가-힣A-Za-z]+)/g)) {
+    const [, box, script, , keyword] = m
+    // 항목 이름은 다음 표지·줄 끝·괄호 설명 앞까지("신규 등록"), 끝의 구분 부호("남 / "·"동의합니다.")는 뺀다. "[ ]" 는 첫 낱말만으로
+    // 맞추지 않는다: 종류가 갈리는 법령 서식의 "[ ] 변경 신고 [ ] 변경 허가" 에서 키 "변경" 이 둘 다 고르게 된다
+    const item = cellText.slice(m.index + box.length + script.length).match(/^[^\n□☐☑■○◯●✓✔√<([（［:：,]+/)?.[0].replace(/[\s./ㆍ・･\-]+$/, "") ?? keyword
+    const matchKey = [item, ...(box[0] === "[" ? [] : [keyword])].map(normalizeLabel).find(k => values.available(k))
+    if (matchKey === undefined) continue
 
-      const val = values.peek(matchKey)!
-      // 계약: 빈 문자열은 "체크 안 함" — 체크 의사는 ☑/true/1 등 명시 값으로만 표현한다
-      const isTruthy = ["☑", "✓", "✔", "√", "v", "V", "true", "1", "yes", "o", "O"].includes(val.trim())
-      if (!isTruthy) return match
+    const val = values.peek(matchKey)!
+    // 계약: 빈 문자열은 "체크 안 함" — 체크 의사는 ☑/true/1 등 명시 값으로만 표현한다
+    const isTruthy = ["☑", "✓", "✔", "√", "v", "V", "true", "1", "yes", "o", "O"].includes(val.trim())
+    if (!isTruthy) continue
 
-      values.consume(matchKey)
-      matchedLabels.add(matchKey)
-      matches.push({ key: matchKey, label: `${box}${matchKey === normalizeLabel(item) ? item : keyword}`, value: "☑" })
-      return `${box[0] === "[" ? "[√]" : "☑"}${script}${keyword}`
-    },
-  )
+    values.consume(matchKey)
+    matchedLabels.add(matchKey)
+    matches.push({ key: matchKey, label: `${box}${matchKey === normalizeLabel(item) ? item : keyword}`, value: "☑" })
+    edits.push(box[0] === "[" ? { start: m.index + 1, end: m.index + box.length - 1, replacement: "√" } : { start: m.index, end: m.index + 1, replacement: "☑" })
+  }
 
-  // 3) 어노테이션 빈칸: (keyword：\s+) → (keyword：value)
-  //    예: "(한자：                  )" → "(한자：金民秀)"
-  //    예: "(성명:        )" → "(성명: 홍길동)"
-  //    인쇄된 쌍점은 그대로 둔다: 종전엔 반각 ":" 를 전각 "：" 로 바꿨다
-  text = text.replace(
-    /\(([가-힣A-Za-z]+)([:：])\s{1,}\)/g,
-    (match, keyword: string, colon: string) => {
-      const normalizedKw = normalizeLabel(keyword)
-      const matchKey = values.available(normalizedKw) ? normalizedKw : undefined
-      if (matchKey === undefined || annotationSkip?.has(matchKey)) return match
-
-      const newValue = values.consume(matchKey)!
-      matchedLabels.add(matchKey)
-      matches.push({ key: matchKey, label: keyword, value: newValue })
-      return `(${keyword}${colon}${colon === ":" ? " " : ""}${encode(newValue)})`
-    },
-  )
-
-  return matches.length > 0 ? { text, matches } : null
+  if (matches.length === 0) return null
+  edits.sort((a, b) => a.start - b.start)
+  let text = "", from = 0
+  for (const e of edits) { text += cellText.slice(from, e.start) + e.replacement; from = e.end }
+  return { text: text + cellText.slice(from), matches, edits }
 }
 
 // ─── 인라인 "라벨: 값" 세그먼트 분해 ─────────────────
@@ -582,6 +577,13 @@ function openBrackets(text: string, positions: number[]): Array<string | undefin
   })
 }
 
+/** 이름표 시작 at 바로 앞이 여는 괄호면 그 괄호의 자리 */
+function openBefore(text: string, at: number | undefined): number | undefined {
+  if (at === undefined) return undefined
+  while (at > 0 && /[ \t]/.test(text[at - 1])) at--
+  return at > 0 && BRACKET_PAIR[text[at - 1]] ? at - 1 : undefined
+}
+
 /**
  * 인라인 양식 한 줄을 라벨 단위로 분해 — 한 줄에 라벨이 여러 개인 양식
  * ("자문위원 성명:   작성일자:  ") 지원. 값은 다음 라벨 직전(또는
@@ -619,15 +621,19 @@ export function scanInlineSegments(text: string): InlineSegment[] {
   labels.sort((a, b) => a.start - b.start)
 
   // 천 단위 쉼표는 값의 끝이 아니다. 종전엔 "계약금액: 1,000,000원" 을 채우면 "2,500,000원,000,000원" 이 됐다. 자리는 그대로 두고 쉼표만 가린다
-  const masked = text.replace(THOUSANDS_RE, n => n.replaceAll(",", "0"))
+  const masked = text.replace(THOUSANDS_RE, n => n.replaceAll(",", "0")), blanks = parenBlanks(text)
   const opened = openBrackets(text, labels.map(l => l.start))
   const segments: InlineSegment[] = []
-  for (let i = 0; i < labels.length; i++) {
+  for (let i = 0, blank = 0; i < labels.length; i++) {
     const cur = labels[i]
     let vs = cur.end
     while (vs < text.length && (text[vs] === " " || text[vs] === "\t")) vs++
-    let ve = i + 1 < labels.length ? labels[i + 1].start : text.length
+    // 다음 이름표가 괄호 안에 있으면("대표자 성명:       (생년월일:       )") 그 괄호 앞까지다. 종전엔 여는 괄호까지 값으로 보아 채우면 "(" 가 사라졌다
+    const next = labels[i + 1]
+    let ve = next ? openBefore(text, next.start) ?? openBefore(text, next.extStart) ?? next.start : text.length
     if (ve < vs) ve = vs // 다음 라벨이 공백 스킵 구간 안에서 시작하는 경우
+    while (blank < blanks.length && blanks[blank].start < vs) blank++
+    if (blank < blanks.length) ve = Math.min(ve, blanks[blank].start) // 쌍점 없는 "(전화번호      )" 도 값이 아니라 다른 빈칸이다
     // 주소 칸의 쉼표 뒤가 주소 이어짐("…로 12, 101동 202호"·"…, 3층")이면 그 쉼표에서 끊지 않는다: 끊으면 채울 때 뒷부분이 남아
     // "나래시 별빛로 3, 101동 202호" 가 됐다. 그 밖의 쉼표·쌍반점·줄바꿈은 그대로 값 끝
     const addr = ADDRESS_LABEL_RE.test(cur.label)
@@ -773,7 +779,8 @@ export function cellValueSlot(text: string): ValueSlot | null {
   const head = tail === -1 ? text : text.slice(0, tail)
   const lead = head.length - head.trimStart().length
   const body = head.trim()
-  if (ANNOTATION_ONLY_RE.test(body)) return { start: lead, end: lead, fill: v => v + " " }
+  // 괄호 빈칸뿐인 칸("          (전화번호:        )"): 앞 빈칸에 적고 적은 폭만큼 줄여 괄호 자리를 지킨다
+  if (ANNOTATION_ONLY_RE.test(body) || isBlankOnly(body)) return { start: 0, end: lead, fill: v => v + " ".repeat(Math.max(1, lead - textWidth(v))) }
   // 쌍점 없는 "성 명        (인)": 이름은 두고 그 뒤가 값 자리다
   const nameHead = tail === -1 || /[:：]/.test(body) ? null : /^성\s*명(?=\s|$)/.exec(body)
   if (nameHead) return { start: lead + nameHead[0].length, end: lead + body.length, fill: v => " " + v }
@@ -791,13 +798,20 @@ export function cellValueSlot(text: string): ValueSlot | null {
   return body ? { start: lead, end: lead + body.length, fill: bare } : { start: 0, end: head.length, fill: v => bare(v) + " " }
 }
 
+/** 괄호 빈칸이 든 칸에서 cellValueSlot 이 없는 줄의 값 자리: 괄호 앞 글("홍길동 (한자:    )" 의 이름), rest 면 그 줄의 글 전체(괄호 빈칸은 다른 줄) */
+export function besideBlankSlot(text: string, rest: boolean): ValueSlot | null {
+  const before = beforeBlank(text)
+  if (before) return { start: before.lead, end: before.start, fill: v => v }
+  return rest ? { start: text.search(/\S/), end: text.trimEnd().length, fill: v => v } : null
+}
+
 /** 칸 안 이름표 줄(isInCellLabelRow) 칸의 값 자리: 쌍점 뒤. 인쇄된 날인·성별 표지(cellValueSlot)와 단위("금액: 천원")·딸린 이름표 괄호
  *  ("담당자: (전화번호: )")는 두고 그 앞에 적는다. 안내 괄호("(예: 1990. 1. 1.)")는 값으로 바꾼다 */
 export function inCellSlot(text: string): ValueSlot {
   const at = text.search(/[:：]/) + 1, rest = text.slice(at), slot = cellValueSlot(text)
   if (slot && !text.slice(at, slot.start).trim()) return slot // 쌍점이 둘이면("담당자: 홍길동 (전화: 02-0) (인)") 뒤 쌍점을 고른다
   const m = /[(（]([^()（）:：]{2,20})[:：][^()（）]*[)）]\s*$/.exec(rest)
-  const note = m && isLabelCell(m[1]) && !/^(?:예시|보기|참고)$/.test(m[1].trim()) ? m.index : -1
+  const note = m && isLabelCell(m[1]) && !/^(?:예시|보기|참고)$/.test(m[1].trim()) ? m.index : parenBlanks(rest)[0]?.start ?? -1
   const unit = note < 0 ? cellValueSlot(rest) : null
   const body = rest.slice(0, note >= 0 ? note : unit?.end), lead = body.length - body.trimStart().length
   if (!body.trim()) return { start: at, end: at + body.length, fill: v => " " + (unit ? unit.fill(v) : note >= 0 ? v + " " : v) }
@@ -817,7 +831,8 @@ export function numberSlot(text: string): ValueSlot | null {
 /** 칸이 모두 이름표인 행("구 분 | 위원장 | 위 원 | 간 사"): 옆 칸은 다음 머리라 값 자리가 아니다. 종전엔 "위 원" 값이 "간 사" 머리 칸을
  *  덮었다. 칸 셋 이상만 본다(두 칸 행 "성명 | 미기재" 는 라벨-값 서식). 날짜 자리표시·날인·단위·칸 안 이름표 칸은 값 자리라 이름표로 세지 않는다.
  *  짧은 한글 값도 이름표 꼴이라 "이름표 | 값" 짝으로 읽히는 행(isLabelValuePairs)은 뺀다. rowHead: 첫 칸이 여러 행에 걸친 행 머리 */
-export function isAllLabelRow(texts: string[], rowHead: boolean): boolean {
+export function isAllLabelRow(raws: string[], rowHead: boolean): boolean {
+  const texts = raws.map(withoutParenBlanks)
   return texts.length >= 3 && texts.every(raw => {
     const t = raw.trim()
     return t.length > 0 && t.length <= 20 && isLabelCell(t) && !isDatePlaceholder(t) && !cellValueSlot(t)
