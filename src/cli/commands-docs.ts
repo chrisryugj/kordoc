@@ -151,12 +151,14 @@ export function registerDocCommands(program: Command): void {
           const rowsPath = resolve(String(opts.rows))
           const roster = await readRoster(toArrayBuffer(await readInputFile(rowsPath)), extname(rowsPath))
           let form = arrayBuffer, format: string = detectFormat(form)
+          const lost = new Set<string>(), notes = new Set<string>()
           if (format === "hwpx") { const z = await detectZipFormat(form); if (z !== "unknown") format = z }
           if (format !== "hwp" && format !== "hwpx") throw new KordocError(`--rows 는 HWPX·HWP 5.x 서식만 지원합니다 (감지된 포맷: ${format})`)
           if (format === "hwp") {
             const { hwpToHwpxWithWarnings } = await import("../hwp5/to-hwpx/index.js")
-            const conv = (await hwpToHwpxWithWarnings(new Uint8Array(form))).data
-            form = conv.buffer.slice(conv.byteOffset, conv.byteOffset + conv.byteLength) as ArrayBuffer
+            const conv = await hwpToHwpxWithWarnings(new Uint8Array(form))
+            for (const w of conv.warnings) notes.add(w.message)
+            form = conv.data.buffer.slice(conv.data.byteOffset, conv.data.byteOffset + conv.data.byteLength) as ArrayBuffer
           } else await assertNotLockedHwpx(form)
           const dir = resolve(String(opts.outDir))
           mkdirSync(dir, { recursive: true })
@@ -168,8 +170,14 @@ export function registerDocCommands(program: Command): void {
             guard([out])
             writeResult(out, Buffer.from(result.buffer))
             if (result.filled.length === 0) empty++
+            for (const u of result.unmatched) lost.add(u)
+            for (const w of result.warnings ?? []) notes.add(w)
           })
-          if (!opts.silent) process.stderr.write(`[kordoc] 명단 ${roster.rows.length}줄 → ${dir} 에 HWPX ${roster.rows.length}개${empty ? ` (한 칸도 못 채운 줄 ${empty}개)` : ""}\n`)
+          if (opts.silent) return
+          process.stderr.write(`[kordoc] 명단 ${roster.rows.length}줄 → ${dir} 에 HWPX ${roster.rows.length}개${empty ? ` (한 칸도 못 채운 줄 ${empty}개)` : ""}\n`)
+          // 못 넣은 열과 경고는 사람마다 같으니 모아서 한 번. 종전엔 서식에 없는 열 이름이 말없이 빠졌다
+          if (lost.size > 0) process.stderr.write(`[kordoc] ⚠️ 서식에서 칸을 찾지 못한 열: ${[...lost].join(", ")} (fill --dry-run 으로 칸 이름을 보고 열 이름을 그대로 맞추세요)\n`)
+          for (const w of [...notes].slice(0, 10)) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
           return
         }
 

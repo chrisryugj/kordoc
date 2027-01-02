@@ -188,6 +188,20 @@ test("fill_form rows_file: 명단 한 줄마다 파일 하나, 응답에는 값 
   })
 })
 
+test("fill --rows: 서식에 없는 열과 채우기 경고를 사람 수와 관계없이 한 번만 알린다", async () => {
+  await fixture(async root => {
+    const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url))
+    await writeFile(join(root, "form.hwpx"), Buffer.from(await markdownToHwpx("| 성명 |  |\n|---|---|\n| 과정 | ※ 과정 이름은 안내문을 보세요 |\n")))
+    await writeFile(join(root, "명단.csv"), "성명,과정,없는 열\n김하늘,AI,x\n이바다,AI,y\n")
+    const run = (...args: string[]) => spawnSync(process.execPath, ["--import", "tsx", cli, "fill", join(root, "form.hwpx"), "--rows", join(root, "명단.csv"), "--out-dir", join(root, "out"), ...args], { encoding: "utf8" })
+    const r = run()
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stderr.split("서식에서 칸을 찾지 못한 열: 과정, 없는 열 ").length, 2, r.stderr)
+    assert.equal(r.stderr.split('입력 "과정" 의 값은 넣지 않았습니다').length, 2, r.stderr)
+    assert.equal(run("--silent").stderr, "")
+  })
+})
+
 test("fill_form rows_file: output_dir 없음 · fields 와 같이 씀 · 명단 확장자는 거부", async () => {
   await fixture(async (root, fill) => {
     await writeFile(join(root, "명단.csv"), "성명\n김하늘\n")
