@@ -155,7 +155,7 @@ export function settleKept(kept: Kept[], matchedLabels: Set<string>, originalVal
           : k.reason === "box"
           ? `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 양식 선택 상자가 든 칸이라 덮지 않았습니다. 상자는 한글에서 고르세요`
           : k.reason === "choice"
-          ? `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 고르기 칸이라 덮지 않았습니다${/[□☐☑[]/.test(k.text) ? `. 고를 항목 이름을 키로 "☑" 를 주세요` : `. 이 표지(○)는 채우기로 고를 수 없으니 patch 로 고치세요`}`
+          ? `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 고르기 칸이라 덮지 않았습니다${/[□☐☑[［]/.test(k.text) ? `. 고를 항목 이름을 키로 "☑" 를 주세요` : `. 이 표지(○)는 채우기로 고를 수 없으니 patch 로 고치세요`}`
           : `입력 "${name}" 의 값은 넣지 않았습니다: 칸 "${label}" ${k.where} 자리(${at})는 다른 칸의 이름이라 덮지 않았습니다`)
   }
 }

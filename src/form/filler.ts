@@ -5,8 +5,9 @@ import { isLabelCell, isChoiceText, isSubLabelBeside, isNameSubLabel, isDatePlac
 import { processChartMap } from "./process-chart.js"
 import { cellTextBlocks, setBlockText, writeCellBlocks } from "./ir-text.js"
 import { bodyEnd, canFillInLabel, isBesideName, isGivenName, isGroupName, isTallHead, isDivider, isEndLead, isHangulSlot, isHangulValue, isHeadOverSlot, nameLine, keepReason, isBlankBelow, isBlankSlot, isGroupHeadBelow, isStackedHead, isPairOverBody, notUnderHead, isHeadPair, rowShapes, BlankPicker, settleKept, type Kept, type Placed } from "./keep.js"
+import { applyEdits, checkMarks, fillInCellPatterns } from "./cell-patterns.js"
 import { parenBlanks, blankNames, blankFill, withoutParenBlanks, isBlankOnly, beforeBlank, insideBlank } from "./paren-blank.js"
-import { normalizeLabel, labelNames, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, isExplainedLabel, isOthersSign, isPrintedName, isNextSigner, ANNOTATION_BLANK_RE, ANNOTATION_ONLY_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, besideBlankSlot, inCellSlot, numberSlot, bareNumber, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite, type PatternFilled, type ValueSlot } from "./match.js"
+import { normalizeLabel, labelNames, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, isExplainedLabel, isOthersSign, isPrintedName, isNextSigner, ANNOTATION_BLANK_RE, ANNOTATION_ONLY_RE, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, besideBlankSlot, inCellSlot, numberSlot, bareNumber, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite, type PatternFilled, type ValueSlot } from "./match.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 
@@ -191,7 +192,10 @@ export function fillFormFields(
       continue
     }
     if (block.type !== "paragraph" || !block.text) continue
-    const newText = fillInlineFields(block.text, cursor, filled, matchedLabels, kept, blockedLabels)
+    // 표 밖 고르기 줄("□ 동의함 □ 동의하지 않음")의 표지. 표 칸의 표지는 1) 이 골랐다
+    const marks = isChoiceText(block.text) ? checkMarks(block.text, cursor, matchedLabels) : { matches: [], edits: [] }
+    for (const m of marks.matches) filled.push({ label: m.label, value: m.value, row: -1, col: -1, key: m.key })
+    const newText = fillInlineFields(applyEdits(block.text, marks.edits), cursor, filled, matchedLabels, kept, blockedLabels)
     if (newText !== block.text) setBlockText(block, newText)
   }
   for (const [cell, v] of blankValues) writeBlanks(cell, v)

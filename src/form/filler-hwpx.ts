@@ -10,7 +10,7 @@
  * 0. 인셀 패턴 — 체크박스 □→☑, 괄호 빈칸 (  )→(값)
  * 1. 인접 라벨-값 셀 — label | value. 칸 안 괄호 빈칸 (한자：  )→(한자：값) 은 행 차례로 값을 골라 두고 맨 나중에 적는다
  * 2. 헤더+데이터 행 — 첫 행이 전부 라벨이면 열 단위 매칭 (나중 쓰기 우선 — v3.0 동일)
- * 3. 인라인 "라벨: 값" — 표 밖 본문/글상자/머리말·꼬리말·각주 문단
+ * 3. 인라인 "라벨: 값"과 고르기 줄(□ 예 □ 아니오) — 표 밖 본문/글상자/머리말·꼬리말·각주 문단
  *
  * 적용 범위는 v3.0과 동일하게 머리말/꼬리말 등 ctrl 내부 표·문단을 포함하고
  * (scan.orphanTables/excludedParagraphs), 셀 라벨 판정은 v3.0과 동일하게
@@ -27,7 +27,8 @@ import { processChartRows } from "./process-chart.js"
 import { bodyEnd, canFillInLabel, isBesideName, isGivenName, isGroupName, isTallHead, isDivider, isEndLead, isHangulSlot, isHangulValue, isHeadOverSlot, nameBlockCells, nameLine, keepReason, isBlankBelow, isBlankSlot, isGroupHeadBelow, isStackedHead, isPairOverBody, notUnderHead, isHeadPair, rowShapes, BlankPicker, settleKept, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
-import { normalizeLabel, labelNames, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, isOthersSign, isPrintedName, isNextSigner, ANNOTATION_BLANK_RE, ANNOTATION_ONLY_RE, fillInCellPatterns, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, besideBlankSlot, inCellSlot, numberSlot, bareNumber, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
+import { normalizeLabel, labelNames, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, isOthersSign, isPrintedName, isNextSigner, ANNOTATION_BLANK_RE, ANNOTATION_ONLY_RE, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, besideBlankSlot, inCellSlot, numberSlot, bareNumber, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
+import { checkMarks, fillInCellPatterns } from "./cell-patterns.js"
 import { parenBlanks, blankNames, blankFill, withoutParenBlanks, isBlankOnly, beforeBlank, insideBlank, fillGap, textWidth } from "./paren-blank.js"
 import type { FormField } from "../types.js"
 
@@ -285,6 +286,17 @@ export async function fillHwpx(
     const targetOf = (table: ScanTable, cell: ScanCell, rowIdx: number, colIdx: number) =>
       ({ table: tableNo.get(table)!, row: cell.rowAddr ?? rowIdx, col: cell.colAddr ?? colIdx })
 
+    /** 문단 글 안에서 채운 것을 원장에 적는다. 바뀐 자리마다 치환 — 나머지 run 서식 보존 */
+    const noteEdits = (para: ScanParagraph, tagged: ReturnType<typeof scripted>, { matches, edits }: ReturnType<typeof checkMarks>, target?: FormField["target"]): void => {
+      const l = led(para)
+      for (const e of edits) l.ranges.push(tagged ? { ...e, start: tagged.raw(e.start), end: tagged.raw(e.end) } : e)
+      for (const m of matches) {
+        l.filledIdx.push(filled.length)
+        l.matchKeys.push(m.key)
+        filled.push({ label: m.label, value: m.value, row: -1, col: -1, key: m.key, ...(target ? { target } : {}) })
+      }
+    }
+
     // ── 전략 0: 인셀 패턴. 표의 행마다 그 행의 이름표(전략 1)보다 먼저 ──
     const patternApplied: PatternFilled<ScanCell> = new Map()
     const fillPatterns = (table: ScanTable, ri: number): void => {
@@ -295,15 +307,8 @@ export async function fillHwpx(
           const text = tagged?.text ?? matchText(para)
           const result = fillInCellPatterns(text, cursor, matchedLabels, blockedLabels)
           if (!result) continue
-          const l = led(para)
-          // 바뀐 자리마다 치환 — 나머지 run 서식 보존
-          for (const e of result.edits) l.ranges.push(tagged ? { ...e, start: tagged.raw(e.start), end: tagged.raw(e.end) } : e)
+          noteEdits(para, tagged, result, targetOf(table, cell, ri, ci))
           notePattern(patternApplied, cell, result.matches.map(m => m.key))
-          for (const m of result.matches) {
-            l.filledIdx.push(filled.length)
-            l.matchKeys.push(m.key)
-            filled.push({ label: m.label, value: m.value, row: -1, col: -1, key: m.key, target: targetOf(table, cell, ri, ci) })
-          }
         }
       }
     }
@@ -811,6 +816,11 @@ export async function fillHwpx(
       l.filledIdx.push(filled.length)
       l.matchKeys.push(key)
       filled.push({ label: sign.label, value, row: -1, col: -1, key, ...(target ? { target } : {}) })
+    }
+    // 표 밖 고르기 줄("□ 동의함 □ 동의하지 않음"). 표 칸의 표지는 전략 0 이 골랐다
+    for (const para of [...scan.bodyParagraphs, ...scan.excludedParagraphs]) {
+      const tagged = scripted(para), text = tagged?.text ?? matchText(para)
+      if (isChoiceText(text)) noteEdits(para, tagged, checkMarks(text, cursor, matchedLabels))
     }
     const inlineParagraphs = [...scan.bodyParagraphs, ...boxParagraphs, ...cellColonParas.keys(), ...signCells.keys()].sort((a, b) => a.start - b.start)
     for (const para of [...inlineParagraphs, ...scan.excludedParagraphs]) {

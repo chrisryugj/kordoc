@@ -47,7 +47,7 @@ test("fillForm: 빈칸 꼴이어도 값이 체크 의사가 아니면 그대로,
   const plain = new Uint8Array(await markdownToHwpx("| 구분 | □ 신규 □ 변경 |\n|---|---|\n| 주소 | |\n"))
   const r = await fillForm(plain, { "신규": "" }, "markdown")
   assert.ok(String(r.output).includes("| 구분 | □ 신규 □ 변경 |"), String(r.output))
-  const { fillInCellPatterns, ValueCursor } = await import("../src/form/match.js")
+  const { ValueCursor } = await import("../src/form/match.js"), { fillInCellPatterns } = await import("../src/form/cell-patterns.js")
   assert.equal(fillInCellPatterns("□\n신규", new ValueCursor(new Map([["신규", "☑"]])), new Set()), null)
   assert.equal(fillInCellPatterns("□ 신규", new ValueCursor(new Map([["신규", "☑"]])), new Set())?.text, "☑ 신규")
 })
