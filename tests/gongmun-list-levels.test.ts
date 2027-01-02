@@ -66,3 +66,21 @@ describe("공문서 목록 단계", () => {
     }
   })
 })
+
+describe("빈 줄로 띄운 붙임 목록", () => {
+  const md = "# 제목\n\n- 항목\n\n붙임 1. 계획서 1부.\n\n2. 예산서 1부.\n\n\n3. 명단 1부.  끝.\n\n1. 본문 첫째\n"
+  it("둘째 줄부터도 붙임 줄이다: 첫 줄의 1. 을 지우지 않고 번호를 맞춘다", async () => {
+    for (const preset of ["official", "report", "ministry"]) {
+      const t = await lines(md, preset), at = t.findIndex((l) => l.startsWith("붙임"))
+      assert.deepEqual(t.slice(at, at + 3), ["붙임  1. 계획서 1부.", "      2. 예산서 1부.", "      3. 명단 1부.  끝."], preset)
+    }
+  })
+  it("다음 번호가 아니거나 끝. 으로 맺었으면 본문이다", async () => {
+    const t = (await lines("# 제목\n\n1. 가\n\n붙임 1. 계획서 1부.  끝.\n\n2. 나\n", "official")).map((l) => l.trim())
+    assert.ok(t.includes("붙임  계획서 1부.  끝.") && t.includes("2. 나"), t.join(" / "))
+  })
+  it("긴 빈칸이 든 붙임 줄도 길이에 비례하는 시간에 만든다", () => {
+    const make = (n: number) => elapsed(() => lines(`# 제목\n\n붙임${" ".repeat(n)}가\n\n붙임 1. 가\n2. 나${" ".repeat(n)}다\n`, "report"))
+    return assertGrowth(make(5000), make(40_000), a => Math.max(a, 20) * 10)
+  })
+})

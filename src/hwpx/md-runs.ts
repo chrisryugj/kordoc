@@ -159,7 +159,7 @@ export interface MdBlock {
   indent?: number
   /** 리스트 원본 마커 ("2." "3)" "-" "*" 등) — 왕복 시 번호 재시작·기호 변형 방지 */
   marker?: string
-  /** 붙임 블록(붙임 머리부터 빈 줄까지)의 줄. 들여 쓰지 않은 둘째 줄 "2. …" 도 본문 항목이 아니라 붙임 줄이다 */
+  /** 붙임 블록(붙임 머리부터 빈 줄까지, 빈 줄 뒤가 다음 번호면 계속)의 줄. 들여 쓰지 않은 둘째 줄 "2. …" 도 본문 항목이 아니라 붙임 줄이다 */
   bunim?: boolean
 }
 
@@ -169,6 +169,8 @@ export interface MdBlock {
  * 검출은 받아들이고 교정은 표기법 검수에 맡긴다. 전각 쌍점 "붙임：" 도 같다(생성은 둘 다 벗긴다).
  */
 const BUNIM_HEAD = /^붙\s*임(?:\s|[:：]|$)/
+/** 붙임 줄의 번호("붙임  1. …"·"2. …", 없으면 NaN) */
+const bunimNo = (line = ""): number => Number(/^(?:붙\s*임[\s:：]*)?(\d{1,2})\.(?!\d)/.exec(line.trimStart())?.[1])
 
 /** 이스케이프(\$$) 아닌 "$$" 위치 탐색 — 백슬래시 홀수 개 선행이면 이스케이프로 본다 */
 function findMathDelim(s: string, from: number): number {
@@ -261,7 +263,14 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
     const line = lines[i]
 
     // 빈 줄 스킵
-    if (!line.trim()) { inBunim = false; i++; continue }
+    if (!line.trim()) {
+      const last = lines[i - 1]
+      while (i < lines.length && !lines[i].trim()) i++
+      // 줄마다 빈 줄을 둔 붙임 목록("붙임 1. …" / 빈 줄 / "2. …", 한글 문서를 읽은 글)도 한 블록이다. 빈 줄에서 끊으면 "2. …" 가
+      // 본문 항목이 되고, 첨부가 하나인 줄 알고 첫 줄의 "1." 을 지웠다. "끝." 으로 맺은 줄 뒤는 붙임이 아니다
+      inBunim &&= bunimNo(lines[i]) === bunimNo(last) + 1 && !last.trimEnd().endsWith("끝.")
+      continue
+    }
 
     // Display math block: $$ ... $$ — 같은 줄 닫힘/멀티라인/닫는 $$ 뒤 잔여 텍스트를
     // 모두 처리하고, 미종결이면 아래 일반 파이프라인으로 폴백한다 (문서 통삼킴 방지,
@@ -447,7 +456,7 @@ export function parseMarkdownToBlocks(md: string): MdBlock[] {
       // 둘째 항목부터의 선행 공백은 지우지 않는다 — 실측 123건 중 122건(99%)이 '2.' 앞에
       // 공백을 넣어 '붙임  1.'의 번호와 세로로 맞춘다(대개 6칸: '붙임'2자+2타 ≈ 2.94em,
       // 공백 6칸 3.0em). paraPr 내어쓰기로 맞춘 사례는 사실상 없다. 후행 공백만 정리한다.
-      blocks.push({ type: "paragraph", text: line.replace(/\s+$/, ""), bunim: true })
+      blocks.push({ type: "paragraph", text: line.trimEnd(), bunim: true })
       listStack.length = 0
       i++; continue
     }

@@ -465,7 +465,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       text = text.replace(/^\s*붙\s*임\s*[:：]?\s*/, "붙임  ")
       if (single) text = text.replace(/^붙임 {2}1\.\s+/, "붙임  ")
     } else {
-      text = text.replace(/\s+$/, "")
+      text = text.trimEnd()
       // 들여 쓰지 않은 번호 줄 "2. …" 은 "붙임  1." 의 번호에 맞춰 6칸(붙임 2자 + 2타) 들인다. 실측도 공백으로 맞춘다
       if (/^\d{1,2}\.\s/.test(text)) text = `      ${text}`
     }
