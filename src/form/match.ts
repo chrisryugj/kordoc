@@ -917,7 +917,7 @@ export async function fillWithUniqueGuard<R extends { filled: Array<{ key?: stri
   const arrayValue = new Map<string, boolean>()
   for (const [label, raw] of Object.entries(values)) {
     const k = normalizeLabel(label)
-    if (!arrayValue.has(k)) arrayValue.set(k, Array.isArray(typeof raw === "object" && !Array.isArray(raw) ? raw.value : raw))
+    if (!arrayValue.has(k)) arrayValue.set(k, Array.isArray(typeof raw === "object" && raw !== null && !Array.isArray(raw) ? raw.value : raw))
   }
   const dup = new Set([...counts].filter(([k, n]) => n >= 2 && !arrayValue.get(k)).map(([k]) => k))
   if (dup.size === 0) return { ...first, rejected: [] }

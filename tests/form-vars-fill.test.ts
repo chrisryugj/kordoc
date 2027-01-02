@@ -43,6 +43,13 @@ test("같은 변수가 여러 곳에 있어도 모호한 칸으로 거부하지 
   assert.match(await mdOf(r.buffer), /홍길동 귀하[\s\S]*신청인 홍길동[\s\S]*주소.*가온시/)
 })
 
+test("fillWithUniqueGuard: 감싼 글을 빼려고 준 null 에서 멈추지 않는다", async () => {
+  const src = await markdownToHwpx("{{#비고}}비고: {{.}}{{/비고}}\n\n| 주소 |  |\n|---|---|\n| 전화 |  |\n")
+  const r = await fillWithUniqueGuard({ 비고: null, 주소: "가온시" } as never, (vals, blocked) => fillHwpx(src, vals, blocked)), md = await mdOf(r.buffer)
+  assert.match(md, /주소.*가온시/)
+  assert.doesNotMatch(md, /비고/)
+})
+
 test("글 자리에 목록을 주면 나온 차례대로 넣고, 남은 값이 있으면 알린다", async () => {
   const src = await markdownToHwpx("{{성명}}, {{성명}}")
   const r = await fillHwpx(src, { 성명: ["가", "나", "다"] })
