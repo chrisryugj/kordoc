@@ -451,6 +451,23 @@ export function dateSerialToIso(serial: number, date1904: boolean, kind: DateKin
 }
 
 /**
+ * 날짜형 칸(t="d", ECMA-376 1부 §18.18.11)의 ISO 8601 글("2026-01-02"·"2026-01-02T09:30:00"·"09:30:00", 뒤 Z·시차는 보지 않는다) → 시리얼.
+ * dateSerialToIso 의 역이라 같은 날짜 체계를 준다. 꼴이 다르거나 없는 날짜면 null
+ */
+export function isoToDateSerial(text: string, date1904: boolean): number | null {
+  const m = /^\s*(?:(\d{4})-(\d\d)-(\d\d))?(?:(?:^|T)(\d\d):(\d\d)(?::(\d\d(?:\.\d{1,9})?))?(?:Z|[+-]\d\d:?\d\d)?)?\s*$/i.exec(text)
+  if (!m || (m[1] === undefined && m[4] === undefined)) return null
+  const time = (+(m[4] ?? 0) * 3600 + +(m[5] ?? 0) * 60 + +(m[6] ?? 0)) / 86400
+  if (+(m[4] ?? 0) > 24 || +(m[5] ?? 0) > 59 || +(m[6] ?? 0) >= 61) return null
+  if (m[1] === undefined) return time
+  const day = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))
+  if (day.getUTCMonth() !== +m[2] - 1 || day.getUTCDate() !== +m[3]) return null
+  const days = day.getTime() / 86400000 + 25569
+  const serial = date1904 ? days - 1462 : days < 61 ? days - 1 : days
+  return serial < 0 ? null : serial + time
+}
+
+/**
  * 자리 채움 숫자 서식("000-0000-0000"·"000000-0000000"·"00000"·"0##-####-####") 한 구역 → 칸 모양(자리 0·# 과 글자). 자리와 구분 글자
  * (줄표·빈칸·괄호·빗금, 따옴표·역슬래시로 적은 글자, 폭 맞춤 "_x" 는 빈칸, 채움 "*x" 는 없음)만 든 구역만. 엑셀에 01023456789 를 치면
  * 숫자 1023456789 와 이 서식으로 저장돼, 원시값만 읽으면 앞 0 과 줄표가 빠진 번호가 나왔다(전화·주민번호 가리기가 못 찾음).
@@ -753,6 +770,11 @@ function parseWorksheet(
                 const filled = digitXfs.get(parseInt(sAttr, 10))?.(value)
                 if (filled) value = filled
               }
+            } else if (type === "d") {
+              // 날짜를 시리얼 대신 ISO 글로 저장한 칸: 같은 서식의 숫자 칸과 같은 글로(날짜 서식인데 "…T00:00:00" 이 붙고 요일·시각 서식은 날짜가 나왔다)
+              const kind = dateXfs.get(parseInt(cellEl.getAttribute("s") ?? "", 10))
+              const serial = kind ? isoToDateSerial(raw, date1904) : null
+              value = (kind && serial !== null && dateSerialToIso(serial, date1904, kind)) || raw
             }
           }
         } else if (type === "inlineStr") {
