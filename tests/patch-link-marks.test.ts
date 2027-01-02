@@ -27,7 +27,7 @@ for (const format of FORMATS) {
       assert.ok((await markdownOf(src)).includes(line(shown)), "시험 전제: 기호가 표시값으로 읽힌다")
       return src
     }
-    for (const [name, raw, shown] of [["기호 글꼴 글자", "\uF06C", "●"], ["보조 영역 번호", "\u{F02B1}", "①"], ["두 자리 번호", "\u{F0289}\u{F0298}", "⑯"], ["소프트 하이픈", "\u00AD", "-"]])
+    for (const [name, raw, shown] of [["기호 글꼴 글자", "\uF06C", "●"], ["보조 영역 번호", "\u{F02B1}", "①"], ["두 자리 번호", "\u{F0289}\u{F0298}", "⑯"], ["거꾸로 적은 두 자리 번호", "\u{F0298}\u{F0289}", "⑯"], ["소프트 하이픈", "\u00AD", "-"]])
       it(`${name}: 기호는 그대로 두고 글만 고친다`, async () => {
         for (const line of [(c: string) => `${c} 안내 ${LINK} 참고`, (c: string) => `안내 ${c} ${LINK} 참고`, (c: string) => `${c}안내 ${LINK} 참고`]) {
           const data = await check(format, await symbolDoc(raw, shown, line), md => md.replace("참고", "살펴보기"), 1, [], EDITED)

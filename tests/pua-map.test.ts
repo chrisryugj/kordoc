@@ -7,6 +7,7 @@
 
 import { describe, it } from "node:test"
 import assert from "node:assert/strict"
+import { puaShownMap } from "../src/roundtrip/source-map.js"
 import { composeText, mapPuaText } from "../src/shared/pua.js"
 import { blocksToMarkdown, sanitizeText } from "../src/table/builder.js"
 import type { IRBlock } from "../src/types.js"
@@ -149,5 +150,7 @@ describe("sanitizeText — 소프트 하이픈", () => {
     assert.equal(mapPuaText(`${seven}${tens}\n수입`), "⑰\n수입")
     assert.equal(mapPuaText(`${tens}${six}${tens}${seven}`), "⑯⑰")
     assert.equal(mapPuaText(`${seven}${tens}${six}`), "7⑯")
+    // 편집과 도장이 쓰는 글자 자리 표도 같은 글을 낸다
+    for (const text of [`${seven}${tens}\n수입`, `${tens}${six}${tens}${seven}`, `${seven}${tens}${six}`]) assert.equal(puaShownMap(text).text, mapPuaText(text))
   })
 })

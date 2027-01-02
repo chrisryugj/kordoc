@@ -175,6 +175,14 @@ export function pairedNumber(a: string, b: string): string | undefined {
   return t !== undefined && u !== undefined ? enclosedNumber(t * 10 + u) : undefined
 }
 
+/** chars 의 i 번째와 그다음 글자가 그리는 두 자리 번호. 두 조각을 거꾸로 적은 문서도 있다(일의 자리 → 십의 자리): 겹쳐 그리므로 보이는 번호는
+ *  같다. 다음 번호의 앞 조각이면 합치지 않는다 */
+export function pairedNumberAt(chars: string[], i: number): string | undefined {
+  if (i + 1 >= chars.length) return undefined
+  return pairedNumber(chars[i], chars[i + 1])
+    ?? (i + 2 < chars.length && pairedNumber(chars[i + 1], chars[i + 2]) !== undefined ? undefined : pairedNumber(chars[i + 1], chars[i]))
+}
+
 /** 글자 겹치기(HWPX hp:compose · HWP5 tcps)의 글 — 둘러싼 도형(원·사각형 …) 안 숫자는 원 숫자, 그 밖은 겹친 글 그대로
  *  (두 자리 번호 조각은 mapPuaText 가 한 번호로 합친다) */
 export function composeText(chars: string, enclosed: boolean): string {
@@ -205,9 +213,7 @@ export function mapPuaText(text: string): string {
   let out = ""
   const chars = Array.from(text)
   for (let i = 0; i < chars.length; i++) {
-    // 두 조각을 거꾸로 적은 문서도 있다(일의 자리 → 십의 자리): 겹쳐 그리므로 보이는 번호는 같다. 다음 번호의 앞 조각이면 합치지 않는다
-    const pair = i + 1 < chars.length ? pairedNumber(chars[i], chars[i + 1])
-      ?? (i + 2 < chars.length && pairedNumber(chars[i + 1], chars[i + 2]) !== undefined ? undefined : pairedNumber(chars[i + 1], chars[i])) : undefined
+    const pair = pairedNumberAt(chars, i)
     if (pair !== undefined) { out += pair; i++; continue }
     out += mapPuaChar(chars[i].codePointAt(0)!) ?? chars[i]
   }

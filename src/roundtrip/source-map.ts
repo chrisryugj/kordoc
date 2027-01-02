@@ -8,7 +8,7 @@
  */
 
 import { isDatePlaceholder } from "../form/recognize.js"
-import { composeText, mapPuaText, pairedNumber } from "../shared/pua.js"
+import { composeText, mapPuaText, pairedNumberAt } from "../shared/pua.js"
 import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { MATH_MARK } from "../math-span.js"
 import { DOMParser } from "../xml/dom.js"
@@ -996,10 +996,10 @@ export function puaShownMap(text: string, pairable: (i: number, j: number) => bo
     cps.push({ s: text.slice(i, i + n), i })
     i += n
   }
+  const chars = cps.map(c => c.s)
   for (let k = 0; k < cps.length; k++) {
     const a = cps[k]
-    const b = k + 1 < cps.length && pairable(a.i, cps[k + 1].i) ? cps[k + 1] : undefined
-    const pair = b ? pairedNumber(a.s, b.s) : undefined
+    const pair = k + 1 < cps.length && pairable(a.i, cps[k + 1].i) ? pairedNumberAt(chars, k) : undefined
     const last = pair !== undefined ? cps[++k] : a
     const out = (pair ?? mapPuaText(a.s)).replace(/[\u{F0000}-\u{FFFFD}]/gu, "")
     for (const c of out.split("")) { d.text += c; d.from.push(a.i); d.to.push(last.i + last.s.length) }
