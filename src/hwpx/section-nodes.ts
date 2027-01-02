@@ -3,9 +3,8 @@
  * 요소 판정(kordoc 마커 칸·쪽 번호 autoNum·개체 하위·인라인 표)·fieldBegin 매개변수(누름틀 안내문·하이퍼링크·메모)·양식 단추 글.
  */
 
-import { sanitizeHref } from "../utils.js"
 import { editText, formButtonLabel, pushButtonText } from "../shared/form-object.js"
-import { clickHereCommandGuide } from "../shared/field-command.js"
+import { clickHereCommandGuide, firstCommandToken, linkFieldHref } from "../shared/field-command.js"
 import type { IRSpan, MemoNote } from "../types.js"
 import { findChildByLocalName, MAX_XML_DEPTH, type WalkCtx } from "./parser-shared.js"
 import { childrenByLocalName, elementChildren, localName } from "../shared/xml.js"
@@ -114,26 +113,25 @@ export function clickHereGuide(fieldBegin: Element): string | undefined {
   return fromCommand
 }
 
-/** fieldBegin이 HYPERLINK면 stringParam name="Path"에서 URL 추출 (살균 포함) */
+/** fieldBegin이 HYPERLINK면 그 주소 (살균 포함). stringParam Path 의 주소, Path 없이 저장된 필드는 HWP 처럼 Command 의 첫 토큰 */
 export function extractHyperlinkHref(fieldBegin: Element): string | undefined {
   if ((fieldBegin.getAttribute("type") || "").toUpperCase() !== "HYPERLINK") return undefined
   const params = findChildByLocalName(fieldBegin, "parameters")
   if (!params) return undefined
   const children = params.childNodes
   if (!children) return undefined
+  let fromCommand: string | undefined
   for (let i = 0; i < children.length; i++) {
     const ch = children[i] as Element
     if (ch.nodeType !== 1) continue
     const tag = (ch.tagName || ch.localName || "").replace(/^[^:]+:/, "")
-    if (tag !== "stringParam" || ch.getAttribute("name") !== "Path") continue
-    let url = (ch.textContent || "").trim()
-    if (!url) continue
-    // 한컴이 중복 스킴을 저장하는 경우 정리 ("http://https://..." → "https://...")
-    url = url.replace(/^https?:\/\/(?=https?:\/\/)/i, "")
-    const safe = sanitizeHref(url)
-    if (safe) return safe
+    if (tag !== "stringParam") continue
+    const name = ch.getAttribute("name")
+    if (name === "Command") fromCommand = linkFieldHref(firstCommandToken(ch.textContent || ""))
+    const href = name === "Path" ? linkFieldHref(ch.textContent || "") : undefined
+    if (href) return href
   }
-  return undefined
+  return fromCommand
 }
 
 /** 변경추적 삭제 구간 내부 여부 */

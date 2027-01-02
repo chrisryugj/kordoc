@@ -16,7 +16,7 @@ import {
 import type { IRBlock, IRTable, ParseOptions, ParseWarning } from "../types.js"
 import type { Ground } from "../invisible-text.js"
 import { applyZoneEdges } from "../table/cell-zones.js"
-import { escapeLinkLabel, sanitizeHref } from "../utils.js"
+import { escapeLinkLabel } from "../utils.js"
 import { takeTocLeaders } from "../toc-entry.js"
 import { editText, formButtonLabel, formProps, pushButtonText } from "../shared/form-object.js"
 import { collectImageBlocks } from "./images.js"
@@ -219,7 +219,8 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
   // 미기입 누름틀의 안내문 run 은 지운다(한컴은 화면에만 흐리게 보이고 인쇄하지 않는다: PDF 실측).
   // 종전엔 범위마다 문단 글을 다시 잇고 고른 범위를 다 훑어 한 문단 링크 4만 개가 11초였다
   let text = state.text
-  let fieldsApplied = false
+  let guideCut = false
+  let links: Array<{ start: number; end: number; text: string }> = []
   const memoAnchors: Array<NonNullable<ParsedCtrl["memo"]> & { raw: string }> = []
   if (state.fieldRanges.length > 0) {
     const ranges = [...state.fieldRanges].sort((a, b) => b.start - a.start)
@@ -242,10 +243,8 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
         continue
       }
       if (!ctrl.href) continue
-      const href = sanitizeHref(ctrl.href)
-      if (!href) continue
       if (!anchor.trim() || anchor.includes(INLINE_TABLE_MARK)) continue
-      edits.push({ start: r.start, end: r.end, text: `[${escapeLinkLabel(anchor)}](${href})` }) // 라벨 [·] 는 문자 참조로 ("[a]b](주소)" 방지)
+      edits.push({ start: r.start, end: r.end, text: `[${escapeLinkLabel(anchor)}](${ctrl.href})` }) // 라벨 [·] 는 문자 참조로 ("[a]b](주소)" 방지)
       applyFrom = r.start
     }
     if (edits.length > 0) {
@@ -254,7 +253,8 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
       for (let k = edits.length - 1; k >= 0; k--) { parts.push(text.slice(at, edits[k].start), edits[k].text); at = edits[k].end }
       parts.push(text.slice(at))
       text = parts.join("")
-      fieldsApplied = true
+      guideCut = edits.some(e => !e.text)
+      links = edits.reverse()
     }
   }
   // 리터럴 $ → \$ (필드 위치를 다 쓴 뒤라 이제 두 글자로 늘려도 된다, escapeLiteralDollar 규약)
@@ -266,7 +266,7 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
   const toc = takeTocLeaders(text)
   text = toc.text
   // 인라인 강조 span — HWPX run-spans 와 같은 문단만: 개체·글 담은 컨트롤(각주 등)이 든 문단은 평문 경로(HWPX 는
-  // 그런 문단에서 강조를 내지 않는다), 링크·누름틀 안내문·목차 문단은 글 위치가 어긋나 평문 경로. 필드는 글을 문단에 두므로 막지 않는다
+  // 그런 문단에서 강조를 내지 않는다), 누름틀 안내문·목차 문단은 평문 경로. 필드는 글을 문단에 두므로 막지 않는다
   const holdsText = (c: ParsedCtrl): boolean => {
     for (let k = c.childStart; k < c.childEnd; k++) {
       if (records[k].tagId !== TAG_PARA_TEXT) continue
@@ -276,9 +276,9 @@ function parseParagraph(records: HwpRecord[], start: number, end: number, ctx: H
     }
     return false
   }
-  const noSpan = ctx.plainText || inlined || fieldsApplied || toc.tocEntry
+  const noSpan = ctx.plainText || inlined || guideCut || toc.tocEntry
     || ctrls.some(c => NO_SPAN_CTRLS.has(c.id) || (TEXT_CTRLS.has(c.id) && holdsText(c)))
-  const spans = !noSpan ? emphasisSpans(state, text) : undefined
+  const spans = !noSpan ? emphasisSpans(state, text, links) : undefined
   if (memoAnchors.length) {
     const plain = (t: string): string => resolveLiteralLt(t.replaceAll(LITERAL_DOLLAR_MARK, "$")).replace(/\\</g, "<").replace(/[ \t]+/g, " ").trim()
     const paragraph = plain(text.replaceAll(INLINE_TABLE_MARK, ""))

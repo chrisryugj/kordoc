@@ -128,6 +128,8 @@ export function emitParagraphBlocks(p: ParaEmitInput): IRBlock[] {
       // 남는다(HWPX 는 글이 평문)
       if ((style.strike || style.underline) && !block.spans) block.text = headMarker ? `${headMarker} ${decorate(trimmed)}` : decorate(trimmed)
     }
+    // 밑줄이 링크에만 그어진 문단은 남은 강조가 없다(emphasisSpans): 평문 문단으로
+    if (block.spans && !block.spans.some(s => s.bold || s.italic || s.strike || s.underline)) delete block.spans
     if (footnotes.length > 0) block.footnoteText = footnotes.join("; ")
     if (footnoteBlocks) block.footnoteBlocks = footnoteBlocks
     blocks.push(block)

@@ -3,7 +3,7 @@
 import {
   TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_LIST_HEADER, TAG_MEMO_LIST, fileTimeText, extractText, type HwpRecord,
 } from "./record.js"
-import { clickHereCommandGuide, firstCommandToken } from "../shared/field-command.js"
+import { clickHereCommandGuide, firstCommandToken, linkFieldHref } from "../shared/field-command.js"
 import type { MemoNote } from "../types.js"
 import type { Hwp5Ctx, ParsedCtrl } from "./body-state.js"
 
@@ -107,11 +107,7 @@ export function wcharAt(data: Buffer, offset: number): string {
 /** 필드 컨트롤(%hlk/%clk 등) — command 파싱 (rhwp parse_field_control, 표 154) */
 export function applyFieldEffect(ctrl: ParsedCtrl): void {
   if (ctrl.id === FIELD_HLK) {
-    const command = parseFieldCommand(ctrl.data)
-    if (command) {
-      const url = hyperlinkUrlFromCommand(command)
-      if (url) ctrl.href = url
-    }
+    ctrl.href = linkFieldHref(firstCommandToken(parseFieldCommand(ctrl.data) ?? ""))
   } else if (ctrl.id === FIELD_CLK) {
     // 누름틀 — 속성 bit 15(내용 수정됨)가 꺼진 미기입 필드는 한컴이 안내문(command Direction)을 본문 run 으로
     // 저장해 두고 화면에만 흐리게 그린다(인쇄·PDF 에 없음). 같은 글이면 값이 아니므로 parseParagraph 가 지운다
@@ -153,10 +149,4 @@ function parseFieldCommand(data: Buffer): string | null {
   const end = start + cmdLen * 2
   if (end > data.length) return null
   return data.subarray(start, end).toString("utf16le").replace(/\0+$/, "")
-}
-
-/** %hlk command에서 URL 추출 — 첫 ';' 구분 토큰 ('\;' 이스케이프 존중). mailto/책갈피(#) 포함 */
-function hyperlinkUrlFromCommand(command: string): string | null {
-  const url = firstCommandToken(command).trim()
-  return url.length > 0 && url.length < 2000 ? url : null
 }

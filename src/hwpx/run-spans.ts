@@ -8,7 +8,8 @@ import { extractTextFromNode, type WalkCtx } from "./parser-shared.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import { wrapScript, tidyScriptTags } from "../script-tags.js"
-import { clickHereGuide } from "./section-nodes.js"
+import { escapeLinkLabel } from "../utils.js"
+import { clickHereGuide, extractHyperlinkHref } from "./section-nodes.js"
 
 /** kordoc 생성 default 레이아웃의 인라인 코드 charPr id (gen-ids CHAR_CODE와 동기) */
 const KORDOC_CHAR_CODE = "4"
@@ -57,6 +58,27 @@ function fieldMarksOnly(ctrl: Element): boolean {
 /** hp:t 안에서 글을 내지 않는 표지: 형광펜 시작·끝, 차례에 넣을 제목 표시, 줄이 나뉠 때만 보이는 붙임표 */
 const TEXTLESS_MARKS = new Set(["markpenBegin", "markpenEnd", "titleMark", "hypen", "hyphen", "insertBegin", "insertEnd"])
 
+/** 링크 필드가 걸친 조각 범위 [from, to). 이 문단에서 끝나지 않은 필드는 to 가 0 이다 */
+interface LinkRange { href: string; from: number; to: number }
+
+/**
+ * 링크 글의 조각들을 링크 표기 "[글](주소)" 한 조각으로 바꾼다. 고르는 규칙(뒤에서부터, 겹치면 건너뜀, 빈 글·줄바꿈 든 글 제외)은 문단 글을
+ * 만드는 paragraph-info 와 같다. 글 전체에 걸린 굵게·기울임·취소선만 남긴다. 밑줄은 링크의 기본 모양이라 뺀다(PDF mergeLinkRuns 와 같다)
+ */
+function withLinks(spans: IRSpan[], links: LinkRange[]): IRSpan[] {
+  const parts: IRSpan[][] = []
+  let from = spans.length
+  for (const l of links.sort((a, b) => b.from - a.from)) {
+    const label = l.to > from ? [] : spans.slice(l.from, l.to), text = label.map(s => s.text).join("")
+    if (!text.trim() || text.includes("\n")) continue
+    const link: IRSpan = { text: `[${escapeLinkLabel(text)}](${l.href})` }
+    for (const k of ["bold", "italic", "strike"] as const) if (label.every(s => s[k] || !s.text.trim())) link[k] = true
+    parts.push(spans.slice(l.to, from), [link])
+    from = l.from
+  }
+  return parts.length ? [...spans.slice(0, from), ...parts.reverse().flat()] : spans
+}
+
 /** deleted 는 문단이 시작할 때의 변경 추적 삭제 깊이. 지운 글은 평문 경로처럼 뺀다 */
 export function extractRunSpans(para: Element, ctx: WalkCtx, mode: SpanMode, requireMixed: boolean, deleted = 0): IRSpan[] | null {
   const styleMap = ctx.styleMap
@@ -68,8 +90,8 @@ export function extractRunSpans(para: Element, ctx: WalkCtx, mode: SpanMode, req
     else return TEXTLESS_MARKS.has(tag) && !el.firstChild
     return true
   }
-  const spans: IRSpan[] = []
-  let styled = false
+  let spans: IRSpan[] = []
+  const links: LinkRange[] = [], openFields: Array<{ id: string | null; link?: LinkRange }> = []
   const kids = para.childNodes
   if (!kids) return null
   for (let i = 0; i < kids.length; i++) {
@@ -78,7 +100,24 @@ export function extractRunSpans(para: Element, ctx: WalkCtx, mode: SpanMode, req
     const tag = (child.tagName || child.localName || "").replace(/^[^:]+:/, "")
     if (tag === "linesegarray") continue // 조판 캐시 — 텍스트 무관
     if (tag !== "run" && tag !== "r") return null
+    const prId = child.getAttribute("charPrIDRef") ?? ""
+    const cp = styleMap.charProperties.get(prId)
     let text = ""
+    /** 지금까지 읽은 이 run 의 글을 조각으로 넣는다 */
+    const flush = (): void => {
+      if (!text) return
+      const span: IRSpan = { text }
+      if (mode !== "foreign" && prId === KORDOC_CHAR_CODE) span.code = true
+      else {
+        if (cp?.script) span.text = wrapScript(text, cp.script) // 첨자: 평문 경로(section-walker)와 같은 태그
+        if (cp?.bold) span.bold = true
+        if (cp?.italic) span.italic = true
+        if (cp?.strike) span.strike = true
+        if (cp?.underline) span.underline = true
+      }
+      spans.push(span)
+      text = ""
+    }
     const rkids = child.childNodes
     for (let j = 0; j < (rkids?.length ?? 0); j++) {
       const rc = rkids![j] as Element
@@ -106,28 +145,31 @@ export function extractRunSpans(para: Element, ctx: WalkCtx, mode: SpanMode, req
         if (!deleted && !fieldMarksOnly(rc) && extractTextFromNode(rc)) return null
         for (let k = 0; k < (rc.childNodes?.length ?? 0); k++) {
           const mark = rc.childNodes[k] as Element
-          if (mark.nodeType === 1) passMark((mark.tagName || mark.localName || "").replace(/^[^:]+:/, ""), mark)
+          if (mark.nodeType !== 1) continue
+          const mtag = (mark.tagName || mark.localName || "").replace(/^[^:]+:/, "")
+          if (mtag === "fieldBegin") {
+            flush()
+            const href = extractHyperlinkHref(mark), link = href ? { href, from: spans.length, to: 0 } : undefined
+            if (link) links.push(link)
+            openFields.push({ id: mark.getAttribute("id"), link })
+          } else if (mtag === "fieldEnd") {
+            flush()
+            // 짝짓기는 paragraph-info onFieldEnd 와 같다: beginIDRef 의 필드, 없으면 마지막에 연 필드
+            const ref = mark.getAttribute("beginIDRef")
+            let at = openFields.length - 1
+            if (ref) for (let f = at; f >= 0; f--) if (openFields[f].id === ref) { at = f; break }
+            const [open] = openFields.splice(at, 1)
+            if (open?.link) open.link.to = spans.length
+          } else passMark(mtag, mark)
         }
       } else if (!passMark(rtag, rc) && !deleted) {
         return null // 표·이미지·수식 등 개체 동반 문단
       }
     }
-    if (!text) continue
-    const prId = child.getAttribute("charPrIDRef") ?? ""
-    const cp = styleMap.charProperties.get(prId)
-    const span: IRSpan = { text }
-    if (mode !== "foreign" && prId === KORDOC_CHAR_CODE) span.code = true
-    else {
-      if (cp?.script) span.text = wrapScript(text, cp.script) // 첨자 — 평문 경로(section-walker)와 같은 태그
-      if (cp?.bold) span.bold = true
-      if (cp?.italic) span.italic = true
-      if (cp?.strike) span.strike = true
-      if (cp?.underline) span.underline = true
-    }
-    if (span.bold || span.italic || span.strike || span.underline || span.code) styled = true
-    spans.push(span)
+    flush()
   }
-  if (!styled || spans.length === 0) return null
+  spans = withLinks(spans, links)
+  if (!spans.some(s => s.bold || s.italic || s.strike || s.underline || s.code)) return null
   // 인접 동일 서식 span 병합 — 한컴은 편집 이력 경계에서 같은 서식 run을 임의 분할
   // 하므로(외래 문서) 그대로 두면 run마다 마커 쌍이 생긴다('**안****녕**' 오염)
   const merged: IRSpan[] = []

@@ -65,21 +65,35 @@ export function emphasisLookup(runs: Array<[number, number]>, docInfo: HwpDocInf
 
 /**
  * 강조 키가 바뀐 자리(emphRuns)로 문단 글을 span 으로 나눈다 — 문단 글과 같은 정리(리터럴 표지·첨자 태그)를 span 마다 하고,
- * 이은 글이 문단 글과 같을 때만(HWPX run-spans 무결성 가드와 같다). 강조 span 이 없거나 첨자 태그가 span 경계에 걸리면 undefined
+ * 이은 글이 문단 글과 같을 때만(HWPX run-spans 무결성 가드와 같다). 강조 span 이 없거나 첨자 태그가 span 경계에 걸리면 undefined.
+ * links 는 state.text 에서 링크 표기 "[글](주소)" 로 바꾼 자리(앞에서부터): 자리마다 한 조각이고 링크 글 전체에 걸린 강조만 받는다. 밑줄은
+ * 링크의 기본 모양이라 뺀다(HWPX withLinks 와 같다)
  */
-export function emphasisSpans(state: ParaTextState, text: string): IRSpan[] | undefined {
+export function emphasisSpans(state: ParaTextState, text: string, links: Array<{ start: number; end: number; text: string }> = []): IRSpan[] | undefined {
   const runs = state.emphRuns
   if (!runs?.some(([, key]) => key)) return undefined
   const spans: Array<IRSpan & { key: number }> = []
-  for (let r = 0; r < runs.length; r++) {
-    const end = r + 1 < runs.length ? runs[r + 1][0] : state.text.length
-    const raw = state.text.slice(r === 0 ? 0 : runs[r][0], end) // 첫 키 앞 글(제어 문자 자리)은 첫 span 에
-    const t = tidyScriptTags(resolveLiteralLt(raw.replaceAll(LITERAL_DOLLAR_MARK, "\\$")))
-    if (!t) continue
-    const key = runs[r][1], last = spans[spans.length - 1]
-    if (last && last.key === key) { last.text += t; continue }
-    spans.push({ text: t, key })
+  const put = (raw: string, key: number): void => {
+    const t = tidyScriptTags(resolveLiteralLt(raw.replaceAll(LITERAL_DOLLAR_MARK, "\\$"))), last = spans[spans.length - 1]
+    if (t && last?.key === key) last.text += t
+    else if (t) spans.push({ text: t, key })
   }
+  let at = 0, r = 0 // 첫 키 앞 글(제어 문자 자리)은 첫 키로
+  const upTo = (to: number, take: (raw: string, key: number) => void): void => {
+    while (at < to) {
+      while (r + 1 < runs.length && runs[r + 1][0] <= at) r++
+      const next = r + 1 < runs.length ? Math.min(to, runs[r + 1][0]) : to
+      take(state.text.slice(at, next), runs[r][1])
+      at = next
+    }
+  }
+  for (const link of links) {
+    upTo(link.start, put)
+    let key = ~EMPH_UNDERLINE
+    upTo(link.end, (raw, k) => { if (raw.trim()) key &= k })
+    put(link.text, key)
+  }
+  upTo(state.text.length, put)
   const flat = (s: string): string => s.replace(/[ \t]+/g, " ").trim()
   if (flat(spans.map(s => s.text).join("")) !== flat(text)) return undefined
   const tagsPaired = (s: string): boolean => ["sup", "sub"].every(t => (s.split(`<${t}>`).length) === (s.split(`</${t}>`).length))

@@ -8,10 +8,13 @@ import { escapeItemHead, gfmCellMarkdown, escapeGfm, escapeBlockStart, sanitizeP
 /**
  * 강조 조각의 글 정리: PUA 치환(강조 없는 문단과 같은 계약), 문단 앞뒤 빈칸 지우기. 종전엔 앞 빈칸을 그대로 내서 빈칸 네 칸 이상 들여 쓴 문단이
  * 마크다운에서 코드 블록이 되고 강조 표지가 글자로 보였다(결재문서 "      **2. 서명부 1부.**"). 미기입 누름틀 안내문은 인쇄되지 않는 글이라
- * 뺀다(IR 글에는 남는다)
+ * 뺀다(IR 글에는 남는다). 링크에 맞닿은 기호의 밑줄("(주소)" 를 통째로 그은 링크의 괄호)은 링크 모양의 일부라 뺀다
  */
 function tidySpans(spans: IRSpan[]): IRSpan[] {
   const out = spans.filter(s => !s.placeholder).map(s => ({ ...s, text: sanitizePua(s.text ?? "") }))
+  out.forEach((s, i) => {
+    if (s.underline && !/[\p{L}\p{N}]/u.test(s.text) && (LINK_END.test(out[i - 1]?.text ?? "") || LINK_START.test(out[i + 1]?.text ?? ""))) s.underline = false
+  })
   const edge = (list: IRSpan[], trim: (t: string) => string): void => {
     for (const s of list) {
       if (!s.code) s.text = trim(s.text)
@@ -33,10 +36,17 @@ function splitSpanLines(s: IRSpan): IRSpan[] {
   return s.text.split(/(\r\n|[\r\n])/).map((text, i) => i % 2 ? { text } : { ...s, text })
 }
 
+/** 조각이 링크 "[글](주소)" 로 시작하는지·끝나는지 */
+const LINK_START = /^\[[^[\]\n]*\]\((?:https?:|mailto:|tel:|#)/i, LINK_END = /\]\((?:https?:|mailto:|tel:|#)[^()\s]*\)$/i
+
+/** 글 전체가 링크 하나인 조각 "[글](주소)": 글 앞 · 글 · 글 뒤 */
+const LINK_ONLY = /^(\s*\[)([^[\]\n]*)(\]\((?:https?:|mailto:|tel:|#)[^()\s]*\)\s*)$/i
+
 /**
  * 왕복 채널 run-span → 강조 마커 재방출. 마커는 텍스트에 밀착해야 유효하므로
  * span 가장자리 공백은 마커 밖으로 옮긴다. 코드 span 내부는 이스케이프 없이 원문 — IR 의 \$ 도 $ 로 푼다(escapeLiteralDollar 역).
- * 코드 안에서는 역슬래시가 글자라, 그대로 내면 `echo $HOME` 이 `echo \$HOME` 이 되고 왕복할 때마다 역슬래시가 늘었다
+ * 코드 안에서는 역슬래시가 글자라, 그대로 내면 `echo $HOME` 이 `echo \$HOME` 이 되고 왕복할 때마다 역슬래시가 늘었다.
+ * 링크 하나뿐인 조각은 마커를 링크 글 안에 둔다: "**[글](주소)**에서" 는 닫는 ** 가 ")" 와 글자 사이라 CommonMark 가 강조로 읽지 않는다
  */
 function spansToMarkdown(spans: IRSpan[], inCell = false, label = false): string {
   let out = ""
@@ -51,12 +61,13 @@ function spansToMarkdown(spans: IRSpan[], inCell = false, label = false): string
       continue
     }
     // 앞뒤 빈칸은 trim 이 걷는 글자(정규식 \s 와 같다). 종전 /^(\s*)([\s\S]*?)(\s*)$/ 는 가운데 긴 빈칸에서 제곱으로 되짚었다
-    const core = text.trim()
+    const link = s.code ? null : LINK_ONLY.exec(text), [before, body, after] = link ? link.slice(1) : ["", text, ""]
+    const core = body.trim()
     if (!core) {
       out += text
       continue
     }
-    const lead = text.slice(0, text.length - text.trimStart().length), tail = text.slice(text.trimEnd().length)
+    const lead = before + body.slice(0, body.length - body.trimStart().length), tail = body.slice(body.trimEnd().length) + after
     let open = marker
     let close = [...marker].reverse().join("")
     if (s.code) {
@@ -67,7 +78,7 @@ function spansToMarkdown(spans: IRSpan[], inCell = false, label = false): string
       close = pad + "`".repeat(run + 1)
     }
     if (uWrap) { open = "<u>" + open; close = close + "</u>" } // <u>~~**…**~~</u>
-    out += lead + open + (s.code ? core.replace(/\\\$/g, "$") : escapeGfm(core, inCell, label)) + close + tail
+    out += lead + open + (s.code ? core.replace(/\\\$/g, "$") : escapeGfm(core, inCell, label || !!link)) + close + tail
   }
   return out
 }
