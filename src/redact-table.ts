@@ -6,7 +6,7 @@
  * 머리가 두 줄이거나 칸 안 표인 명단은 열 머리로만 걸리는 값(붙여 쓴 주민등록번호·계좌·여권·이름)이 하나도 가려지지 않았다
  * (코퍼스에서 이름·번호 열 머리가 있는 병합 표 541개 중 462개가 이 꼴).
  */
-import { NAME_HEADER_RE, SIGN_TITLE, SIGNER_HEAD_RE, SIGNER_TITLE_RE, SIGNOFF_HEADER, SIGNOFF_LINE, SIGNOFF_NEAR } from "./redact-name-address.js"
+import { NAME_HEADER_RE, SIGN_TITLE, SIGNER_HEAD_RE, SIGNER_TITLE_RE, SIGNOFF_HEADER, SIGNOFF_LINE, SIGNOFF_NEAR } from "./redact-name.js"
 import { labelsIn } from "./redact-rules.js"
 
 /** 격자 위의 칸 하나 (down: 세로로 덮는 행 수) */
@@ -208,7 +208,7 @@ function signoffRows(markdown: string, rows: ReadonlyArray<readonly MdCell[]>): 
 }
 
 const SIGN_END_RE = new RegExp(`${SIGN_TITLE}\\s+(?:[전대후]\\s?결\\s?)?\\d{1,2}[/.]\\s?\\d{1,2}\\.?$`)
-/** 결재 날짜로 끝나는 결재선("… 예방팀장 이서준 예방과장 12/31") 다음의 짧은 줄. 이름은 redact-name-address 가 본다 */
+/** 결재 날짜로 끝나는 결재선("… 예방팀장 이서준 예방과장 12/31") 다음의 짧은 줄. 이름은 redact-name 이 본다 */
 export const SIGN_NEXT_RE = new RegExp(`(?=\\d)(?<=${SIGN_TITLE}[ \\t]+(?:[전대후]\\s?결\\s?)?)\\d{1,2}[/.]\\s?\\d{1,2}\\.?[ \\t]*\\r?\\n(?:[ \\t]*\\r?\\n){0,3}(?<line>[^\\n|<]{2,16})(?=\\n|$)`, "dg")
 
 /** 마크다운 자리 → 그 칸의 열 머리 글 (표 밖·머리 행은 undefined. 결재선 다음 줄은 SIGNOFF_LINE). 결재란의 이름 행은 머리 글 대신 SIGNOFF_HEADER·SIGNOFF_NEAR (이름 열인 "담당" 은 그대로) */

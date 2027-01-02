@@ -22,7 +22,8 @@
  */
 
 import { DETECT_STEPS, labelsBefore, labelsIn, type Ctx, type Match, type Variant } from "./redact-rules.js"
-import { maskModelSpan, modelAddressOk } from "./redact-name-address.js"
+import { modelAddressOk } from "./redact-address.js"
+import { maskModelSpan } from "./redact-name.js"
 import type { ModelSpan } from "./redact-model.js"
 import { redactKeepMatcher, type RedactKeep } from "./redact-keep.js"
 import { headerLookup, isIdHead } from "./redact-table.js"
@@ -68,7 +69,7 @@ export interface RedactOptions {
  * - passport 는 신형(M123A4567)만 무문맥, 구형(M12345678)은 "여권" 라벨이 있을 때만 → 기본 ON
  * - driver 는 지역코드(11~28)·지역명 검증으로 좁혔고 종전에도 account 로 가려지던 모양 → 기본 ON
  * - crn(법인등록번호)은 개인정보가 아니고, ip 는 "1.2.3.4" 절 번호·버전과 겹쳐 opt-in
- * - name(인명)·address(주소)는 사전 + 문맥 게이트라 번호형보다 경계가 흐리다 — opt-in (redact-name-address.ts)
+ * - name(인명)·address(주소)는 사전 + 문맥 게이트라 번호형보다 경계가 흐리다. opt-in (redact-name.ts · redact-address.ts)
  */
 export const DEFAULT_REDACT_RULES: readonly RedactRule[] = [
   "rrn", "phone", "email", "card", "account", "brn", "passport", "driver",

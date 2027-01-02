@@ -2,7 +2,7 @@
  * redact 인명·주소 학습 모델 (opt-in) — Hugging Face `schift-io/schift-ko-pii-ax-v1`(skt/A.X-Encoder-base 를 미세조정한
  * BIOES 태거)을 onnxruntime-node 로 돌려 인명·주소 스팬을 찾는다.
  *
- * 사전·문맥 룰(redact-name-address.ts)은 정밀도를 위해 문맥 없는 맨 이름을 일부러 놓친다. 모델은 그런 이름, 가린 이름
+ * 사전·문맥 룰(redact-name.ts·redact-address.ts)은 정밀도를 위해 문맥 없는 맨 이름을 일부러 놓친다. 모델은 그런 이름, 가린 이름
  * (홍○동·김영*), 띄어 쓴 이름(정 하 늘), 지번만 있는 표 칸까지 문장 전체를 보고 잡는 대신 문서 한 건에 수백 ms 가 든다.
  * 찾은 스팬은 redactText·redactMarkdown 의 `modelSpans` 로 넘기면 룰 엔진이 name·address 자리(RULE_PRIORITY)에서 사전
  * 룰보다 먼저 차지하고, 같은 서식 보존 마스킹(성·시·군·구는 남김)을 입힌다. 번호형 룰이 먼저 잡은 곳과 겹치면 버린다.

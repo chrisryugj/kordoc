@@ -4,7 +4,7 @@ import { isLabelVariant, LABEL_KEYWORDS, VALUE_PLACE_RE, TAIL_MARKS_RE, readable
 import type { FormField } from "../types.js"
 import { KordocError } from "../utils.js"
 import { parenBlanks, withoutParenBlanks, isBlankOnly, beforeBlank, textWidth } from "./paren-blank.js"
-import { NAME_SURNAMES, notPersonName } from "../redact-name-address.js"
+import { NAME_SURNAMES, notPersonName } from "../redact-name-words.js"
 
 /**
  * 채울 값 — 문자열이면 같은 라벨 모든 등장에 동일값(단일 양식),

@@ -274,10 +274,11 @@ Buffer → detectFormat() [매직바이트] → 포맷별 파서 → IRBlock[] �
 | `src/print/math.ts` | PDF 의 수식: markdown-it 규칙(`$$…$$` 블록, `inlineMath` 의 `$…$`, HTML 표 칸) → `latexLikeToEqEdit` → `equationFigure`(src/render/equation-svg.ts) 의 SVG. 크기는 em 이라 글자 크기를 따른다 |
 | `src/render/rasterize.ts` | SVG → PNG 래스터 (sharp optional, render_document MCP용) + `rasterizePageSvg` 페이지 단위 png/jpeg(실배율 보고, 공개 함수) |
 | `src/render/raster-images.ts` | 쪽 래스터(librsvg)에 넘기는 그림. 못 그리는 형식(SVG·BMP·GIF·WebP·TIFF)은 PNG 로 바꾸고, 그림 화소 합이 1,600만을 넘는 쪽은 큰 그림을 줄인다(librsvg 가 쪽의 그림을 모두 원래 화소대로 풀어 든다). 한 쪽에 푸는 화소 20억, 줄인 뒤 6,400만, 쪽끼리 함께 쓰려고 드는 그림 32MB 가 상한이다 |
-| `src/redact.ts` | PII 탐지·마스킹 엔진: 정규화·겹침 처리·인라인 표지(선형 시간). 룰 정의는 `redact-rules.ts`(번호형)·`redact-name-address.ts`(인명·주소) |
+| `src/redact.ts` | PII 탐지·마스킹 엔진: 정규화·겹침 처리·인라인 표지(선형 시간). 룰 정의는 `redact-rules.ts`(번호형)·`redact-name.ts`(인명)·`redact-address.ts`(주소) |
 | `src/redact-rules.ts` | redact 룰: 룰별 정규식 변형·검증기(생년월일·Luhn·사업자/법인 체크섬·전화 국번)·라벨 사전(창 안 라벨 전부 반영) |
 | `src/redact-local-phone.ts` | 지역번호 없이 적은 전화("☎2345-6789"·"과장(2345-1450)")가 전화로 쓰인 자리인지의 판정. 연도 범위·문서 번호·규격 번호와 모양이 같아 이름표·직위·나열·전화 열에서만 받는다. 이 변형만 주소 뒤에 돈다(`DETECT_STEPS`) |
-| `src/redact-name-address.ts` | opt-in 룰 `name`·`address`: 인명은 문맥 게이트(라벨·표 머리글 "성명"·역할어·호칭·직함·결재선·연락처 옆·소속 괄호·나열·명패·한자 병기·사람 이름을 담는 열쇠) + 성씨 사전 + 이름 음절, 문맥 없는 맨이름은 안 잡음. 주소는 도로명·지번 문법 + 행정구역 사전, 시·도·시·군·구는 남기고 그 아래를 가림, 행정구역만 있는 글은 주소 아님. 룰을 손대면 `redact-bench.mjs --corpus --corpus-rules=name,address` 로 오탐 재실측 |
+| `src/redact-name.ts` · `redact-name-words.ts` | opt-in 룰 `name`: 문맥 게이트(라벨·표 머리글 "성명"·역할어·호칭·직함·결재선·연락처 옆·소속 괄호·나열·명패·한자 병기·사람 이름을 담는 열쇠) + 성씨 사전 + 이름 음절, 문맥 없는 맨이름은 안 잡음. 낱말 목록(성씨·조사·역할어·직함·이름이 아닌 낱말·이름 음절)은 `redact-name-words.ts`. 룰을 손대면 `redact-bench.mjs --corpus --corpus-rules=name,address` 로 오탐 재실측 |
+| `src/redact-address.ts` | opt-in 룰 `address`: 도로명·지번 문법 + 행정구역 사전, 시·도·시·군·구는 남기고 그 아래를 가림, 행정구역만 있는 글은 주소 아님 |
 | `src/redact-doc.ts` | 파일 단위 마스킹 `redactDocument`(CLI `redact`·MCP `redact_document`): parse → 탐지 → 컨테이너 수술 → 재파싱 잔존 검사. 본문에서 찾은 값(리터럴)은 마크다운 출력 다른 자리에도 전파, 바이너리 조각에는 인명·주소 룰 대신 리터럴만 |
 | `src/redact-hwpx.ts` · `redact-hwp5.ts` | 컨테이너 PII 수술: HWPX 는 ZIP 안 모든 XML 문단·텍스트 노드·속성·미리보기, HWP5 는 전 스트림 레코드(같은 길이 치환, 한컴 압축 꼬리 보존, 미할당 섹터 wipe) |
 | `src/redact-scrub.ts` | 파일 마스킹 공용: 텍스트 탐지(룰+리터럴), 바이너리 문자열 조각 훑기(UTF-16·OLE·EMF), 빈 미리보기 이미지 |

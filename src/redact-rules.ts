@@ -5,7 +5,8 @@
 
 import type { RedactRule } from "./redact.js"
 import { localPhoneOk } from "./redact-local-phone.js"
-import { ADDRESS_VARIANTS, NAME_VARIANTS } from "./redact-name-address.js"
+import { ADDRESS_VARIANTS } from "./redact-address.js"
+import { NAME_VARIANTS } from "./redact-name.js"
 
 /**
  * 룰 우선순위 (앞이 높음). crn 을 rrn 앞에 — 법인 라벨이 붙은 6-7 번호는 법인번호로.
@@ -658,7 +659,7 @@ export const RULES: Record<RedactRule, readonly Variant[]> = {
       mask: ["c", "d"],
     },
   ],
-  // 주소·인명 (opt-in) — 사전 + 문맥 게이트, redact-name-address.ts
+  // 주소·인명 (opt-in): 사전 + 문맥 게이트, redact-address.ts · redact-name.ts
   address: ADDRESS_VARIANTS,
   name: NAME_VARIANTS,
 }

@@ -15,7 +15,7 @@
  */
 
 import type { Match } from "./redact-rules.js"
-import { notPersonName, NAME_SURNAMES } from "./redact-name-address.js"
+import { notPersonName, NAME_SURNAMES } from "./redact-name-words.js"
 
 /** 전화 표지. 이것 뒤에서는 연도 모양("☏ 2079-1234")도 가리지 않고 전화로 본다 */
 const MARK_RE = /[☎☏℡✆]|\u{1F57F}|\u{1F4DE}/gu

@@ -6,7 +6,7 @@
 import cfb from "cfb"
 import JSZip from "jszip"
 import { detectPlain, normalizeForDetect, mdMarkerRanges, dropKeptHits, type RedactRule, type RedactHit } from "./redact.js"
-import { nameParticleAt, nameTitleAt } from "./redact-name-address.js"
+import { nameParticleAt, nameTitleAt } from "./redact-name-words.js"
 import type { RedactKeep } from "./redact-keep.js"
 import { crossCellPii } from "./redact-cells.js"
 import { headingTracker } from "./redact-table.js"
