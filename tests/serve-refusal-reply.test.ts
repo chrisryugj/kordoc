@@ -52,6 +52,26 @@ for (const [name, status, head] of [
   })
 }
 
+test("a busy client that starts reading two seconds later still gets the refusal", testOptions, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kordoc-refusal-"))
+  const server = await start(dir)
+  try {
+    const { hostname, port } = new URL(server.url)
+    const reply = await new Promise<string>(resolve => {
+      let got = ""
+      const socket = connect(Number(port), hostname, () => { socket.write(`${POST}Content-Length: 1000000000\r\n\r\n`) })
+      socket.pause() // 연결되자마자 읽어 두지 않게
+      const more = setInterval(() => { if (socket.writable) socket.write(CHUNK) }, 20)
+      setTimeout(() => socket.setEncoding("latin1").on("data", chunk => { got += chunk }).resume(), 2_000)
+      socket.on("error", () => {}).on("close", () => { clearInterval(more); resolve(got) })
+    })
+    assert.match(reply, /^HTTP\/1\.1 413 /)
+  } finally {
+    await server.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
 test("the upload timeout reply reaches a client that keeps sending, and the upload slot is released", testOptions, async () => {
   const dir = await mkdtemp(join(tmpdir(), "kordoc-refusal-"))
   const server = await start(dir, ["--upload-timeout-ms", "300", "--max-uploads", "1"])

@@ -13,8 +13,8 @@ import { HttpError, capacity, checkedOptions, isLoopback, isLoopbackHeader, isRe
 
 /** 연결한 뒤 첫 요청 머리를 다 보내야 하는 시간 */
 const FIRST_REQUEST_TIMEOUT_MS = 5_000
-/** 본문을 다 받기 전에 거절한 연결에서 남은 본문을 읽어 버리는 시간 */
-const REFUSED_BODY_MS = 1_000
+/** 본문을 다 받기 전에 거절한 연결에서 남은 본문을 읽어 버리는 시간. 응답을 읽은 클라이언트는 곧 닫고, 바쁜 컴퓨터의 클라이언트는 1초 안에 못 읽는다 */
+const REFUSED_BODY_MS = 5_000
 /** 길이를 모르는 업로드가 한 번에 잡는 대기 용량 */
 const RESERVE_STEP_BYTES = 1024 * 1024
 /** 업로드 조각을 모아 파일에 쓰는 크기 */
