@@ -8,6 +8,7 @@
 import { solveFlowRowHeights } from "./hwp-row-solver.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
 import { headerRowCount } from "./hwp-table-page.js"
+import { SPARSE_GRID_RATIO } from "./table/builder.js"
 
 /** 칸 문단 줄 하나: vertpos·줄 높이·글자 높이·줄 간격·줄 폭 */
 export interface FlowSeg { v: number; vs: number; th: number; sp: number; hs: number; /** 줄 첫 글자 자리(textpos), 알 때만 */ tp?: number }
@@ -298,6 +299,12 @@ export function grownTailSpills(t: FlowTable, body: number): boolean {
 
 /** 칸 저장 높이가 음수(uint32 로 적힌 int32)인 칸은 내용 높이로(licbyl 별표: 칸 높이 4294961368) */
 const savedHeight = (c: FlowCellInput): number => c.height > 0 && c.height < 2 ** 31 ? c.height : 0
+
+/**
+ * 행 수가 칸 수에 비해 지나치게 많은 표인가. 쪽 계산은 행마다 배열을 만들어서, 병합 값 하나가 깨진 표(rowSpan 1천만)에 힙을 다 쓰고
+ * 프로세스가 끝났다. 파서도 같은 기준으로 그런 표를 세우지 않는다(claimTableCells)
+ */
+export const tooManyRows = (rows: number, cells: number): boolean => rows > SPARSE_GRID_RATIO * Math.max(1, cells)
 
 /** 행마다 한 행 칸 저장 높이의 최댓값 (그런 칸이 없는 행은 -Infinity) */
 export function savedRowMax(t: FlowTable): number[] {

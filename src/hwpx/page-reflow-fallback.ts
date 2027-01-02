@@ -8,7 +8,7 @@
  */
 
 import { elementOrder, type ProbedSection } from "../render/page-probe.js"
-import type { CellParaPage } from "../hwp-table-lines.js"
+import { tooManyRows, type CellParaPage } from "../hwp-table-lines.js"
 import type { SectionPageDetect } from "./page-boundary.js"
 import { childElements, localName, numAttr, OBJECT_TAGS, paraText } from "./page-dom.js"
 
@@ -52,9 +52,10 @@ export function renderedSectionPages(root: Element, sec: ProbedSection | null): 
   for (const tbl of order) {
     if (localName(tbl) !== "tbl") continue
     const first: number[] = [], last: number[] = []
-    let nRows = numAttr(tbl, "rowCnt")
+    let nRows = numAttr(tbl, "rowCnt"), nCells = 0
     for (const tr of childElements(tbl)) if (localName(tr) === "tr") for (const tc of childElements(tr)) {
       if (localName(tc) !== "tc") continue
+      nCells++
       const kids = childElements(tc)
       const addr = kids.find(e => localName(e) === "cellAddr"), span = kids.find(e => localName(e) === "cellSpan"), sub = kids.find(e => localName(e) === "subList")
       const row = addr ? numAttr(addr, "rowAddr") : 0, rs = span ? Math.max(1, numAttr(span, "rowSpan")) : 1
@@ -75,7 +76,7 @@ export function renderedSectionPages(root: Element, sec: ProbedSection | null): 
     const start = first.find(n => n !== undefined)
     if (start === undefined) continue
     tableStart.set(tbl, start)
-    if (nRows > MAX_FLOW_ROWS) continue
+    if (tooManyRows(nRows, nCells)) continue
     const rp: number[] = [], re: number[] = []
     let cur = start
     for (let r = 0; r < nRows; r++) {

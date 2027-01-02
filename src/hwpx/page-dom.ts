@@ -6,6 +6,7 @@
 import { ownColPr, zoneColumns } from "../render/column-regions.js"
 import { placeColumnZones } from "../hwp-column-zones.js"
 import { objectHeight, type TopPara } from "../hwp-stale-cache.js"
+import { tooManyRows } from "../hwp-table-lines.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
 
 export const localName = (el: Element): string => {
@@ -26,6 +27,19 @@ export const numAttr = (el: Element, name: string): number => {
   const v = el.getAttribute(name)
   const n = v == null ? NaN : Number(v)
   return Number.isFinite(n) ? n : 0
+}
+
+/** 표 행 수: 적힌 행 수(rowCnt)와 칸의 행 주소·병합 끝 가운데 큰 값. 칸 수에 비해 지나치게 많으면 0 (tooManyRows) */
+export function tableRows(tbl: Element): number {
+  let rows = numAttr(tbl, "rowCnt"), cells = 0
+  for (const tr of childElements(tbl)) if (localName(tr) === "tr") for (const tc of childElements(tr)) {
+    if (localName(tc) !== "tc") continue
+    cells++
+    const k = childElements(tc)
+    const a = k.find(e => localName(e) === "cellAddr"), sp = k.find(e => localName(e) === "cellSpan")
+    if (a) rows = Math.max(rows, numAttr(a, "rowAddr") + Math.max(1, sp ? numAttr(sp, "rowSpan") : 1))
+  }
+  return tooManyRows(rows, cells) ? 0 : rows
 }
 
 export const OBJECT_TAGS = new Set(["tbl", "pic", "rect", "ellipse", "arc", "polygon", "curve", "line", "connectLine", "container", "ole", "equation", "textart"])

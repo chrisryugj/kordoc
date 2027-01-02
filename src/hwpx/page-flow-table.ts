@@ -3,7 +3,8 @@
  */
 
 import { anchorLineSpills, sideGap, SIDE_GAP_MIN, type FlowTable, type FlowCellInput } from "../hwp-table-page.js"
-import { childElements, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText } from "./page-dom.js"
+import { tooManyRows } from "../hwp-table-lines.js"
+import { childElements, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText, tableRows } from "./page-dom.js"
 
 /** 글자 모양 id(charPrIDRef) → 글자 크기(HWPUNIT). 칸 줄 정보 없는 글 칸의 높이 근거를 따질 때 쓴다(#380) */
 export type CharSize = (id: string) => number | undefined
@@ -117,7 +118,7 @@ export function hwpxFlowTable(tbl: Element, depth = 0, charSize?: CharSize, cell
           const inner = depth < 3 ? childElements(q).filter(r => localName(r) === "run").flatMap(r => childElements(r).filter(o => localName(o) === "tbl")) : []
           const nest = inner.map(o => hwpxFlowTable(o, depth + 1, undefined, numAttr(sz, "width") - mv("left") - mv("right"))).filter(o => o !== null)
           const inline = inner.filter(o => childElements(o).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") === "1")
-            .map(o => ({ key: o, rows: numAttr(o, "rowCnt") }))
+            .map(o => ({ key: o, rows: tableRows(o) }))
           // 문단 기준 글자처럼 아닌 어울림·위아래 배치 표의 저장 아래 끝(FlowPara.ext, hwp5/page-flow-table.ts 와 같다)
           const ext = inner.reduce((m, o) => {
             const ok = childElements(o), op = ok.find(e => localName(e) === "pos"), oz = ok.find(e => localName(e) === "sz"), om2 = ok.find(e => localName(e) === "outMargin")
@@ -153,6 +154,7 @@ export function hwpxFlowTable(tbl: Element, depth = 0, charSize?: CharSize, cell
       })
     }
   }
+  if (tooManyRows(rows, cells.length)) return null
   return {
     key: tbl, rows, cells, cellSplit: split === "CELL", repeatHeader: tbl.getAttribute("repeatHeader") === "1",
     outTop: om ? numAttr(om, "top") : 0, outBottom: om ? numAttr(om, "bottom") : 0,

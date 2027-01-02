@@ -7,6 +7,7 @@ import type { HwpRecord } from "./record.js"
 import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_CHAR_SHAPE, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER, TAG_TABLE, unfoldHancomPua } from "./record.js"
 import { normalizeCtrlId } from "./body-ctrl.js"
 import { sideGap, SIDE_GAP_MIN, type FlowTable, type FlowCellInput } from "../hwp-table-page.js"
+import { tooManyRows } from "../hwp-table-lines.js"
 import { CTRL_ID_GSO, CTRL_ID_TBL, OBJECT_CTRLS } from "./page-stale.js"
 
 /** 표 컨트롤 범위에서 직계 TABLE 레코드 자리(없으면 -1) */
@@ -166,7 +167,10 @@ export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth
             para.ext = Math.max(para.ext ?? 0, Math.max(0, q.data.readInt32LE(8)) + q.data.readInt16LE(32) + q.data.readUInt32LE(20) + q.data.readInt16LE(34))
           // 글자처럼 놓은 표: 칸 문단 쪽을 그 표 행에도 단다(TABLE 레코드 행 수 u16@4)
           const nti = q.data.length >= 8 && (q.data.readUInt32LE(4) & 1) === 1 ? findDirectTable(records, y + 1, e, q.level + 1) : -1
-          if (nti >= 0 && records[nti].data.length >= 8) (para.inline ??= []).push({ key: y, rows: records[nti].data.readUInt16LE(4) })
+          if (nti >= 0 && records[nti].data.length >= 8) {
+            const rows = records[nti].data.readUInt16LE(4), cells = records.slice(nti, e).filter(r => r.tagId === TAG_LIST_HEADER && r.level === q.level + 1).length
+            if (!tooManyRows(rows, cells)) (para.inline ??= []).push({ key: y, rows })
+          }
         }
         // 문단 기준(bit 3~4 = 2) 위아래 배치(bit 21~23 = 1) 그림·도형(글자처럼 아님): 세로 오프셋 i32@8·높이 u32@20·바깥 위아래 여백 u16@32·34.
         // 캡션 있는 개체(바로 아래 수준 LIST_HEADER)는 뺀다(rhwp issue1949 한컴 PDF 115쪽: 캡션 단 그림 둘 뒤 줄이 그림 높이를 담지 않아도 그대로)
@@ -193,6 +197,7 @@ export function hwp5FlowTable(records: HwpRecord[], k: number, ce: number, depth
     })
     x = cellEnd - 1
   }
+  if (tooManyRows(rows, cells.length)) return null
   return {
     key: k, rows, cells, cellSplit: (tattr & 3) >= 2, repeatHeader: ((tattr >>> 2) & 1) === 1,
     // 바깥 여백은 부호 있는 16비트다. −1(0xFFFF)을 65535 로 읽으면 행마다 본문을 넘어 표가 행 수만큼 쪽을 차지했다(rhwp issue9817 근로복지지표 보고서 한컴 2020 PDF 332쪽을 942쪽으로)

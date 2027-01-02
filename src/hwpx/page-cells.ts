@@ -5,7 +5,7 @@
 
 import { buildPara } from "../render/para-model.js"
 import { bandBreaks, endsPageAt, type CellParaPage } from "../hwp-table-page.js"
-import { childElements, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText } from "./page-dom.js"
+import { childElements, linesegsOf, localName, numAttr, OBJECT_TAGS, paraText, tableRows } from "./page-dom.js"
 
 /** 칸 앞 줄의 vertpos·가로 위치·끝(vertpos + 줄 높이 + 간격. 간격 음수로 그 자리에서 끝난 빈 줄은 자리를 차지하지 않는다) */
 interface PrevSeg { v: number; h: number; end: number }
@@ -44,17 +44,7 @@ export function inlineObjectSlots(p: Element): { objs: Array<{ el: Element; pos:
   const objs: Array<{ el: Element; pos: number; rows: number }> = []
   const model = buildPara(p, (c, pos) => {
     if (!OBJECT_TAGS.has(localName(c)) || childElements(c).find(e => localName(e) === "pos")?.getAttribute("treatAsChar") !== "1") return
-    let rows = 0
-    if (localName(c) === "tbl") {
-      rows = numAttr(c, "rowCnt")
-      for (const tr of childElements(c)) if (localName(tr) === "tr") for (const tc of childElements(tr)) {
-        if (localName(tc) !== "tc") continue
-        const k = childElements(tc)
-        const a = k.find(e => localName(e) === "cellAddr"), sp = k.find(e => localName(e) === "cellSpan")
-        if (a) rows = Math.max(rows, numAttr(a, "rowAddr") + Math.max(1, sp ? numAttr(sp, "rowSpan") : 1))
-      }
-    }
-    objs.push({ el: c, pos, rows })
+    objs.push({ el: c, pos, rows: localName(c) === "tbl" ? tableRows(c) : 0 })
   })
   return { objs, starts: model.segs.map(s => s.textpos) }
 }

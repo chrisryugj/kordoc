@@ -17,6 +17,7 @@ import type { HwpRecord } from "./record.js"
 import { TAG_PARA_HEADER, TAG_PARA_TEXT, TAG_PARA_LINE_SEG, TAG_CTRL_HEADER, TAG_LIST_HEADER } from "./record.js"
 import { normalizeCtrlId } from "./body-ctrl.js"
 import { anchorLineSpills, applyLineMarks, bandBreaks, cacheMissesTable, endsPageAt, flowTableRows, grownTailSpills, deferTable, exceedsPaper, flowTop, followerNextPage, fullFloor, inGapAbove, mayCrossPage, paraFirstZero, markZeroShift, floatPastBody, movedWithLine, overlapFloor, pastBody, placeTable, stackFits, unsizedRowsMatter, zeroTextBreaks, resetRowPages, bodyHeight, type CellParaPage, type FlowTable, type TableSpot, type GapAbove } from "../hwp-table-page.js"
+import { tooManyRows } from "../hwp-table-lines.js"
 import { PageReflow, type ReflowSeg, type ReflowTable } from "../hwp-page-reflow.js"
 import { objectHeight, overrunTop, staleTop } from "../hwp-stale-cache.js"
 import { BlankTail, maxPage } from "../page-blank-tail.js"
@@ -206,7 +207,7 @@ function hwp5CellParaPages(
           if (cid === CTRL_ID_COLD && prevV > Number.NEGATIVE_INFINITY) hasCold = true
           else if (q.data.length >= 8 && OBJECT_CTRLS.has(cid) && (q.data.readUInt32LE(4) & 1) === 1) {
             hasInlineObj = true
-            let rows = 0
+            let rows = 0, cells = 0
             if (cid === CTRL_ID_TBL) {
               let te = y + 1
               while (te < pe && records[te].level > 3) te++
@@ -215,11 +216,12 @@ function hwp5CellParaPages(
               for (let z = nti >= 0 ? nti + 1 : y + 1; z < te; z++) {
                 const tr = records[z]
                 if (tr.level === 4 && tr.tagId === TAG_LIST_HEADER && tr.data.length >= 16) {
+                  cells++
                   rows = Math.max(rows, tr.data.readUInt16LE(10) + Math.max(1, tr.data.readUInt16LE(14)))
                 }
               }
             }
-            if (cid === CTRL_ID_TBL || cid === CTRL_ID_GSO) inlineObjs.push({ ctrlIdx: y, ord, rows })
+            if (cid === CTRL_ID_TBL || cid === CTRL_ID_GSO) inlineObjs.push({ ctrlIdx: y, ord, rows: tooManyRows(rows, cells) ? 0 : rows })
           }
         }
       }

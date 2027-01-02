@@ -14,7 +14,7 @@ import type { IRBlock, IRCell, IRTable, ParseWarning } from "./types.js"
 import { CELL_END_PAGES, CELL_PAGES, CELL_PARA_PAGES, HEADER_COPIES, PAGE_GUESSES } from "./table/layout-frames.js"
 import { splitPageTables } from "./pdf/table-pages.js"
 import { simulateWrap } from "./hwpx/text-metrics.js"
-import { cellLines, pagedResets, pagedSpanHeights, rowHeights, savedRowMax, syntheticCache, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
+import { cellLines, pagedResets, pagedSpanHeights, rowHeights, savedRowMax, syntheticCache, tooManyRows, type FlowCellInput, type FlowTable, type TableFlow } from "./hwp-table-lines.js"
 
 export { applyLineMarks, grownTailSpills, linePageMarks, paraFirstZero } from "./hwp-table-lines.js"
 export type { CellParaPage, FlowCellInput, FlowPara, FlowSeg, FlowTable, LineSrc, TableFlow } from "./hwp-table-lines.js"
@@ -155,6 +155,7 @@ export function endsPageAt(rowStart: number[] | undefined, rowEnd: number[] | un
  */
 export function resetRowPages(cells: Array<{ row: number; rowSpan: number; resets: number }>): { start: number[]; end: number[] } {
   const rows = cells.reduce((m, c) => Math.max(m, c.row + Math.max(1, c.rowSpan)), 0)
+  if (tooManyRows(rows, cells.length)) return { start: [], end: [] }
   const rowMax = new Array<number>(rows).fill(0)
   for (const c of cells) if (c.rowSpan <= 1) rowMax[c.row] = Math.max(rowMax[c.row], c.resets)
   const start: number[] = [], end: number[] = []

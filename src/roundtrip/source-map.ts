@@ -13,6 +13,9 @@ import { hwpEquationToLatex } from "../hwp5/equation.js"
 import { MATH_MARK } from "../math-span.js"
 import { DOMParser } from "../xml/dom.js"
 import { formButtonText, formFieldText } from "../hwpx/section-nodes.js"
+import { clampSpan } from "../hwpx/parser-shared.js"
+import { MAX_COLS, MAX_ROWS } from "../table/builder.js"
+import { tooManyRows } from "../hwp-table-lines.js"
 import { findChildByLocalName, MAX_XML_DEPTH } from "../shared/xml.js"
 import { firstIndex } from "../shared/first-index.js"
 
@@ -523,10 +526,8 @@ export function scanSectionXml(xml: string, sectionIndex: number, final = false)
       } else if (local === "cellSpan") {
         const cell = cellStack[cellStack.length - 1]
         if (cell && insideCurrentTable(stack, tableStack)) {
-          const cs = parseInt(getAttr(attrsRaw, "colSpan") || "1", 10)
-          const rs = parseInt(getAttr(attrsRaw, "rowSpan") || "1", 10)
-          cell.colSpan = isNaN(cs) || cs < 1 ? 1 : cs
-          cell.rowSpan = isNaN(rs) || rs < 1 ? 1 : rs
+          cell.colSpan = clampSpan(parseInt(getAttr(attrsRaw, "colSpan") || "1", 10) || 1, MAX_COLS)
+          cell.rowSpan = clampSpan(parseInt(getAttr(attrsRaw, "rowSpan") || "1", 10) || 1, MAX_ROWS)
           cell.spanTagRange = { start: m.index, end: m.index + full.length }
         }
       }
@@ -618,10 +619,8 @@ export function scanSectionXml(xml: string, sectionIndex: number, final = false)
           if (!isNaN(ra)) cell.rowAddr = ra
           cell.addrTagRange = { start: m.index, end: contentStart }
         } else {
-          const cs = parseInt(getAttr(attrsRaw, "colSpan") || "1", 10)
-          const rs = parseInt(getAttr(attrsRaw, "rowSpan") || "1", 10)
-          cell.colSpan = isNaN(cs) || cs < 1 ? 1 : cs
-          cell.rowSpan = isNaN(rs) || rs < 1 ? 1 : rs
+          cell.colSpan = clampSpan(parseInt(getAttr(attrsRaw, "colSpan") || "1", 10) || 1, MAX_COLS)
+          cell.rowSpan = clampSpan(parseInt(getAttr(attrsRaw, "rowSpan") || "1", 10) || 1, MAX_ROWS)
           cell.spanTagRange = { start: m.index, end: contentStart }
         }
       }
@@ -724,6 +723,9 @@ export function findElementEnd(xml: string, start: number): number {
 
 /** 표 마무리 — 앵커 좌표 맵 구축 (cellAddr 없으면 first-fit, builder.ts buildTable과 동일 규칙) */
 function finalizeTable(table: ScanTable): void {
+  // 깨진 행 주소(10억)는 적지 않은 것으로 본다: 채우기가 행 번호로 배열을 만든다
+  const cells = table.rows.flat()
+  for (const cell of cells) if (cell.rowAddr !== undefined && tooManyRows(cell.rowAddr, cells.length)) cell.rowAddr = undefined
   const hasAddr = table.rows.some(row => row.some(c => c.colAddr !== undefined && c.rowAddr !== undefined))
   if (hasAddr) {
     for (const row of table.rows) {
