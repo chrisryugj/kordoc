@@ -10,12 +10,12 @@
 import { scanSectionXml, findElementEnd, applySplices, buildParagraphSplices, markerRunSplices, paraTText, type ScanParagraph, type ScanTable, type SectionScan, type SpliceEdit } from "./source-map.js"
 import { minimalTextSplices, styledInline, styleParagraphRuns, alignToRaw, flagsPerChar, EMPH_SCRIPT, EMPH_BOLD, EMPH_ITALIC, EMPH_STRIKE, EMPH_UNDERLINE, type InsertStyle, textCharPrs } from "./inline-edit.js"
 import { isColorEmphasis, isRealStrikeShape } from "../hwpx/styles.js"
-import { summarize, alignUnits, type MdUnit } from "./markdown-units.js"
+import { summarize, type MdUnit } from "./markdown-units.js"
 import { markBreaks } from "../table/break-marks.js"
 import { QUOTE_RE } from "../shared/md-marks.js"
 import type { DiffResult, IRBlock, PatchSkip, PatchSkipCode } from "../types.js"
 import type { SkipWhy } from "./skip-why.js"
-import type { CellPlan } from "./cell-plan.js"
+import { alignLines, type CellPlan } from "./cell-plan.js"
 import { headClass, markPrinted, type CellHeads } from "./cell-heads.js"
 import { paraLines, paraPrefix, putBreaks } from "./line-break-edit.js"
 import { nameTable } from "../shared/name-table.js"
@@ -818,7 +818,7 @@ export function restructureCellLines(
     : heads
     ? heads.pairs
     : nonEmpty.length
-    ? alignUnits(olds.map(p => norm(p.text)), newLines.map(norm))
+    ? alignLines(olds.map(p => norm(p.text)), newLines.map(norm))
     : newLines.map((_, k) => (k === 0 ? [0, 0] : [null, k]) as [number | null, number | null])
   const out: SpliceEdit[] = []
   let first = Infinity, remaining = cellParas.length, lastOld: number | null = null

@@ -5,9 +5,10 @@
  * 상자의 "- 부제" 줄). 줄마다 기호를 떼어 문단 글과 맞대고, 새 줄에 쓴 기호는 같은 기호를 찍는 문단을 본떠 넣는다
  */
 
-import { alignUnits, noScriptTags, normForMatch, stripHeadMarker, summarize, unescapeItemHead, type AlignedPair } from "./markdown-units.js"
+import { noScriptTags, normForMatch, stripHeadMarker, summarize, unescapeItemHead, type AlignedPair } from "./markdown-units.js"
 import type { PatchSkip } from "../types.js"
 import { styledInline } from "./inline-edit.js"
+import { alignLines } from "./cell-plan.js"
 import { stripCellTokens } from "./table-patch.js"
 import { markerClass } from "./structure-edit.js"
 import { CELL_BR } from "../table/md-escape.js"
@@ -16,7 +17,7 @@ export interface CellHeads {
   /** 글 있는 칸 문단마다, 새 줄마다 문단 모양이 찍는 기호 ("" 는 없음) */
   olds: string[]
   news: string[]
-  /** 옛 줄과 새 줄의 짝 (alignUnits) */
+  /** 옛 줄과 새 줄의 짝 (alignLines) */
   pairs: AlignedPair[]
   /** 마크다운과 다르게 남는 기호가 있으면 알릴 말 */
   note?: string
@@ -78,7 +79,7 @@ export function headedCellEdit(irText: string, paras: string[], before: string, 
   const first = (line: string) => plain(line).split(" ", 1)[0]
   const known = new Set(olds.filter(Boolean).map(headClass))
   const key = (line: string) => { const t = first(line); return normForMatch(known.has(headClass(t)) ? plain(line).slice(t.length) : plain(line)) }
-  const pairs = newRows.length === oldRows.length ? newRows.map((_, i): AlignedPair => [i, i]) : alignUnits(oldRows.map(key), newRows.map(key))
+  const pairs = newRows.length === oldRows.length ? newRows.map((_, i): AlignedPair => [i, i]) : alignLines(oldRows.map(key), newRows.map(key))
 
   const heads: CellHeads = { olds, news: [], pairs }, rows: string[] = []
   let near = -0.5

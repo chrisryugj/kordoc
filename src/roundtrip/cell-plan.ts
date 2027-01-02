@@ -57,7 +57,7 @@ const between = <T>(rows: T[], key: (row: T) => string): T[][] =>
   rows.reduce<T[][]>((g, r) => { if (isObject(key(r))) g.push([]); else g[g.length - 1].push(r); return g }, [[]])
 
 /** 글 줄 짝: 같은 줄 사이에 남은 옛 줄과 새 줄은 차례대로 고침으로 짝짓는다 */
-function alignLines(olds: string[], news: string[]): AlignedPair[] {
+export function alignLines(olds: string[], news: string[]): AlignedPair[] {
   const out: AlignedPair[] = []
   let dels: number[] = [], adds: number[] = []
   const flush = () => {
