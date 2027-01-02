@@ -120,9 +120,15 @@ export function joinBoxLines(units: MdUnit[], pictures?: ReadonlySet<string>): M
 export const unquoteLine = (line: string): string => line.replace(QUOTE_RE, "").trim()
 /** 인용문으로 쓴 글 유닛인가 (뒤 줄은 표지 없이 이어 써도 인용문이다) */
 export const isQuoted = (u: MdUnit): boolean => u.kind === "text" && QUOTE_RE.test(u.lines[0] ?? "")
-/** 인용문 유닛을 줄마다 한 유닛으로 (본문 인용문은 줄마다 문단이다) */
-export const quoteRows = (units: MdUnit[]): MdUnit[] =>
-  units.flatMap(u => (isQuoted(u) ? u.raw.split("\n").map(unquoteLine).filter(Boolean).map(l => ({ ...u, raw: `> ${l}`, lines: [`> ${l}`] })) : [u]))
+/** 인용문 유닛을 줄마다 한 유닛으로 (본문 인용문은 줄마다 문단이다). 원본(orig)의 한 줄을 여러 줄로 꺾기만 한 것은 한 줄로 잇는다 */
+export const quoteRows = (units: MdUnit[], orig: MdUnit[] = []): MdUnit[] => {
+  const known = new Set(orig.filter(isQuoted).map(u => looseRaw(u.raw)))
+  return units.flatMap(u => {
+    if (!isQuoted(u)) return [u]
+    const lines = u.raw.split("\n").map(unquoteLine).filter(Boolean), whole = `> ${lines.join(" ")}`
+    return known.has(looseRaw(whole)) ? [{ ...u, raw: whole, lines: [whole] }] : lines.map(l => ({ ...u, raw: `> ${l}`, lines: [`> ${l}`] }))
+  })
+}
 
 /** 1칸·1열 표의 편집 줄 하나 → 칸 줄들. 이 표들은 칸 줄을 줄로 내지만 사용자는 <br> 로도 줄을 나눈다 */
 export const boxLines = (line: string): string[] => closeAtBreaks(line).split(CELL_BR).map(l => l.trim()).filter(Boolean)

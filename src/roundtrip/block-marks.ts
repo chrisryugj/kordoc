@@ -80,7 +80,7 @@ function continues(part: string, line: string, whole: string): boolean {
  * 앞줄에 이어지는 글이다.
  *
  * 한 칸 표·1열 표와 강제 줄바꿈 문단은 원본도 줄을 빈 줄 없이 내므로 그 줄 사이(와 바로 앞뒤에 더한 항목 줄)는 가르지 않는다. 어느 줄이 원본
- * 어느 블록의 것인지는 줄 정렬로 가린다. isBox 는 원본 단위가 그런 표인지 답한다
+ * 어느 블록의 것인지는 줄 정렬로 가린다. isBox 는 원본 단위가 그런 표(요약 상자 포함)인지 답한다
  */
 export function splitGluedBlocks(units: MdUnit[], orig: MdUnit[], isBox: (k: number) => boolean): MdUnit[] {
   const edited = cutFences(units)
@@ -100,6 +100,10 @@ export function splitGluedBlocks(units: MdUnit[], orig: MdUnit[], isBox: (k: num
   if (coarse) return edited
   const from = new Map<number, number>()
   for (const [i, j] of pairs) if (i !== null && j !== null) from.set(j, i)
+  /** 줄마다 그 줄이나 앞(뒤)에서 가장 가까운, 원본과 짝인 줄의 원본 단위 */
+  const before: number[] = [], after: number[] = []
+  for (let j = 0, k = -1; j < b.length; j++) before[j] = k = from.has(j) ? a[from.get(j)!].k : k
+  for (let j = b.length - 1, k = orig.length; j >= 0; j--) after[j] = k = from.has(j) ? a[from.get(j)!].k : k
 
   // 문단을 정한 폭으로 꺾어 쓴 편집본인가: 글은 원본 그대로인데 표지 없는 자리에서 줄이 바뀐 문단이 있다. 그런 편집본은 줄 첫머리의 부호가
   // 우연일 수 있어 원본 한 줄에서 나온 글인지 더 본다
@@ -128,31 +132,29 @@ export function splitGluedBlocks(units: MdUnit[], orig: MdUnit[], isBox: (k: num
     /** 줄마다 그 줄이나 뒤에서 가장 가까운 줄의 원본 단위 */
     const ahead = [...owner]
     for (let j = ahead.length - 2; j >= 0; j--) ahead[j] ??= ahead[j + 1]
+    /** 새로 쓴 줄이 놓인 자리: 앞뒤 줄의 원본 단위 사이에 남은 단위가 하나면 통째로 새로 쓴 그 단위, 아니면 뒤에 이어 쓴 단위 */
+    const seatAt = (j: number): number | undefined => (after[at + j] - before[at + j] === 2 ? before[at + j] + 1 : ahead[j])
 
-    let part = [u.lines[0]], cur = owner[0], sure = cur !== undefined && same(0)
+    let part = [u.lines[0]], cur = owner[0], seat = seatAt(0) ?? seatOf(k)
     const parts = [part]
     const splitAt = (j: number): boolean => {
       const line = u.lines[j], own = owner[j]
       if (cur !== undefined && cur === ahead[j]) return false
-      // 줄 여럿이 한 블록인 인용(요약 상자)에서는 표지 없이 이어 쓴 줄도 그 상자의 줄이다. 다른 원본 블록의 줄이면 가른다
-      const box = cur ?? (parts.length === 1 ? seatOf(k) : undefined)
-      const inBox = box !== undefined && hasLines(box) && isQuoted(orig[box]) && !(own !== undefined && own !== box && close(j))
-      if (isApart(part[0], part[part.length - 1], line, inBox)) return true
-      // 상자와 그 앞뒤 문단 사이의 빈 줄을 지운 편집: 두 줄 다 원본 그대로라 어느 블록의 것인지 안다
-      if (sure && own !== undefined && same(j) && (isBox(cur!) || isBox(own))) return true
-      if (inBox || !isItem(line)) return false
-      const near = close(j)
-      if (cur !== undefined ? !near && hasLines(cur) : near && hasLines(own!)) return false
+      // 줄 여럿을 담는 원본(상자·강제 줄바꿈 문단)의 자리에 쓴 줄은 통째로 새로 쓴 것도 그 원본의 줄이다
+      const near = close(j), block = cur ?? seat, other = near && block !== undefined && own !== block
+      const inside = block !== undefined && hasLines(block) && !other
+      // 인용 상자(요약 상자)에서는 표지 없이 이어 쓴 줄도 상자의 줄이다
+      if (isApart(part[0], part[part.length - 1], line, inside && isQuoted(orig[block]))) return true
+      // 상자와 그 앞뒤 문단 사이의 빈 줄을 지운 편집
+      if (other && (isBox(block) || isBox(own!))) return true
+      if (inside || !isItem(line)) return false
       if (!wrapped || cur !== undefined && near) return true
       const whole = cur ?? ahead[j] ?? pairOf(k)
       return whole === undefined || !continues(part.join(" "), line, orig[whole].raw)
     }
     for (let j = 1; j < u.lines.length; j++) {
-      if (splitAt(j)) { parts.push(part = [u.lines[j]]); cur = owner[j]; sure = cur !== undefined && same(j) }
-      else {
-        part.push(u.lines[j])
-        if (owner[j] !== undefined) { cur = owner[j]; sure = same(j) }
-      }
+      if (splitAt(j)) { parts.push(part = [u.lines[j]]); cur = owner[j]; seat = seatAt(j) }
+      else { part.push(u.lines[j]); cur = owner[j] ?? cur }
     }
     if (parts.length === 1) out.push(u)
     else parts.forEach((lines, i) => out.push(unitOf(lines, i > 0 || !!u.glued)))
@@ -180,11 +182,11 @@ export function applyMarked(orig: MdUnit, edited: MdUnit, skipped: PatchSkip[], 
   const restyled = literal ? null : restyle?.(edited) ?? null
   if (restyled !== null) return restyled
   if (orig.kind !== "text" || edited.kind !== "text" || literal) return apply(edited)
-  const level = (u: MdUnit): number => /^(#{1,6})\s/.exec(u.raw)?.[1].length ?? 0
+  const level = (u: MdUnit): number => /^(#{1,6})\s/.exec(unquote(u.raw))?.[1].length ?? 0
   const quoted = (u: MdUnit): boolean => u.lines.some(l => QUOTE_RE.test(l))
   const strip = (l: string): string => {
-    const text = quoted(orig) ? l : unquote(l)
-    return level(orig) ? text : text.replace(HEADING_RE, "")
+    const text = unquote(l)
+    return (quoted(orig) ? l.slice(0, l.length - text.length) : "") + (level(orig) ? text : text.replace(HEADING_RE, ""))
   }
   const lines = edited.lines.map(strip).filter(Boolean), raw = lines.join("\n")
   if (!raw || raw === edited.raw && level(orig) === level(edited) && quoted(orig) === quoted(edited)) return apply(edited)

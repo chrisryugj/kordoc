@@ -86,6 +86,26 @@ for (const format of FORMATS) {
       await check(format, column, m => m.replace("- 나 항목", "- 나 항목\n- 새 항목 줄"), [1, [], EDITED])
     })
 
+    it("글을 모두 새로 쓰며 줄 수를 바꾼 상자도 그 표에 남는다", async () => {
+      const rewrite = "- 도로를 넓힘\n- 나무를 심음\n- 창구를 늘림"
+      await check(format, `${HEAD}${BOX("- 첫째 항목", "- 둘째 항목")}\n\n뒤 문단 글`, m => m.replace("- 첫째 항목\n- 둘째 항목", rewrite), [1, [], EDITED])
+      await check(format, `${HEAD}${BOX("상자 안의 글")}\n\n뒤 문단 글`, m => m.replace("상자 안의 글", rewrite), [1, [], EDITED])
+      // 상자의 글이 아니라 뒤 문단의 글을 이어 쓴 줄이면 그 문단이다
+      await check(format, `${HEAD}${BOX("- 첫째 항목", "- 둘째 항목")}\n\n- 뒤 항목 글`, m => m.replace(/- 첫째 항목\n- 둘째 항목\n+/, "- 도로를 넓힘\n- 나무를 심음\n- 창구를 늘림\n"),
+        [1, [], `${HEAD}${rewrite}\n\n- 뒤 항목 글`])
+      await check(format, `${HEAD}${BOX("- 첫째 항목", "- 둘째 항목")}\n\n뒤 문단 글`, m => m.replace(/첫 문단 글\n\n- 첫째 항목\n- 둘째 항목/, `첫 문단 글\n${rewrite}`), [1, [], `${HEAD}${rewrite}\n\n뒤 문단 글`])
+    })
+
+    it("상자와 앞뒤 문단 사이의 빈 줄을 지우며 글도 고친 편집은 줄마다 제 블록의 글이다", async () => {
+      const doc = (front: string, box: string, back: string): string => `# 문서 제목\n\n${front}\n\n${box}\n\n${back}\n\n끝 문단`
+      const front = "주민 의견을 모아 정리한 글", back = "담당 부서에서 결과를 알린다", src = doc(front, BOX("상자 첫 줄", "상자 끝 줄"), back)
+      const lines = "상자 첫 줄\n상자 끝 줄"
+      await check(format, src, m => m.replace(`끝 줄\n\n${back}`, `끝 줄 고침\n${back}`), [1, [], doc(front, `${lines} 고침`, back)])
+      await check(format, src, m => m.replace(`끝 줄\n\n${back}`, `끝 줄\n${back}는 내용`), [1, [], doc(front, lines, `${back}는 내용`)])
+      await check(format, src, m => m.replace(`${front}\n\n`, `${front}과 사진\n`), [1, [], doc(`${front}과 사진`, lines, back)])
+      await check(format, src, m => m.replace("상자 첫 줄", "- 하나\n- 둘\n- 셋\n상자 첫 줄"), [1, [], EDITED])
+    })
+
     it("한 칸 표에 넣은 제목 줄은 글만 넣고 알린다", async () => {
       await check(format, `${HEAD}${BOX("상자 첫 줄", "상자 끝 줄")}\n\n뒤 문단 글`, m => m.replace("상자 첫 줄", "상자 첫 줄\n## 새 줄"),
         [1, ["STYLE_NOT_APPLIED"], `${HEAD}상자 첫 줄\n새 줄\n상자 끝 줄\n\n뒤 문단 글`])
@@ -177,6 +197,14 @@ describe("patch: 제목·인용 표지를 바꾼 편집", () => {
   it("HWPX: 인용 바로 뒤에 넣은 보통 문단은 인용이 아니다", async () => {
     await turn("hwpx", "> 인용한 글 하나", "> 인용한 글 하나\n\n새로 넣은 문단", 1, [])
     await turn("hwpx", "> 인용한 글 하나", "> 인용한 글 하나\n새로 넣은 문단", 1, [], "> 인용한 글 하나\n\n새로 넣은 문단")
+  })
+  it("HWPX: 인용 한 줄을 여러 줄로 꺾기만 한 편집은 문서를 바꾸지 않는다", async () => {
+    await turn("hwpx", "> 인용한 글 하나", "> 인용한 글\n> 하나", 0, [], KEPT)
+    await turn("hwpx", "> 인용한 글 하나", "> 인용한 글\n하나", 0, [], KEPT)
+  })
+  it("HWPX: 인용 안에 쓴 제목 표지도 글자로 넣지 않는다", async () => {
+    await turn("hwpx", "> 인용한 글 하나", "> ### 인용한 새 글 하나", 1, ["STYLE_NOT_APPLIED"], "> 인용한 새 글 하나")
+    await turn("hwpx", "> 인용한 글 하나", "> ## 인용한 새 글 하나", 1, [], "## 인용한 새 글 하나")
   })
   it("HWPX: 본뜰 인용이 없는 새 인용은 본문 모양으로 넣고 알린다", () =>
     middle("hwpx", "가운데 안내 글\n> 새 인용", [1, ["STYLE_NOT_APPLIED"], "가운데 안내 글\n\n새 인용"]))

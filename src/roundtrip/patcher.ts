@@ -187,7 +187,7 @@ export async function patchHwpx(
     k => origBlocks[origUnits[k].blockIdx].type === "table" || !!paraMap.get(origUnits[k].blockIdx)?.box)
   // 본문 인용문은 줄마다 문단이라 붙여 쓴 인용 줄도 줄마다 짝짓는다. 줄 여럿이 한 블록인 인용문(요약 상자 등)이 있는 문서는 그대로 둔다
   const quotes = origUnits.filter(isQuoted)
-  if (quotes.length && quotes.every(u => u.lines.length === 1 && !paraMap.get(u.blockIdx)?.box)) editedUnits = quoteRows(editedUnits)
+  if (quotes.length && quotes.every(u => u.lines.length === 1 && !paraMap.get(u.blockIdx)?.box)) editedUnits = quoteRows(editedUnits, quotes)
   const { pairs, coarse } = alignUnitsEx(origUnits.map(u => looseRaw(u.raw)), editedUnits.map(u => looseRaw(u.raw)))
   // 3b) 그림 경로만 바뀐 곳(#271): 편집 유닛은 원본 경로로 되돌리고 그림 데이터는 6) 앞에서 바꾼다
   const swaps = takeImageSwaps(pairs, origUnits, editedUnits)
