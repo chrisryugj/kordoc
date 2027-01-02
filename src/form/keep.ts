@@ -120,7 +120,7 @@ export const isStackedHead = (rows: Array<[string, string | undefined]>): boolea
   rows.length >= 2 && rows.every(([head, value]) => isLabelCell(head) && !!value?.trim() && !isLabelCell(value))
 
 /** 이름 끝의 한글 단위 괄호("(명)"·"(억 원)") */
-const UNIT_END_RE = /[(（]\s*(?:단위\s*[:：]\s*)?(?:[십백천만억조]*\s*원|명|개|건|회|대|부|점|가구|세대)\s*[)）]$/
+const UNIT_END_RE = /[(（]\s*(?:단위\s*[:：]\s*)?(?:(?:[십백천만억조]+\s*)?원|명|개|건|회|대|부|점|가구|세대)\s*[)）]$/
 
 /** 이름표와 옆 칸이 둘 다 단위 괄호로 끝나거나("소화기(개) | 단독경보형 감지기(개)") 둘 다 번호 항목명이면("㉝ 가산세 계 | ㉞ 기신고ㆍ결정ㆍ경정 세액") 열 머리가
  *  나란히 놓인 것이다. 옆 칸은 값 자리가 아니다 */

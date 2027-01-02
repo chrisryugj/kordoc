@@ -785,9 +785,9 @@ export function buildParagraphSplices(para: ScanParagraph, newText: string, xml?
     // 날짜 자리표시("     년   월 -     년   월")의 공백은 값이 들어갈 빈칸이지 들여쓰기가 아니다 — 복원하지 않는다(patch 와 같다, #151)
     if (orig && orig.trim() !== "" && !isDatePlaceholder(orig.trim())) {
       const lead = orig.match(/^\s*/)![0]
-      const trail = orig.match(/\s*$/)![0]
+      const trail = orig.slice(orig.trimEnd().length)
       if ((lead || trail) && newText.trim() !== "") {
-        newText = lead + newText.replace(/^\s+|\s+$/g, "") + trail
+        newText = lead + newText.trim() + trail
       }
     }
   }

@@ -71,12 +71,14 @@ export function isItemHead(text: string): boolean {
  *  괄호 안내뿐인 빈칸("(은행명)      (계좌번호)"), 문서번호("인사과-34438") */
 export const VALUE_PLACE_RE = /[~∼～]\s*[년월일]?$|[,，]$|^(?:[(（][^()（）]*[)）]\s*){2,}$|[가-힣]-\d{2,}$/
 
+/** 이름 끝의 각주 번호·주석 표시("등록기준지²") */
+export const TAIL_MARKS_RE = /(?<![¹²³⁴⁵⁶⁷⁸⁹⁰*※])[¹²³⁴⁵⁶⁷⁸⁹⁰*※]+$/
 
 /** 라벨처럼 보이는 셀인지 판별 */
 export function isLabelCell(text: string): boolean {
   // 각주 번호/특수문자 제거 후 판별 (예: "등록기준지²" → "등록기준지")
   // 서식 항목 번호("③ 국 적"·"①성명")도 걷는다
-  const trimmed = text.trim().replace(/[¹²³⁴⁵⁶⁷⁸⁹⁰*※]+$/g, "").replace(LEADING_ITEM_NO_RE, "").trim()
+  const trimmed = text.trim().replace(TAIL_MARKS_RE, "").replace(LEADING_ITEM_NO_RE, "").trim()
   if (!trimmed || trimmed.length > 30) return false
   if (VALUE_PLACE_RE.test(trimmed) || isBlankOnly(trimmed)) return false // "(전화번호:    )" 칸은 이름표가 아니라 그 이름의 값 자리다
   // 키워드 매칭
@@ -108,7 +110,7 @@ export function isLabelCell(text: string): boolean {
 }
 
 /** 이름 끝의 단위 괄호("(㎡)"·"(m2)"·"(kg)"·"(%)"·"(㎥/일)"): 로마자·단위 기호가 든 8자 이하. 한글 단위("(원)"·"(명)")는 isLabelCell 이 이미 받는다 */
-const UNIT_PAREN_RE = /\s*[(（]\s*(?=[^)）]*[A-Za-z%‰°ℓ℃\u3380-\u33DF])[A-Za-z0-9%‰°ℓ℃²³\u3380-\u33DF/·.]{1,8}\s*[)）]$/
+const UNIT_PAREN_RE = /[(（]\s*(?=[^)）]{0,7}[A-Za-z%‰°ℓ℃\u3380-\u33DF])[A-Za-z0-9%‰°ℓ℃²³\u3380-\u33DF/·.]{1,8}\s*[)）]$/
 /** 첨자 태그와 원문 글자 태그 꼴("m<sup>2</sup>"·"m\<sup>2\</sup>") */
 const SCRIPT_TAG_RE = /\\?<\/?su[pb]>/g
 /** 숫자뿐인 칸(통계표 칸의 "△3.2"·"12.5%"·"-" 포함). 단위 글자가 붙은 수량("7,000,000원")은 아니다 */
@@ -205,16 +207,16 @@ export function isBlankValue(text: string): boolean {
 }
 
 /** 고르기 항목 줄("□ 예 □ 아니오"·"[ ] 책임 [ ] 참여"·"○ 있음 ○ 없음"): 표지마다 뒤에 항목 이름이 붙는다 */
-const CHOICE_LINE_RE = /^\s*(?:(?:[□☐○◯☑]|\[\s*√?\s*\])\s*[^□☐○◯[\]☑■●✓✔]+?\s*)+$/
+const CHOICE_LINE_RE = /^\s*(?:(?:[□☐○◯☑]|\[\s*(?:√\s*)?\])[^□☐○◯[\]☑■●✓✔]+)+$/
 /** 표지가 항목 이름 뒤에 오는 줄("제조소[ ]"·"자택[ ]"·"해당 □"): 하나뿐이어도 고르기 칸이다. 넓은 대괄호 빈칸("성명 [        ]")은 글을 적는 자리고,
  *  네모가 이어지면("우편번호 □□□-□□□") 숫자를 적는 자리다 */
 const CHOICE_TAIL_RE = /^(?:[^[\]□☐☑■]+(?:\[\s{0,2}(?:√\s?)?\]|[□☐☑](?![-\s]*□)))+\s*$/
-const CHOICE_MARK_RE = /[□☐○◯☑]|\[\s*√?\s*\]/g
+const CHOICE_MARK_RE = /[□☐○◯☑]|\[\s*(?:√\s*)?\]/g
 /** 한 줄에 네모 표지가 둘 이상("성별" 아래 "[ ] 남 [ ] 여"·"([ ]해당함, [ ]해당 없음)"·"□ 국비 □ 시비 ■ 구비"): 앞뒤에 다른 글이 있어도 고르기 칸이다.
  *  줄마다 하나뿐이면 글머리("□ 접수기간 : …"), 동그라미는 가린 글자("○○○")일 수 있어 세지 않는다. 숫자 네모칸("□□□-□□")은 표지 사이에 글자가 없다 */
-const CHOICE_PAIR_RE = /(?:[□☐☑■]|\[\s*√?\s*\])(?=[^□☐☑■[\]]*[가-힣A-Za-z])[^□☐☑■[\]]{1,30}(?:[□☐☑■]|\[\s*√?\s*\])/
+const CHOICE_PAIR_RE = /(?:[□☐☑■]|\[\s*(?:√\s*)?\])(?=[^□☐☑■[\]]*[가-힣A-Za-z])[^□☐☑■[\]]{1,30}(?:[□☐☑■]|\[\s*(?:√\s*)?\])/
 /** 확인란 글자(☐·☑)나 대괄호 빈칸과 항목 이름으로 시작하는 칸은 하나뿐이어도 고르기 칸이다("☐ 완료 (예: 홍보물 배부)"·"[ ] 혈당측정검사지"). 글머리로 쓰는 네모는 □ 다 */
-const CHECKBOX_LINE_RE = /^\s*(?:[☐☑]|\[\s*√?\s*\])\s*[^\s☐☑[\]]/
+const CHECKBOX_LINE_RE = /^\s*(?:[☐☑]|\[\s*(?:√\s*)?\])\s*[^\s☐☑[\]]/
 
 /** 고르기 칸인가: 고르기 표지 둘 이상과 항목 이름뿐이거나, 한 줄에 네모 표지가 둘 이상이거나, 확인란 글자와 항목 이름으로 시작 */
 export function isChoiceText(raw: string): boolean {
@@ -792,7 +794,7 @@ const LABEL_TYPE_RULES: Array<[RegExp, FormFieldType]> = [
 
 /** 필드 타입 추론 — 기존 값의 패턴 우선, 없으면 라벨 키워드 */
 export function inferFieldType(label: string, value: string): FormFieldType {
-  if (/[□☑✓✔]|\[\s*[VvXx✓✔√]?\s*\]/.test(value) || /[□☑✓✔]|\[\s*[VvXx✓✔√]?\s*\]/.test(label)) return "checkbox" // 인쇄된 "[ ]" 도 네모 칸 (#263)
+  if ([value, label].some(t => /[□☑✓✔]|\[\s*(?:[VvXx✓✔√]\s*)?\]/.test(t))) return "checkbox" // 인쇄된 "[ ]" 도 네모 칸 (#263)
 
   const v = value.trim()
   if (v) {

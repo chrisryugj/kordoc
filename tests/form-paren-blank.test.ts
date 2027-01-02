@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { fillHwpx, fillWithUniqueGuard, extractFormSchema } from "../src/index.js"
 import { blocksOf, fill, form, one, sectionOf, table, td } from "./helpers/form-fill.js"
+import { assertGrowth, elapsed } from "./time-budget.js"
 
 /** 신청서 한 벌: 행 머리 옆 넓은 칸에 이름표만 인쇄된 서식 */
 const applicant = (address: string): string => table(
@@ -168,5 +169,13 @@ describe("괄호 빈칸", () => {
     assert.deepEqual((await fillWithUniqueGuard({ 주소: "가", 전화번호: "나" }, (v, blocked) => fillHwpx(src, v, blocked))).rejected, [])
     const both = await fill(src, { 주소: ["가", "나"], 전화번호: ["1", "2"] })
     assert.deepEqual(both.at, ["18,6 주소 나 (전화번호 2)", "6,4 주소 가 (전화번호 : 1)"])
+  })
+
+  it("괄호 빈칸이 많은 칸도 시간이 개수에 비례한다", async () => {
+    const time = async (n: number) => {
+      const doc = await form(table(td("주소" + "(전화번호 : )".repeat(n) + "(가 나".repeat(n)) + td(""), td("비고") + td("")))
+      return elapsed(() => fillHwpx(doc, { 전화번호: "1", 주소: "2" }))
+    }
+    await assertGrowth(await time(2000), await time(16000), a => Math.max(a, 20) * 20)
   })
 })

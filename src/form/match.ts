@@ -1,6 +1,6 @@
 /** 양식 필드 매칭 공용 유틸 — filler.ts, filler-hwpx.ts에서 공유 */
 
-import { isLabelVariant, LABEL_KEYWORDS, VALUE_PLACE_RE, readableLabel, isBlankValue, isChoiceText, isDatePlaceholder, isLabelCell, isItemHead, isNameSubLabel, endsWithLabelKeyword, withoutItemNo } from "./recognize.js"
+import { isLabelVariant, LABEL_KEYWORDS, VALUE_PLACE_RE, TAIL_MARKS_RE, readableLabel, isBlankValue, isChoiceText, isDatePlaceholder, isLabelCell, isItemHead, isNameSubLabel, endsWithLabelKeyword, withoutItemNo } from "./recognize.js"
 import type { FormField } from "../types.js"
 import { KordocError } from "../utils.js"
 import { parenBlanks, withoutParenBlanks, isBlankOnly, beforeBlank, textWidth } from "./paren-blank.js"
@@ -263,7 +263,7 @@ export class ValueCursor {
 }
 
 /** 어노테이션 빈칸 "(한자： )"·"(전화번호:  )": 라벨처럼 보여도 값을 받는 자리 */
-export const ANNOTATION_BLANK_RE = /[(（][^)）]*[:：]\s*[)）]/
+export const ANNOTATION_BLANK_RE = /(?:^|[)）])[^(（)）]*[(（][^)）]*[:：]\s*[)）]/
 
 /** 남의 라벨 칸(값으로 덮으면 안 되는 칸): 날짜 자리표시가 아닌 키워드 라벨·다른 입력 키의 라벨("허가일자"·"전 공")·①번호 라벨("① 지번").
  *  두 채우기 경로(filler-hwpx·filler)가 같은 규칙을 쓴다 */
@@ -353,7 +353,7 @@ export function normalizeLabel(label: string): string {
 /** 칸 이름 끝의 괄호 설명을 뗀 정규화 이름 (「성명(법인명 또는 사업자명)」 → 「성명」). 괄호 설명이 없거나 떼면 비면 undefined */
 export function labelBase(raw: string): string | undefined {
   const stripped = raw.replace(/<\/?su[bp]>/g, "").trim().replace(/[:：]\s*$/, "")
-  const m = /^(.+?)\s*[(（][^()（）]*[)）]$/s.exec(stripped)
+  const m = /^(.+)[(（][^()（）]*[)）]$/s.exec(stripped)
   if (!m) return undefined
   const base = normalizeLabel(m[1])
   return base && base !== normalizeLabel(stripped) ? base : undefined
@@ -424,7 +424,7 @@ export function findMatchingKey(
  * "(한자：)" 같은 어노테이션이면 false → 채울 수 있음.
  */
 export function isKeywordLabel(text: string): boolean {
-  const trimmed = text.trim().replace(/[¹²³⁴⁵⁶⁷⁸⁹⁰*※]+$/g, "").trim()
+  const trimmed = text.trim().replace(TAIL_MARKS_RE, "").trim()
   if (!trimmed || trimmed.length > 15 || VALUE_PLACE_RE.test(trimmed) || isBlankOnly(trimmed)) return false
   if (DATE_NAME_RE.test(trimmed)) return true
   for (const kw of LABEL_KEYWORDS) {
@@ -457,7 +457,7 @@ export function fillInCellPatterns(
   const edits: Array<{ start: number; end: number; replacement: string }> = []
 
   // 1) 괄호 빈칸: keyword(\s+)suffix → keyword(value)suffix
-  for (const m of cellText.matchAll(/([가-힣A-Za-z]+)\(\s{1,}\)([가-힣A-Za-z]*)/g)) {
+  for (const m of cellText.matchAll(/(?<![가-힣A-Za-z])([가-힣A-Za-z]+)\(\s{1,}\)([가-힣A-Za-z]*)/g)) {
     const [whole, prefix, suffix] = m
     const label = prefix + suffix  // "일반" + "통" = "일반통"
     const normalizedLabel = normalizeLabel(label)
@@ -484,7 +484,7 @@ export function fillInCellPatterns(
     const [, box, script, , keyword] = m
     // 항목 이름은 다음 표지·줄 끝·괄호 설명 앞까지("신규 등록"), 끝의 구분 부호("남 / "·"동의합니다.")는 뺀다. "[ ]" 는 첫 낱말만으로
     // 맞추지 않는다: 종류가 갈리는 법령 서식의 "[ ] 변경 신고 [ ] 변경 허가" 에서 키 "변경" 이 둘 다 고르게 된다
-    const item = cellText.slice(m.index + box.length + script.length).match(/^[^\n□☐☑■○◯●✓✔√<([（［:：,]+/)?.[0].replace(/[\s./ㆍ・･\-]+$/, "") ?? keyword
+    const item = cellText.slice(m.index + box.length + script.length).match(/^[^\n□☐☑■○◯●✓✔√<([（［:：,]+/)?.[0].replace(/(?<![\s./ㆍ・･\-])[\s./ㆍ・･\-]+$/, "") ?? keyword
     const matchKey = [item, ...(box[0] === "[" ? [] : [keyword])].map(normalizeLabel).find(k => values.available(k))
     if (matchKey === undefined) continue
 
@@ -533,7 +533,7 @@ export interface InlineSegment {
 const BRACKET_PAIR: Record<string, string> = { "[": "]", "【": "】", "〔": "〕", "(": ")", "（": "）" }
 /** 주소 칸 이름 · 쉼표 뒤 주소 이어짐(동·호·층·번지, 건물 이름 뒤 동·호) */
 const ADDRESS_LABEL_RE = /주\s*소|소재지|거주지/
-const ADDRESS_CONT_RE = /^\s*(?:[가-힣A-Za-z]{0,12}\s*)?\d+\s*(?:동|호|층|번지|호실)(?![가-힣])/
+const ADDRESS_CONT_RE = /^\s*(?:[가-힣A-Za-z]{1,12}\s*)?\d+\s*(?:동|호|층|번지|호실)(?![가-힣])/
 /** 천 단위로 끊어 쓴 수("1,000,000"). 앞뒤에 숫자가 더 이어지는 나열("1,2,3"·"101,102,1103")은 아니다 */
 const THOUSANDS_RE = /(?<![\d,])\d{1,3}(?:,\d{3})+(?!\d|,\d)/g
 /** 앞 어절은 여덟 칸까지 띄운 것도 본다("경정  내역 :"·"압류자   소속 :", 읽은 글에서는 한 칸으로 준다). 이름표 바로 뒤 첨자 주석("신청인<sup>1)</sup>:")은 이름표 밖이다. 종전엔 쌍점 앞이 글자가 아니라 이름표로 못 읽었다 */
