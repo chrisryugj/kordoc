@@ -229,22 +229,23 @@ export function getChildElements(parent: Element | Document, localName: string):
 }
 
 /**
- * 하이퍼링크·단순 필드(w:fldSimple) 안의 실행(w:r)을 문서 순서로 — 본문 문단과 같은 규칙으로 고른다.
+ * 하이퍼링크·단순 필드(w:fldSimple) 안의 실행(w:r)과 수식(m:oMath·m:oMathPara)을 문서 순서로: 본문 문단과 같은 규칙으로 고른다.
  * w:del·w:moveFrom(변경 추적으로 지운 글·옮기기 전 자리)과 mc:Fallback(mc:Choice 의 사본)은 건너뛰고, 실행 안으로는
- * 내려가지 않는다(윗주 w:ruby 의 rt·rubyBase 실행은 extractRun 이 맡는다). findElements 로 모두 모으면 이 글들이 링크 글에 섞였다
+ * 내려가지 않는다(윗주 w:ruby 의 rt·rubyBase 실행은 extractRun 이 맡는다). findElements 로 모두 모으면 이 글들이 링크 글에 섞였다.
+ * 수식 안으로도 내려가지 않는다: 수식의 실행(m:r)도 이름이 r 이라 수식 글자가 링크 글에 그대로 섞였다
  */
-export function inlineRuns(parent: Element): Element[] {
-  const runs: Element[] = []
+export function inlineItems(parent: Element): Element[] {
+  const items: Element[] = []
   // 재귀 대신 스택으로(차례는 같다): 하이퍼링크 5,000겹 문단이 호출 스택을 넘겨 문서 전체가 실패했다
   const stack: Array<{ list: Element[]; i: number }> = [{ list: effectiveChildElements(parent), i: 0 }]
   while (stack.length) {
     const top = stack[stack.length - 1]
     if (top.i >= top.list.length) { stack.pop(); continue }
     const el = top.list[top.i++]
-    if (matchesLocal(el, "r")) runs.push(el)
+    if (matchesLocal(el, "r") || matchesLocal(el, "oMath") || matchesLocal(el, "oMathPara")) items.push(el)
     else if (!matchesLocal(el, "Fallback")) stack.push({ list: effectiveChildElements(el), i: 0 })
   }
-  return runs
+  return items
 }
 
 /** 재귀적으로 localName 매칭(getElementsByTagName 대안). skipFallback 이면 mc:Fallback(mc:Choice 의 사본) 아래로 내려가지 않는다 */
