@@ -40,6 +40,13 @@ describe("서울 보고서 계열 — 표지", () => {
     assert.equal(coverOrgName("주택실·미래공간기획관"), "주택실·미래공간기획관")
   })
 
+  it("날짜를 주지 않은 표지는 이달을 적고 마침표는 하나다 (종전 2027. 1..)", async () => {
+    for (const preset of ["보고서", "계획서", "서울방침"]) {
+      const { sec } = await gen(preset, { cover: true })
+      assert.deepEqual(sec.match(/(?<=>)\d{4}\. \d{1,2}\.[^<]*(?=<)/g)?.map((t) => t.replace(/\d+/g, "0")), ["0. 0."], preset)
+    }
+  })
+
   it("표지 쪽에는 쪽번호를 찍지 않는다", async () => {
     const { sec } = await gen("보고서", { cover: { date: "2026. 11.", org: "경제실" } })
     const first = sec.slice(0, sec.indexOf("</hp:p>"))

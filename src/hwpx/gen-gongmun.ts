@@ -217,7 +217,7 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
   } else if (isReport) {
     if (g.cover) {
       const cover = buildReportCover({
-        title: docTitle, date: g.cover.date ?? formatGaejosikDate(new Date()).replace(/\s\d+\.$/, "."), org: g.cover.org || undefined,
+        title: docTitle, date: g.cover.date ?? formatGaejosikDate(new Date()).replace(/\s\d+\.$/, ""), org: g.cover.org || undefined,
         dept: g.cover.dept, docInfo: g.docInfo ?? undefined, approval: g.approval ?? undefined,
         bodyH: (page?.heightHU ?? 84188) - mmToHwpunit(g.margins.top) - mmToHwpunit(g.margins.bottom) - 2 * g.headerFooter,
       }, frame)
