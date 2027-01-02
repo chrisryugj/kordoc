@@ -24,7 +24,7 @@
 import JSZip from "jszip"
 import { isLabelCell, isChoiceText, readableText, isColumnHeaderRow, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, isItemHead, isUnitLabelBeside, singleColumnHeads, isInCellLabelRow, inCellLabel, joinLines } from "./recognize.js"
 import { processChartRows } from "./process-chart.js"
-import { bodyEnd, canFillInLabel, isBesideName, isGivenName, isGroupName, isTallHead, isDivider, isEndLead, isHangulSlot, isHangulValue, isHeadOverSlot, nameBlockCells, nameLine, keepReason, isBlankBelow, isBlankSlot, isGroupHeadBelow, isStackedHead, isPairOverBody, notUnderHead, isHeadPair, rowShapes, BlankPicker, settleKept, type Kept } from "./keep.js"
+import { bodyEnd, canFillInLabel, isBesideName, isGivenName, isGroupName, isTallHead, isDivider, isEndLead, isHangulSlot, isHangulValue, isHeadOverSlot, nameBlockCells, nameLine, keepReason, isBlankBelow, isBlankSlot, isGroupHeadBelow, isStackedHead, isPairOverBody, notUnderHead, isHeadPair, rowShapes, BlankPicker, settleKept, noteReplaced, type Kept } from "./keep.js"
 import { fillClickHereInXml } from "./click-here.js"
 import { KordocError, precheckZipSize } from "../utils.js"
 import { normalizeLabel, labelNames, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel as isForeignLabelCell, isExplainedLabel, isOthersSign, isPrintedName, isNextSigner, ANNOTATION_BLANK_RE, ANNOTATION_ONLY_RE, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, besideBlankSlot, inCellSlot, numberSlot, bareNumber, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillValue , type FillInput, type Overwrite, type PatternFilled } from "./match.js"
@@ -366,7 +366,7 @@ export async function fillHwpx(
         l0.matchKeys.push(record.key!)
         for (let k = 1; k < cell.paragraphs.length && !above; k++) led(cell.paragraphs[k]).fullText = ""
       }
-      filled.push(record)
+      filled.push(noteReplaced(record, slot ? [text.slice(slot.start, slot.end)] : own.map(matchText)))
     }
 
     // 표마다 한 번만 구하는 것. 칸마다 표를 다시 훑으면 칸 수의 제곱이다: 6만 칸 명부 표 하나에 10초
@@ -465,7 +465,7 @@ export async function fillHwpx(
       l.matchKeys.push(key)
       matchedLabels.add(key)
       markFirst(key, current)
-      filled.push({ label: name!, value, row: rowIdx, col: colIdx, key, target })
+      filled.push(noteReplaced({ label: name!, value, row: rowIdx, col: colIdx, key, target }, [current]))
     }
     // ── 전략 1 + 2: 표 단위 인터리브 (v3.0 DOM 버전과 동일 순서) ──
     for (const table of allTables) {
@@ -828,6 +828,7 @@ export async function fillHwpx(
       if (existing?.fullText !== undefined) continue
       const tagged = scripted(para)
       const text = tagged?.text ?? matchText(para)
+      const shown = tagged ? matchText(para) : text // 첨자 표지가 없는 글
       const toRaw = (i: number): number => (tagged ? tagged.raw(i) : i)
       const sign = existing?.ranges.length ? undefined : signSlot(matchText(para))
       if (sign) { fillSignLine(para, matchText(para), sign); continue }
@@ -877,7 +878,7 @@ export async function fillHwpx(
         matchedLabels.add(matchKey)
         l.filledIdx.push(filled.length)
         l.matchKeys.push(matchKey)
-        filled.push({ label: matched.label.trim(), value: newValue, row: -1, col: -1, key: matchKey, ...(at ? { target: at } : {}) })
+        filled.push(noteReplaced({ label: matched.label.trim(), value: newValue, row: -1, col: -1, key: matchKey, ...(at ? { target: at } : {}) }, [shown.slice(toRaw(seg.valueStart), toRaw(ve))]))
       }
     }
 

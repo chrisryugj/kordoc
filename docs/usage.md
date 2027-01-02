@@ -177,12 +177,14 @@ writeFileSync("신청서_작성완료.hwpx", Buffer.from(filled.output as ArrayB
 - 2단 머리 표(`기 간`·`근 무 처` 세로 병합 + `담당업무` 아래 `분야`·`내용`)는 네 열 모두 아래 데이터 행에 채웁니다.
 - `filled[].target` 은 값을 쓴 칸입니다 — `{ table, row, col }`: `--keep-layout-tables --keep-empty-cols` 추출의 표 번호(문서 순서, 중첩표 포함 0부터)와
   그 표의 격자 행·열. 표 밖 본문·누름틀 채움에는 없습니다.
+- `filled[].replaced` 는 값으로 바꾸기 전에 그 자리에 있던 글입니다. 빈 자리나 `○○○` 같은 본보기 글자에 적었을 때, 누름틀이나 `{{변수}}` 를 채웠을 때는 없습니다. 이름으로 알아보지 못한 옆 칸 이름을
+  덮었는지 이것으로 봅니다. CLI 와 MCP `fill_form` 은 이런 자리를 한 줄로 알립니다.
 
 ```bash
 # 채우기 전에 키·배열 번호별로 값이 들어갈 칸을 확인 (파일을 쓰지 않음)
 npx kordoc fill 서식.hwpx -j fields.json --dry-run
 # → { "targets": [{ "key": "대표자", "index": 1, "value": "…", "target": { "table": 2, "row": 0, "col": 3 } }, …], "unmatched": [] }
-#   같은 칸을 나중 키가 다시 쓰면 그 항목에 "overwrittenBy": "<키>"
+#   같은 칸을 나중 키가 다시 쓰면 그 항목에 "overwrittenBy": "<키>", 이미 글이 있던 칸이면 "replaced": "<있던 글>"
 ```
 
 ### 내장 표준 기안문 서식 + 누름틀 채우기

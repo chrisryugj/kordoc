@@ -1035,6 +1035,8 @@ export interface FormField {
    *  여러 곳에 같은 이름이 있어도 "모호"가 아니다 — 모호 라벨 거부 집계에서 제외된다.
    *  (머리말·본문에 같은 이름의 누름틀을 두는 서식이 실제로 있다) */
   source?: "clickhere"
+  /** 채우기 결과 전용: 값으로 바꾸기 전에 그 자리에 있던 글. 빈 자리와 "○○○" 같은 본보기 글자에 적었으면 없다. 이름으로 알아보지 못한 옆 칸 이름을 덮었는지 이것으로 본다 */
+  replaced?: string
 }
 
 export interface FormResult {

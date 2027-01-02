@@ -90,6 +90,7 @@ export function registerDocCommands(program: Command): void {
           readBuiltinTemplate,
         } = await import("../index.js")
         const { fillPlan } = await import("../form/match.js")
+        const { replacedNote } = await import("../form/keep.js")
         const { fillBlocks, listFormFields } = await import("../form/fill-blocks.js")
         // 루트 커맨드의 동명 옵션(-o/--output·--format·--silent)이 서브커맨드 뒤에서도 루트로 흡수되는 commander 동작 보완
         const rootOpts = program.opts()
@@ -171,7 +172,7 @@ export function registerDocCommands(program: Command): void {
             writeResult(out, Buffer.from(result.buffer))
             if (result.filled.length === 0) empty++
             for (const u of result.unmatched) lost.add(u)
-            for (const w of result.warnings ?? []) notes.add(w)
+            for (const w of [...result.warnings ?? [], ...replacedNote(result.filled, opts.mask)]) notes.add(w)
           })
           if (opts.silent) return
           process.stderr.write(`[kordoc] 명단 ${roster.rows.length}줄 → ${dir} 에 HWPX ${roster.rows.length}개${empty ? ` (한 칸도 못 채운 줄 ${empty}개)` : ""}\n`)
@@ -320,7 +321,7 @@ export function registerDocCommands(program: Command): void {
               if (hwpxResult.unmatched.length > 0) {
                 process.stderr.write(`[kordoc] ⚠️ 매칭 실패: ${hwpxResult.unmatched.join(", ")}\n`)
               }
-              for (const w of [...convertWarnings, ...hwpxResult.warnings ?? []]) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
+              for (const w of [...convertWarnings, ...hwpxResult.warnings ?? [], ...replacedNote(hwpxResult.filled, opts.mask)]) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
             }
             if (opts.output) {
               mkdirSync(dirname(resolve(opts.output)), { recursive: true })
@@ -358,7 +359,7 @@ export function registerDocCommands(program: Command): void {
           if (fillResult.unmatched.length > 0) {
             process.stderr.write(`[kordoc] ⚠️ 매칭 실패: ${fillResult.unmatched.join(", ")}\n`)
           }
-          for (const w of fillResult.warnings ?? []) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
+          for (const w of [...fillResult.warnings ?? [], ...replacedNote(fillResult.filled, opts.mask)]) process.stderr.write(`[kordoc] ⚠️ ${w}\n`)
         }
 
         const markdown = blocksToMarkdown(fillResult.blocks)

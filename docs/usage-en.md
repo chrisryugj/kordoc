@@ -173,12 +173,14 @@ writeFileSync("application_filled.hwpx", Buffer.from(filled.output as ArrayBuffe
 - Two-row headers (vertically merged `기 간` and `근 무 처`, plus `분야` and `내용` under `담당업무`) fill all four columns in the data rows below.
 - `filled[].target` is the cell the value was written to — `{ table, row, col }`: the table ordinal in the `--keep-layout-tables --keep-empty-cols`
   extraction (document order, nested tables included, from 0) and the grid row and column in that table. Body text and click-here fields have none.
+- `filled[].replaced` is the text that was there before the value was written. It is absent when the place was blank or held only a sample such as `○○○`, and for click-here fields and `{{variables}}`.
+  Use it to see whether a neighbouring label was overwritten. The CLI and MCP `fill_form` report such places in one line.
 
 ```bash
 # See which cell each key and array index will go to before filling (writes nothing)
 npx kordoc fill form.hwpx -j fields.json --dry-run
 # → { "targets": [{ "key": "대표자", "index": 1, "value": "…", "target": { "table": 2, "row": 0, "col": 3 } }, …], "unmatched": [] }
-#   an entry gets "overwrittenBy": "<key>" when a later key writes the same cell again
+#   an entry gets "overwrittenBy": "<key>" when a later key writes the same cell again, and "replaced": "<old text>" when the cell already had text
 ```
 
 ### Built-in standard draft templates + click-here fields

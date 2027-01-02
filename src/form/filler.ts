@@ -4,7 +4,7 @@ import type { IRBlock, IRCell, IRTable, FormField } from "../types.js"
 import { isLabelCell, isChoiceText, isSubLabelBeside, isNameSubLabel, isDatePlaceholder, columnHeaderMap, isUnitLabelBeside, singleColumnHeads, isInCellLabelRow, inCellLabel, gridTexts, coveredGrid, joinedText, IMAGE_ONLY_RE } from "./recognize.js"
 import { processChartMap } from "./process-chart.js"
 import { cellTextBlocks, setBlockText, writeCellBlocks } from "./ir-text.js"
-import { bodyEnd, canFillInLabel, isBesideName, isGivenName, isGroupName, isTallHead, isDivider, isEndLead, isHangulSlot, isHangulValue, isHeadOverSlot, nameLine, keepReason, isBlankBelow, isBlankSlot, isGroupHeadBelow, isStackedHead, isPairOverBody, notUnderHead, isHeadPair, rowShapes, BlankPicker, settleKept, type Kept, type Placed } from "./keep.js"
+import { bodyEnd, canFillInLabel, isBesideName, isGivenName, isGroupName, isTallHead, isDivider, isEndLead, isHangulSlot, isHangulValue, isHeadOverSlot, nameLine, keepReason, isBlankBelow, isBlankSlot, isGroupHeadBelow, isStackedHead, isPairOverBody, notUnderHead, isHeadPair, rowShapes, BlankPicker, settleKept, noteReplaced, type Kept, type Placed } from "./keep.js"
 import { applyEdits, checkMarks, fillInCellPatterns } from "./cell-patterns.js"
 import { parenBlanks, blankNames, blankFill, withoutParenBlanks, isBlankOnly, beforeBlank, insideBlank } from "./paren-blank.js"
 import { normalizeLabel, labelNames, notePattern, findMatchingKey, normalizeValues, resolveUnmatched, isForeignLabel, isExplainedLabel, isOthersSign, isPrintedName, isNextSigner, ANNOTATION_BLANK_RE, ANNOTATION_ONLY_RE, scanInlineSegments, matchInlineSegment, clampSegmentEnd, signSlot, signKey, namedCells, CELL_COLON_RE, padInsertion, printedUnit, cellValueSlot, besideBlankSlot, inCellSlot, numberSlot, bareNumber, isAllLabelRow, isFilledPairs, pairValueCells, settleOverwrites, settleLeftover, ValueCursor, type FillInput, type Overwrite, type PatternFilled, type ValueSlot } from "./match.js"
@@ -14,6 +14,8 @@ import { escapeLiteralDollar } from "../table/builder.js"
 /** 값을 IR 글 규약으로: 원문 글자 "<u>"·"<sup>" 는 \<u>, "$" 는 \$ (파서와 같은 규약). 종전엔 값 "<u>밑</u>" 이 밑줄 표지로 읽혀
  *  출력에서 글 "<u>" 가 사라졌다. 보고하는 값(FormField.value)은 입력 그대로 */
 const irText = (value: string): string => escapeLiteralTags(escapeLiteralDollar(value))
+/** IR 글 → 문서에 보이는 글: 밑줄·첨자 표지를 빼고(밑줄 그은 빈칸은 빈칸이다) 원문 글자 표기(\$·\<sub>)를 되돌린다 */
+const plainText = (text: string): string => text.replace(/(?<!\\)<\/?(?:u|su[bp])>/g, "").replace(/\\(?=\$|<\/?(?:u|su[bp])>)/g, "")
 
 /** 값 칸 쓰기 (전략 1·2·2b). prepend: 인셀 패턴이 처리된 칸은 값을 앞에 넣는다(어노테이션 보존) */
 type WriteCell = (cell: IRCell, value: string, record: FormField, prepend: boolean, inside?: (line: string) => ValueSlot | null) => void
@@ -44,20 +46,21 @@ function writeBlanks(cell: IRCell, values: Array<string | undefined>): void {
 }
 
 /** 글 있는 줄이 하나고 값 자리(날인·단위 앞)가 있으면 그 자리만, 아니면 글 전체를 값으로. "(전화번호: )" 줄은 제 이름의 값 자리라 세지 않고 둔다
- *  (filler-hwpx writeCell 과 같다). inside: 이름표 칸 안에 적을 자리를 첫 줄(nameLine)에서 찾는 함수 */
-function writeSlot(text: string, v: string, inside?: (line: string) => ValueSlot | null): string {
+ *  (filler-hwpx writeCell 과 같다). inside: 이름표 칸 안에 적을 자리를 첫 줄(nameLine)에서 찾는 함수. old: 값으로 바뀐 줄 */
+function writeSlot(text: string, v: string, inside?: (line: string) => ValueSlot | null): { text: string; old: string[] } {
   const lines = text.split("\n")
   const all = lines.flatMap((l, i) => (l.trim() ? [i] : [])), own = all.filter(i => !isBlankOnly(lines[i])), live = own.length && !inside ? own : (own.length ? own : all).slice(0, 1)
   const slot = live.length === 1 ? (inside ?? cellValueSlot)(lines[live[0]]) ?? besideBlankSlot(lines[live[0]], own.length < all.length) : null
-  if (!slot) return v
+  if (!slot) return { text: v, old: own.map(i => lines[i]) }
   const line = lines[live[0]]
   lines[live[0]] = line.slice(0, slot.start) + slot.fill(v) + line.slice(slot.end)
-  return lines.join("\n")
+  return { text: lines.join("\n"), old: [line.slice(slot.start, slot.end)] }
 }
 
 /** 앞서 쓴 칸을 다시 쓰면 앞 기록은 덮이므로 overwrites 로 옮긴다(filler-hwpx 와 같은 규칙). 칸 끝 날인·단위와 칸 안 이름표는 두고
  *  값 자리만 바꾼다 (cellValueSlot) */
 function makeWriteCell(filled: FormField[], overwrites: Overwrite[], written: Map<IRCell, FormField[]>): WriteCell {
+  const before = new Map<IRCell, string[]>() // 처음 쓸 때 바꾼 글: 같은 칸을 다시 쓰면 지금 글은 앞 값이다
   return (cell, value, record, prepend, inside) => {
     const v = irText(value)
     const records = written.get(cell) ?? []
@@ -67,9 +70,12 @@ function makeWriteCell(filled: FormField[], overwrites: Overwrite[], written: Ma
       cell.text = v + " " + cell.text
     } else {
       for (const prev of records.splice(0)) overwrites.push({ prev, by: record })
-      cell.text = writeSlot(cell.text, v, inside)
+      const { text, old } = writeSlot(cell.text, v, inside)
+      cell.text = text
+      if (!before.has(cell)) before.set(cell, old.map(plainText))
+      noteReplaced(record, before.get(cell)!)
     }
-    writeCellBlocks(cell, v, prepend, text => writeSlot(text, v, inside), !!inside)
+    writeCellBlocks(cell, v, prepend, text => writeSlot(text, v, inside).text, !!inside)
     records.push(record)
     written.set(cell, records)
     filled.push(record)
@@ -742,7 +748,7 @@ function fillInlineFields(
     if (newValue === undefined) continue // 배열 값 소진
     values.markFirst(matchKey, text.slice(seg.valueStart, ve))
     matchedLabels.add(matchKey)
-    filled.push({ label: matched.label.trim(), value: newValue, row: -1, col: -1, key: matchKey, ...(target ? { target } : {}) })
+    filled.push(noteReplaced({ label: matched.label.trim(), value: newValue, row: -1, col: -1, key: matchKey, ...(target ? { target } : {}) }, [plainText(text.slice(seg.valueStart, ve))]))
     out += text.slice(pos, seg.valueStart)
     // 빈 자리 삽입은 콜론·다음 라벨과 붙지 않게 공백 부착
     const printed = printedUnit(text.slice(seg.valueStart, ve), newValue)

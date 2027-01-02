@@ -202,6 +202,24 @@ test("fill --rows: 서식에 없는 열과 채우기 경고를 사람 수와 관
   })
 })
 
+test("명단 채우기: 있던 글을 바꾼 자리를 사람 수와 관계없이 한 번만 알린다", async () => {
+  await fixture(async (root, fill) => {
+    const cli = fileURLToPath(new URL("../src/cli.ts", import.meta.url)), out = join(root, "out")
+    await writeFile(join(root, "form.hwpx"), Buffer.from(await markdownToHwpx("| 국내 판매 | 국외 판매 |\n|---|---|\n| 성명 |  |\n")))
+    await writeFile(join(root, "명단.csv"), "성명,국내 판매\n김하늘,120\n이바다,90\n")
+    const r = spawnSync(process.execPath, ["--import", "tsx", cli, "fill", join(root, "form.hwpx"), "--rows", join(root, "명단.csv"), "--out-dir", out], { encoding: "utf8" })
+    assert.equal(r.status, 0, r.stderr)
+    assert.equal(r.stderr.split('이미 글이 있던 자리 1곳을 값으로 바꿨습니다: "국내 판매"(표 0·행 0·열 1, 글 "국외 판매")').length, 2, r.stderr)
+    // fill_form: 명단과 값 가리기에서는 있던 글을 빼고 자리만 알린다
+    const note = (text: string) => text.match(/이미 글이 있던 자리.*?\)\. /g), at = '이미 글이 있던 자리 1곳을 값으로 바꿨습니다: "국내 판매"(표 0·행 0·열 1'
+    assert.deepEqual(note((await fill({ file_path: join(root, "form.hwpx"), rows_file: join(root, "명단.csv"), output_dir: out })).text), [`${at}). `])
+    for (const output_format of ["hwpx-preserve", "markdown"]) {
+      const one = async (mask_values: boolean) => note((await fill({ file_path: join(root, "form.hwpx"), fields: { "국내 판매": "120" }, mask_values, output_format })).text)
+      assert.deepEqual([await one(false), await one(true)], [[`${at}, 글 "국외 판매"). `], [`${at}). `]], output_format)
+    }
+  })
+})
+
 test("fill_form rows_file: output_dir 없음 · fields 와 같이 씀 · 명단 확장자는 거부", async () => {
   await fixture(async (root, fill) => {
     await writeFile(join(root, "명단.csv"), "성명\n김하늘\n")

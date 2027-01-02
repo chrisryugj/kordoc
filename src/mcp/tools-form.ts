@@ -10,6 +10,7 @@ import { isFormatted } from "../form/fill-hwpx.js"
 import type { VarValue } from "../form/vars.js"
 import { readRoster, fillRoster } from "../form/batch.js"
 import { fillBlocks, listFormFields } from "../form/fill-blocks.js"
+import { replacedNote } from "../form/keep.js"
 import { MAX_SEAL_MM, MAX_SHIFT_MM } from "../form/seal.js"
 import { KordocError, cutIndex } from "../utils.js"
 import type { PatchSkip } from "../types.js"
@@ -132,7 +133,7 @@ async function fillRosterTool(a: {
     for (const k of keys) if (k !== undefined) colFilled.set(k, (colFilled.get(k) ?? 0) + 1)
     for (const u of result.unmatched) unmatchedCols.add(u)
     if (result.filled.length === 0) emptyRows.push(i + 2) // 엑셀 행 번호(1행이 열 이름)
-    for (const w of [...pre.convertWarnings, ...result.warnings ?? []]) warnSet.add(w.replace(/(?<=[ (])글 ".*"(?=\)는 )/s, "글 [가림]"))
+    for (const w of [...pre.convertWarnings, ...result.warnings ?? [], ...replacedNote(result.filled, true)]) warnSet.add(w.replace(/(?<=[ (])글 ".*"(?=\)는 )/s, "글 [가림]"))
   })
   const cols = roster.columns.filter(Boolean)
   const lines = [
@@ -325,7 +326,7 @@ export function registerFormTools(mcp: McpServer): void {
             verifyLine,
           ].filter(Boolean).join(" | ") + unmatchedHint(hwpxResult.unmatched, warnings.length > 0)
 
-          const warnLines = fillWarnLines(warnings, mask_values)
+          const warnLines = fillWarnLines([...warnings, ...replacedNote(hwpxResult.filled, mask_values)], mask_values)
           const filledList = hwpxResult.filled
             .map(f => `  - ${f.label}: ${mask_values ? `[${[...f.value].length}자]` : f.value}`).join("\n")
 
@@ -375,7 +376,7 @@ export function registerFormTools(mcp: McpServer): void {
           fillResult.clickHere > 0 ? `누름틀: ${fillResult.clickHere}개` : null,
         ].filter(Boolean).join(" | ") + unmatchedHint(fillResult.unmatched, !!fillResult.warnings?.length)
 
-        const warnLines = fillWarnLines(fillResult.warnings ?? [], mask_values)
+        const warnLines = fillWarnLines([...fillResult.warnings ?? [], ...replacedNote(fillResult.filled, mask_values)], mask_values)
 
         if (output_format === "hwpx") {
           const hwpxBuffer = await markdownToHwpx(markdown)

@@ -1025,7 +1025,7 @@ export function fillPlan(values: Record<string, FillInput>, filled: FormField[],
     const t = f.target
     const later = nextWrite[i]
     const overwrittenBy = later ? ((later.key !== undefined && inputKey.get(later.key)) || later.key || later.label) : undefined
-    return { key, index, label: f.label, value: f.value, target: t ?? null, ...(overwrittenBy ? { overwrittenBy } : {}) }
+    return { key, index, label: f.label, value: f.value, target: t ?? null, ...(f.replaced !== undefined ? { replaced: f.replaced } : {}), ...(overwrittenBy ? { overwrittenBy } : {}) }
   })
   return { targets, unmatched, ...(rejected.length > 0 ? { rejected } : {}) }
 }

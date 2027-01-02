@@ -16,6 +16,28 @@ export function isBlankSlot(lines: string[]): boolean {
   return !!slot && !live[0].slice(slot.start, slot.end).trim()
 }
 
+/** 빈 자리에 적어 둔 본보기 글자("○○○"·"000-0000"·"20 . . .") */
+const SAMPLE_RE = /^\s*(?:(?:19|20)(?=[\s.]))?[\s○〇◯0.\-~:/()]*$/
+
+/** 값으로 바꾸는 줄(lines)에 다른 글이 있었으면 그 글을 기록에 남긴다 (FormField.replaced). 종전엔 이름으로 알아보지 못한 옆 칸 이름("국내 판매" 옆
+ *  "국외 판매")을 덮고도 말이 없었다 */
+export function noteReplaced(record: FormField, lines: string[]): FormField {
+  const text = lines.join(" ").replace(/\s+/g, " ").trim()
+  if (!isBlankSlot(lines) && !SAMPLE_RE.test(text) && text !== record.value.trim()) record.replaced = text
+  return record
+}
+
+/** 이미 글이 있던 자리를 값으로 바꾼 것을 알리는 줄 (명령줄 · MCP 공용, 없으면 빈 배열). mask: 있던 글을 싣지 않는다 */
+export function replacedNote(filled: FormField[], mask = false): string[] {
+  const hits = filled.filter(f => f.replaced !== undefined), SHOWN = 10
+  if (hits.length === 0) return []
+  const places = hits.slice(0, SHOWN).map(({ label, target: t, replaced }) => {
+    const at = [...(t ? [`표 ${t.table}·행 ${t.row}·열 ${t.col}`] : []), ...(mask ? [] : [`글 "${replaced!.length > 30 ? replaced!.slice(0, 30) + "…" : replaced}"`])].join(", ")
+    return `"${label.replace(/\s+/g, " ").trim()}"${at && `(${at})`}`
+  })
+  return [`이미 글이 있던 자리 ${hits.length}곳을 값으로 바꿨습니다: ${places.join(", ")}${hits.length > SHOWN ? ` 외 ${hits.length - SHOWN}곳` : ""}. 다른 칸의 이름을 덮지 않았는지 보세요`]
+}
+
 /** 괄호 빈칸이 든 칸. own: 괄호 빈칸을 뺀 칸 글, head: 열 머리 행의 칸인가, beside·below: 바로 옆·아래 칸의 줄 */
 export interface BlankPlace { own: string; head: boolean; beside?: string[]; below?: string[] }
 
