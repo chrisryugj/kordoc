@@ -29,7 +29,7 @@ export { precheckZipSize } from "../utils.js"
 import { parsePageRange } from "../page-range.js"
 import { isComFallbackAvailable, isEncryptedHwpx, extractTextViaCom, comResultToParseResult } from "./com-fallback.js"
 import { decryptHwpxInPlace, lockedHwpxError } from "./crypto.js"
-import { applyPageText, createSectionShared, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES, readZipEntry, ZipBombError, type BinaryBudget } from "./parser-shared.js"
+import { applyPageText, createSectionShared, dropFrameCopies, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES, readZipEntry, ZipBombError, type BinaryBudget } from "./parser-shared.js"
 import { extractHwpxStyles, detectHwpxHeadings } from "./styles.js"
 import { parseSectionDocument } from "./section-walker.js"
 import { readSectionSource, sectionSourceDocument, type SectionSource } from "./section-source.js"
@@ -263,6 +263,8 @@ export async function parseHwpxDocument(buffer: ArrayBuffer, options?: ParseOpti
       for (const hits = shared.invisible.log.hits; h < r.faint; h++) if (hits[h].page !== undefined) hits[h].page = r.sectionNum
     }
   }
+
+  allBlocks = dropFrameCopies(allBlocks, shared.frames)
 
   // 페이지 범위 필터 — layout: 실제 페이지, section: 섹션 번호 (종전 섹션 스킵과 동일 결과)
   const pageFilter = options?.pages ? parsePageRange(options.pages, metadata.pageCount) : undefined

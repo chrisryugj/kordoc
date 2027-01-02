@@ -14,6 +14,7 @@ import type { HwpxStyleMap } from "./styles.js"
 import type { HwpxChartParts } from "./chart-parts.js"
 import type { SectionPageDetect } from "./page-boundary.js"
 import type { NoteNumberFormat } from "./notes.js"
+import { isFrameCopy, type FrameCell } from "./kordoc-frames.js"
 import type { Edges } from "../table/layout-frames.js"
 import type { CellZone } from "../table/cell-zones.js"
 import { MAX_XML_DEPTH, extractTextFromNode, pruneDeepElements } from "../shared/xml.js"
@@ -265,6 +266,13 @@ export interface SectionShared {
   tableBudget: TableCellBudget
   /** 보이지 않게 적힌 글 모음(hwpx/invisible.ts). seen 은 같은 문단을 두 번 읽어도 한 번만 세게 */
   invisible: { log: InvisibleLog; seen: WeakSet<Element> }
+  /** kordoc 제목 틀에서 읽은 제목(titleKeys)과, 그 사본일 수 있는 목차·표지 제목 표의 블록. 다 읽은 뒤 dropFrameCopies 가 뺀다 */
+  frames: { titles: Set<string>; copies: Map<IRBlock, FrameCell> }
+}
+
+/** 모든 줄이 본문 제목에 따로 있는 목차·제목 사본 표를 뺀다. 한 줄이라도 없으면 표로 남긴다 (kordoc-frames.ts) */
+export function dropFrameCopies(blocks: IRBlock[], { titles, copies }: SectionShared["frames"]): IRBlock[] {
+  return copies.size ? blocks.filter(b => !copies.has(b) || !isFrameCopy(copies.get(b)!, titles)) : blocks
 }
 
 export function createSectionShared(): SectionShared {
@@ -277,6 +285,7 @@ export function createSectionShared(): SectionShared {
     memos: { list: [], seen: new WeakSet() },
     tableBudget: newTableCellBudget(),
     invisible: { log: invisibleLog(), seen: new WeakSet() },
+    frames: { titles: new Set(), copies: new Map() },
   }
 }
 

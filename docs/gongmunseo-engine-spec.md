@@ -477,6 +477,8 @@ MdBlock[] ─outline.ts─▶ OutlineNode[](title/chapter/item(depth)/ref/sub/pa
 ### 옵션 매핑 (기존 이름 유지)
 - `docHead{org,slogan,to,via,title}` → 두문표 / `docFoot{sender,drafter,reviewer,approver|approvers[],cooperator,recipients,docNum,receive,zip,address,site,phone,fax,email,disclosure}` → 결문표(수신 '내부결재'면 발신명의 생략)
 - `reportInfo` → 보고서 제목표 담당자 행(제목 없으면 우상단 12pt) / 기안문 우상단 12pt
+  - 원고에서는 제목(`#`) 바로 뒤의 담당자 줄이 같은 자리에 들어간다(보고서·계획서·서울방침·광진구). ☎ 가 든 줄이고, 서울방침이 아니면 "담당:" 이 든 줄도, 보고서·계획서는 요약 인용문 바로 앞의 짧은 부서·날짜 줄도 된다
+  - 그 줄과 `reportInfo` 가 다르면 `reportInfo` 를 넣는다. 원고의 줄은 보고서·계획서에서는 본문에 남고, 서울방침·광진구에서는 빠지며 warning 으로 알린다
 - `summary`·인용문 → 요약박스 · `cover{date,org,dept}`+`docInfo`+`approval` → 서울형 표지 · `approval` 단독 → 우상단 결재선표
 - `h2Marker` band(보고서·계획서 기본)/roman/number/box/none · `bandColor`/`bandTextColor`(띠 번호칸 #003366/#FFFFFF 기본, 교육청형 #DFE6F7/#000000) · `bullet2` ㅇ(기본)/○ · `levels`·`fonts`·`bodyPt`·`lineSpacing` → 스킴 오버레이
 - 기안문 본문 기본 굴림체 12 160%(`bodyFont` myeongjo/gothic 지정 시 함초롬바탕/맑은 고딕), 보고서 15/180%, 여백 13/13/18/18 h13 f13.

@@ -7,13 +7,6 @@ import type { IRBlock, IRSpan, InlineStyle } from "../types.js"
 import type { CellCtxEx } from "./parser-shared.js"
 import { withPrefixSpan } from "./section-nodes.js"
 
-/** kordoc 왕복 채널 판독 결과 — heading·요약 인용문 복원 또는 파생물 스킵 */
-export interface KordocTableChannel {
-  kind: "heading" | "quote" | "skip"
-  level?: number
-  text?: string
-}
-
 /** subList 내부 수집 결과 — 평탄화 텍스트와 구조 블록을 병행 제공 (#55) */
 export interface SubListContent {
   text: string

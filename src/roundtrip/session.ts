@@ -22,6 +22,7 @@ import {
   scanSectionXml, shownText, buildParagraphSplices, applySplices, changedLinesegRemovalSplices,
   type SectionScan, type ScanCell, type ScanTable, type SpliceEdit, type ScanParagraph,
 } from "./source-map.js"
+import { labelEdit, settleFrames, syncFrameCopies } from "./frame-tables.js"
 import { patchZipEntries } from "./zip-patch.js"
 import { refreshHwpxPreview } from "./preview-text.js"
 import { resolveSectionEntryNames } from "./hwpx-entries.js"
@@ -126,6 +127,7 @@ async function buildState(bytes: Uint8Array): Promise<SessionState> {
     const xml = await readZipEntry(zip.file(sectionPaths[i])!, "text")
     scans.push(scanSectionXml(xml, i, true))
   }
+  settleFrames(scans)
   const headerName = await resolveHeaderEntryName(zip)
   const header = headerName ? { name: headerName, xml: await readZipEntry(zip.file(headerName)!, "text") } : undefined
   const paraMap = resolveParagraphMappings(parsed.blocks, scans)
@@ -219,7 +221,7 @@ const PARA_VERIFY_SKIP = "다시 읽은 글이 편집과 다름: 원문에 그�
 
 /** 섹션의 문단 매핑 대상(본문·글상자 문단, 장식표 제목 칸 문단). 글만 고친 패치는 문단 수·차례를 바꾸지 않아 전후 같은 자리다 */
 function mappedParas(scan: SectionScan): ScanParagraph[] {
-  return [...scan.bodyParagraphs, ...scan.tables.flatMap(t => t.channelCell?.paragraphs ?? [])]
+  return [...scan.bodyParagraphs, ...scan.tables.flatMap(t => t.channelParas ?? [])]
 }
 
 /** 블록 글 → 문단에 쓰는 평문: 표지·이스케이프를 걷고 각주 참조 부호·자동번호 접두를 뗀다 (patchParagraphPlain 의 원래 글과 같은 규칙) */
@@ -483,6 +485,8 @@ export class HwpxSession {
       })
     }
 
+    syncFrameCopies(st.scans, sectionSplices)
+
     // ── splice 적용 + ZIP 재조립 (patcher와 동일 경로) ──
     const replacements = new Map<string, Uint8Array>()
     const encoder = new TextEncoder()
@@ -612,11 +616,14 @@ export class HwpxSession {
     }
 
     // 자동번호·글머리표 접두 — XML에 없는 텍스트이므로 떼고 기록 (patcher와 동일 규칙)
+    let side: SpliceEdit[] = []
     if (mapping.prefixStripped) {
-      const head = stripHeadMarker(block.text!, newPlain)
-      newPlain = head.text
       origPlain = stripShownHeadMarker(block.text!, origPlain)
+      const own = labelEdit(mapping.para, origPlain, newPlain, st.scans[mapping.para.sectionIndex]?.xml)
+      const head = own ? { text: own.title } : stripHeadMarker(block.text!, newPlain)
+      newPlain = head.text
       if (head.note) skipped.push({ reasonCode: "HEAD_MARKER", reason: head.note, after: summarize(newPlain), partial: true })
+      if (own) side = own.splices
     }
 
     // 빈 문자열 비우기 — 재파싱 시 블록이 사라져 핸들이 영구 소실되고,
@@ -625,11 +632,12 @@ export class HwpxSession {
     if (newPlain === "") {
       return skip("BLOCK_REMOVE_UNSUPPORTED", BLOCK_BLANK)
     }
-    // 머리 기호·각주 부호만 바꾼 편집: 그 몫은 위에서 알렸고 쓸 글은 그대로다
-    if (newPlain === origPlain) return 0
+    // 머리 기호·각주 부호만 바꾼 편집: 그 몫은 위에서 알렸고 쓸 글은 그대로다. 제목 앞 칸(side)은 실제 글이라 고친다
+    const kept = newPlain === origPlain
+    if (kept && !side.length) return 0
 
     // 기록 후 재파싱 sanitize에서 변형되는 텍스트는 무손실 약속이 깨짐
-    if (rereadsDifferent(newPlain)) {
+    if (!kept && rereadsDifferent(newPlain)) {
       return skip("WHITESPACE_UNSTABLE", REREAD_SKIP)
     }
 
@@ -638,10 +646,11 @@ export class HwpxSession {
     // 서식 조각(첨자 run 경계)이 양쪽에 같은 수면 조각마다 제 run 에 쓴다. 각주 부호·머리 기호를 뗀 글은 조각 좌표가 어긋나 문단 단위로
     const segsUsable = !mapping.noteMarks?.length && !mapping.prefixStripped
     const xml = st.scans[mapping.para.sectionIndex]?.xml
-    const splices = eq || broken ? xml ? lineBreakTextSplices(mapping.para, xml, origPlain, newPlain) : null : (xml ? minimalTextSplices(mapping.para, xml, origPlain, newPlain, segsUsable ? origInline.segs : undefined, segsUsable ? newInline.segs : undefined) : null)
+    const splices = kept ? [] : eq || broken ? xml ? lineBreakTextSplices(mapping.para, xml, origPlain, newPlain) : null : (xml ? minimalTextSplices(mapping.para, xml, origPlain, newPlain, segsUsable ? origInline.segs : undefined, segsUsable ? newInline.segs : undefined) : null)
       ?? buildParagraphSplices(mapping.para, newPlain, xml)
     if (splices === null) return eq ? skip("INLINE_OBJECT", DRAWN_ALIGN_SKIP) : broken ? skip("FORCED_LINE_BREAK", "강제 줄바꿈 문단을 원문과 맞대지 못함: 미지원") : skip("TEXT_SLOT_MISSING", "문단에 텍스트 노드를 만들 수 없음")
-    sectionSplices[mapping.para.sectionIndex].push(...splices)
+    sectionSplices[mapping.para.sectionIndex].push(...side, ...splices)
+    if (side.length) blockChecks.push({ edit: editNo, block: blockIndex, before: block.text ?? "", after: newTextRaw })
     checks.push({ edit: editNo, para: mapping.para, want: newPlain, before: block.text ?? "", after: newTextRaw })
     return 1
   }

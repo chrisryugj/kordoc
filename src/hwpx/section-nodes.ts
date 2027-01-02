@@ -8,26 +8,36 @@ import { clickHereCommandGuide, firstCommandToken, linkFieldHref } from "../shar
 import type { IRSpan, MemoNote } from "../types.js"
 import { findChildByLocalName, MAX_XML_DEPTH, type WalkCtx } from "./parser-shared.js"
 import { childrenByLocalName, elementChildren, localName } from "../shared/xml.js"
+import { hasFrameMark, readFrame, type FrameCell, type KordocFrame } from "./kordoc-frames.js"
 
-/** tbl 하위에서 __kordoc_ 마커 셀 탐색 (중첩표 안까지는 내려가지 않음) */
-export function findKordocMarkedCell(el: Node, depth: number): { cell: Element; name: string } | null {
-  if (depth > 6) return null
-  const children = el.childNodes
-  if (!children) return null
-  for (let i = 0; i < children.length; i++) {
-    const ch = children[i] as Element
-    if (ch.nodeType !== 1) continue
-    const tag = (ch.tagName || ch.localName || "").replace(/^[^:]+:/, "")
-    if (tag === "tc") {
-      const name = ch.getAttribute("name") || ""
-      if (name.startsWith("__kordoc_")) return { cell: ch, name }
-      continue // 셀 내부(중첩표)는 탐색하지 않음 — 최상위 표의 셀만
-    }
-    if (tag === "tbl" && depth > 0) continue // 중첩표 진입 금지
-    const found = findKordocMarkedCell(ch, depth + 1)
-    if (found) return found
+/** kordoc 틀의 칸 (판정에 쓰는 이름·글과 요소) */
+export interface FrameEl extends FrameCell { el: Element }
+
+/**
+ * 최상위 표를 kordoc 생성기의 제목 틀·요약 상자·사본으로 읽는다 (판정은 kordoc-frames.ts, 셀 안 중첩표는 부르지 않는다).
+ * 글은 hp:t 를 그대로 모은다: 번호 카운터와 그림 목록은 표를 실제로 읽을 때만 건드린다
+ */
+export function kordocFrame(tbl: Element): KordocFrame<FrameEl> | null {
+  const rows = childrenByLocalName(tbl, "tr").map(tr => childrenByLocalName(tr, "tc").map((el): FrameEl => ({ el, name: el.getAttribute("name") ?? undefined, lines: [] }))).filter(r => r.length)
+  if (!hasFrameMark(rows.flat())) return null
+  const tags: string[] = []
+  let gone = 0 // 변경 추적으로 지운 구간의 깊이: 지운 글은 내지 않으므로 판정에서도 뺀다
+  const collect = (n: Node, lines: string[], inText: boolean): void => {
+    if (n.nodeType === 3 || n.nodeType === 4) { if (inText && !gone && lines.length) lines[lines.length - 1] += n.nodeValue ?? ""; return }
+    if (n.nodeType !== 1) return
+    const el = n as Element, name = localName(el)
+    tags.push(name === "fieldBegin" ? `${name}:${el.getAttribute("type")}` : name)
+    if (name === "deleteBegin") gone++
+    else if (name === "deleteEnd" && gone) gone--
+    else if (name === "p") lines.push("")
+    for (const c of Array.from(el.childNodes ?? [])) collect(c, lines, inText || name === "t")
   }
-  return null
+  const cells = new Map(rows.flat().map(c => [c.el, c]))
+  for (const part of elementChildren(tbl)) {
+    if (localName(part) !== "tr") collect(part, [], false)
+    else for (const el of elementChildren(part)) collect(el, cells.get(el)?.lines ?? [], false)
+  }
+  return readFrame(rows, tags)
 }
 
 /** 머리말/꼬리말 subList에 페이지 번호 autoNum(numType=PAGE)이 있는지 검사 */

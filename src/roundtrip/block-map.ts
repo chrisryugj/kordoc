@@ -144,7 +144,7 @@ export function resolveParagraphMappings(blocks: IRBlock[], scans: SectionScan[]
   const buckets = new Map<string, ScanParagraph[]>()
   for (const scan of scans) {
     // kordoc 장식표의 제목·요약 칸 문단 — 파서가 그 칸 글을 heading·인용문 블록으로 낸다 (문서 순서로 끼운다)
-    const channel = scan.tables.flatMap(t => t.channelCell?.paragraphs ?? [])
+    const channel = scan.tables.flatMap(t => t.channelParas ?? [])
     const paras = channel.length ? [...scan.bodyParagraphs, ...channel].sort((a, b) => a.start - b.start) : scan.bodyParagraphs
     for (const para of paras) {
       // 변경 추적으로 지운 문단은 파서가 내지 않는다. 같은 글의 보이는 문단 대신 짝지어지면 지운 글이 바뀐다

@@ -24,6 +24,7 @@ import {
   scanSectionXml, buildParagraphSplices, markerRunSplices, applySplices, changedLinesegRemovalSplices, findElementEnd,
   type SectionScan, type ScanParagraph, type ScanCell, type ScanTable, type SpliceEdit,
 } from "./source-map.js"
+import { labelEdit, settleFrames, syncFrameCopies } from "./frame-tables.js"
 import { patchZipEntries } from "./zip-patch.js"
 import { checkPatchIntegrity } from "./integrity.js"
 import { stripHeadMarker, stripShownHeadMarker, scriptSpans, boxLines, isQuoted, unquoteLine, quoteRows,
@@ -164,6 +165,7 @@ export async function patchHwpx(
     const xml = await readZipEntry(zip.file(sectionPaths[i])!, "text")
     scans.push(scanSectionXml(xml, i, true))
   }
+  settleFrames(scans)
 
   // 2b) header.xml 로드 — 문단→표 변환 시 셀 테두리 borderFill 주입 대상
   //     (header 엔트리를 못 찾으면 tableInsert undefined → 문단→표 변환만 graceful skip)
@@ -246,18 +248,19 @@ export async function patchHwpx(
   const swapped = await applyHwpxImageSwaps({ swaps, zip, sections: scans, sectionSplices, images: origParsed.images ?? [],
     origMarkdown: origParsed.markdown, source: options?.images, edited: editedUnits, skipped })
   applied += swapped.applied
+  const links = newLinks(origParsed.markdown, editedMarkdown, ordered.flatMap(([oi, ei]): Array<[string, string]> => (oi !== null && ei !== null ? [[origUnits[oi].raw, editedUnits[ei].raw]] : [])))
+  if (links.size) scans.forEach((s, i) => { sectionSplices[i] = linkFieldSplices(s.xml, sectionSplices[i], links, i) })
+  syncFrameCopies(scans, sectionSplices)
 
   // 6) ZIP 재조립 — 수정된 섹션만 교체, 나머지는 원본 바이트 그대로
   const replacements = new Map<string, Uint8Array>(swapped.files)
   const edited: Array<{ name: string; xml: string; splices: SpliceEdit[] }> = []
   const encoder = new TextEncoder()
-  const links = newLinks(origParsed.markdown, editedMarkdown, ordered.flatMap(([oi, ei]): Array<[string, string]> => (oi !== null && ei !== null ? [[origUnits[oi].raw, editedUnits[ei].raw]] : [])))
   const sections = scans.map((s, i) => ({ name: sectionPaths[i], before: s.xml, after: s.xml }))
   let dropped: Set<string>
   try {
     for (let i = 0; i < scans.length; i++) {
       if (sectionSplices[i].length === 0) continue
-      if (links.size) sectionSplices[i] = linkFieldSplices(scans[i].xml, sectionSplices[i], links, i)
       edited.push({ name: sectionPaths[i], xml: scans[i].xml, splices: [...sectionSplices[i]] })
       // 글이 바뀐 문단의 줄 레이아웃 캐시(linesegarray)만 비운다: 어긋난 캐시는 한컴 변조 경고를 띄우고,
       // 손대지 않은 문단의 캐시까지 지우면 자체 조판이 없는 뷰어가 쪽 전체를 다시 짜 깨진다 (changedLinesegRemovalSplices).
@@ -716,12 +719,17 @@ function patchParagraphUnit(
   // 자동번호·글머리표 접두 — XML에 없는 텍스트이므로 떼고 기록
   if (mapping.prefixStripped) {
     origPlain = stripShownHeadMarker(block.text!, origPlain)
-    const head = stripHeadMarker(block.text!, newPlain)
+    const own = labelEdit(mapping.para, origPlain, newPlain, ctx.scans[mapping.para.sectionIndex]?.xml)
+    const head = own ? { text: own.title } : stripHeadMarker(block.text!, newPlain)
     newPlain = head.text
     if (head.note) ctx.skipped.push({ reasonCode: "HEAD_MARKER", reason: head.note, after: summarize(newPlain), partial: true })
+    if (own?.splices.length) {
+      ctx.sectionSplices[mapping.para.sectionIndex].push(...own.splices)
+      noteEdited = noteApplied = true
+    }
   }
 
-  // 각주 글만 고친 편집 — 각주 문단에 실었으면 적용, 못 실었으면 위에서 알렸다
+  // 각주 글·제목 앞 칸만 고친 편집: 그 문단에 실었으면 적용, 못 실었으면 위에서 알렸다
   if (newPlain === origPlain) {
     if (!noteEdited) return skip("STYLE_ONLY", "텍스트 외 변경(헤딩 레벨/서식)만 감지 — 스타일 변경은 미지원")
     return noteApplied ? 1 : 0

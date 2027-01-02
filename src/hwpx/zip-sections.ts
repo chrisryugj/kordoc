@@ -8,7 +8,7 @@ import { inflateRawSync } from "zlib"
 import { KordocError, isPathTraversal, stripDtd, normalizeSectionHref, compareSectionPaths } from "../utils.js"
 import { blocksToMarkdown, tableBudgetWarning } from "../table/builder.js"
 import type { InternalParseResult, IRBlock, ParseOptions, ParseWarning } from "../types.js"
-import { applyPageText, createSectionShared, createXmlParser, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES, readZipEntry, ZipBombError } from "./parser-shared.js"
+import { applyPageText, createSectionShared, createXmlParser, dropFrameCopies, MAX_DECOMPRESS_SIZE, MAX_ZIP_ENTRIES, readZipEntry, ZipBombError } from "./parser-shared.js"
 import { parseSectionXml } from "./section-walker.js"
 import { elementChildren, findChildByLocalName, localName } from "../shared/xml.js"
 
@@ -18,7 +18,7 @@ export function extractFromBrokenZip(buffer: ArrayBuffer, options?: ParseOptions
   const data = new Uint8Array(buffer)
   const view = new DataView(buffer)
   let pos = 0
-  const blocks: IRBlock[] = []
+  const read: IRBlock[] = []
   const warnings: ParseWarning[] = [
     { code: "BROKEN_ZIP_RECOVERY", message: "손상된 ZIP 구조 — Local File Header 기반 복구 모드" },
   ]
@@ -93,7 +93,7 @@ export function extractFromBrokenZip(buffer: ArrayBuffer, options?: ParseOptions
       sectionNum++
       const secBlocks = parseSectionXml(content, undefined, warnings, sectionNum, shared)
       // 복구 경로는 조판 캐시를 신뢰하지 않는다 — 섹션 근사 고정 (#66)
-      for (const b of secBlocks) { b.pageNumber = sectionNum; blocks.push(b) }
+      for (const b of secBlocks) { b.pageNumber = sectionNum; read.push(b) }
     } catch (e) {
       // 종전엔 모든 오류를 삼켜 상한을 넘은 구역·깨진 구역이 알림 없이 빠지고 성공을 돌려줬다
       if (e instanceof ZipBombError) throw e
@@ -102,9 +102,10 @@ export function extractFromBrokenZip(buffer: ArrayBuffer, options?: ParseOptions
     }
   }
 
-  if (blocks.length === 0) throw new KordocError("손상된 HWPX에서 섹션 데이터를 복구할 수 없습니다")
+  if (read.length === 0) throw new KordocError("손상된 HWPX에서 섹션 데이터를 복구할 수 없습니다")
   const budgetWarning = tableBudgetWarning(shared.tableBudget)
   if (budgetWarning) warnings.push(budgetWarning)
+  const blocks = dropFrameCopies(read, shared.frames)
   applyPageText(blocks, shared)
   const markdown = blocksToMarkdown(blocks, { tableFormat: options?.tableFormat })
   return { markdown, blocks, warnings: warnings.length > 0 ? warnings : undefined }

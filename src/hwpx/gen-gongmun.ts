@@ -117,6 +117,19 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
     }
     if (k > h1 + 1) blocks = [...blocks.slice(0, h1 + 1), ...blocks.slice(k)]
   }
+  // 보고서·계획서: 제목(#) 바로 뒤 담당자 줄은 reportInfo 와 같은 자리(제목표 담당자 행)다. 본문에 두면 그 뒤 인용문이 요약박스가 되지 못한다.
+  // ☎·"담당:" 이 없으면 부서·직위나 날짜가 든 짧은 줄이고 바로 뒤가 인용문일 때만("공원녹지과 ○○○ 주무관, 2026. 10. 28.")
+  let reportContact: string | null = null
+  if (preset === "report" || preset === "plan") {
+    const h1 = blocks.findIndex((b) => b.type === "heading" && (b.level ?? 1) === 1)
+    const b = h1 < 0 ? undefined : blocks[h1 + 1], t = b?.type === "paragraph" ? (b.text ?? "").trim() : ""
+    const byline = blocks[h1 + 2]?.type === "blockquote" && t.length <= 60 && /^[가-힣(\d]/.test(t) && !/^[가-하]\.|\D[.!?]$/.test(t) &&
+      /(?:과|팀|국|실|관|소|센터)(?=[\s,(·/]|$)|\d{4}\.\s*\d{1,2}\./.test(t)
+    if ((byline || /☎|담당\s*[:：]/.test(t)) && (!g.reportInfo || polishGongmunText(t) === polishGongmunText(g.reportInfo))) {
+      reportContact = t
+      blocks = blocks.filter((x) => x !== b)
+    }
+  }
   // 1차 아웃라인(스킴 미정) — 본문 □ 부호 자동감지용. 업무보고는 h3~h6 을 서식 틀로, 인용문은 어디서나 요약박스로
   const pre = buildOutline(blocks, isMinistry
     ? { gaejosik: true, consumeTitle: true, summaryFromQuote: true, quoteBox: true, headingFrames: true, keepMarkers: true }
@@ -248,7 +261,9 @@ export function buildGongmunSectionV5(blocks: MdBlock[], gongmun: ResolvedGongmu
       pendingPageBreak = true
     }
     if (docTitle) {
-      const contact = reportInfo ?? (isBangchim ? bangchimContact : gwangjinContact && polishGongmunText(gwangjinContact))
+      const own = bangchimContact ?? gwangjinContact ?? reportContact, ownContact = own && !isBangchim ? polishGongmunText(own) : own
+      const contact = reportInfo ?? ownContact
+      if (reportInfo && own && polishGongmunText(own) !== reportInfo) warnings.push(`원고의 담당자 줄 대신 reportInfo 값을 넣었습니다: "${own.slice(0, 40)}"`)
       const t = isBangchim ? buildBangchimTitleTable(docTitle, bangchimSub && plain(bangchimSub), contact && plain(contact), frame)
         : isGwangjin ? buildGwangjinTitleTable(docTitle, gwangjinDate && polishGongmunText(gwangjinDate), contact && plain(contact), frame)
         : buildReportTitleTable(docTitle, contact && plain(contact), frame)

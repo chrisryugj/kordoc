@@ -24,7 +24,7 @@ import {
   type WalkCtx,
   warnDepthCut,
 } from "./parser-shared.js"
-import { findKordocMarkedCell, hasObjectDescendant, isInlineTbl, isInDeletedRange, withPrefixSpan } from "./section-nodes.js"
+import { hasObjectDescendant, isInlineTbl, isInDeletedRange, kordocFrame, withPrefixSpan, type FrameEl } from "./section-nodes.js"
 import type { HwpxStyleMap } from "./styles.js"
 import { resolveParaHeading, type ResolvedParaHeading } from "./para-heading.js"
 import { TOC_ENTRY_BLOCKS } from "../toc-entry.js"
@@ -33,7 +33,8 @@ import { detectHwpxSectionPages, UNCOUNTED_PAGES } from "./page-boundary.js"
 import { tablePageMeta } from "./table-page-meta.js"
 import { readSectionNoteFormats } from "./notes.js"
 import { extractRunSpans, gongmunDepthFromIndent, KORDOC_PARA_QUOTE, spanModeOf } from "./run-spans.js"
-import { mergeBlocksIntoCell, spansMatchText, type KordocTableChannel, type ParagraphInfo, type SubListContent } from "./section-results.js"
+import { mergeBlocksIntoCell, spansMatchText, type ParagraphInfo, type SubListContent } from "./section-results.js"
+import { titleKeys, type KordocFrame } from "./kordoc-frames.js"
 import { readParagraphInfo } from "./paragraph-info.js"
 import { hwpxSwitchBranch } from "./chart-switch.js"
 import { chartObjectBlocks } from "./chart-objects.js"
@@ -115,25 +116,17 @@ function walkSection(
       case "tbl": {
         // kordoc 왕복 채널 (v4.0.5 P2) — 생성기가 heading 의미를 장식표(개조식 표지·
         // 장헤더·1페이지형 제목박스)에 인코딩할 때 제목 셀 name 속성에 심은 마커.
-        // 마커가 있으면 표 대신 heading으로 복원(h#), 파생물(목차·제목반복)은 스킵해
+        // 마커가 있으면 표 대신 heading으로 복원(h#), 파생물(목차·제목반복)은 다 읽은 뒤 빼서
         // 재파싱 중복을 막는다. 최상위 표에서만 판독 — 셀 안 중첩표는 일반 표 취급.
-        if (!tableCtx) {
-          const chan = kordocTableChannel(el, ctx)
-          if (chan) {
-            if (chan.kind === "heading" && chan.text) {
-              blocks.push({ type: "heading", level: chan.level, text: chan.text, pageNumber: ctx.page })
-            } else if (chan.kind === "quote" && chan.text) {
-              blocks.push({ type: "paragraph", text: chan.text, quote: true, pageNumber: ctx.page })
-            }
-            break
-          }
-        }
+        const frame = tableCtx ? null : kordocFrame(el), from = blocks.length
+        if (frame && frame.kind !== "copy") { pushFrame(frame, blocks, ctx); break }
         if (tableCtx) tableStack.push(tableCtx)
         tableCtx = atCtrlPage(el, ctx, () => {
           const newTable: TableState = { rows: [], currentRow: [], cell: null, sourceId: el.getAttribute("id") ?? undefined, ...tablePageMeta(el, tableCtx, ctx) }
           inIndependentDeletionStory(ctx.shared.track, () => walkSection(el, blocks, newTable, tableStack, ctx, depth + 1))
           return completeTable(newTable, tableStack, blocks, ctx)
         })
+        if (frame) for (const b of blocks.slice(from)) ctx.shared.frames.copies.set(b, frame.mark)
         break
       }
 
@@ -464,26 +457,19 @@ function shapeBlocks(el: Element, sink: IRBlock[], ctx: WalkCtx): void {
 }
 
 /**
- * kordoc 생성기의 장식표 왕복 마커 판독 (v4.0.5 P2).
- * 제목 셀 `name="__kordoc_h1~6"` → heading 복원, `__kordoc_summary` → 제목 뒤 `>` 요약 인용문 복원(개조식·보고서 요약 상자 —
- * 종전엔 일반 문단으로 풀려 md→hwpx→md→hwpx 에서 상자가 사라졌다), `__kordoc_toc`/`__kordoc_skip` →
- * 파생물(목차·표지 제목 반복)이므로 통째 스킵. 마커 없으면 null(일반 표).
+ * kordoc 생성기의 장식표 블록 (v4.0.5 P2, 판정은 kordoc-frames.ts).
+ * `__kordoc_h1~6` 칸 → heading(제목 아래 담당자·날짜 칸은 문단으로 뒤에), `__kordoc_summary` → 제목 뒤 `>` 요약 인용문
+ * (개조식·보고서 요약 상자. 종전엔 일반 문단으로 풀려 md→hwpx→md→hwpx 에서 상자가 사라졌다).
  */
-function kordocTableChannel(tblEl: Element, ctx: WalkCtx): KordocTableChannel | null {
-  const found = findKordocMarkedCell(tblEl, 0)
-  if (!found) return null
-  const m = found.name.match(/^__kordoc_(?:h([1-6])(n)?|(toc|skip)|(summary))$/)
-  if (!m) return null
-  if (m[3]) return { kind: "skip" }
-  const text = collectSubListText(found.cell, ctx).trim()
-  if (m[4]) return { kind: "quote", text }
-  // `__kordoc_h3n` — 개조식 절 띠: 번호는 같은 행 첫 칸에 있다 → "1. 제목"
-  if (m[2]) {
-    const first = Array.from(found.cell.parentNode?.childNodes ?? []).find((c) => c.nodeType === 1 && ((c as Element).tagName || "").replace(/^[^:]+:/, "") === "tc")
-    const num = first && first !== found.cell ? collectSubListText(first, ctx).trim() : ""
-    return { kind: "heading", level: Number(m[1]), text: /^\d{1,2}$/.test(num) ? `${num}. ${text}` : text }
+function pushFrame(frame: Exclude<KordocFrame<FrameEl>, { kind: "copy" }>, blocks: IRBlock[], ctx: WalkCtx): void {
+  const text = collectSubListText(frame.mark.el, ctx).trim()
+  if (frame.kind === "quote") {
+    if (text) blocks.push({ type: "paragraph", text, quote: true, pageNumber: ctx.page })
+    return
   }
-  return { kind: "heading", level: Number(m[1]), text }
+  if (text) blocks.push({ type: "heading", level: frame.level, text: frame.label + text, pageNumber: ctx.page })
+  for (const key of titleKeys(frame.mark)) ctx.shared.frames.titles.add(key)
+  for (const c of frame.rest) blocks.push(...inIndependentDeletionStory(ctx.shared.track, () => collectSubListContent(c.el, ctx)).blocks)
 }
 
 /**
@@ -646,18 +632,9 @@ function walkParagraphChildren(
         // flush는 세그먼트 소진(빈/undefined)에 안전한 no-op이라 float가 여럿이어도 무해.
         if (onTbl) onTbl(isInlineTbl(el))
         // kordoc 왕복 채널 (v4.0.5 P2) — walkSection tbl 케이스와 동일 판독.
-        // 최상위(셀 밖) 표에서만: heading 복원 또는 파생물(목차·제목반복) 스킵
-        if (!tableCtx) {
-          const chan = kordocTableChannel(el, ctx)
-          if (chan) {
-            if (chan.kind === "heading" && chan.text) {
-              blocks.push({ type: "heading", level: chan.level, text: chan.text, pageNumber: ctx.page })
-            } else if (chan.kind === "quote" && chan.text) {
-              blocks.push({ type: "paragraph", text: chan.text, quote: true, pageNumber: ctx.page })
-            }
-            continue
-          }
-        }
+        // 최상위(셀 밖) 표에서만: heading 복원 또는 파생물(목차·제목반복) 표시
+        const frame = tableCtx ? null : kordocFrame(el), from = blocks.length
+        if (frame && frame.kind !== "copy") { pushFrame(frame, blocks, ctx); continue }
         // 테이블은 walkSection으로 위임. inline 플래그로 완료 시 부모 셀 텍스트를
         // 같은 줄(공백)로 이을지 결정한다 (#52 후속 — 글자취급 표는 앞뒤 텍스트와 한 줄)
         if (tableCtx) tableStack.push(tableCtx)
@@ -668,6 +645,7 @@ function walkParagraphChildren(
           inIndependentDeletionStory(ctx.shared.track, () => walkSection(el, blocks, newTable, tableStack, ctx, d + 1))
           return completeTable(newTable, tableStack, blocks, ctx)
         })
+        if (frame) for (const b of blocks.slice(from)) ctx.shared.frames.copies.set(b, frame.mark)
       } else if (localTag === "caption" && !inShape) {
         // ctrl 래핑 표 캡션 — 도형(rect 등) 자체 캡션은 기존 텍스트 추출 경로에 맡긴다.
         // 셀 안이면 표 caption이 아니라 개체 캡션이므로 셀 텍스트로 귀속 (오귀속 방지)

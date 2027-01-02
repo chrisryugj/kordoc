@@ -100,6 +100,8 @@ export interface ScanParagraph {
   drawn?: Array<{ start: number; end: number; at: number; textAt: number; prefix: string; text?: string }>
   /** 머리말·꼬리말 안 문단. 파서는 이 글을 본문 앞·뒤 블록으로 옮겨 내므로 그 블록만 이 문단을 고친다 */
   pageText?: "header" | "footer"
+  /** 제목 틀의 제목 문단이면 제목 앞에 붙여 낸 번호·"별 첨" 이 적힌 앞 칸 문단 */
+  label?: ScanParagraph
 }
 
 /** 스캔된 표 셀 — 앵커 좌표와 셀 내부 문단 */
@@ -135,11 +137,14 @@ export interface ScanTable {
   cellByAnchor: Map<string, ScanCell>
   /**
    * kordoc 생성기의 장식표(제목 틀·장 띠·요약 상자·목차) — 파서가 표 대신 heading·인용문으로 내거나 건너뛰므로
-   * 패치의 표 서수에서 빠지고, heading·quote 면 표시 칸(channelCell)의 문단이 문단 매핑 대상이 된다.
-   * 최상위 표만 판독 (파서 section-walker kordocTableChannel 과 같은 규칙)
+   * 패치의 표 서수에서 빠지고, heading·quote 면 그 글의 문단(channelParas)이 문단 매핑 대상이 된다.
+   * 최상위 표만 판독 (frame-tables.ts settleFrames: 파서와 같은 판정, hwpx/kordoc-frames.ts)
    */
   channel?: "heading" | "quote" | "skip"
+  /** 제목·요약 글 칸 */
   channelCell?: ScanCell
+  /** 파서가 블록으로 내는 문단: 제목·요약 칸과 제목 아래 담당자·날짜 칸 */
+  channelParas?: ScanParagraph[]
   /** 변경 추적 삭제 구간(deleteBegin~deleteEnd) 안의 표. 파서는 최종본처럼 이 표를 내지 않으므로 패치 표 서수에서 뺀다 (#287) */
   deleted?: boolean
 }
@@ -466,7 +471,6 @@ export function scanSectionXml(xml: string, sectionIndex: number, final = false)
         trStartStack.pop()
         if (table) {
           finalizeTable(table)
-          if (table.topLevel) markKordocChannel(table)
           // 중첩표는 둘러싼 셀에 부착 (재귀 패치용), 셀이 없으면(머리말 등
           // ctrl 내부) orphanTables로 — filler가 채우기 대상에 포함 (v3.1)
           if (!table.topLevel && !(live && table.deleted)) {
@@ -755,19 +759,6 @@ function finalizeTable(table: ScanTable): void {
       colIdx += cell.colSpan
     }
   }
-}
-
-/** 표의 첫 `__kordoc_` 이름 칸으로 왕복 채널 판독 — 파서가 그 표를 heading·인용문으로 내거나 건너뛴다 */
-function markKordocChannel(table: ScanTable): void {
-  let cell: ScanCell | undefined
-  for (const row of table.rows) {
-    cell = row.find(c => c.name?.startsWith("__kordoc_"))
-    if (cell) break
-  }
-  const m = cell?.name?.match(/^__kordoc_(?:(h[1-6])|(toc|skip)|(summary))$/)
-  if (!cell || !m) return
-  table.channel = m[1] ? "heading" : m[3] ? "quote" : "skip"
-  if (table.channel !== "skip") table.channelCell = cell
 }
 
 // ─── 치환 ────────────────────────────────────────────
