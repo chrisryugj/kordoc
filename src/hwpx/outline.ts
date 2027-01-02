@@ -15,7 +15,8 @@
 import { LINK_DEST, type MdBlock } from "./md-runs.js"
 import { stripChapterNumber, stripTitleBullet } from "./gaejosik.js"
 import { isPictureCaption, isPictureOnly } from "./gen-image.js"
-import { legalHangulMarkers, numberClass } from "./hangul-marker.js"
+import { legalHangulMarkers, markerOrdinal, numberClass } from "./hangul-marker.js"
+import { ListLevels } from "./list-levels.js"
 import { leadsWithDate } from "../shared/numbering.js"
 
 export type OutlineNode =
@@ -187,8 +188,8 @@ export interface OutlineOptions {
   headingFrames?: boolean
   /** ❶➊⇒↳ 선두 글리프를 보존한 항목으로 (업무보고형) */
   keepMarkers?: boolean
-  /** 부호 없는 마크다운 리스트를 직전 명시 부호 항목의 한 단계 아래로 ("ㅇ …" 뒤 "- …" → -) — 서울 방침서.
-   *  업무보고(headingFrames)는 이 동작을 늘 켠다 */
+  /** 명시 부호 항목 아래 목록을 원고 들여쓰기와 관계없이 바로 한 단계 아래로 ("□ …" 뒤 네 칸 들여 쓴 "- …" → ㅇ): 광진구 보고서·견본.
+   *  업무보고·서울 방침서(headingFrames)는 이 동작을 늘 켠다 */
   listUnderMarker?: boolean
   /** 숫자 위계 원고(numberRanks)면 숫자 부호를 보존한 항목으로 — 서울 방침서 */
   numbered?: boolean
@@ -225,31 +226,30 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
   let overDepth = 0
   const removed: string[] = []
 
-  /**
-   * 업무보고(headingFrames): 부호 없는 마크다운 리스트는 직전 명시 부호 항목의 한 단계 아래에서 시작한다
-   * ("ㅇ (먹거리) …" 문단 뒤 "- 신선란 …" → -(2단계)). 명시 부호·문단·헤딩이 나오면 리셋. 값 -1 = 미확정
-   */
-  let listBase = -1
-  /** 부호 항목 아래 목록의 첫 항목 들여쓰기 — 원고가 "ㅇ …" 아래 목록을 들여 써도("    - 세부") 단계는 listBase 부터 센다 */
-  let listIndent = 0
-  let lastExplicitDepth = -1
-  /** 마크다운 번호 목록의 갈래(1. · 가. …)·들여쓰기별 첫 항목 깊이. 사이에 "가." 같은 명시 부호 문단이 끼어도 "2." 는 "1." 과 같은
-   *  단계다: 그 문단 아래 한 단계로 시작해 견본 모드에서 1. 2. 3. 이 □ · ㅇ · - 로 계단처럼 내려갔다. 장이 바뀌면 새로 센다 */
-  const orderedDepth = new Map<string, number>()
+  const keep = !!opts.keepMarkers
+  const hangul = legalHangulMarkers(blocks.map((b) => b.text ?? ""))
+  /** 부호 없는 마크다운 목록의 단계. 직전 명시 부호 항목의 한 단계 아래에서 시작한다("ㅇ (먹거리) …" 문단 뒤 "- 신선란 …" → -(2단계)) */
+  const lists = new ListLevels(blocks, blocks.map((b) =>
+    b.type === "list_item" ? b.ordered ? b.marker : undefined : b.type === "paragraph" ? parseLeadingMarker(b.text ?? "", keep, hangul).marker : undefined), !opts.gaejosik)
+  /** 개조식 문서의 "가." 소제목 갈래별 단계. "가. … / - … / 나. …" 의 "나." 가 사이 목록 단계로 내려가 "- …" 가 계단처럼 깊어졌다 */
+  const subs = new Map<string, number>()
   const pushItem = (depth: number, text: string, legalMarker?: string, fromHeading = false, marker?: string, explicit = true, written?: string) => {
     nodes.push({ kind: "item", depth, text, ...(legalMarker ? { legalMarker } : {}), ...(fromHeading ? { fromHeading: true } : {}), ...(marker ? { marker } : {}), ...(written !== undefined && !opts.gaejosik ? { written } : {}) })
     lastItemDepth = depth
     seenBody = true
-    if (explicit) { lastExplicitDepth = depth; listBase = -1 }
+    if (explicit) { if (fromHeading) lists.reset(false); else lists.mark(depth, !!legalMarker) }
+  }
+  const pushSub = (marker: string, text: string) => {
+    const kind = numberClass(marker), depth = (markerOrdinal(marker) === 1 ? undefined : subs.get(kind)) ?? Math.max(lastItemDepth, 0)
+    subs.set(kind, depth)
+    pushItem(depth, text, marker)
   }
   /** 법정 스킴에서 장(h2)·소제목이 윗단계를 차지해 "1." 목록이 내려간 만큼: 그 아래 적은 "가."·"1)" 도 같이 내려간다
    *  (안 내리면 "1." 과 그 아래 "가." 가 한 단계에 나란히 놓인다). 동그라미 번호는 법 조문의 항("②")을 옮긴 것이 많아 부호를 바꾸지 않는다 */
   const legalDepth = (marker: string) => {
     const depth = legalMarkerDepth(marker)
-    return depth >= 6 ? depth : depth + Math.min(orderedDepth.get(`${numberClass("1.")}|0`) ?? 0, 7 - depth)
+    return depth >= 6 ? depth : depth + Math.min(lists.numberDepth, 7 - depth)
   }
-  const keep = !!opts.keepMarkers
-  const hangul = legalHangulMarkers(blocks.map((b) => b.text ?? ""))
   const ranks = opts.numbered ? numberRanks(blocks, hangul) : null
   const boxDoc = !!opts.dashUnderHeading && blocks.some((b) => {
     if (b.type !== "paragraph" && b.type !== "list_item") return false
@@ -259,6 +259,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
 
   for (let i = 0; i < blocks.length; i++) {
     const b = blocks[i]
+    lists.at = i
     switch (b.type) {
       case "heading": {
         const lvl = b.level ?? 1
@@ -267,7 +268,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         if (lvl <= 2) {
           const label = leadsWithDate(raw) ? undefined : CHAPTER_LABEL_RE.exec(raw)?.[1]
           nodes.push({ kind: "chapter", text: stripChapterNumber(raw) || raw, index: ++chapters, ...(label ? { label } : {}) })
-          lastExplicitDepth = -1; listBase = -1; orderedDepth.clear()
+          lists.reset(true); subs.clear()
           // 법정 스킴: h2가 1단계(1.)를 차지하므로 아래 리스트는 가.부터 (개조식은 장이 별도 층)
           headingDepth = opts.gaejosik ? -1 : 0; lastItemDepth = opts.gaejosik ? -1 : 0; seenBody = true
           break
@@ -276,7 +277,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         if (opts.headingFrames) {
           const lm = parseLeadingMarker(raw, keep, hangul)
           nodes.push({ kind: "heading", level: lvl, text: lm.kind === "legal" || lm.kind === "keep" ? lm.rest : raw })
-          lastItemDepth = -1; lastExplicitDepth = -1; listBase = -1; seenBody = true
+          lastItemDepth = -1; lists.reset(false); seenBody = true
           break
         }
         // h3+ → 항목. 선두 법정 부호("가. ")는 벗긴다(스킴이 부호를 다시 붙인다).
@@ -300,26 +301,19 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         if (!opts.gaejosik && b.ordered && b.marker && /^\d{1,2}\)$/.test(b.marker) && !lm.kind) { pushItem(legalDepth(b.marker), text, undefined, false, undefined, true, b.marker); break }
         if (lm.kind === "box") { hasBoxMarkers = true; pushItem(lm.depth, lm.rest); break }
         if (lm.kind === "keep") { pushItem(lm.depth, lm.rest, undefined, false, lm.marker); break }
-        if (lm.kind === "legal" && opts.gaejosik) { pushItem(Math.max(lastItemDepth, 0), lm.rest, lm.marker); break }
+        if (lm.kind === "legal" && opts.gaejosik) { pushSub(lm.marker, lm.rest); break }
         const written = b.ordered ? b.marker : lm.kind === "legal" ? lm.marker : undefined
-        const orderedKey = b.ordered && b.marker && !lm.kind ? `${numberClass(b.marker)}|${b.indent ?? 0}` : null
-        const seenDepth = orderedKey ? orderedDepth.get(orderedKey) : undefined
-        if (seenDepth !== undefined) { pushItem(seenDepth, text, undefined, false, undefined, false, written); break }
-        let base = headingDepth >= 0 ? headingDepth + 1 : 0
-        let indent = b.indent ?? 0
-        if (opts.headingFrames || opts.listUnderMarker) {
-          if (listBase < 0) {
-            // □·ㅇ 원고의 "-" 목록: 부호 항목이 없거나 더 깊은 부호(▸) 뒤면 - 단계(2)로 돌아온다
-            const dash = boxDoc && !b.ordered && b.marker === "-" && (lastExplicitDepth < 0 || lastExplicitDepth >= 2)
-            listBase = dash ? 2 : lastExplicitDepth + 1
-            listIndent = lastExplicitDepth >= 0 || dash ? indent : 0
-          }
-          base = listBase
-          indent = Math.max(0, indent - listIndent)
-        }
-        if (base + indent > 7) overDepth++
-        pushItem(Math.min(base + indent, 7), lm.kind === "legal" ? lm.rest : text, undefined, false, undefined, false, written)
-        if (orderedKey) orderedDepth.set(orderedKey, Math.min(base + indent, 7))
+        const indent = b.indent ?? 0, framed = opts.headingFrames || opts.listUnderMarker, mark = lists.marked
+        // □·ㅇ 원고의 "-" 목록: 부호 항목이 없거나(서술 문단 뒤도) 더 깊은 부호(▸) 뒤면 - 단계(2)로 돌아온다
+        const dash = boxDoc && !b.ordered && b.marker === "-" && (mark < 0 || mark >= 2 || lists.afterText)
+        const below = parseLeadingMarker(blocks[i + 1]?.text ?? "", keep, hangul)
+        const first = dash ? 2
+          // □ 바로 아래 네 칸 들여 쓴 "- …" 는 원고 들여쓰기(□ 0칸 · ㅇ 2칸 · - 4칸)의 단계를 지킨다
+          : mark >= 0 && !lists.apart(below.kind === "box" ? below.depth : undefined) ? Math.max(mark + 1, framed ? 0 : indent)
+          : headingDepth + 1 + (framed && headingDepth >= 0 ? 0 : indent)
+        const depth = lists.next(first)
+        if (depth > 7) overDepth++
+        pushItem(Math.min(depth, 7), lm.kind === "legal" ? lm.rest : text, undefined, false, undefined, false, written)
         break
       }
       case "paragraph": {
@@ -344,7 +338,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         if (lm.kind === "keep") { pushItem(lm.depth, lm.rest, undefined, false, lm.marker); break }
         if (lm.kind === "legal") {
           if (ranks) pushItem(Math.min(ranks.get(numberClass(lm.marker)) ?? 0, 7), lm.rest, undefined, false, lm.marker)
-          else if (opts.gaejosik) pushItem(Math.max(lastItemDepth, 0), lm.rest, lm.marker)
+          else if (opts.gaejosik) pushSub(lm.marker, lm.rest)
           else pushItem(legalDepth(lm.marker), lm.rest, undefined, false, undefined, true, lm.marker)
           break
         }
@@ -353,7 +347,7 @@ export function buildOutline(blocks: MdBlock[], opts: OutlineOptions): Outline {
         nodes.push({ kind: "para", depth: 0, text, ...(picture ? { picture } : {}) })
         seenBody = true
         // 목록 사이의 그림과 설명 줄은 표처럼 항목의 자료다: 뒤 목록의 단계를 끊지 않는다
-        if (!picture) { lastExplicitDepth = -1; listBase = -1 }
+        if (!picture) lists.paragraph()
         break
       }
       case "blockquote": {

@@ -6,10 +6,12 @@
 import { type ResolvedGongmun, GongmunNumberer, computeSuppression, levelMarkerHeight, levelIndent, markerWidth, mmToHwpunit, usesAsteriskThird, usesReportFonts } from "./gongmun.js"
 import { fitRatioForFewerLines } from "./text-metrics.js"
 import { legalHangulMarkers } from "./hangul-marker.js"
+import { ListLevels } from "./list-levels.js"
 import { type MdBlock, parseInlineMarkdown } from "./md-runs.js"
 import { CHAR_VARIANT_BASE, GONGMUN_BODY_RATIO, GONGMUN_LIST_LEVELS } from "./gen-ids.js"
 import { A4_W_HU } from "./geometry.js"
 import { parseChartFence } from "./chart-gen.js"
+import { isPictureCaption, isPictureOnly } from "./gen-image.js"
 
 export interface GongmunFitPlan {
   /** blockIdx → 축소 장평(%) */
@@ -133,20 +135,37 @@ function literalMarkerDepth(text: string, hangul: ReadonlySet<string>): { depth:
 /**
  * 리터럴 부호 문단 → list_item 재분류 (blocks in-place, gongmun 모드 전용).
  * ※ 참고·<center>/<right> 지시 문단은 제외. depthOffset(공고문 h2 번호 등)을
- * 되돌려 최종 depth == 부호 종류의 법정 depth가 되게 한다.
+ * 되돌려 최종 depth == 부호 종류의 법정 depth가 되게 한다. 그 아래 마크다운 목록은 들여 쓰지 않았어도
+ * 부호 항목의 한 단계 아래부터다 (아웃라인과 같은 규칙, ListLevels)
  */
-function reclassifyLiteralItems(blocks: MdBlock[], depthOffset: number): void {
+function reclassifyLiteralItems(blocks: MdBlock[], depthOffset: number, legal: boolean): void {
   const hangul = legalHangulMarkers(blocks.map((b) => b.text ?? ""))
-  for (const b of blocks) {
+  const literal = (b: MdBlock | undefined) => {
+    const raw = b?.type === "paragraph" ? (b.text || "").trimStart() : "", lit = literalMarkerDepth(raw, hangul)
+    return lit && { ...lit, marker: raw.slice(0, raw.length - lit.content.length).trim() }
+  }
+  const lists = new ListLevels(blocks, blocks.map((b) => b.type === "list_item" ? b.ordered ? b.marker : undefined : literal(b)?.marker), legal)
+  const picture = (b: MdBlock | undefined) => b?.type === "paragraph" && isPictureOnly(b.text ?? "")
+  for (const [i, b] of blocks.entries()) {
+    lists.at = i
+    if (b.type === "list_item") {
+      const indent = b.indent || 0, mark = lists.marked, below = literal(blocks[i + 1])
+      const apart = lists.apart(below && /[□○ㅇ]/.test(below.marker) ? below.depth - depthOffset : undefined)
+      b.indent = lists.next(mark < 0 || apart ? indent : Math.max(mark + 1, indent - depthOffset))
+      continue
+    }
+    if (b.type === "heading") lists.reset((b.level ?? 1) <= 2)
     if (b.type !== "paragraph") continue
     const raw = (b.text || "").trimStart()
     if (!raw || raw.startsWith("※") || /^\*\s/.test(raw) || /^<(center|right)>/i.test(raw)) continue
-    const lit = literalMarkerDepth(raw, hangul)
-    if (!lit || !lit.content.trim()) continue
+    const lit = literal(b)
+    // 목록 사이의 그림과 설명 줄은 표처럼 항목의 자료다: 뒤 목록의 단계를 끊지 않는다
+    if (!lit || !lit.content.trim()) { if (!picture(b) && !(picture(blocks[i - 1]) && isPictureCaption(raw))) lists.paragraph(); continue }
     b.type = "list_item"
     b.text = lit.content
     b.indent = Math.max(lit.depth - depthOffset, 0)
-    b.marker = raw.slice(0, raw.length - lit.content.length).trim() // 원고 번호(GongmunNumberer.next written)
+    lists.mark(b.indent)
+    b.marker = lit.marker // 원고 번호(GongmunNumberer.next written)
     b.ordered = lit.depth !== 0 // □만 불릿 취급 (renumber는 depth 기반이라 영향 없음)
   }
 }
@@ -194,7 +213,7 @@ export function precomputeGongmunList(
   // 리터럴 부호 문단 재분류 (v4.0.5 P2) — parse가 방출한 기존 공문서의 항목이
   // '가. 내용'·'1) 내용'·'□ 내용' 리터럴 문단으로 고착되면 2차 생성에서 8단계
   // 자동 재번호가 안 걸린다. 부호 종류로 depth를 역산해 list_item으로 복원한다.
-  reclassifyLiteralItems(blocks, depthOffset)
+  reclassifyLiteralItems(blocks, depthOffset, gongmun.numbering === "standard")
   let i = 0
   while (i < blocks.length) {
     if (blocks[i].type !== "list_item") { i++; continue }
