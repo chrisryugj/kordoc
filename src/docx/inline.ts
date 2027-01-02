@@ -8,10 +8,10 @@ import { sanitizeHref, escapeLinkLabel } from "../utils.js"
 import { escapeLiteralDollar } from "../table/builder.js"
 import { buttonPieces, type FieldPiece } from "./field-shown.js"
 import { ommlElementToLatex, isDisplayMath } from "./equation.js"
-import { mathSpan } from "../math-span.js"
+import { MATH_SPANS, mathSpan } from "../math-span.js"
 import { depthCutWarning, markDepthCut } from "../shared/xml.js"
 import type { StyleInfo } from "./parts.js"
-import { effectiveChildElements, findElements, getAttr, getChildElements, inlineChildElements, inlineRuns, isRemoved, matchesLocal, parseXml } from "./xml.js"
+import { effectiveChildElements, findElements, getAttr, getChildElements, inlineChildElements, inlineItems, isRemoved, matchesLocal, parseXml } from "./xml.js"
 
 // ─── 각주 파싱 ─────────────────────────────────────────
 
@@ -244,12 +244,23 @@ export function hasPageNumberField(part: Document): boolean {
   return PAGE_FIELD_RE.test(instr)
 }
 
+/** 링크 라벨의 [·] 를 문자 참조로. 수식 스팬 안은 문자 참조가 글자로 보이므로 같은 모양의 LaTeX 명령으로 바꾼다(\sqrt[3] 의 짝 맞는 인수는 그대로) */
+function linkLabel(text: string): string {
+  let out = "", at = 0
+  for (const m of text.includes("$") ? text.matchAll(MATH_SPANS) : []) {
+    out += escapeLinkLabel(text.slice(at, m.index)) +
+      m[0].replace(/(\\sqrt\[[^[\]]*\])|\[|\]/g, (c, root?: string) => root ?? (c === "[" ? "\\lbrack " : "\\rbrack "))
+    at = m.index + m[0].length
+  }
+  return out + escapeLinkLabel(text.slice(at))
+}
+
 /** 표시 텍스트를 안전한 href로 감싸 마크다운 인라인 링크 생성 (스킴 미허용 시 평문) */
 function makeLink(text: string, rawHref: string | null | undefined): string {
   if (!text) return ""
   if (!rawHref) return text
   const href = sanitizeHref(rawHref)
-  return href ? `[${escapeLinkLabel(text)}](${href})` : text // 라벨 [·] 는 문자 참조로 ("[a]b](주소)" 방지)
+  return href ? `[${linkLabel(text)}](${href})` : text // 라벨 [·] 는 문자 참조로 ("[a]b](주소)" 방지)
 }
 
 /**
@@ -311,6 +322,40 @@ export function collectInline(
   rels: Map<string, string>,
   shownForms?: Map<Element, string>,
 ): InlineResult {
+  // 수식: 문단 직속(sdt·ins·dir 펼침 포함)과 링크·단순 필드 안의 m:oMath·m:oMathPara 는 제자리에 (#104)
+  const placedMath = new Set<Element>()
+  const found = collectItems(inlineChildElements(p), footnotes, rels, placedMath, shownForms)
+
+  // 더 깊이 든 수식(실행 안 mc:AlternateContent 등)은 제자리를 모르니 종전대로 문단 끝에 덧붙인다
+  const tail: string[] = []
+  for (const om of collectOmmlRoots(p)) {
+    if (placedMath.has(om)) continue
+    const m = mathText(om)
+    if (m) tail.push(isDisplayMath(om) ? m : " " + m + " ")
+  }
+
+  const text = tidyScriptTags(found.text + tail.join("")).replace(/[ \t]{2,}/g, " ").trim()
+  return { ...found, text }
+}
+
+/** 수식 → 인라인은 `$...$`, display 는 `$$...$$`. 링크 글 안에서는 늘 인라인으로 */
+function mathText(om: Element, inLink = false): string {
+  const latex = ommlElementToLatex(om)
+  return !latex ? "" : isDisplayMath(om) && !inLink ? " " + mathSpan(latex, true) + " " : mathSpan(latex)
+}
+
+/**
+ * 인라인 요소들의 글을 차례대로(다듬기 전 글). inner 는 링크·단순 필드 안(inlineItems)을 모을 때: 그 안의 링크는 글만 낸다(링크 안 링크 방지).
+ * 링크 안도 문단과 같은 걸음으로 모아야 필드(EQ·SYMBOL·양식 상자·단추)와 수식이 링크 밖과 같은 글로 나온다
+ */
+function collectItems(
+  items: Element[],
+  footnotes: Map<string, string>,
+  rels: Map<string, string>,
+  placedMath: Set<Element>,
+  shownForms?: Map<Element, string>,
+  inner?: "link" | "field",
+): InlineResult {
   const parts: string[] = []
   let bold = false
   let italic = false
@@ -318,14 +363,23 @@ export function collectInline(
 
   // 각주·미주 참조 → footnoteText. 한 문단에 여럿이면 앞 주석을 덮지 않고 잇는다. 링크·단순 필드 안 참조와 한 실행의 둘째 참조부터는 글이 빠졌다
   // 숨긴 실행(w:vanish)의 참조는 글과 같이 내지 않는다
+  const addNote = (note: string | undefined): void => {
+    if (note) footnoteText = footnoteText ? `${footnoteText} ${note}` : note
+  }
   const addNotes = (r: Element): void => {
     if (isHiddenRun(r)) return
     for (const ref of effectiveChildElements(r)) {
       const kind = matchesLocal(ref, "footnoteReference") ? "" : matchesLocal(ref, "endnoteReference") ? "e:" : undefined
-      const note = kind === undefined ? undefined : footnotes.get(kind + (getAttr(ref, "id") ?? ""))
-      if (note) footnoteText = footnoteText ? `${footnoteText} ${note}` : note
+      addNote(kind === undefined ? undefined : footnotes.get(kind + (getAttr(ref, "id") ?? "")))
     }
   }
+  /** 링크·단순 필드 안의 글. 굵게·기울임은 문단 서식 판정에 넣지 않는다 */
+  const innerText = (children: Element[], kind: "link" | "field"): string => {
+    const found = collectItems(children, footnotes, rels, placedMath, shownForms, kind)
+    addNote(found.footnoteText)
+    return found.text
+  }
+  const link = (text: string, url: string | null): string => (inner || !url ? text : makeLink(text, url))
 
   // 필드 코드 상태 머신 (fldChar begin~separate=instr, separate~end=display)
   let fieldActive = false
@@ -364,8 +418,7 @@ export function collectInline(
       parts.push(computed.out)
       if (computed.raw && pieces[0]?.el) shownForms?.set(pieces[0].el, computed.raw)
     } else if (fieldDisplay && !PAGE_FIELD_RE.test(fieldInstr)) {
-      const url = fieldUrlFromInstr(fieldInstr)
-      parts.push(url ? makeLink(fieldDisplay, url) : fieldDisplay)
+      parts.push(link(fieldDisplay, fieldUrlFromInstr(fieldInstr)))
     } else if (fieldForm) {
       parts.push(formText(fieldForm[1]))
       shownForms?.set(...fieldForm)
@@ -381,18 +434,10 @@ export function collectInline(
     pieces = []
   }
 
-  // OMML 수식 — 문단 직속(sdt·ins·dir 펼침 포함) <m:oMath>/<m:oMathPara> 는 제자리에 (#104).
-  // 인라인은 `$...$`, display 는 `$$...$$`
-  const placedMath = new Set<Element>()
-  const mathText = (om: Element): string => {
-    const latex = ommlElementToLatex(om)
-    return !latex ? "" : isDisplayMath(om) ? " " + mathSpan(latex, true) + " " : mathSpan(latex)
-  }
-
-  for (const el of inlineChildElements(p)) {
+  for (const el of items) {
     if (matchesLocal(el, "oMath") || matchesLocal(el, "oMathPara")) {
       placedMath.add(el)
-      const m = mathText(el)
+      const m = mathText(el, inner === "link")
       if (fieldActive && fieldStage === "display") fieldDisplay += m
       else parts.push(m)
       continue
@@ -401,9 +446,7 @@ export function collectInline(
     if (matchesLocal(el, "hyperlink")) {
       const rId = getAttr(el, "id")
       const anchor = getAttr(el, "anchor")
-      const runs = inlineRuns(el)
-      runs.forEach(addNotes)
-      const t = runs.map(r => extractRun(r).text).join("")
+      const t = innerText(inlineItems(el), "link")
       if (!t) continue
       let raw: string | null = null
       if (rId && rels.has(rId)) {
@@ -419,17 +462,16 @@ export function collectInline(
     }
 
     if (matchesLocal(el, "fldSimple")) {
-      const runs = inlineRuns(el)
-      runs.forEach(addNotes)
-      const t = runs.map(r => extractRun(r).text).join("")
       const code = getAttr(el, "instr") ?? ""
+      const url = fieldUrlFromInstr(code)
+      const runs = inlineItems(el)
+      const t = innerText(runs, url ? "link" : "field")
       const button = t || runs.length || fieldActive ? undefined : buttonPieces([{ text: code, el }])?.[0]
       const shown = button ? formText(button) : t || runs.length || fieldActive ? undefined : computedField(code, undefined)?.out
       if (shown) { parts.push(shown); continue }
-      if (!t || PAGE_FIELD_RE.test(getAttr(el, "instr") ?? "")) continue
+      if (!t || PAGE_FIELD_RE.test(code)) continue
       if (fieldActive && fieldStage === "instr") { addNested(t); continue }
-      const url = fieldUrlFromInstr(getAttr(el, "instr") ?? "")
-      parts.push(url ? makeLink(t, url) : t)
+      parts.push(link(t, url))
       continue
     }
 
@@ -474,13 +516,5 @@ export function collectInline(
   }
   flushField() // 닫히지 않은 필드 방어
 
-  // 더 깊이 든 수식(mc:AlternateContent·링크 안 등)은 제자리를 모르니 종전대로 문단 끝에 덧붙인다
-  for (const om of collectOmmlRoots(p)) {
-    if (placedMath.has(om)) continue
-    const m = mathText(om)
-    if (m) parts.push(isDisplayMath(om) ? m : " " + m + " ")
-  }
-
-  const text = tidyScriptTags(parts.join("")).replace(/[ \t]{2,}/g, " ").trim()
-  return { text, bold, italic, footnoteText }
+  return { text: parts.join(""), bold, italic, footnoteText }
 }
