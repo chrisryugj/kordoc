@@ -14,6 +14,7 @@ import { CELL_BR, GFM_UNESCAPE } from "../table/md-escape.js"
 import { closeAtBreaks } from "../table/break-marks.js"
 import { escapeHtml, escapeLinkLabel, gfmUrlEnd, gfmUrlHref, sanitizeHref, unescapeHtml } from "../utils.js"
 import { clampSpan } from "../hwpx/parser-shared.js"
+import { QUOTE_RE } from "../shared/md-marks.js"
 import { normalizedSimilarity, similarityCost } from "../diff/text-diff.js"
 
 // ─── 유닛 분할 ───────────────────────────────────────
@@ -114,6 +115,14 @@ export function joinBoxLines(units: MdUnit[], pictures?: ReadonlySet<string>): M
   }
   return out
 }
+
+/** 인용 표지를 뗀 줄 */
+export const unquoteLine = (line: string): string => line.replace(QUOTE_RE, "").trim()
+/** 인용문으로 쓴 글 유닛인가 (뒤 줄은 표지 없이 이어 써도 인용문이다) */
+export const isQuoted = (u: MdUnit): boolean => u.kind === "text" && QUOTE_RE.test(u.lines[0] ?? "")
+/** 인용문 유닛을 줄마다 한 유닛으로 (본문 인용문은 줄마다 문단이다) */
+export const quoteRows = (units: MdUnit[]): MdUnit[] =>
+  units.flatMap(u => (isQuoted(u) ? u.raw.split("\n").map(unquoteLine).filter(Boolean).map(l => ({ ...u, raw: `> ${l}`, lines: [`> ${l}`] })) : [u]))
 
 /** 1칸·1열 표의 편집 줄 하나 → 칸 줄들. 이 표들은 칸 줄을 줄로 내지만 사용자는 <br> 로도 줄을 나눈다 */
 export const boxLines = (line: string): string[] => closeAtBreaks(line).split(CELL_BR).map(l => l.trim()).filter(Boolean)

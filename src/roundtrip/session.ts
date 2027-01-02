@@ -33,7 +33,7 @@ import { blocksToMarkdown } from "../table/builder.js"
 import { noteObjectMove } from "./cell-plan.js"
 import { cellHeads, noteHeads } from "./cell-heads.js"
 import { cellBox } from "./check-box.js"
-import { applyCellEdit, cellTextMatchesScan, scanCellText, CELL_COMPLEX_SKIP, STYLE_ONLY_SKIP, stripCellTokens, extractCellTokens } from "./table-patch.js"
+import { applyBoxEdit, applyCellEdit, cellTextMatchesScan, scanCellText, CELL_COMPLEX_SKIP, STYLE_ONLY_SKIP, stripCellTokens, extractCellTokens } from "./table-patch.js"
 import { splitMarkdownUnits, normForMatch, rereadsDifferent, REREAD_SKIP, sanitizeText, summarize, stripHeadMarker, stripShownHeadMarker, scriptSpans, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP } from "./markdown-units.js"
 import { maskMath, sameMaths } from "../math-span.js"
 import { mapPuaText } from "../shared/pua.js"
@@ -214,6 +214,7 @@ function looseFound(st: SessionState, i: number): boolean {
 }
 
 const BREAK_MARK_SKIP = "강제 줄바꿈 문단의 각주·자동번호 — 수정 미지원"
+const BLOCK_BLANK = "블록 비우기/삭제는 미지원 (v1): 원본 유지"
 const PARA_VERIFY_SKIP = "다시 읽은 글이 편집과 다름: 원문에 그대로 쓸 수 없는 글이라 원본 유지"
 
 /** 섹션의 문단 매핑 대상(본문·글상자 문단, 장식표 제목 칸 문단). 글만 고친 패치는 문단 수·차례를 바꾸지 않아 전후 같은 자리다 */
@@ -563,6 +564,14 @@ export class HwpxSession {
       return skip("PARA_SPLIT", "문단 분절(강제 줄바꿈/병합 유닛) — 부분 수정은 미지원 (v1)")
     }
     const mapping = st.paraMap.get(blockIndex)
+    // 줄 여럿인 요약 상자는 줄이 상자 칸의 문단이라 칸 편집으로 넣는다 (patchHwpx 와 같다)
+    if (mapping?.box && !mapping.para) {
+      const lines = irCellLines(newTextRaw)
+      if (!lines.length) return skip("BLOCK_REMOVE_UNSUPPORTED", BLOCK_BLANK)
+      const n = applyBoxEdit(block.text ?? "", mapping.box, lines, { scans: st.scans, sectionSplices, skipped }, irToMarkdown(block.text ?? ""), irToMarkdown(newTextRaw))
+      if (n) blockChecks.push({ edit: editNo, block: blockIndex, before: block.text ?? "", after: newTextRaw })
+      return n
+    }
     if (!mapping?.para) {
       const head: HeadNote = {}, done = looseEdit(st, blockIndex, newTextRaw, sectionSplices, head)
       noteHeads(skipped, head, +done, skipped.length, block.text ?? "", newTextRaw)
@@ -614,7 +623,7 @@ export class HwpxSession {
     // patchHwpx는 같은 의도(유닛 삭제)를 "블록 삭제 미지원"으로 skip하므로
     // 동등성을 위해 세션도 동일하게 거부한다
     if (newPlain === "") {
-      return skip("BLOCK_REMOVE_UNSUPPORTED", "블록 비우기/삭제는 미지원 (v1) — 원본 유지")
+      return skip("BLOCK_REMOVE_UNSUPPORTED", BLOCK_BLANK)
     }
     // 머리 기호·각주 부호만 바꾼 편집: 그 몫은 위에서 알렸고 쓸 글은 그대로다
     if (newPlain === origPlain) return 0

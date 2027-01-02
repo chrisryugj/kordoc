@@ -546,6 +546,12 @@ export function noteCellRun(skipped: PatchSkip[], done: RunResult, before: strin
   return done.applied
 }
 
+/** 요약 상자(한 칸 표)에서 나온 인용문: 줄이 칸의 문단이라 칸 편집으로 넣는다. 더하고 뺀 줄은 상자 안 문단을 더하고 뺀다 (patcher·session 공용) */
+export function applyBoxEdit(text: string, box: ScanTable, newLines: string[], ctx: TablePatchCtx, before: string, after: string): number {
+  const table: IRTable = { rows: 1, cols: 1, hasHeader: false, cells: [[{ text, colSpan: 1, rowSpan: 1 }]] }
+  return applyCellEdit(table, { ...box, cellByAnchor: new Map([["0,0", box.channelCell!]]) }, 0, 0, newLines, ctx, before, after, before.split("\n").length)
+}
+
 /** 칸 줄마다 그 글의 문단 (칸 안 그림·표의 캡션처럼 문단이 아닌 줄은 undefined). 앞에서 맞댄 짝과 뒤에서 맞댄 짝이 다르거나 남는 문단이 있으면 null */
 function lineOwners(lines: string[], paras: ScanParagraph[]): Array<ScanParagraph | undefined> | null {
   const keys = lines.map(normForMatch), pk = paras.map(p => normForMatch(shownText(p)))

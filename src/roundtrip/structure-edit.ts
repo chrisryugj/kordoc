@@ -10,9 +10,8 @@
 import { scanSectionXml, findElementEnd, applySplices, buildParagraphSplices, markerRunSplices, paraTText, type ScanParagraph, type ScanTable, type SectionScan, type SpliceEdit } from "./source-map.js"
 import { minimalTextSplices, styledInline, styleParagraphRuns, alignToRaw, flagsPerChar, EMPH_SCRIPT, EMPH_BOLD, EMPH_ITALIC, EMPH_STRIKE, EMPH_UNDERLINE, type InsertStyle, textCharPrs } from "./inline-edit.js"
 import { isColorEmphasis, isRealStrikeShape } from "../hwpx/styles.js"
-import { summarize, type MdUnit } from "./markdown-units.js"
+import { summarize, isQuoted, unquoteLine, type MdUnit } from "./markdown-units.js"
 import { markBreaks } from "../table/break-marks.js"
-import { QUOTE_RE } from "../shared/md-marks.js"
 import type { DiffResult, IRBlock, PatchSkip, PatchSkipCode } from "../types.js"
 import type { SkipWhy } from "./skip-why.js"
 import { alignLines, type CellPlan } from "./cell-plan.js"
@@ -298,7 +297,7 @@ interface UnitLike { raw: string; kind: MdUnit["kind"]; blockIdx: number; fragme
 export interface StructureEnv {
   origUnits: UnitLike[]
   origBlocks: IRBlock[]
-  paraMap: Map<number, { para?: ScanParagraph; prefixStripped?: boolean; noteMarks?: string[]; pageText?: "header" | "footer" }>
+  paraMap: Map<number, { para?: ScanParagraph; prefixStripped?: boolean; noteMarks?: string[]; pageText?: "header" | "footer"; box?: ScanTable }>
   scans: SectionScan[]
   scanTables: ScanTable[]
   obTableOrdinals: Map<number, number>
@@ -386,10 +385,9 @@ function inlineStyled(text: string): { plain: string; segs: string[]; marks: boo
   return { ...st, marks: st.flags.map(f => (f & EMPH_MARKS) !== 0) }
 }
 
-/** 편집 유닛 → 평문·서식 조각과 그 부류(제목 수준·인용 표지·항목 부호) */
-function editedInline(raw: string): { plain: string; segs: string[]; marks: boolean[]; flags: number[]; cls: string } {
-  const lines = markBreaks(raw).split("\n").map(l => l.trim()), quote = lines.some(l => QUOTE_RE.test(l))
-  let text = lines.map(l => l.replace(QUOTE_RE, "")).filter(Boolean).join(" ")
+/** 편집 유닛(인용문이면 그 한 줄) → 평문·서식 조각과 그 부류(제목 수준·인용 표지·항목 부호) */
+function editedInline(raw: string, quote: boolean): { plain: string; segs: string[]; marks: boolean[]; flags: number[]; cls: string } {
+  let text = markBreaks(raw).split("\n").map(unquoteLine).filter(Boolean).join(" ")
   const hm = /^(#{1,6})\s+/.exec(text)
   if (hm) text = text.slice(hm[0].length)
   const st = inlineStyled(text)
@@ -418,8 +416,8 @@ export function createStructureEditor(env: StructureEnv) {
       const t = ord !== undefined && env.obTableOrdinals.size === env.scanTables.length ? env.scanTables[ord] : undefined
       return t ? { sectionIndex: t.sectionIndex, pos: t.start } : undefined
     }
-    const para = env.paraMap.get(u.blockIdx)?.para
-    return para ? { sectionIndex: para.sectionIndex, pos: para.start } : undefined
+    const m = env.paraMap.get(u.blockIdx), at = m?.para ?? m?.box
+    return at ? { sectionIndex: at.sectionIndex, pos: at.start } : undefined
   }
   const topOf = (oi: number): { sectionIndex: number; start: number; end: number } | undefined => {
     const l = loc(oi)
@@ -525,7 +523,7 @@ export function createStructureEditor(env: StructureEnv) {
     restyle(oi: number, edited: MdUnit): number | null {
       const own = donorOf.get(oi)
       if (!own || edited.kind !== "text") return null
-      const ed = editedInline(edited.raw)
+      const ed = editedInline(edited.raw, isQuoted(edited))
       if (ed.cls === own.cls) return null
       // 제목 수준·인용 표지를 바꿨으면 항목 부호가 다른 제목·인용도 견본으로 쓴다. 표지가 그대로면 제 문단 모양이 이미 그것이다
       const donor = pickDonor(donors, ed.cls, oi, oi) ?? (classHead(ed.cls) !== classHead(own.cls) ? headDonor(ed.cls, oi) : undefined)
@@ -553,11 +551,12 @@ export function createStructureEditor(env: StructureEnv) {
       const xml = env.scans[top.sectionIndex].xml
       const block = env.origBlocks[u.blockIdx]
       let rest = xml.slice(top.start, top.end)
-      if (block?.type === "table") {
-        // 표 하나만 담은 호스트 문단만 지운다 (글·다른 개체가 함께 있으면 원본 유지)
-        const l = loc(oi)!
-        const tEnd = findElementEnd(xml, l.pos)
-        rest = xml.slice(top.start, l.pos) + xml.slice(tEnd, top.end)
+      const box = env.paraMap.get(u.blockIdx)?.box
+      if (block?.type === "table" || box) {
+        // 표 하나만 담은 호스트 문단만 지운다 (글·다른 개체가 함께 있으면 원본 유지). 요약 상자도 한 칸 표다
+        const pos = box ? box.start : loc(oi)!.pos
+        const tEnd = findElementEnd(xml, pos)
+        rest = xml.slice(top.start, pos) + xml.slice(tEnd, top.end)
         if (/<(?:\w+:)?t>[^<]*\S/.test(rest)) return skip("BLOCK_REMOVE_UNSUPPORTED", "표 삭제 미지원 — 표와 같은 문단에 글이 있음", u.raw)
       } else {
         const para = env.paraMap.get(u.blockIdx)?.para
@@ -623,17 +622,23 @@ export function createStructureEditor(env: StructureEnv) {
         if (typeof built !== "string") return skip(built.reasonCode, built.reason, undefined, edited.raw)
         fragment = built
       } else {
-        const ed = editedInline(edited.raw)
-        if (!ed.plain.trim()) return 0
-        const donor = chooseDonor(ed.cls, at.near)
-        if (!donor) return skip("BLOCK_ADD_UNSUPPORTED", "서식을 빌릴 본문 문단이 없어 추가 미지원", undefined, edited.raw)
-        const style = styleOf(ed.flags)
-        fragment = cloneParagraphXml(env.scans[donor.sectionIndex].xml, donor, ed.plain, ed.segs, ed.marks, env.chars, style)
-        if (fragment === null) return skip("BLOCK_ADD_UNSUPPORTED", "견본 문단 복제 실패 — 추가 미지원", undefined, edited.raw)
-        fragment = putBreaks(fragment, donor.para)
-        if (ed.cls.startsWith("h") && !donor.cls.startsWith("h")) env.skipped.push({ reasonCode: "NEW_HEADING_PLAIN", reason: NEW_HEADING_PLAIN, after: summarize(edited.raw), partial: true })
-        if (ed.cls.startsWith("q") && !donor.cls.startsWith("q")) env.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: NEW_QUOTE_PLAIN, after: summarize(edited.raw), partial: true })
-        noteMissed(style, edited.raw)
+        // 본문 인용문은 줄마다 문단이다
+        const quote = isQuoted(edited), news = (quote ? edited.lines : [edited.raw]).map(l => editedInline(l, quote)).filter(ed => ed.plain.trim())
+        if (!news.length) return 0
+        fragment = ""
+        let plainQuote = false
+        for (const ed of news) {
+          const donor = chooseDonor(ed.cls, at.near)
+          if (!donor) return skip("BLOCK_ADD_UNSUPPORTED", "서식을 빌릴 본문 문단이 없어 추가 미지원", undefined, edited.raw)
+          const style = styleOf(ed.flags)
+          const clone = cloneParagraphXml(env.scans[donor.sectionIndex].xml, donor, ed.plain, ed.segs, ed.marks, env.chars, style)
+          if (clone === null) return skip("BLOCK_ADD_UNSUPPORTED", "견본 문단 복제 실패: 추가 미지원", undefined, edited.raw)
+          fragment += putBreaks(clone, donor.para)
+          if (ed.cls.startsWith("h") && !donor.cls.startsWith("h")) env.skipped.push({ reasonCode: "NEW_HEADING_PLAIN", reason: NEW_HEADING_PLAIN, after: summarize(edited.raw), partial: true })
+          if (ed.cls.startsWith("q") && !donor.cls.startsWith("q")) plainQuote = true
+          noteMissed(style, edited.raw)
+        }
+        if (plainQuote) env.skipped.push({ reasonCode: "STYLE_NOT_APPLIED", reason: NEW_QUOTE_PLAIN, after: summarize(edited.raw), partial: true })
       }
       env.sectionSplices[at.sectionIndex].push({ start: at.pos, end: at.pos, replacement: fragment })
       mark(at.sectionIndex, at.pos)

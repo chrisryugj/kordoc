@@ -26,7 +26,7 @@ import {
 } from "./source-map.js"
 import { patchZipEntries } from "./zip-patch.js"
 import { checkPatchIntegrity } from "./integrity.js"
-import { stripHeadMarker, stripShownHeadMarker, scriptSpans,
+import { stripHeadMarker, stripShownHeadMarker, scriptSpans, boxLines, isQuoted, unquoteLine, quoteRows,
   splitMarkdownUnits, joinBoxLines, looseRaw, normForMatch, rereadsDifferent, REREAD_SKIP, sanitizeText, unescapeGfm, summarize, parseGfmTable, parseHtmlTable, htmlCellInnerToLines, literalMarks,
   alignUnits, alignUnitsEx, alignImageNames, editedFromVisual, editedFromWideCols, tableShapesKnown, LAYOUT_MODE_MISMATCH, removeNoteMarks, NOTE_TEXT_UNSUPPORTED,
   coarsePairDoubtful, COARSE_PAIR_SKIP, DRAWN_ALIGN_SKIP, MATH_EDIT_SKIP, type MdUnit,
@@ -36,13 +36,12 @@ import { readCharRefs } from "./char-refs.js"
 import { markBreaks, breaksToLines, sameLines } from "../table/break-marks.js"
 import { CELL_BR } from "../table/md-escape.js"
 import { maskMath, sameMaths } from "../math-span.js"
-import { patchGfmTable, patchHtmlTable, patchTextChunkTable, EMPHASIS_NOTE, STYLE_ONLY_SKIP } from "./table-patch.js"
+import { applyBoxEdit, patchGfmTable, patchHtmlTable, patchTextChunkTable, EMPHASIS_NOTE, STYLE_ONLY_SKIP } from "./table-patch.js"
 import { mergedTablesAsRead, tightTable } from "./table-form.js"
 import { appendBorderFills, createBorderVariants, type BorderVariants } from "./border-variants.js"
 import { collectMaxNumericId, injectCellBorderFill, buildTableParagraphXml } from "./table-insert.js"
 import { resolveSectionEntryNames } from "./hwpx-entries.js"
 import { detectFormat } from "../detect.js"
-import { QUOTE_RE } from "../shared/md-marks.js"
 import { unescapeLinkLabel } from "../utils.js"
 import { type OrigUnit, buildOrigUnits, boxPictures, joinSplitBoxes, PAST_BOX, boxLinesChanged, buildTableOrdinals, type ParaMapping, resolveParagraphMappings } from "./block-map.js"
 import { patchHwp } from "./hwp5-patch.js"
@@ -181,14 +180,19 @@ export async function patchHwpx(
 
   // 3) 유닛 구성 + 정렬 (마크다운 도메인 diff)
   const origUnits = buildOrigUnits(origBlocks), boxed = boxPictures(origUnits, origBlocks)
-  const editedUnits = splitGluedBlocks(joinSplitBoxes(joinBoxLines(splitMarkdownUnits(editedMarkdown), boxed), origUnits, origBlocks,
-    u => skipped.push({ reasonCode: "NEW_PARA_PLACEMENT", reason: PAST_BOX, after: summarize(u.raw), partial: true })), origUnits, k => origBlocks[origUnits[k].blockIdx].type === "table")
+  // 본문 문단 ↔ 소스맵 문단 매핑 (정규화 텍스트 + 등장 순서)
+  const paraMap = resolveParagraphMappings(origBlocks, scans)
+  let editedUnits = splitGluedBlocks(joinSplitBoxes(joinBoxLines(splitMarkdownUnits(editedMarkdown), boxed), origUnits, origBlocks,
+    u => skipped.push({ reasonCode: "NEW_PARA_PLACEMENT", reason: PAST_BOX, after: summarize(u.raw), partial: true })), origUnits,
+    k => origBlocks[origUnits[k].blockIdx].type === "table" || !!paraMap.get(origUnits[k].blockIdx)?.box)
+  // 본문 인용문은 줄마다 문단이라 붙여 쓴 인용 줄도 줄마다 짝짓는다. 줄 여럿이 한 블록인 인용문(요약 상자 등)이 있는 문서는 그대로 둔다
+  const quotes = origUnits.filter(isQuoted)
+  if (quotes.length && quotes.every(u => u.lines.length === 1 && !paraMap.get(u.blockIdx)?.box)) editedUnits = quoteRows(editedUnits)
   const { pairs, coarse } = alignUnitsEx(origUnits.map(u => looseRaw(u.raw)), editedUnits.map(u => looseRaw(u.raw)))
   // 3b) 그림 경로만 바뀐 곳(#271): 편집 유닛은 원본 경로로 되돌리고 그림 데이터는 6) 앞에서 바꾼다
   const swaps = takeImageSwaps(pairs, origUnits, editedUnits)
 
-  // 4) 본문 문단 ↔ 소스맵 문단 매핑 (정규화 텍스트 + 등장 순서)
-  const paraMap = resolveParagraphMappings(origBlocks, scans)
+  // 4) 표 ↔ 소스맵 표 서수
   const scanTables = scans.flatMap(s => s.tables.filter(t => t.rows.length > 0 && !t.channel && !t.deleted))
   const obTableOrdinals = buildTableOrdinals(origBlocks)
 
@@ -300,7 +304,8 @@ export async function patchHwpx(
     try {
       const got = mergedTablesAsRead(joinBoxLines(splitMarkdownUnits((await reparse(data)).markdown), boxed)).map(breaksShown)
       const want = mergedTablesAsRead(renumberImages(editedUnits, origParsed.images, (await reparse(data)).images)).map(breaksShown)
-      verification = diffUnitLists(got, want)
+      // 요약 상자는 줄 여럿이 한 블록이고 본문 인용문은 줄마다 블록이라 인용문은 줄마다 견준다
+      verification = diffUnitLists(quoteRows(got), quoteRows(want))
       dropPlacementNotes(skipped, verification)
       noteMovedParas(skipped, got, want, added)
       if (links.size) noteTextLinks(skipped, links, origParsed.markdown, (await reparse(data)).markdown)
@@ -651,6 +656,12 @@ function patchParagraphUnit(
   skip: SkipFn,
 ): number {
   const mapping = ctx.paraMap.get(orig.blockIdx)
+  if (mapping?.box) {
+    const rows = (u: MdUnit): string[] => u.lines.map(unquoteLine).flatMap(boxLines), before = rows(orig), after = rows(edited)
+    if (!mapping.para || !block.text?.includes("\n") && after.length > 1) {
+      return applyBoxEdit(block.text ?? "", mapping.box, after.map(l => styledInline(l).plain.trim()).filter(Boolean), ctx, before.join("\n"), after.join("\n"))
+    }
+  }
   if (!mapping?.para) return skip("SOURCE_MAP_MISS", "문단 소스맵 매핑 실패 (머리말/글상자/캡션 영역이거나 텍스트 불일치)")
 
   // 문단 내 강제 줄바꿈(<hp:lineBreak/>) — 줄바꿈을 "\n" 으로 맞대 바뀐 자리만 고친다
@@ -815,7 +826,7 @@ function eqInline(raw: string, block: IRBlock, eq: boolean, sep = " "): { text: 
 /** 텍스트 유닛 마크다운 → 강조 표지가 남은 인라인 글 (헤딩·인용 접두, 링크, 관련 이탤릭만 벗김) */
 function textUnitInline(raw: string, block: IRBlock, sep = " "): string {
   // 여러 줄(soft-wrap)은 한 문단으로 — 강제 줄바꿈 문단은 줄을 "\n" 으로 잇는다
-  let text = raw.split("\n").map(l => (block.quote ? l.replace(QUOTE_RE, "") : l).trim()).filter(Boolean).join(sep)
+  let text = raw.split("\n").map(block.quote ? unquoteLine : l => l.trim()).filter(Boolean).join(sep)
   // 헤딩 접두 — 헤딩/[별표] 블록만 (리터럴 '# '로 시작하는 일반 문단은 보존)
   if (block.type === "heading" || (block.text && /^\[별표\s*\d+/.test(sanitizeText(block.text)))) {
     text = text.replace(/^#{1,6}\s+/, "")

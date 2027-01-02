@@ -9,7 +9,7 @@ import { isDateLine } from "../shared/numbering.js"
 import { normalizedSimilarity } from "../diff/text-diff.js"
 import type { PatchSkip } from "../types.js"
 import { styledInline } from "./inline-edit.js"
-import { alignUnitsEx, looseRaw, summarize, type MdUnit } from "./markdown-units.js"
+import { alignUnitsEx, isQuoted, looseRaw, summarize, type MdUnit } from "./markdown-units.js"
 import { markerClass } from "./structure-edit.js"
 
 const HEADING_RE = /^#{1,6}\s+(?=\S)/
@@ -62,10 +62,10 @@ function isItem(line: string): boolean {
   return !isDateLine(plain) && (/^\+\s/.test(plain) || markerClass(plain) !== "")
 }
 
-/** 앞줄(last, 묶음의 첫 줄은 first)과 한 문단일 수 없는 줄인가. 제목은 묶음의 첫 줄로 본다(글에 줄바꿈이 든 제목) */
-function isApart(first: string, last: string, line: string): boolean {
+/** 앞줄(last, 묶음의 첫 줄은 first)과 한 문단일 수 없는 줄인가. 제목은 묶음의 첫 줄로 본다(글에 줄바꿈이 든 제목). inBox 면 인용 표지는 보지 않는다 */
+function isApart(first: string, last: string, line: string, inBox = false): boolean {
   return HEADING_RE.test(unquote(first)) || HEADING_RE.test(unquote(line))
-    || [last, line].some(l => RULE_RE.test(l) || IMAGE_RE.test(l)) || QUOTE_RE.test(last) !== QUOTE_RE.test(line)
+    || [last, line].some(l => RULE_RE.test(l) || IMAGE_RE.test(l)) || !inBox && QUOTE_RE.test(last) !== QUOTE_RE.test(line)
 }
 
 /** 이 줄을 이으면 원본 글에 그 줄 길이의 절반 넘게 가까워지는가: 원본 한 줄을 여러 줄로 나눠 적은 글이다 */
@@ -106,9 +106,13 @@ export function splitGluedBlocks(units: MdUnit[], orig: MdUnit[], isBox: (k: num
   const wrapped = edited.some(u => u.kind === "text" && !u.code && u.lines.length > 1 && singles.has(squash(u.raw))
     && u.lines.some((l, j) => j > 0 && !isApart(u.lines[0], u.lines[j - 1], l) && !isItem(l)))
   let unitPairs: Map<number, number> | undefined
-  const pairOf = (k: number): number | undefined => {
+  /** 단위끼리 맞댄 짝. 글을 통째로 바꾼 단위도 앞뒤 단위가 그대로면 제자리의 원본과 짝이 된다 */
+  const seatOf = (k: number): number | undefined => {
     unitPairs ??= new Map(alignUnitsEx(orig.map(o => looseRaw(o.raw)), edited.map(u => looseRaw(u.raw))).pairs.flatMap(([i, j]) => (i !== null && j !== null ? [[j, i] as [number, number]] : [])))
-    const i = unitPairs.get(k)
+    return unitPairs.get(k)
+  }
+  const pairOf = (k: number): number | undefined => {
+    const i = seatOf(k)
     return i !== undefined && normalizedSimilarity(orig[i].raw, edited[k].raw) >= 0.4 ? i : undefined
   }
 
@@ -130,10 +134,13 @@ export function splitGluedBlocks(units: MdUnit[], orig: MdUnit[], isBox: (k: num
     const splitAt = (j: number): boolean => {
       const line = u.lines[j], own = owner[j]
       if (cur !== undefined && cur === ahead[j]) return false
-      if (isApart(part[0], part[part.length - 1], line)) return true
+      // 줄 여럿이 한 블록인 인용(요약 상자)에서는 표지 없이 이어 쓴 줄도 그 상자의 줄이다. 다른 원본 블록의 줄이면 가른다
+      const box = cur ?? (parts.length === 1 ? seatOf(k) : undefined)
+      const inBox = box !== undefined && hasLines(box) && isQuoted(orig[box]) && !(own !== undefined && own !== box && close(j))
+      if (isApart(part[0], part[part.length - 1], line, inBox)) return true
       // 상자와 그 앞뒤 문단 사이의 빈 줄을 지운 편집: 두 줄 다 원본 그대로라 어느 블록의 것인지 안다
       if (sure && own !== undefined && same(j) && (isBox(cur!) || isBox(own))) return true
-      if (!isItem(line)) return false
+      if (inBox || !isItem(line)) return false
       const near = close(j)
       if (cur !== undefined ? !near && hasLines(cur) : near && hasLines(own!)) return false
       if (!wrapped || cur !== undefined && near) return true

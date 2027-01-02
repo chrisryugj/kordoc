@@ -5,7 +5,7 @@
 
 import { blocksToMarkdown } from "../table/builder.js"
 import type { IRBlock } from "../types.js"
-import { shownText, findElementEnd, decodeXmlEntities, type SectionScan, type ScanParagraph } from "./source-map.js"
+import { shownText, findElementEnd, decodeXmlEntities, type SectionScan, type ScanParagraph, type ScanTable } from "./source-map.js"
 import { noteFormatFrom, noteRefMark, type NoteNumberFormat } from "../hwpx/notes.js"
 import { noScriptTags, splitMarkdownUnits, joinBoxLines, boxLines, normForMatch, sanitizeText, looseRaw, alignUnitsEx, type MdUnit } from "./markdown-units.js"
 import { maskMath } from "../math-span.js"
@@ -131,6 +131,8 @@ export interface ParaMapping {
   noteMarks?: string[]
   /** 파서가 본문 앞·뒤에 옮겨 낸 머리말·꼬리말 블록. 본문 문단과 짝짓지 않는다 */
   pageText?: "header" | "footer"
+  /** 요약 상자(한 칸 표)에서 나온 인용문이면 그 상자. 상자에 문단이 여럿이면 para 가 없다 */
+  box?: ScanTable
 }
 
 /**
@@ -166,6 +168,10 @@ export function resolveParagraphMappings(blocks: IRBlock[], scans: SectionScan[]
       .filter(x => x.key && x.marks.length > 0)
   })
 
+  // 요약 상자: 칸 문단을 줄로 이은 글이 인용문 블록 하나다. 글이 같은 상자끼리 나온 차례로 짝짓는다
+  const boxes = scans.flatMap(s => s.tables.filter(t => t.channel === "quote" && !t.deleted))
+    .map(t => ({ t, key: normForMatch((t.channelCell?.paragraphs ?? []).map(shownText).join("\n")) }))
+
   const counters = new Map<string, number>()
   const result = new Map<number, ParaMapping>()
   for (let i = 0; i < blocks.length; i++) {
@@ -178,6 +184,8 @@ export function resolveParagraphMappings(blocks: IRBlock[], scans: SectionScan[]
     // 첨자 태그는 파서 표기(원문 hp:t 엔 없다)라 떼고 맞댄다 — 종전엔 위첨자가 든 문단은 늘 매핑에 실패해 원문 글 찾기로 갔다
     const text = maskMath(noScriptTags(b.text)).text
     let key = normForMatch(text)
+    const at = b.quote ? boxes.findIndex(x => x.key === key) : -1
+    const box = at < 0 ? undefined : boxes.splice(at, 1)[0].t
     let prefixStripped = false
     let noteMarks: string[] | undefined
     if (!buckets.has(key)) {
@@ -194,10 +202,10 @@ export function resolveParagraphMappings(blocks: IRBlock[], scans: SectionScan[]
       }
     }
     const list = buckets.get(key)
-    if (!list) { result.set(i, {}); continue }
+    if (!list) { result.set(i, { box }); continue }
     const occ = counters.get(key) ?? 0
     counters.set(key, occ + 1)
-    result.set(i, occ < list.length ? { para: list[occ], prefixStripped, noteMarks } : {})
+    result.set(i, occ < list.length ? { para: list[occ], prefixStripped, noteMarks, box } : { box })
   }
   return result
 }

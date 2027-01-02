@@ -37,6 +37,9 @@ describe("kordoc 장식표 패치", () => {
       const out = await keep(r.data!)
       for (const s of ["경로당 냉방기 교체 계획", "추진 경위", "경로당을 정비하고자", "30기"]) assert.ok(out.includes(s), `${s} 없음: ${out}`)
       assert.ok(!out.includes("가온천"))
+      // 글이 들어 있는지만 보면 요약 상자에 찍힌 ">" 를 놓친다
+      assert.equal(out, ed)
+      assert.deepEqual(r.verification!.diffs, [])
     })
   }
 
