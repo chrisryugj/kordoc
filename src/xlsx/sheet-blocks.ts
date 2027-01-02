@@ -45,6 +45,8 @@ export interface SheetTextBudget {
   shapeCut?: number
   /** 통합 문서 표 격자 칸 예산(HWP·HWPX 와 같은 claimTableCells). 처음 쓰는 시트가 만든다 */
   cells?: TableCellBudget
+  /** 값이 저장되지 않은 차트로 옮길 수 있는 시트 칸 글의 남은 양(ChartRanges). 차트 글이 시트 표를 밀어내지 않게 left 와 따로 센다 */
+  chartLeft?: number
 }
 
 /** 시트 글자 예산에 걸린 시트 경고에 드는 글. OLE 엑셀 개체가 이 경고를 바깥 문서로 옮길 때 찾는다 */

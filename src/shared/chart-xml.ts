@@ -7,7 +7,7 @@
  * SmartArt 는 데이터 파트의 노드 글(dgm:pt 의 dgm:t)을 연결(dgm:cxn parOf)대로 중첩 목록으로 옮긴다.
  */
 import { DOMParser } from "../xml/dom.js"
-import { chartChild, chartChildren, isChartText, MAX_CHART_POINTS, parseChartPart } from "./chart-render-xml.js"
+import { chartCells, chartChild, chartChildren, isChartText, MAX_CHART_POINTS, parseChartPart, type ChartCells, type ChartReading } from "./chart-render-xml.js"
 import { CHARTEX_NS, chartExData } from "./chartex-xml.js"
 import { localName, elementChildren, findChildByLocalName, childrenByLocalName } from "./xml.js"
 import { buildTable, escapeLiteralDollar } from "../table/builder.js"
@@ -69,8 +69,9 @@ export { MAX_CHART_POINTS }
  *  항목 1만 개 차트(HWPX 53KB)가 항목 × 계열 칸을 다 만들어 RSS 2.5GB 를 넘었다(표 빌더는 그 뒤에야 200열로 자른다) */
 export const MAX_CHART_SERIES = MAX_COLS - 1
 
-/** 값 캐시(c:strCache·c:numCache·c:multiLvlStrCache) → idx 자리 값. 다단 항목은 단을 「 / 」로 잇는다 */
-export function chartCacheValues(ref: Element | null, overflow: "truncate" | "reject"): string[] | null {
+/** 값 캐시(c:strCache·c:numCache·c:multiLvlStrCache) → idx 자리 값. 다단 항목은 단을 「 / 」로 잇는다. 저장된 점이 없으면 수식(c:f)이 가리키는 칸(reading),
+ *  along 은 항목의 값이 든 c:val */
+export function chartCacheValues(ref: Element | null, overflow: "truncate" | "reject", reading?: ChartReading, along?: Element | null): string[] | null {
   if (!ref) return []
   const direct = chartChild(ref, "v")
   if (direct) return [textOf(direct)]
@@ -81,7 +82,7 @@ export function chartCacheValues(ref: Element | null, overflow: "truncate" | "re
   const pointCount = (el: Element) => Number(chartChild(el, "ptCount")?.getAttribute("val") ?? 0)
   if (overflow === "reject" && multi && pointCount(multi) > MAX_CHART_POINTS) return null
   let count = 0
-  const cols: string[][] = []
+  let cols: string[][] = []
   for (const g of groups) {
     const declared = pointCount(g)
     if (overflow === "reject" && declared > MAX_CHART_POINTS) return null
@@ -93,6 +94,7 @@ export function chartCacheValues(ref: Element | null, overflow: "truncate" | "re
       if (!Number.isInteger(idx) || idx < 0) continue
       if (idx >= MAX_CHART_POINTS) {
         if (overflow === "reject") return null
+        if (reading) reading.cut = true
         continue
       }
       const value = textOf(chartChild(pt, "v"))
@@ -100,9 +102,12 @@ export function chartCacheValues(ref: Element | null, overflow: "truncate" | "re
     }
     cols.push(out)
   }
+  const read = cols.some(c => c.length) ? undefined : chartCells(ref, reading, along, groups[0] !== ref)
+  if (read) cols = read
+  const multiLevel = read ? read.length > 1 : levels.length > 0
   const n = Math.min(MAX_CHART_POINTS, cols.reduce((m, c) => Math.max(m, c.length), Number.isFinite(count) ? count : 0))
   // 다단 항목: 첫 lvl 이 가장 안쪽 단이다. 바깥 단 이름은 그 묶음의 첫 칸에만 있어 앞 값을 이어 쓴다
-  const filled = cols.map(c => { let last = ""; return Array.from({ length: n }, (_, i) => (c[i] ? (last = c[i]) : levels.length ? last : "")) })
+  const filled = cols.map(c => { let last = ""; return Array.from({ length: n }, (_, i) => (c[i] ? (last = c[i]) : multiLevel ? last : "")) })
   return Array.from({ length: n }, (_, i) => filled.slice().reverse().map(c => c[i]).filter(Boolean).join(" / "))
 }
 
@@ -120,9 +125,17 @@ const lit = (s: string): string => escapeLiteralTags(escapeLiteralDollar(s))
 const seriesCutWarning = (shown: number, cut: number): ParseWarning =>
   ({ code: "TRUNCATED_TABLE", message: `차트 계열 ${shown + cut}개 가운데 앞 ${shown}개만 표로 냈습니다(차트 표 열 상한 ${MAX_COLS})` })
 
+/** 차트에서 빠진 점을 알린다: 상한을 넘은 점, 값이 저장되지 않아 읽지 못한 범위 */
+function warnReading({ cut, unread }: ChartReading, warnings?: ParseWarning[]): void {
+  if (cut) warnings?.push({ code: "TRUNCATED_TABLE", message: `차트 계열의 점이 ${MAX_CHART_POINTS.toLocaleString("en-US")}개를 넘어 그 앞까지만 표로 냈습니다` })
+  if (!unread.size) return
+  const [first] = unread, more = unread.size > 1 ? ` 외 ${unread.size - 1}곳` : ""
+  warnings?.push({ code: "PARTIAL_PARSE", message: `차트에 값이 저장돼 있지 않고 가리키는 칸(${first.slice(0, 80)}${more})도 읽지 못해 비웠습니다` })
+}
+
 export function chartDataFromPart(
   { chart, plot }: ChartPart,
-  limits: { maxCells: number } | { maxSeries: number; warnings?: ParseWarning[] },
+  limits: { maxCells: number } | { maxSeries: number; warnings?: ParseWarning[]; reading?: ChartReading },
 ): CachedChartData | null {
   const titleEl = chartChild(chart, "title")
   const runText = (el: Element) => [...el.getElementsByTagName("*")].filter(e => isChartText(e, chart.namespaceURI)).map(e => e.textContent ?? "").join("").replace(/\s+/g, " ").trim()
@@ -132,6 +145,7 @@ export function chartDataFromPart(
   let categories: string[] = []
   const series: CachedChartData["series"] = []
   const overflow = "maxCells" in limits ? "reject" : "truncate"
+  const reading = "maxSeries" in limits ? limits.reading : undefined
   let firstName = "", cells = 0, seriesCut = 0
   for (const group of chartChildren(plot)) {
     const kind = group.localName
@@ -141,10 +155,11 @@ export function chartDataFromPart(
     for (const ser of chartChildren(group, "ser")) {
       if ("maxSeries" in limits && series.length >= limits.maxSeries) { seriesCut++; continue }
       const scatter = kind === "scatterChart" || kind === "bubbleChart"
-      const cat = chartCacheValues(chartChild(ser, scatter ? "xVal" : "cat"), overflow)
-      const values = chartCacheValues(chartChild(ser, scatter ? "yVal" : "val"), overflow)
+      const valueRef = chartChild(ser, scatter ? "yVal" : "val")
+      const cat = scatter ? chartCacheValues(chartChild(ser, "xVal"), overflow, reading) : chartCacheValues(chartChild(ser, "cat"), overflow, reading, valueRef)
+      const values = chartCacheValues(valueRef, overflow, reading)
       // c:tx 는 c:strRef(c:f 수식 + 캐시) 또는 c:v 다. textContent 로 읽으면 수식 「Sheet1!$B$1」까지 붙는다
-      const labels = chartCacheValues(chartChild(ser, "tx"), overflow)
+      const labels = chartCacheValues(chartChild(ser, "tx"), overflow, reading)
       if (!cat || !values || !labels) return null
       if (cat.length > categories.length) categories = cat
       cells += Math.max(1, cat.length, values.length, labels.length)
@@ -156,17 +171,20 @@ export function chartDataFromPart(
   }
   if (seriesCut && "maxSeries" in limits) limits.warnings?.push(seriesCutWarning(series.length, seriesCut))
   if (!series.length) return null
+  if (!title && titleEl) title = (chartCacheValues(chartChild(titleEl, "tx"), overflow, reading) ?? []).filter(Boolean).join(" ")
   // 글 없는 c:title 은 자동 제목이다: 계열이 하나면 그 계열 이름을 제목으로 그린다
   if (!title && titleEl && !chartChild(titleEl, "tx") && series.length === 1) title = firstName
   return { title: title || undefined, kinds: [...new Set(kinds)], categories, series }
 }
 
 /** 확장 차트(cx:chartSpace: 폭포·트리맵·히스토그램 등) XML → c:chartSpace 와 같은 꼴. 확장 차트가 아니거나 계열이 없으면 null */
-function parseChartExXml(xml: string, warnings?: ParseWarning[]): ChartData | null {
+function parseChartExXml(xml: string, warnings?: ParseWarning[], cells?: ChartCells): ChartData | null {
   const root = parse(xml)?.documentElement
-  const data = root && chartExData(root, MAX_CHART_SERIES)
+  const reading: ChartReading = { cells, unread: new Set() }
+  const data = root && chartExData(root, MAX_CHART_SERIES, reading)
   if (!data) return null
   if (data.cut) warnings?.push(seriesCutWarning(data.series.length, data.cut))
+  warnReading(reading, warnings)
   return {
     title: data.title ? lit(data.title) : undefined,
     kinds: data.kinds,
@@ -175,15 +193,17 @@ function parseChartExXml(xml: string, warnings?: ParseWarning[]): ChartData | nu
   }
 }
 
-/** c:chartSpace 또는 cx:chartSpace XML → 제목·종류·항목·계열. 계열이 없으면 null */
-export function parseChartXml(xml: string, warnings?: ParseWarning[]): ChartData | null {
+/** c:chartSpace 또는 cx:chartSpace XML → 제목·종류·항목·계열. 계열이 없으면 null. cells 는 값이 저장되지 않은 수식이 가리키는 칸을 읽는다(XLSX) */
+export function parseChartXml(xml: string, warnings?: ParseWarning[], cells?: ChartCells): ChartData | null {
   if (xml.includes(CHARTEX_NS)) {
-    const extended = parseChartExXml(xml, warnings)
+    const extended = parseChartExXml(xml, warnings, cells)
     if (extended) return extended
   }
   const part = parseChartPart(xml)
-  const data = part && chartDataFromPart(part, { maxSeries: MAX_CHART_SERIES, warnings })
+  const reading: ChartReading = { cells, unread: new Set() }
+  const data = part && chartDataFromPart(part, { maxSeries: MAX_CHART_SERIES, warnings, reading })
   if (!data) return null
+  warnReading(reading, warnings)
   let { categories } = data
   const { title, kinds, series } = data
   let points: Array<Array<[string, string]>> | undefined

@@ -83,6 +83,11 @@ async function linkParts(zip: JSZip): Promise<{ kind?: OoxmlKind; main?: string;
   const link = (name: string, real: string): void => {
     if (name !== real && (MEDIA_RE.test(name) || !MEDIA_RE.test(real))) zip.files[name] = zip.files[real]
   }
+  // 관계 파일도 파트 이름의 대소문자와 다를 수 있다: 시트 Sheet1.xml 의 관계가 _rels/sheet1.xml.rels 로 든 통합 문서에서 차트·그림·메모가 빠졌다
+  for (const name of Object.keys(zip.files)) {
+    const rels = name.endsWith(".rels") ? undefined : find(relsPath(name))
+    if (rels) link(relsPath(name), rels)
+  }
 
   const root = (await readTargets(zip, "")).find(r => r.type === "officeDocument")
   const main = root && find(root.path)

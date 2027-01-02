@@ -1,5 +1,5 @@
 /**
- * XLSX 칸 안에 넣은 그림(「셀에 배치」·IMAGE 함수) → 그림 파트. 칸에는 옛 엑셀이 보일 #VALUE! 만 저장되고 그림은 칸의 vm 번호를 따라가야 있다:
+ * XLSX 칸 안에 넣은 그림(엑셀의 "셀에 배치"·IMAGE 함수) → 그림 파트. 칸에는 옛 엑셀이 보일 #VALUE! 만 저장되고 그림은 칸의 vm 번호를 따라가야 있다:
  * vm → xl/metadata.xml 의 valueMetadata → futureMetadata(XLRICHVALUE) 의 rvb → 리치 값(xl/richData/rdrichvalue.xml) → 그 구조(rdrichvaluestructure.xml)의
  * 그림 키 → 관계 파트(richValueRel.xml 또는 rdRichValueWebImage.xml) → xl/media ([MS-XLSX] 2.3.6.1.8 _localImage, 2.3.6.1.11 _webimage)
  */

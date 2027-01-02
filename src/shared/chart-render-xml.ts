@@ -21,6 +21,32 @@ const NUMBER_LITERAL = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i
 
 export const MAX_CHART_POINTS = 10_000
 
+/** 차트 수식(c:f·cx:f)이 가리키는 시트 칸의 글: 단마다 점 글이고 첫 단이 가장 안쪽(자료에 가까운 마지막 열이나 행)이다. 항목을 읽을 때는 그
+ *  항목들의 값이 든 수식을 along 으로 준다(여러 단의 방향을 그 범위로 가린다). 값과 이름은 한 단이다. 못 읽으면 undefined */
+export type ChartCells = (formula: string, along?: string) => string[][] | undefined
+
+/** 차트 하나를 읽는 동안 함께 쓰는 것 */
+export interface ChartReading {
+  /** 값이 저장되지 않은 수식이 가리키는 칸을 읽는다. 시트가 같은 파일에 있는 XLSX 만 준다 */
+  cells?: ChartCells
+  /** 점이 상한(MAX_CHART_POINTS)을 넘어 뒤를 뺐다 */
+  cut?: boolean
+  /** 값이 저장되지 않았고 칸도 읽지 못한 수식들 */
+  unread: Set<string>
+}
+
+/** 저장된 점이 없는 참조(c:val·c:cat·cx:numDim …)가 가리키는 시트 칸의 글. cached 는 빈 캐시가 저장돼 있다는 뜻이다(빈칸을 가리키는 차트) */
+export function chartCells(ref: Element | null | undefined, reading: ChartReading | undefined, along?: Element | null, cached = false): string[][] | undefined {
+  // 시트 이름의 겹친 빈칸도 이름이라 앞뒤만 다듬는다
+  const formulaOf = (el: Element): string => el.getElementsByTagNameNS(el.namespaceURI, "f")[0]?.textContent?.trim() ?? ""
+  const formula = ref && reading ? formulaOf(ref) : ""
+  if (!formula) return undefined
+  const levels = reading!.cells?.(formula, along === undefined ? undefined : along ? formulaOf(along) : "")
+  if (!levels && !cached) reading!.unread.add(formula)
+  if (levels?.some(l => l.length > MAX_CHART_POINTS)) reading!.cut = true
+  return levels?.map(l => l.slice(0, MAX_CHART_POINTS))
+}
+
 export function chartChildren(parent: Element, name?: string): Element[] {
   return elementChildren(parent).filter(el => el.namespaceURI === parent.namespaceURI && (name === undefined || el.localName === name))
 }

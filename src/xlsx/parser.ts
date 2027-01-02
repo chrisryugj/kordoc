@@ -17,6 +17,7 @@ import { escapeLiteralTags, tidyScriptTags, wrapScript, type ScriptKind } from "
 import { MAX_SHEET_COLS, MAX_SHEET_TEXT, MAX_SHEETS, sheetCapWarning, sheetToBlocks, type SheetMerge, type SheetTextBudget } from "./sheet-blocks.js"
 import { readZipEntry } from "../hwpx/parser-shared.js"
 import { cellPictures, type CellPicture, type RichCell } from "./cell-pictures.js"
+import { ChartRanges } from "./chart-ranges.js"
 import { readRels, resolvePart, sheetChartBlocks, sheetDrawingItems, sheetPartReads } from "./sheet-charts.js"
 import { XlsxImages } from "./sheet-pictures.js"
 import { sheetComments } from "./sheet-comments.js"
@@ -624,7 +625,8 @@ interface SheetInfo {
 const NS_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 const NS_REL_STRICT = "http://purl.oclc.org/ooxml/officeDocument/relationships"
 
-function parseWorkbook(xml: string, warnings?: ParseWarning[]): { sheets: SheetInfo[]; date1904: boolean } {
+/** names 는 정의된 이름과 수식을 읽는다. 한 시트에서만 쓰는 이름은 "시트 이름!이름" */
+function parseWorkbook(xml: string, warnings?: ParseWarning[]): { sheets: SheetInfo[]; date1904: boolean; names: () => Array<[string, string]> } {
   const doc = parseXml(xml, warnings, "xl/workbook.xml")
   const sheets: SheetInfo[] = []
   const sheetElements = getElements(doc.documentElement, "sheet")
@@ -639,7 +641,11 @@ function parseWorkbook(xml: string, warnings?: ParseWarning[]): { sheets: SheetI
   // workbookPr date1904 — 날짜 시리얼 기준 체계
   const prEls = getElements(doc.documentElement, "workbookPr")
   const d1904 = prEls.length > 0 ? prEls[0].getAttribute("date1904") : null
-  return { sheets, date1904: d1904 === "1" || d1904 === "true" }
+  const names = () => getElements(doc.documentElement, "definedName").map((el): [string, string] => {
+    const own = sheets[parseInt(el.getAttribute("localSheetId") ?? "", 10)]
+    return [`${own ? `${own.name}!` : ""}${el.getAttribute("name") ?? ""}`, getTextContent(el)]
+  })
+  return { sheets, date1904: d1904 === "1" || d1904 === "true", names }
 }
 
 /** workbook.xml.rels 파싱 → rId → target 매핑 */
@@ -694,7 +700,8 @@ function* sheetXmlChunks(xml: string): Generator<string> {
   yield root[0] + head + xml.slice(bodyEnd + sdClose.length)
 }
 
-/** 워크시트 XML → 행별 칸 글(희소, 행 번호 → 열별 글) + 병합. 표로 펼치는 건 sheet-blocks. 글을 안 보이게 하는 것은 hides 에 모은다 */
+/** 워크시트 XML → 행별 칸 글(희소, 행 번호 → 열별 글) + 병합. 표로 펼치는 건 sheet-blocks. 글을 안 보이게 하는 것은 hides 에 모은다.
+ *  lastRow 를 주면 그 행까지 읽은 묶음에서 그친다(병합 목록은 없다) */
 function parseWorksheet(
   xml: string,
   sharedStrings: string[],
@@ -706,6 +713,7 @@ function parseWorksheet(
   percentXfs: Map<number, PercentDigits> | undefined,
   hiding: HidingStyles,
   hides: SheetHides,
+  lastRow = Infinity,
 ): { rows: Map<number, string[]>; merges: SheetMerge[]; maxCol: number; links: SheetLink[]; lost: number; rich: RichCell[] } {
   const rows = new Map<number, string[]>()
   let lost = 0 // 공유 문자열에 없는 번호를 가리켜 글을 잃은 칸
@@ -717,6 +725,7 @@ function parseWorksheet(
 
   // 데이터 행 파싱 (행 묶음마다)
   for (const chunk of sheetXmlChunks(xml)) {
+    if (prevRow >= lastRow) break
     doc = parseXml(chunk, warnings, part)
     const rowEls = getElements(doc.documentElement, "row")
     for (const rowEl of rowEls) {
@@ -884,7 +893,7 @@ export async function parseXlsxDocument(
   const sharedStrings = stringsXml ? parseSharedStrings(stringsXml, warnings) : []
 
   // 2. 시트 목록 로드
-  const { sheets, date1904 } = parseWorkbook(await readZipEntry(workbookFile, "xml"), warnings)
+  const { sheets, date1904, names } = parseWorkbook(await readZipEntry(workbookFile, "xml"), warnings)
   if (sheets.length === 0) {
     throw new KordocError("XLSX 파일에 시트가 없습니다")
   }
@@ -916,6 +925,14 @@ export async function parseXlsxDocument(
   if (relsFile) {
     relsMap = parseRels(await readZipEntry(relsFile, "xml"), warnings)
   }
+  // 시트 파일 경로 결정("./"·".." 정규화 + "xl/" 중복 접두어 하위 호환)
+  const sheetPathOf = (i: number): string => {
+    const rawTarget = relsMap.get(sheets[i].rId)
+    if (!rawTarget) return `xl/worksheets/sheet${i + 1}.xml`
+    const normalized = resolvePart("xl/workbook.xml", rawTarget)
+    const legacy = !zip.file(normalized) && rawTarget.startsWith("xl/") ? resolvePart("", rawTarget) : normalized
+    return zip.file(legacy) ? legacy : normalized
+  }
 
   // 4. 페이지 필터
   let pageFilter: Set<number> | null = null
@@ -939,27 +956,18 @@ export async function parseXlsxDocument(
   const readParts = new Map<string, string>()
   let richPictures: ((vm: number) => CellPicture | undefined) | undefined // 칸 안 그림 표, 리치 값이 든 시트를 처음 만날 때 읽는다
   const invisible = invisibleLog()
+  // 값이 저장되지 않은 차트가 가리키는 시트 칸(charts). 시트 표와 같은 글로 읽는다
+  const ranges = options?.charts ? new ChartRanges(names(), async (name, last) => {
+    const at = sheets.findIndex(s => s.name.toLowerCase() === name), file = at < 0 ? null : zip.file(sheetPathOf(at))
+    return file ? parseWorksheet(await readZipEntry(file, "xml"), sharedStrings, dateXfs, date1904, undefined, undefined, digitXfs, percentXfs, hidingStyles(), sheetHides(), last).rows : undefined
+  }, textBudget) : undefined
   for (let i = 0; i < processedSheets; i++) {
     if (pageFilter && !pageFilter.has(i + 1)) continue
 
     const sheet = sheets[i]
     options?.onProgress?.(i + 1, processedSheets)
 
-    // 시트 파일 경로 결정("./"·".." 정규화 + "xl/" 중복 접두어 하위 호환)
-    const rawTarget = relsMap.get(sheet.rId)
-    let sheetPath: string
-    if (rawTarget) {
-      const normalized = resolvePart("xl/workbook.xml", rawTarget)
-      if (!zip.file(normalized) && rawTarget.startsWith("xl/")) {
-        const legacy = resolvePart("", rawTarget)
-        sheetPath = zip.file(legacy) ? legacy : normalized
-      } else {
-        sheetPath = normalized
-      }
-    } else {
-      sheetPath = `xl/worksheets/sheet${i + 1}.xml`
-    }
-
+    const sheetPath = sheetPathOf(i)
     const sheetFile = zip.file(sheetPath)
     if (!sheetFile) {
       warnings.push({
@@ -1018,7 +1026,7 @@ export async function parseXlsxDocument(
       if (options?.charts && options.layoutTables !== "keep") {
         // 차트 표도 시트 표와 같은 통합 문서 표 칸 예산에 든다
         const cells = textBudget.cells ??= newTableCellBudget(), refused = cells.refused
-        for (const b of await sheetChartBlocks(zip, sheetPath, i + 1, partReads, warnings, cells)) blocks.push(b)
+        for (const b of await sheetChartBlocks(zip, sheetPath, i + 1, partReads, warnings, cells, ranges)) blocks.push(b)
         if (cells.refused > refused) {
           warnings.push({ page: i + 1, message: `시트 "${sheet.name}": 차트 ${cells.refused - refused}개는 표 격자가 글 있는 칸의 ${SPARSE_GRID_RATIO}배를 넘거나 통합 문서 표 칸 예산(${MAX_TABLE_CELLS})을 넘어 표 대신 글을 문단으로 냈습니다`, code: "TRUNCATED_TABLE" })
         }

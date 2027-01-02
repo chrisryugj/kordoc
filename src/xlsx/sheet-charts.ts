@@ -14,6 +14,7 @@ import { stripDtd } from "../utils.js"
 import { escapeLiteralDollar, type TableCellBudget } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
 import type { IRBlock, ParseWarning } from "../types.js"
+import type { ChartRanges } from "./chart-ranges.js"
 import type { SheetTextBudget } from "./sheet-blocks.js"
 
 /** base 파트 기준 상대 경로 → zip 경로("xl/worksheets/sheet1.xml" + "../drawings/drawing1.xml" → "xl/drawings/drawing1.xml") */
@@ -76,8 +77,8 @@ export function firstRead(reads: SheetPartReads | undefined, kind: string, path:
   return true
 }
 
-/** 시트 하나의 차트·SmartArt 블록(pageNumber = 시트 순번). warnings: 차트 계열 상한 알림 */
-export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: number, reads?: SheetPartReads, warnings?: ParseWarning[], budget?: TableCellBudget): Promise<IRBlock[]> {
+/** 시트 하나의 차트·SmartArt 블록(pageNumber = 시트 순번). warnings: 차트에서 빠진 계열·점 알림. ranges: 값이 저장되지 않은 차트가 가리키는 시트 칸 */
+export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: number, reads?: SheetPartReads, warnings?: ParseWarning[], budget?: TableCellBudget, ranges?: ChartRanges): Promise<IRBlock[]> {
   const out: IRBlock[] = []
   for (const drawingRel of (await readRels(zip, sheetPath)).filter(r => r.type.endsWith("/drawing"))) {
     const drawingPath = resolvePart(sheetPath, drawingRel.target)
@@ -103,7 +104,12 @@ export async function sheetChartBlocks(zip: JSZip, sheetPath: string, page: numb
         const before = out.length
         if (name === "relIds") { for (const b of smartArtBlocks(xml, page)) out.push(b) } // 펼침 인자는 노드 수십만 개에서 스택을 넘긴다
         else {
-          const chart = parseChartXml(xml, warnings)
+          // 값이 저장되지 않은 수식이 있으면 그 칸이 든 시트를 읽은 뒤 다시 만든다
+          const asked = new Set<string>()
+          let notes: ParseWarning[] = []
+          let chart = parseChartXml(xml, notes, formula => { asked.add(formula); return undefined })
+          if (asked.size && ranges) chart = parseChartXml(xml, (notes = []), await ranges.cells(asked))
+          for (const note of notes) warnings?.push({ page, ...note })
           if (chart) for (const b of budgetedChartBlocks(chart, budget, page)) out.push(b)
         }
         if (out.length === before && !readsAsXml(xml)) broken("XML 이 아닙니다")
