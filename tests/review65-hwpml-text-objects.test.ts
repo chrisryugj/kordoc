@@ -43,6 +43,24 @@ test("수식·덧말·글맵시·입력 상자·선택 상자 글", async () => 
     + `${C(" ")}<CHECKBUTTON><SHAPEOBJECT><SIZE Width="6000"/></SHAPEOBJECT><FORMOBJECT><BUTTONSET Caption="동의함" Value="1"/></FORMOBJECT></CHECKBUTTON>`))).md, "부서 총무과 ☑ 동의함")
 })
 
+test("하이퍼링크는 [글](주소) 로 낸다", async () => {
+  const end = `<FIELDEND Type="Hyperlink"/>`
+  const link = (command: string, label: string): string => `<FIELDBEGIN Type="Hyperlink" Command="${command}"/></TEXT><TEXT CharShape="1">${C(label)}</TEXT><TEXT CharShape="0">${end}`
+  const md = async (inner: string): Promise<string> => (await read(P(inner))).md
+  assert.equal(await md(`${C("신청은 ")}${link("https\\://www.gaon.go.kr/apply?no=1;1;0;0;", "신청 누리집")}${C("에서 합니다")}`), "신청은 [신청 누리집](https://www.gaon.go.kr/apply?no=1)에서 합니다")
+  // 한 문단에 둘, 대괄호가 든 글, "www." 로만 적은 주소
+  assert.equal(await md(`${link("www.gaon.go.kr;1;0;0;", "[공고]")}${C(" · ")}${link("mailto\\:help@gaon.go.kr;2;0;0;", "문의")}`), "[&#91;공고&#93;](http://www.gaon.go.kr) · [문의](mailto:help@gaon.go.kr)")
+  // 낼 수 없는 주소, 글이 없는 링크, 닫히지 않은 링크는 글만
+  assert.equal(await md(`${C("앞 ")}${link("javascript\\:alert(1);1;0;0;", "눌러 보기")}${C(" 뒤")}`), "앞 눌러 보기 뒤")
+  assert.equal(await md(`${C("앞")}<FIELDBEGIN Type="Hyperlink" Command="https\\://a.kr;1;0;0;"/>${end}${C(" 뒤")}`), "앞 뒤")
+  assert.equal(await md(`${C("앞 ")}<FIELDBEGIN Type="Hyperlink" Command="https\\://a.kr;1;0;0;"/>${C("닫히지 않은 링크")}`), "앞 닫히지 않은 링크")
+  // 겹친 링크는 안쪽 것만, 누름틀은 링크가 아니다
+  assert.equal(await md(`<FIELDBEGIN Type="Hyperlink" Command="https\\://a.kr;1;0;0;"/>${C("바깥 ")}${link("https\\://b.kr;1;0;0;", "안쪽")}${end}${C(" 끝")}`), "바깥 [안쪽](https://b.kr) 끝")
+  assert.equal(await md(`<FIELDBEGIN Type="ClickHere" Command="https\\://a.kr;1;0;0;"/>${C("성명")}<FIELDEND Type="ClickHere"/>`), "성명")
+  const cell = (c: number, inner: string): string => `<CELL ColAddr="${c}" RowAddr="0">${list(P(inner))}</CELL>`
+  assert.match(await md(`<TABLE><ROW>${cell(0, C("누리집"))}${cell(1, link("https\\://a.kr;1;0;0;", "바로 가기"))}</ROW></TABLE>`), /\| 누리집 \| \[바로 가기\]\(https:\/\/a\.kr\) \|/)
+})
+
 test("글상자 글은 따로 문단으로, 칸 안에서는 줄로", async () => {
   const box = `<RECTANGLE><SHAPEOBJECT/><DRAWINGOBJECT><DRAWTEXT>${list(P(C("글상자 글")), P(C("둘째 줄")))}</DRAWTEXT></DRAWINGOBJECT></RECTANGLE>`
   assert.equal((await read(P(C("본문") + box + C(" 다음")))).md, "본문 다음\n\n글상자 글\n\n둘째 줄")

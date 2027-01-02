@@ -4,9 +4,10 @@ import { DOMParser } from "../xml/dom.js"
 import type { IRBlock, IRCell, IRTable, InternalParseResult, ParseOptions, ParseWarning, WarningCode, DocumentMetadata, OutlineItem } from "../types.js"
 import { blocksToMarkdown, buildTable, MAX_COLS, MAX_TABLE_CELLS, newTableCellBudget, tableBudgetWarning } from "../table/builder.js"
 import { parsePageRange } from "../page-range.js"
-import { KordocError, stripDtd } from "../utils.js"
+import { KordocError, escapeLinkLabel, stripDtd } from "../utils.js"
 import type { CellContext } from "../types.js"
 import { MAX_XML_DEPTH, localName, findChildByLocalName as findChild, rawTextContent as textContent } from "../shared/xml.js"
+import { firstCommandToken, linkFieldHref } from "../shared/field-command.js"
 import { isRenderedAutoNum, noteAutoNumText, type NoteNumberFormat } from "../hwpx/notes.js"
 import { ParaHeads, upperSnake } from "./heads.js"
 import { inlineObjectText, irText, SIDE_STORIES } from "./inline.js"
@@ -283,7 +284,7 @@ function paragraphParts(p: Element, depth = 0): { text: string; notes: string[] 
   const parts: string[] = []
   const notes: string[] = []
   const head = heads.prefix(p)
-  collectCharText(p, parts, notes, depth)
+  collectCharText(p, parts, notes, [], depth)
   const text = parts.join("").trim()
   return { text: text && head ? `${irText(head)} ${text}` : text, notes }
 }
@@ -337,7 +338,18 @@ function collectNote(note: Element, parts: string[], notes: string[], depth: num
   if (text) notes.push(text)
 }
 
-function collectCharText(node: Element, parts: string[], notes: string[], depth: number = 0): void {
+/** 열린 하이퍼링크: 링크 글이 시작하는 자리(parts)와 주소 */
+type OpenLink = { at: number; href?: string }
+
+/** 링크 글을 [글](주소) 로 바꾼다(HWPX·HWP5 와 같은 표기). 글이 없거나 줄이 바뀌는 링크, 낼 수 없는 주소는 글만 둔다 */
+function closeLink(parts: string[], links: OpenLink[]): void {
+  const link = links.pop(), label = link?.href ? parts.slice(link.at).join("") : ""
+  if (!link || !label.trim() || label.includes("\n")) return
+  parts.splice(link.at, Infinity, `[${escapeLinkLabel(label)}](${link.href})`)
+  links.length = 0 // 링크 안에 링크가 있으면 안쪽 것만
+}
+
+function collectCharText(node: Element, parts: string[], notes: string[], links: OpenLink[], depth: number): void {
   if (depth > MAX_XML_DEPTH) return cutDeep(node)
   const children = node.childNodes
   for (let i = 0; i < children.length; i++) {
@@ -359,13 +371,17 @@ function collectCharText(node: Element, parts: string[], notes: string[], depth:
     } else if (SIDE_STORIES.has(tag)) {
       // 머리말·꼬리말·숨은 설명·바탕쪽(SECDEF 안)은 TEXT 의 자식이다. 종전엔 따라 들어가 그 글이 본문 문장에 빈칸 없이 붙었다
       skipStory(el)
+    } else if (tag === "FIELDBEGIN" && el.getAttribute("Type") === "Hyperlink") {
+      links.push({ at: parts.length, href: linkFieldHref(firstCommandToken(el.getAttribute("Command") ?? "")) })
+    } else if (tag === "FIELDEND" && el.getAttribute("Type") === "Hyperlink") {
+      closeLink(parts, links)
     } else if (tag === "AUTONUM") {
       // 자동 번호: 주석 머리·캡션 번호만, 쪽 번호 등은 스킵
       const t = autoNumText(el)
       if (t) parts.push(irText(t))
     } else {
       const t = inlineObjectText(el, notice)
-      if (t === undefined) collectCharText(el, parts, notes, depth + 1)
+      if (t === undefined) collectCharText(el, parts, notes, links, depth + 1)
       else if (t) parts.push(t)
     }
   }
