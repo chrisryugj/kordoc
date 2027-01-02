@@ -8,6 +8,7 @@
  */
 import { DOMParser } from "../xml/dom.js"
 import { chartChild, chartChildren, isChartText, MAX_CHART_POINTS, parseChartPart } from "./chart-render-xml.js"
+import { CHARTEX_NS, chartExData } from "./chartex-xml.js"
 import { localName, elementChildren, findChildByLocalName, childrenByLocalName } from "./xml.js"
 import { buildTable, escapeLiteralDollar } from "../table/builder.js"
 import { escapeLiteralTags } from "../script-tags.js"
@@ -113,6 +114,12 @@ export function fmtNum(v: string): string {
   return Number.isFinite(n) ? String(Number(n.toPrecision(15))) : v
 }
 
+/** 차트 글(제목·항목·계열 이름·값)의 리터럴 $·태그 모양 글자는 본문 글처럼 \$·\<sub>: 그대로 두면 "$10 ~ $20" 항목이 마크다운 수식이 된다 */
+const lit = (s: string): string => escapeLiteralTags(escapeLiteralDollar(s))
+
+const seriesCutWarning = (shown: number, cut: number): ParseWarning =>
+  ({ code: "TRUNCATED_TABLE", message: `차트 계열 ${shown + cut}개 가운데 앞 ${shown}개만 표로 냈습니다(차트 표 열 상한 ${MAX_COLS})` })
+
 export function chartDataFromPart(
   { chart, plot }: ChartPart,
   limits: { maxCells: number } | { maxSeries: number; warnings?: ParseWarning[] },
@@ -147,15 +154,33 @@ export function chartDataFromPart(
       series.push({ name: name || `계열 ${series.length + 1}`, values, ...(scatter ? { x: cat } : {}) })
     }
   }
-  if (seriesCut && "maxSeries" in limits) limits.warnings?.push({ code: "TRUNCATED_TABLE", message: `차트 계열 ${series.length + seriesCut}개 가운데 앞 ${series.length}개만 표로 냈습니다(차트 표 열 상한 ${MAX_COLS})` })
+  if (seriesCut && "maxSeries" in limits) limits.warnings?.push(seriesCutWarning(series.length, seriesCut))
   if (!series.length) return null
   // 글 없는 c:title 은 자동 제목이다: 계열이 하나면 그 계열 이름을 제목으로 그린다
   if (!title && titleEl && !chartChild(titleEl, "tx") && series.length === 1) title = firstName
   return { title: title || undefined, kinds: [...new Set(kinds)], categories, series }
 }
 
-/** c:chartSpace XML → 제목·종류·항목·계열. 계열이 없으면 null */
+/** 확장 차트(cx:chartSpace: 폭포·트리맵·히스토그램 등) XML → c:chartSpace 와 같은 꼴. 확장 차트가 아니거나 계열이 없으면 null */
+function parseChartExXml(xml: string, warnings?: ParseWarning[]): ChartData | null {
+  const root = parse(xml)?.documentElement
+  const data = root && chartExData(root, MAX_CHART_SERIES)
+  if (!data) return null
+  if (data.cut) warnings?.push(seriesCutWarning(data.series.length, data.cut))
+  return {
+    title: data.title ? lit(data.title) : undefined,
+    kinds: data.kinds,
+    categories: data.categories.map(lit),
+    series: data.series.map(({ name, values }, i) => ({ name: lit(name || `계열 ${i + 1}`), values: values.map(v => lit(fmtNum(v))) })),
+  }
+}
+
+/** c:chartSpace 또는 cx:chartSpace XML → 제목·종류·항목·계열. 계열이 없으면 null */
 export function parseChartXml(xml: string, warnings?: ParseWarning[]): ChartData | null {
+  if (xml.includes(CHARTEX_NS)) {
+    const extended = parseChartExXml(xml, warnings)
+    if (extended) return extended
+  }
   const part = parseChartPart(xml)
   const data = part && chartDataFromPart(part, { maxSeries: MAX_CHART_SERIES, warnings })
   if (!data) return null
@@ -186,8 +211,6 @@ export function parseChartXml(xml: string, warnings?: ParseWarning[]): ChartData
     points = own
     series.forEach((s, j) => { s.values = Array.from({ length: rows.length }, (_, k) => cols[j][k] ?? "") })
   }
-  // 차트 글(제목·항목·계열 이름·값)의 리터럴 $·태그 모양 글자는 본문 글처럼 \$·\<sub>: 그대로 두면 "$10 ~ $20" 항목이 마크다운 수식이 된다
-  const lit = (s: string) => escapeLiteralTags(escapeLiteralDollar(s))
   const chart = { title: title ? lit(title) : undefined, kinds, categories: categories.map(lit), series: series.map(({ name, values }) => ({ name: lit(name), values: values.map(lit) })) }
   if (points) ownPoints.set(chart, points.map(own => own.map(([x, y]) => [lit(x), lit(y)])))
   return chart
