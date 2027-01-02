@@ -13,6 +13,8 @@ import { HttpError, capacity, checkedOptions, isLoopback, isLoopbackHeader, isRe
 
 /** 연결한 뒤 첫 요청 머리를 다 보내야 하는 시간 */
 const FIRST_REQUEST_TIMEOUT_MS = 5_000
+/** 본문을 다 받기 전에 거절한 연결에서 남은 본문을 읽어 버리는 시간 */
+const REFUSED_BODY_MS = 1_000
 /** 길이를 모르는 업로드가 한 번에 잡는 대기 용량 */
 const RESERVE_STEP_BYTES = 1024 * 1024
 /** 업로드 조각을 모아 파일에 쓰는 크기 */
@@ -104,11 +106,8 @@ class ParseService {
     })
     this.server.maxConnections = Math.max(128, options.maxUploads + options.maxJobs + 32)
     this.server.setTimeout(60_000)
-    // 요청 머리를 하나도 다 보내지 않은 연결은 인증 전이라 누구나 열 수 있다. 수와 시간을 따로 묶어
-    // 빈 연결로 maxConnections 를 채워 정상 요청을 끊지 못하게 한다. 넘치면 가장 오래 기다린 연결부터 닫는다.
-    const limit = Math.max(16, Math.floor(this.server.maxConnections / 4))
     this.server.on("connection", (socket: Socket) => {
-      this.unsent.set(socket, setTimeout(() => this.dropUnsent(socket), FIRST_REQUEST_TIMEOUT_MS))
+      this.hold(socket, FIRST_REQUEST_TIMEOUT_MS)
       const gone = new AbortController()
       setMaxListeners(0, gone.signal) // 잇달아 온 요청 수만큼 듣는다
       this.gone.set(socket, gone.signal)
@@ -116,11 +115,20 @@ class ParseService {
         this.sent(socket)
         gone.abort()
       })
-      if (this.unsent.size > limit) this.dropUnsent(this.unsent.keys().next().value!)
     })
   }
 
-  /** 요청 머리를 다 받은 연결은 빈 연결 상한에서 뺀다 */
+  /**
+   * 요청 머리를 하나도 다 보내지 않은 연결과 거절한 뒤 남은 본문을 버리는 연결은 인증 전이라 누구나 만들 수 있다. 수와 시간을 따로 묶어
+   * 그런 연결로 maxConnections 를 채워 정상 요청을 끊지 못하게 한다. 넘치면 가장 오래 기다린 연결부터 닫는다
+   */
+  private hold(socket: Socket, ms: number) {
+    this.unsent.set(socket, setTimeout(() => this.dropUnsent(socket), ms))
+    const limit = Math.max(16, Math.floor(this.server.maxConnections / 4))
+    if (this.unsent.size > limit) this.dropUnsent(this.unsent.keys().next().value!)
+  }
+
+  /** 요청 머리를 다 받은 연결은 그 상한에서 뺀다 */
   private sent(socket: Socket) {
     clearTimeout(this.unsent.get(socket))
     this.unsent.delete(socket)
@@ -202,18 +210,37 @@ class ParseService {
   }
 
   private receive = (req: IncomingMessage, res: ServerResponse) => {
+    if (req.socket.writableEnded) return // 거절하고 닫는 중인 연결에 잇달아 온 요청은 답할 수 없다
     this.sent(req.socket)
     res.on("timeout", () => {
       if (res.headersSent) res.destroy()
     })
     const task = this.route(req, res, this.gone.get(req.socket)!).catch(error => {
       if (error instanceof ResultStorageUnavailable) error = new HttpError(503, "RESULT_STORAGE_UNAVAILABLE", error.message)
-      if (res.headersSent) res.destroy()
-      else if (error instanceof HttpError) sendError(res, error)
-      else sendError(res, new HttpError(500, "INTERNAL_ERROR", "The service could not complete the request."))
+      if (res.writableEnded) req.resume() // 시간 상한을 넘겨 408 을 이미 보낸 업로드: 남은 본문은 읽어 버린다
+      else if (res.headersSent) res.destroy()
+      else if (error instanceof HttpError) this.refuse(req, res, error)
+      else this.refuse(req, res, new HttpError(500, "INTERNAL_ERROR", "The service could not complete the request."))
       if (!(error instanceof HttpError)) this.halt(error)
     }).finally(() => this.requests.delete(task))
     this.requests.add(task)
+  }
+
+  /**
+   * 본문을 다 받기 전에 거절하면 응답 뒤 쓰는 쪽만 닫고, 남은 본문을 잠깐 읽어 버린 다음 소켓을 닫는다. Node 는 마지막 응답 뒤
+   * socket.destroySoon() 으로 바로 닫는데, 그때 받지 않은 바이트가 있으면 연결이 RST 로 끊겨 클라이언트가 응답까지 잃는다
+   */
+  private refuse(req: IncomingMessage, res: ServerResponse, error: HttpError) {
+    if (!req.complete) {
+      const { socket } = req
+      socket.destroySoon = () => socket.end(() => {
+        if (req.complete || socket.destroyed) return socket.destroy()
+        this.hold(socket, REFUSED_BODY_MS)
+        req.once("end", () => socket.destroy())
+      })
+      req.resume()
+    }
+    sendError(res, error)
   }
 
   private async authorize(req: IncomingMessage, res: ServerResponse) {
@@ -383,8 +410,7 @@ class ParseService {
     let inserted = false
     let ownsFile = false
     const timer = setTimeout(() => {
-      if (!req.complete) res.once("finish", () => req.destroy())
-      sendError(res, new HttpError(408, "UPLOAD_TIMEOUT", "The upload exceeded its time limit."))
+      this.refuse(req, res, new HttpError(408, "UPLOAD_TIMEOUT", "The upload exceeded its time limit."))
     }, this.options.uploadTimeoutMs)
     try {
       const file = existing ? undefined : await open(this.store.inputPath(id), "wx", 0o600)
