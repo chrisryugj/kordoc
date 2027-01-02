@@ -9,7 +9,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { JobStore, ResultStorageUnavailable, type SucceededJob, type TerminalJob } from "./store.js"
 import { jobError, jobId, parserErrorCode, type JobOptions, type ServeOptions } from "./types.js"
 import { ParseWorker } from "./worker.js"
-import { HttpError, capacity, checkedOptions, isLoopback, isLoopbackHeader, isResourceLimit, sendError, sendJson } from "./http.js"
+import { HttpError, bodyChunks, capacity, checkedOptions, isLoopback, isLoopbackHeader, isResourceLimit, sendError, sendJson } from "./http.js"
 
 /** 연결한 뒤 첫 요청 머리를 다 보내야 하는 시간 */
 const FIRST_REQUEST_TIMEOUT_MS = 5_000
@@ -217,8 +217,7 @@ class ParseService {
     })
     const task = this.route(req, res, this.gone.get(req.socket)!).catch(error => {
       if (error instanceof ResultStorageUnavailable) error = new HttpError(503, "RESULT_STORAGE_UNAVAILABLE", error.message)
-      if (res.writableEnded) req.resume() // 시간 상한을 넘겨 408 을 이미 보낸 업로드: 남은 본문은 읽어 버린다
-      else if (res.headersSent) res.destroy()
+      if (res.headersSent) res.destroy()
       else if (error instanceof HttpError) this.refuse(req, res, error)
       else this.refuse(req, res, new HttpError(500, "INTERNAL_ERROR", "The service could not complete the request."))
       if (!(error instanceof HttpError)) this.halt(error)
@@ -409,9 +408,8 @@ class ParseService {
     this.uploads++
     let inserted = false
     let ownsFile = false
-    const timer = setTimeout(() => {
-      this.refuse(req, res, new HttpError(408, "UPLOAD_TIMEOUT", "The upload exceeded its time limit."))
-    }, this.options.uploadTimeoutMs)
+    const late = new AbortController()
+    const timer = setTimeout(() => late.abort(), this.options.uploadTimeoutMs)
     try {
       const file = existing ? undefined : await open(this.store.inputPath(id), "wx", 0o600)
       ownsFile = file !== undefined
@@ -428,10 +426,9 @@ class ParseService {
         await file?.writeFile(data)
       }
       try {
-        if (req.headers.expect?.toLowerCase() === "100-continue" && !res.writableEnded) res.writeContinue()
-        for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+        if (req.headers.expect?.toLowerCase() === "100-continue") res.writeContinue()
+        for await (const chunk of bodyChunks(req, late.signal)) {
           if (!Buffer.isBuffer(chunk)) throw new Error("Unexpected upload stream encoding.")
-          if (res.writableEnded) throw new HttpError(408, "UPLOAD_TIMEOUT", "The upload exceeded its time limit.")
           size += chunk.length
           if (size > this.options.maxUploadBytes) throw tooLarge()
           if (file && size > reserved) reserveBytes(size - reserved, RESERVE_STEP_BYTES)
@@ -439,7 +436,8 @@ class ParseService {
           batchBytes += chunk.length
           if (batchBytes >= WRITE_BATCH_BYTES) await flush()
         }
-        if (!req.complete || res.writableEnded || this.stopping) {
+        if (late.signal.aborted) throw new HttpError(408, "UPLOAD_TIMEOUT", "The upload exceeded its time limit.")
+        if (!req.complete || !req.readableEnded || this.stopping) {
           throw new HttpError(400, "INCOMPLETE_UPLOAD", "The upload did not complete.")
         }
         clearTimeout(timer)

@@ -2,10 +2,14 @@
 // 끊기고 클라이언트가 응답까지 잃었다(맥에서 60번에 3번, 느린 Windows 러너에서는 0.2초에 1바이트씩 보내는 본문에도).
 import assert from "node:assert/strict"
 import { mkdtemp, rm } from "node:fs/promises"
+import { once } from "node:events"
+import type { IncomingMessage } from "node:http"
 import { connect, type Socket } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { Readable } from "node:stream"
 import { test } from "node:test"
+import { bodyChunks } from "../src/serve/http.ts"
 import { poll, start, submitJob, testOptions } from "./review62-serve-helpers.ts"
 
 const TRIES = 8
@@ -19,8 +23,13 @@ function push(url: string, head: string, more = CHUNK): Promise<{ reply: string;
     let reply = "", error = ""
     const socket = connect(Number(port), hostname, () => {
       socket.write(head)
+      // 1,000번마다 이벤트 루프에 넘긴다. 서버가 더 빨리 받으면 write 가 늘 true 라 반복이 끝나지 않고, 그동안 이 클라이언트는 온 응답을 읽지 못한다(Windows CI)
       const pump = (): void => {
-        while (socket.writable) if (!socket.write(more)) { socket.once("drain", pump); return }
+        for (let i = 0; i < 1_000; i++) {
+          if (!socket.writable) return
+          if (!socket.write(more)) { socket.once("drain", pump); return }
+        }
+        setImmediate(pump)
       }
       pump()
     })
@@ -84,6 +93,42 @@ test("the upload timeout reply reaches a client that keeps sending, and the uplo
   } finally {
     await server.stop()
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("an upload that stops sending frees its slot as soon as it times out", testOptions, async () => {
+  const dir = await mkdtemp(join(tmpdir(), "kordoc-refusal-"))
+  const server = await start(dir, ["--upload-timeout-ms", "300", "--max-uploads", "1"])
+  const sockets: Socket[] = []
+  try {
+    const { hostname, port } = new URL(server.url)
+    for (const first of ["", "1\r\nx\r\n"]) {
+      const socket = connect({ port: Number(port), host: hostname, allowHalfOpen: true })
+      sockets.push(socket)
+      socket.on("error", () => {}).write(`${POST}Transfer-Encoding: chunked\r\n\r\n${first}`)
+      const [reply] = await once(socket, "data")
+      assert.match(String(reply), /^HTTP\/1\.1 408 /)
+      await submitJob(server.url, "z") // 멈춘 클라이언트가 연결을 놓지 않아도 하나뿐인 자리가 비어 있다
+    }
+  } finally {
+    for (const socket of sockets) socket.destroy()
+    await server.stop()
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test("reading a body stops on request, at the end and when the connection drops, and leaves the stream alone", testOptions, async () => {
+  for (const how of ["stop", "end", "drop"] as const) {
+    const body = new Readable({ read() {} }), stop = new AbortController(), got: string[] = []
+    body.push("ab")
+    const read = (async () => { for await (const chunk of bodyChunks(body as IncomingMessage, stop.signal)) got.push(String(chunk)) })()
+    await new Promise(resolve => setTimeout(resolve, 20)) // 다음 조각을 기다리는 중
+    if (how === "stop") stop.abort()
+    else if (how === "end") body.push("cd"), body.push(null)
+    else body.destroy()
+    await read
+    assert.deepEqual([how, got.join(""), body.readableEnded, body.destroyed], [how, how === "end" ? "abcd" : "ab", how === "end", how !== "stop"])
+    assert.equal(body.listenerCount("readable") + body.listenerCount("error"), 0)
   }
 })
 

@@ -1,5 +1,5 @@
-// kordoc serve 의 HTTP 응답·요청 검사 도우미(server.ts 에서 나눔): 오류 응답, 루프백 판정, 쿼리 옵션 검사
-import type { ServerResponse } from "node:http"
+// kordoc serve 의 HTTP 응답·요청 검사 도우미(server.ts 에서 나눔): 오류 응답, 루프백 판정, 쿼리 옵션 검사, 본문 읽기
+import type { IncomingMessage, ServerResponse } from "node:http"
 import { isIP } from "node:net"
 import { queryOptions } from "./types.js"
 
@@ -56,4 +56,27 @@ export function checkedOptions(url: URL) {
     throw new HttpError(400, "INVALID_OPTIONS", "Use only ocr=false|true|force, blocks=false|true, and ascending page ranges.")
   }
   return result.data
+}
+
+/**
+ * 요청 본문을 조각마다 준다. 본문이 끝나거나 연결이 끊기거나 stop 이 울리면 끝나고, 요청과 소켓은 그대로 둔다.
+ * req.iterator() 는 다음 조각을 기다리는 동안 멈출 길이 없고, 응답을 보낸 뒤에는 소켓이 닫혀도 Node 가 그 요청을 끝내 주지 않는다
+ */
+export async function* bodyChunks(req: IncomingMessage, stop: AbortSignal): AsyncGenerator<unknown, void> {
+  let wake = () => {}
+  const woken = () => wake()
+  const events = ["readable", "end", "error", "close"]
+  for (const event of events) req.on(event, woken)
+  stop.addEventListener("abort", woken)
+  try {
+    while (!stop.aborted && !req.destroyed) {
+      const chunk: unknown = req.read()
+      if (chunk !== null) yield chunk
+      else if (req.readableEnded) return
+      else await new Promise<void>(resolve => { wake = resolve })
+    }
+  } finally {
+    for (const event of events) req.off(event, woken)
+    stop.removeEventListener("abort", woken)
+  }
 }
